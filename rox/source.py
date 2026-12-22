@@ -31,11 +31,12 @@ class Token:
 @dataclass(frozen=True)
 class Function:
     name: str
-    start: int
-    name_at: int
+    start: int  # the offset of its first word, such as `pub`
     body: int  # the offset of the body's opening brace
     end: int
     generic: bool  # whether it, or its impl, has type parameters
+    rattle: str  # Rattle's name for it, or nothing if Rox can't tell
+    owner: str  # the type that `self` has, or nothing
 
 
 def tokens(text):
@@ -111,7 +112,7 @@ def functions(text):
     items = tokens(text)
     found = []
 
-    def walk(at, stop, path, generic):
+    def walk(at, stop, path, generic, prefix, owner):
         while at < stop:
             word = items[at].text if items[at].kind == 'word' else ''
             following = items[at + 1] if at + 1 < stop else None
@@ -119,8 +120,10 @@ def functions(text):
                 at = closing(items, _block(items, at) or stop - 1)
             elif word in ('impl', 'mod', 'trait') and (block := _block(items, at)) and items[block].text == '{':
                 end = closing(items, block)
-                walk(block + 1, end, path + [_owner(items[at + 1:block], word)],
-                     word == 'trait' or _has_types(items[at + 1:block]))
+                name = _owner(items[at + 1:block], word)
+                known = prefix is not None and not (word == 'impl' and any(t.text == 'for' for t in items[at + 1:block]))
+                walk(block + 1, end, path + [name], word == 'trait' or _has_types(items[at + 1:block]),
+                     prefix + (['impl', name] if word == 'impl' else [name]) if known else None, name if word == 'impl' else '')
                 at = end
             elif word == 'fn' and following and following.kind == 'word':
                 block = _block(items, at)
@@ -128,15 +131,29 @@ def functions(text):
                     return
                 if items[block].text == '{':
                     end = closing(items, block)
-                    found.append(Function('::'.join(path + [following.text]), items[at].start, following.start, items[block].start,
-                                          items[end].end, generic or _has_types(items[at + 2:block])))
-                    walk(block + 1, end, path + [following.text], generic)
+                    found.append(Function('::'.join(path + [following.text]), items[_first_word(items, at)].start, items[block].start,
+                                          items[end].end, generic or _has_types(items[at + 2:block]),
+                                          '-'.join(prefix + [following.text]) if prefix is not None else '', owner))
+                    walk(block + 1, end, path + [following.text], generic, None, '')
                     block = end
                 at = block
             at += 1
 
-    walk(0, len(items), [], False)
+    walk(0, len(items), [], False, [], '')
     return found
+
+
+def _first_word(items, at):
+    """The index where the item whose `fn` is at `at` begins, after its attributes."""
+    while at and (items[at - 1].text in ('pub', 'const', 'async', 'unsafe', 'extern', 'default') or items[at - 1].kind == 'text'):
+        at -= 1
+    if at and items[at - 1].text == ')':
+        opening = at - 1
+        while items[opening].text != '(':
+            opening -= 1
+        if items[opening - 1].text == 'pub':
+            return _first_word(items, opening - 1)
+    return at
 
 
 def _owner(head, word):
@@ -177,34 +194,36 @@ def _has_types(head):
                for i, t in enumerate(inside))
 
 
-def closure_marks(text, at, clause):
-    """The insertions that give the closure at `at` a clause. Its body has to be a block then."""
-    items = [t for t in tokens(text) if t.start >= at]
-    i = 0
-    while items[i].text in ('move', 'async', 'static'):
-        i += 1
-    if items[i].text == '|':
-        i += 1
-        while items[i].text != '|':
-            i = closing(items, i) + 1 if items[i].text in PAIRS else i + 1
-    elif items[i].text != '||':
-        return None
-    i += 1
-    if items[i].text in ('->', '{'):
-        return [(items[_block(items, i)].start, clause + ' ')]
-    first = last = i
-    while last < len(items) and not (items[last].kind == 'mark' and items[last].text in ',;)]}'):
-        last = closing(items, last) + 1 if items[last].text in PAIRS else last + 1
-    return [(items[first].start, clause + ' { '), (items[last - 1].end, ' }')]
+@dataclass(frozen=True)
+class Loop:
+    name: str  # what Rattle calls it, without the `loop-`
+    start: int
+
+
+def loops(text, function):
+    """The loops of a function, but not those of a function inside it."""
+    items = [t for t in tokens(text) if function.body <= t.start < function.end]
+    inner = [f for f in functions(text) if function.body < f.start < function.end]
+    found = []
+    for i, token in enumerate(items):
+        if token.kind != 'word' or token.text not in ('while', 'for', 'loop') or any(f.start <= token.start < f.end for f in inner):
+            continue
+        if token.text == 'for' and items[i + 1].text == '<':
+            continue
+        label = items[i - 2] if i > 1 and items[i - 1].text == ':' and items[i - 2].kind == 'lifetime' else None
+        stop = next((t.start for t in items[i:] if t.text in ('in', '{')), function.end)
+        words = [t.text for t in items[i + 1:] if t.start < stop and t.kind == 'word' and t.text not in ('let', 'mut', 'ref', 'Some', 'Ok')]
+        name = label.text[1:] if label else words[0] if words else ''
+        found.append(Loop(name, label.start if label else token.start))
+    return found
 
 
 class Copy:
-    """A file with a first line of its own and text inserted, which can map a position back."""
+    """A file with text inserted, which can map a position back."""
 
-    def __init__(self, text, first_line, insertions):
-        self.first_line = first_line
+    def __init__(self, text, insertions):
         self.insertions = sorted(insertions)
-        parts, at = [first_line + '\n'], 0
+        parts, at = [], 0
         for offset, extra in self.insertions:
             parts += [text[at:offset], extra]
             at = offset
@@ -213,7 +232,7 @@ class Copy:
     def original(self, line, column):
         """The offset in the file of a line and column of the copy."""
         lines = self.text.split('\n')
-        at = sum(len(l) + 1 for l in lines[:line - 1]) + column - 1 - len(self.first_line) - 1
+        at = sum(len(l) + 1 for l in lines[:line - 1]) + column - 1
         for offset, extra in self.insertions:
             if offset >= at:
                 break

@@ -1,6 +1,6 @@
 import unittest
 
-from rox.source import Copy, closure_marks, functions, without_tests
+from rox.source import Copy, functions, loops, without_tests
 
 
 class Source(unittest.TestCase):
@@ -34,18 +34,22 @@ class Source(unittest.TestCase):
         self.assertEqual(self.names(cut), ['a', 'b'])
         self.assertEqual([len(line) for line in cut.split('\n')], [len(line) for line in text.split('\n')])
 
-    def test_closures(self):
-        def marked(text):
-            return Copy(text, '', closure_marks(text, text.index('|'), 'C')).text[1:]
-        self.assertEqual(marked('f(|x| x * 2, 3)'), 'f(|x| C { x * 2 }, 3)')
-        self.assertEqual(marked('f(|(a, b): (u8, u8)| { a })'), 'f(|(a, b): (u8, u8)| C { a })')
-        self.assertEqual(marked('f(|| g(1, 2)[0]);'), 'f(|| C { g(1, 2)[0] });')
-        self.assertEqual(marked('f(|x| -> u8 { x })'), 'f(|x| -> u8 C { x })')
+    def test_first_word(self):
+        text = '#[inline] pub(crate) const unsafe fn a() {} extern "C" fn b() {} async fn c() {}'
+        self.assertEqual([text[f.start:f.start + 6] for f in functions(text)], ['pub(cr', 'extern', 'async '])
+
+    def test_rattle_names(self):
+        text = 'mod m { impl<T> S<T> { fn a() {} } fn b() {} } impl D for S { fn c() {} }'
+        self.assertEqual([(f.rattle, f.owner) for f in functions(text)], [('m-impl-S-a', 'S'), ('m-b', ''), ('', 'S')])
+
+    def test_loops(self):
+        text = "fn a() { while low < high { for &x in xs { } } 'scan: loop { } while let Some(y) = z { } }"
+        self.assertEqual([l.name for l in loops(text, functions(text)[0])], ['low', 'x', 'scan', 'y'])
 
     def test_positions(self):
         text = 'one two\nthree four'
-        copy = Copy(text, 'first', [(4, 'XX '), (14, 'YY ')])
-        self.assertEqual(copy.text, 'first\none XX two\nthree YY four')
+        copy = Copy(text, [(0, '#! '), (4, 'XX '), (14, 'YY ')])
+        self.assertEqual(copy.text, '#! one XX two\nthree YY four')
         for word in ('one', 'two', 'three', 'four'):
             line = next(i for i, l in enumerate(copy.text.split('\n'), 1) if word in l)
             column = copy.text.split('\n')[line - 1].index(word) + 1

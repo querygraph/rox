@@ -33,19 +33,24 @@ def _balanced(text):
     return not depth
 
 
-def panic(goal, callees):
-    """Why a function may panic. `callees` maps Rattle's names of the file's functions to the author's."""
+PRINTS = ('println', 'print', 'eprintln', 'eprint')
+
+
+def panic(goal, callee):
+    """Why a function may panic. `callee` finds the author's name for one of the file's functions."""
     name = goal.name.removesuffix('-allowed')
     premise = goal.text.split(' → ')[0]
     step = re.split(r'!', name)[-1]
-    # We gave this promise to each open function of the file, so the goal is a call of one.
-    if premise == '(⟦⊤⟧)':
-        called = re.sub(r'-\d+$', '', step)
-        return f'calls `{callees.get(called, called)}`, which may panic'
+    macro = re.match(r'(\w+)!', name)
+    if called := re.match(r'\((\S+?)-panics_only_if ', premise):
+        if own := callee(called[1]):
+            return f'calls `{own}`, which may panic'
+    if macro and macro[1] in PRINTS and not re.match(r'(add|sub|mul|neg|div|rem|shl|shr|check_bound|unwrap|expect)\b', step):
+        return f'`{macro[1]}!` panics if the output can\'t be written'
     if re.search(r'assert(?:_eq|_ne)?!', name):
         return 'the assertion may fail'
-    if (macro := re.search(r'\b(panic|unreachable|todo|unimplemented)!', name)):
-        return f'may reach `{macro[1]}!`'
+    if stops := re.search(r'\b(panic|unreachable|todo|unimplemented)!', name):
+        return f'may reach `{stops[1]}!`'
     kind = step.split('-')[0]
     if kind == 'sub' and (match := re.fullmatch(r'\((.*) < (.*)\)', premise)):
         left, right = _own(match[1]), _own(match[2])
@@ -86,3 +91,11 @@ def safety(goal):
     if match:
         return f'`{match[1]}` has a condition for safe use that isn\'t proved'
     return f'a step here isn\'t proved safe ({goal.name})'
+
+
+def rule(goal):
+    """Why a rule isn't proved."""
+    if match := re.search(r'loop-(\w+)-(init|preserved)', goal.name):
+        when = 'when the loop starts' if match[2] == 'init' else 'after each turn of the loop'
+        return f'Rox can\'t prove that the invariant holds {when}'
+    return 'Rox can\'t prove this rule'

@@ -29,7 +29,7 @@ You need Docker, Python 3 and a built [Rattle](https://github.com/anthropics/rat
 
 ## Limits
 
-One file at a time. There is no Cargo, so `use serde::..` and other crates are refused, and so are procedural macros. Test code is left out.
+A crate can have several files, but no dependencies, so `use serde::..` is refused, and so are procedural macros. Test code is left out.
 
 ## How it works
 
@@ -37,8 +37,10 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 
 | File | Job |
 |---|---|
-| `rox/source.py` | Finds functions and closures, and makes the marked copy |
+| `rox/source.py` | Finds functions and loops, and makes the marked copy |
 | `rox/rattle.py` | Runs Rattle in the container and reads its errors |
+| `rox/crate.py` | Finds a crate's files |
+| `rox/rules.py` | Reads the rules in `//@` comments |
 | `rox/check.py` | Repeats the check until a build passes |
 | `rox/explain.py` | Turns an open goal into a sentence |
 

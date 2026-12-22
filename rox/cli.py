@@ -1,4 +1,4 @@
-"""rox check FILE.rs"""
+"""rox check PATH"""
 
 import argparse
 import json
@@ -6,7 +6,7 @@ import pathlib
 import sys
 import time
 
-from . import rattle
+from . import crate as crates, rattle
 from .check import check
 
 
@@ -15,37 +15,55 @@ def label(verdict):
         return '✗', 'not proved safe'
     if verdict.safe == 'unknown':
         return '?', 'not confirmed'
+    if any(rule.proved == 'no' for rule in verdict.rules):
+        return '✗', 'safe, but a rule isn\'t proved'
     if verdict.panics == 'may':
         return '!', 'safe, may panic'
     if verdict.panics == 'unknown':
         return '?', 'safe, panics not confirmed'
+    if verdict.panics != 'never':
+        return '✓', 'safe, ' + next(r.text for r in verdict.rules if r.text.startswith('panics'))
     return '✓', 'safe, never panics' + (' if its type parameters\' methods don\'t' if verdict.assumes_type_parameters else '')
 
 
-def show(report, text, seconds):
-    source = text.splitlines()
-    print(report.file)
-    width = max([len(v.name) for v in report.functions], default=0)
+def settled(verdict):
+    """Whether everything that Rox asks of a function is proved."""
+    return verdict.safe == 'yes' and verdict.panics in ('never', 'only when its rule says') and all(r.proved == 'yes' for r in verdict.rules)
 
-    def reasons(items):
-        for reason in items:
-            print(f'      line {reason.line}: {reason.message}')
-            if 0 < reason.line <= len(source):
-                print(f'        {source[reason.line - 1].strip()}')
 
-    for verdict in report.functions:
-        mark, words = label(verdict)
-        print(f'  {mark} {verdict.name:<{width}}  {words}')
-        reasons(verdict.reasons)
+def show(report, texts, shown, seconds):
+    def place(file, reason):
+        print(f'      line {reason.line}: {reason.message}')
+        lines = texts.get(file, '').splitlines()
+        if 0 < reason.line <= len(lines):
+            print(f'        {lines[reason.line - 1].strip()}')
+
+    width = max([len(v.name) for v in shown], default=0)
+    for file in dict.fromkeys(v.file for v in shown):
+        print(file)
+        for verdict in shown:
+            if verdict.file != file:
+                continue
+            mark, words = label(verdict)
+            print(f'  {mark} {verdict.name:<{width}}  {words}')
+            for rule in verdict.rules:
+                if rule.proved == 'yes' and not rule.text.startswith('panics'):
+                    print(f'      proved: {rule.text}')
+            for reason in verdict.reasons:
+                place(file, reason)
     if report.refused:
-        print('  Rattle stopped here:')
-        reasons(report.refused)
+        print('Rox stopped here:')
+        for item in report.refused:
+            print(f'  {item.file}')
+            place(item.file, item)
     for note in report.notes:
-        print(f'  {note}')
-    count = len(report.functions)
-    safe = sum(v.safe == 'yes' for v in report.functions)
-    never = sum(v.panics == 'never' for v in report.functions)
-    print(f'{count} function{"s" * (count != 1)}: {safe} safe, {never} never panic{"s" * (never == 1)}. {seconds:.0f} seconds.')
+        print(note)
+    count = len(shown)
+    safe = sum(v.safe == 'yes' for v in shown)
+    never = sum(v.panics == 'never' for v in shown)
+    rules = [r for v in shown for r in v.rules]
+    print(f'{count} function{"s" * (count != 1)}: {safe} safe, {never} never panic{"s" * (never == 1)}'
+          + (f', {sum(r.proved == "yes" for r in rules)} of {len(rules)} rules proved' if rules else '') + f'. {seconds:.0f} seconds.')
     print('This covers Rattle\'s build of the code, and not rustc\'s. Running out of stack or memory isn\'t covered.')
 
 
@@ -53,23 +71,26 @@ def main():
     parser = argparse.ArgumentParser(prog='rox', description='Prove things about ordinary Rust, using Rattle and AnTT.')
     commands = parser.add_subparsers(dest='command', required=True)
     command = commands.add_parser('check', help='say which functions are safe, and which can panic',
-                                  description='Exit status: 0 if every function is proved safe and never panics, 1 if not, 2 if the check couldn\'t run.')
-    command.add_argument('file', type=pathlib.Path)
+                                  description='Exit status: 0 if every function is proved safe, never panics beyond its rule and keeps '
+                                              'its rules, 1 if not, and 2 if the check couldn\'t run.')
+    command.add_argument('path', type=pathlib.Path, help='an .rs file, or a folder with a src/lib.rs or src/main.rs')
     command.add_argument('--json', action='store_true', help='print a report for other tools')
     options = parser.parse_args()
+    start = time.time()
     try:
-        data = options.file.read_bytes()
-        text = data.decode('utf-8')
-        start = time.time()
+        crate = crates.find(options.path)
         rattle.start()
-        report = check(str(options.file.resolve()), data)
-    except (OSError, UnicodeDecodeError, rattle.Unavailable) as error:
+        report = check(crate)
+    except (OSError, ValueError, rattle.Unavailable) as error:
         print(f'rox: {error}', file=sys.stderr)
         return 2
+    path = options.path.resolve()
+    only = path.relative_to(crate.folder).as_posix() if path.suffix == '.rs' else None
+    shown = [v for v in report.functions if only in (None, v.file)]
     if options.json:
         print(json.dumps(report.data(), indent=2, ensure_ascii=False))
     else:
-        show(report, text, time.time() - start)
+        show(report, crate.files, shown, time.time() - start)
     if report.refused:
         return 2
-    return 0 if all(v.safe == 'yes' and v.panics == 'never' for v in report.functions) else 1
+    return 0 if all(map(settled, shown)) else 1

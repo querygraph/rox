@@ -14,7 +14,9 @@ BUILD = '''load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "{name}",
-    root = "src/lib.{kind}",
+    crate_edition = "{edition}",
+    crate_features = {features},
+    root = "src/{root}",
     deps = ["@rattle//library/std"],
 )
 '''
@@ -30,6 +32,15 @@ class Unavailable(Exception):
 
 
 @dataclass
+class Package:
+    root: str
+    files: dict  # each path below `src/`, and its text
+    edition: str = '2024'
+    features: tuple = ()
+    invariants: str = ''
+
+
+@dataclass
 class Goal:
     name: str
     line: int
@@ -40,6 +51,7 @@ class Goal:
 class Problem:
     """One error. Without goals, Rattle refused the code before it proved anything."""
     message: str
+    file: str = ''  # a path in the crate's folder
     line: int = 0
     column: int = 0
     goals: list = field(default_factory=list)
@@ -64,12 +76,17 @@ def start():
 
 
 def build(crates):
-    """Prove several crates in one build. `crates` maps a name to its root's kind and text."""
+    """Prove several crates in one build. `crates` maps a name to its Package."""
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode='w') as archive:
-        for name, (kind, text) in crates.items():
-            for path, content in [('BUILD.bazel', BUILD.format(name=name, kind=kind)),
-                                  ('proofs/Lib.antt', TACTIC), (f'src/lib.{kind}', text)]:
+        for name, crate in crates.items():
+            features = '[' + ', '.join(f'"{f}"' for f in crate.features) + ']'
+            files = {f'src/{path}': text for path, text in crate.files.items()}
+            files['BUILD.bazel'] = BUILD.format(name=name, root=crate.root, edition=crate.edition, features=features)
+            files['proofs/Lib.antt'] = TACTIC
+            if crate.invariants:
+                files['proofs/Invariants.antt'] = crate.invariants
+            for path, content in files.items():
                 data = content.encode()
                 entry = tarfile.TarInfo(f'{name}/{path}')
                 entry.size = len(data)
@@ -100,9 +117,9 @@ def problems(log, name):
     for line in log.splitlines():
         if match := re.match(r'error(?:\[\w+\])?: (.*)', line):
             current, mine = Problem(match[1]), False
-        elif current and (match := re.match(r' *--> gen/(\w+)/src/lib\.\w+:(\d+):(\d+)', line)):
+        elif current and (match := re.match(r' *--> gen/(\w+)/(\S+?):(\d+):(\d+)', line)):
             if not mine and match[1] == name:
-                mine, current.line, current.column = True, int(match[2]), int(match[3])
+                mine, current.file, current.line, current.column = True, match[2], int(match[3]), int(match[4])
                 found.append(current)
         elif mine and (match := re.match(r' +goal (\S+?)(?:, line (\d+))? : (.*)', line)):
             current.goals.append(Goal(match[1], int(match[2] or current.line), match[3]))

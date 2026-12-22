@@ -21,4 +21,4 @@ Build Rox as a practical version of Rust with proofs from Rattle.
 
 ## Now
 
-Milestone 1 works on single files. Next is milestone 2.
+Milestone 1 works. Milestone 2 works on its first cases, and milestone 4 on one tiny package. [ROX.md](ROX.md) has the details and what to do next.
