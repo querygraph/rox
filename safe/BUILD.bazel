@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "safe",
+    root = "src/lib.rs",
+    deps = ["@rattle//library/std"],
+)

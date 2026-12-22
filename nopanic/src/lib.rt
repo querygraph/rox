@@ -1,0 +1,6 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+#![never_panics]
+
+mod functions;
+pub use functions::*;

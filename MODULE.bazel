@@ -1,0 +1,9 @@
+"""Small Rust functions, checked by Rattle as they are."""
+
+module(name = "rox")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
