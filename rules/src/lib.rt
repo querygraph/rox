@@ -1,0 +1,19 @@
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+#![never_panics]
+
+pub fn midpoint(low: usize, high: usize) -> usize
+    panics_only_if { high < low }
+{
+    low + (high - low) / 2
+}
+
+pub struct Account {
+    pub balance: u64,
+}
+
+pub fn deposit(account: &mut Account, amount: u64)
+    panics_only_if { 2 ^ 64 ≤ account.old.balance + amount }
+{
+    account.balance += amount;
+}

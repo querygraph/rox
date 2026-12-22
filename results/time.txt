@@ -1,0 +1,3 @@
+recheck the file: median 4.0s of [4.0, 4.0, 4.0]
+recheck one function: median 3.7s of [4.4, 3.5, 3.7]
+full build: median 8.7s of [8.7, 8.6, 8.7]

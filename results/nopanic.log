@@ -1,0 +1,174 @@
+INFO: Analyzed target //nopanic:nopanic (1 packages loaded, 5 targets configured).
+ERROR: /src/rox/nopanic/BUILD.bazel:3:15: Checking the theorem of //nopanic:nopanic failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //nopanic:nopanic) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name nopanic --output bazel-out/k8-fastbuild/bin/nopanic/nopanic.theorem --threads 12 --logic-hashes ... (remaining 109 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `functions-average` has goals that its tactic doesn't prove
+  --> nopanic/src/functions.rs:13:1
+   |
+13 | pub fn average(values: &[u32]) -> Option<u32> {
+   | ^
+    given loop-value : functions-average-loop-value → Type κ
+      -- functions-average-loop-value is { this-call : ThisCall; args : { values : slice-RefSlice-Value ℕ; }; values : slice-RefSlice-Value ℕ; sum : ℕ; sum-initial : ℕ; value-iterator : slice-iter-Iter-Value ℕ; value-iterator-initial : slice-iter-Iter-Value ℕ; target : Target; }
+      -- each loop's invariant is ⊤ until Invariants.antt gives these
+      this-call : ThisCall
+      args : { values : slice-RefSlice-Value ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { values-length : (2 * (length args.values.now)) < (address_space target); values-items : EachItem ℕ (λ item. item < (2 ^ 32)) args.values.now; }
+      is_empty : { result : Bool; ensures : { value : ⟦result ≡ eqb (length self.now) 0⟧ where self = args.values, result = is_empty.result; }; }
+      if-is_empty : { is : is_empty.result ≡ false; }
+      into_iter : { result : slice-iter-Iter-Value ℕ; ensures : { value : ⟦into_iter_gives self result⟧ where self = args.values, result = into_iter.result; }; }
+      loop-value : { sum : ℕ; value-iterator : slice-iter-Iter-Value ℕ; invariant : ⊤; }
+      ranges-loop-value : { sum : loop-value.sum < (2 ^ 64); }
+      borrow-next : { new : slice-iter-Iter-Value ℕ; }
+      next : { result : option-Option-Value (RefValue ℕ); ensures : { value : ⟦next_gives self.old result self.new⟧ where self = { old = loop-value.value-iterator; new = borrow-next.new; }, result = next.result; }; range-variants : { Some : (this-field-0 : RefValue ℕ) → (next.result ≡ option-Option-make-Some (RefValue ℕ) this-field-0) → this-field-0.now < (2 ^ 32); }; }
+      in-Some : { field-0 : RefValue ℕ; is : next.result ≡ option-Option-make-Some (RefValue ℕ) in-Some.field-0; }
+      ranges-value : { value : in-Some.field-0.now < (2 ^ 32); }
+    goal add-sum-allowed, line 19 : ((2 ^ 64) ≤ (loop-value.sum + in-Some.field-0.now)) → (functions-average-panics_only_if this-call args.values)
+    give those in proofs/Invariants.antt, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod invariants ⦃this_target : ThisTarget⦄ where
+      from Rattle.nopanic.crate.given use functions-average-given
+      abbrev pub functions-average {𝓁} : functions-average-given {𝓁, _}
+      functions-average = record { loop-value = ..; }
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.nopanic.crate.needs use functions-average-add-sum-allowed-goal
+      pub functions-average-add-sum-allowed {𝓁} : functions-average-add-sum-allowed-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-average-add-sum-allowed known = grind_qf
+
+error: `functions-midpoint` has goals that its tactic doesn't prove
+  --> nopanic/src/functions.rs:24:1
+   |
+24 | pub fn midpoint(low: usize, high: usize) -> usize {
+   | ^
+      this-call : ThisCall
+      args : { low : ℕ; high : ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { low : args.low < (address_space target); high : args.high < (address_space target); }
+    goal sub-allowed, line 25 : (args.high < args.low) → (functions-midpoint-panics_only_if this-call args.low args.high)
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.nopanic.crate.needs use functions-midpoint-sub-allowed-goal
+      pub functions-midpoint-sub-allowed {𝓁} : functions-midpoint-sub-allowed-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-midpoint-sub-allowed known = grind_qf
+
+error: `functions-find_sorted` has goals that its tactic doesn't prove
+  --> nopanic/src/functions.rs:28:1
+   |
+28 | pub fn find_sorted(items: &[u32], key: u32) -> Option<usize> {
+   | ^
+    given loop-low : functions-find_sorted-loop-low → Type κ
+      -- functions-find_sorted-loop-low is { this-call : ThisCall; args : { items : slice-RefSlice-Value ℕ; key : ℕ; }; items : slice-RefSlice-Value ℕ; key : ℕ; low : ℕ; low-initial : ℕ; high : ℕ; high-initial : ℕ; target : Target; }
+      -- each loop's invariant is ⊤ until Invariants.antt gives these
+      this-call : ThisCall
+      args : { items : slice-RefSlice-Value ℕ; key : ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { items-length : (2 * (length args.items.now)) < (address_space target); items-items : EachItem ℕ (λ item. item < (2 ^ 32)) args.items.now; key : args.key < (2 ^ 32); }
+      len-high : { result : ℕ; ensures : { value : ⟦result ≡ length self.now⟧ where self = args.items, result = len-high.result; }; range : len-high.result < (address_space target); }
+      loop-low : { low : ℕ; high : ℕ; invariant : ⊤; }
+      ranges-loop-low : { low : loop-low.low < (address_space target); high : loop-low.high < (address_space target); }
+      loop-low-test : { is : loop-low.low < loop-low.high; }
+      sub : { passed : loop-low.low ≤ loop-low.high; }
+      add-middle : { passed : (loop-low.low + ((loop-low.high - loop-low.low) / 2)) < (address_space target); }
+      middle : { result : ℕ; is : middle.result ≡ loop-low.low + ((loop-low.high - loop-low.low) / 2); range : middle.result < (address_space target); }
+    goal check_bound-allowed, line 33 : (⟦len ≤ index⟧ where index = middle.result, len = length args.items.now) → (functions-find_sorted-panics_only_if this-call args.items args.key)
+    give those in proofs/Invariants.antt, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod invariants ⦃this_target : ThisTarget⦄ where
+      from Rattle.nopanic.crate.given use functions-find_sorted-given
+      abbrev pub functions-find_sorted {𝓁} : functions-find_sorted-given {𝓁, _}
+      functions-find_sorted = record { loop-low = ..; }
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.nopanic.crate.needs use functions-find_sorted-check_bound-allowed-goal
+      pub functions-find_sorted-check_bound-allowed {𝓁} : functions-find_sorted-check_bound-allowed-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-find_sorted-check_bound-allowed known = grind_qf
+
+error: `functions-word_counts` has goals that its tactic doesn't prove
+   --> nopanic/src/functions.rs:113:1
+    |
+113 | pub fn word_counts(text: &str) -> HashMap<String, usize> {
+    | ^
+    given loop-word : functions-word_counts-loop-word → Type κ
+      -- functions-word_counts-loop-word is { this-call : ThisCall; args : { text : str-RefStr-Value; }; text : str-RefStr-Value; counts : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; counts-initial : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; word-iterator : str-split-SplitWhitespace-Value; word-iterator-initial : str-split-SplitWhitespace-Value; target : Target; }
+      -- each loop's invariant is ⊤ until Invariants.antt gives these
+      this-call : ThisCall
+      args : { text : str-RefStr-Value; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { text-facts : str-RefStr-facts target args.text; }
+      new-counts : { result : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; ensures : { value : ⟦specs.raw.size result.field-0.raw ≡ 0⟧ where result = new-counts.result; }; }
+      split_whitespace : { result : str-split-SplitWhitespace-Value; ensures : { value : ⟦result ≡ self.now⟧ where self = args.text, result = split_whitespace.result; }; }
+      loop-word : { counts : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; word-iterator : str-split-SplitWhitespace-Value; invariant : ⊤; }
+      borrow-next : { new : str-split-SplitWhitespace-Value; }
+      next : { result : option-Option-Value str-RefStr-Value; ensures : { value : ⟦next_gives self.old result self.new⟧ where self = { old = loop-word.word-iterator; new = borrow-next.new; }, result = next.result; }; range-variants : { Some : (this-field-0 : str-RefStr-Value) → (next.result ≡ option-Option-make-Some str-RefStr-Value this-field-0) → str-RefStr-facts target this-field-0; }; }
+      in-Some : { field-0 : str-RefStr-Value; is : next.result ≡ option-Option-make-Some str-RefStr-Value in-Some.field-0; }
+      ranges-value-field-0 : { word-facts : str-RefStr-facts target in-Some.field-0; }
+      to_string : { result : string-String-Value; ensures : { value : ⟦to_string_gives self.now result⟧ where self = { now = in-Some.field-0; }, result = to_string.result; }; range-facts : string-String-facts target to_string.result; }
+      borrow-entry : { new : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; }
+    goal entry-allowed, line 116 : (lang-rust-collections-hash_map-impl-HashMap-K-V-S-4-entry-panics_only_if string-String-Value ℕ hash-build-FoldState-Value (lang-rust-traits-impl-LooseHash-for-T-members string-String-Value string-impl-PartialEq-for-String-members string-impl-Eq-for-String-members string-impl-Hash-for-String-members) (lang-rust-traits-impl-LoosePartialEq-for-T-members string-String-Value string-impl-PartialEq-for-String-members) (lang-rust-traits-impl-LooseEq-for-T-members string-String-Value string-impl-PartialEq-for-String-members string-impl-Eq-for-String-members) string-String-impl-Drop-members hash-fold-FoldHasher-Value hash-fold-impl-Hasher-for-FoldHasher-members (ops-impl-Drop-for-T-members hash-fold-FoldHasher-Value) hash-build-impl-BuildHasher-for-FoldState-members this-call { old = loop-word.counts; new = borrow-entry.new; } to_string.result) → (functions-word_counts-panics_only_if this-call args.text)
+      entry : { result : collections-hash_map-loose-Entry-Value string-String-Value ℕ; }
+      or_insert : { result : MutValue ℕ; range : or_insert.result.old < (address_space target); }
+    goal add-or_insert-allowed, line 116 : ((address_space target) ≤ (or_insert.result.old + 1)) → (functions-word_counts-panics_only_if this-call args.text)
+    the contract of `entry` lets it panic
+      so goal entry-allowed is false, unless that code is never reached
+    to let `word_counts` do that too, give it `panics_only_if { ⊤ }`, which replaces `#![never_panics]`
+    give those in proofs/Invariants.antt, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod invariants ⦃this_target : ThisTarget⦄ where
+      from Rattle.nopanic.crate.given use functions-word_counts-given
+      abbrev pub functions-word_counts {𝓁} : functions-word_counts-given {𝓁, _}
+      functions-word_counts = record { loop-word = ..; }
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each other goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.nopanic.crate.needs use functions-word_counts-add-or_insert-allowed-goal
+      pub functions-word_counts-add-or_insert-allowed {𝓁} : functions-word_counts-add-or_insert-allowed-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-word_counts-add-or_insert-allowed known = grind_qf
+
+error: `functions-deposit` has goals that its tactic doesn't prove
+   --> nopanic/src/functions.rs:145:1
+    |
+145 | pub fn deposit(account: &mut Account, amount: u64) {
+    | ^
+      this-call : ThisCall
+      args : { account : MutValue functions-Account-Value; amount : ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { account-balance : args.account.old.balance < (2 ^ 64); amount : args.amount < (2 ^ 64); }
+    goal add-balance-allowed, line 146 : ((2 ^ 64) ≤ (args.account.old.balance + args.amount)) → (functions-deposit-panics_only_if this-call args.account args.amount)
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.nopanic.crate.needs use functions-deposit-add-balance-allowed-goal
+      pub functions-deposit-add-balance-allowed {𝓁} : functions-deposit-add-balance-allowed-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-deposit-add-balance-allowed known = grind_qf
+
+found 5 errors
+INFO: Found 1 target...
+Target //nopanic:nopanic failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+INFO: Elapsed time: 7.636s, Critical Path: 6.95s
+INFO: 8 processes: 2 internal, 6 processwrapper-sandbox.
+ERROR: Build did NOT complete successfully

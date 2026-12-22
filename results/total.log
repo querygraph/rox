@@ -1,0 +1,310 @@
+INFO: Analyzed target //total:total (1 packages loaded, 5 targets configured).
+ERROR: /src/rox/total/BUILD.bazel:3:15: Checking the theorem of //total:total failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //total:total) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name total --output bazel-out/k8-fastbuild/bin/total/total.theorem --threads 12 --logic-hashes ... (remaining 109 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `functions-reverse` has goals that proofs/ doesn't answer
+  --> total/src/functions.rs:59:1
+   |
+59 | pub fn reverse(bytes: &mut [u8]) {
+   | ^
+    given loop-i : functions-reverse-loop-i → Type κ
+    given loop-i-measure : functions-reverse-loop-i-measure → ℕ
+      -- functions-reverse-loop-i is { this-call : ThisCall; args : { bytes : slice-MutSlice-Value ℕ; }; bytes : slice-MutSlice-Value ℕ; bytes-initial : slice-MutSlice-Value ℕ; i : ℕ; i-initial : ℕ; target : Target; }
+      -- functions-reverse-loop-i-measure is { args : { bytes : List ℕ; }; bytes : List ℕ; i : ℕ; }
+      this-call : ThisCall
+      args : { bytes : slice-MutSlice-Value ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { bytes-last_length : length args.bytes.new ≡ length args.bytes.old; bytes-length : (2 * (length args.bytes.old)) < (address_space target); bytes-items : EachItem ℕ (λ item. item < (2 ^ 8)) args.bytes.old; }
+    goal loop-i-init, line 61 : functions-reverse.loop-i { this-call = this-call; args = args; bytes = args.bytes; i = 0; bytes-initial = args.bytes; i-initial = 0; target = target; }
+      loop-i : { bytes : List ℕ; i : ℕ; bytes-keeps_length : length loop-i.bytes ≡ length args.bytes.old; invariant : functions-reverse.loop-i { this-call = this-call; args = args; bytes = { old = loop-i.bytes; new = args.bytes.new; }; i = loop-i.i; bytes-initial = args.bytes; i-initial = 0; target = target; }; }
+      ranges-loop-i : { bytes-length; bytes-items; i : loop-i.i < (address_space target); }
+      len : { result : ℕ; ensures : { value : ⟦result ≡ length self.now⟧ where self = { now = loop-i.bytes; }, result = len.result; }; range : len.result < (address_space target); }
+      loop-i-test : { is : loop-i.i < (len.result / 2); }
+      len-2 : { result : ℕ; ensures : { value : ⟦result ≡ length self.now⟧ where self = { now = loop-i.bytes; }, result = len-2.result; }; range : len-2.result < (address_space target); }
+    goal sub-allowed, line 62 : (len-2.result < 1) → (functions-reverse-panics_only_if this-call args.bytes)
+    goal sub-ends, line 62 : (functions-reverse-total_if this-call args.bytes) → (panicking-failed_operator_at-total_if this-call 1 (&functions-file-path-0) 261993005072)
+      sub : { passed : 1 ≤ len-2.result; }
+    goal sub-j-allowed, line 62 : ((len-2.result - 1) < loop-i.i) → (functions-reverse-panics_only_if this-call args.bytes)
+    goal sub-j-ends, line 62 : (functions-reverse-total_if this-call args.bytes) → (panicking-failed_operator_at-total_if this-call 1 (&functions-file-path-0) 261993005072)
+      sub-j : { passed : loop-i.i ≤ (len-2.result - 1); }
+      j : { result : ℕ; is : j.result ≡ (len-2.result - 1) - loop-i.i; range : j.result < (address_space target); }
+    goal check_bound-ends, line 63 : (functions-reverse-total_if this-call args.bytes) → (slice-check_bound-total_if this-call loop-i.i (length loop-i.bytes) (panicking-Location-make-At (&functions-file-path-0) 266287972372))
+    goal check_bound-allowed, line 63 : (⟦len ≤ index⟧ where index = loop-i.i, len = length loop-i.bytes) → (functions-reverse-panics_only_if this-call args.bytes)
+      check_bound : { result : ⊤; ensures : { value : ⟦index < len⟧ where index = loop-i.i, len = length loop-i.bytes; }; }
+      element-bytes : { value : ℕ; is : get_elem? loop-i.bytes loop-i.i ≡ Some element-bytes.value; }
+      ranges-saved : { saved : element-bytes.value < (2 ^ 8); }
+    goal check_bound-2-ends, line 64 : (functions-reverse-total_if this-call args.bytes) → (slice-check_bound-total_if this-call j.result (length loop-i.bytes) (panicking-Location-make-At (&functions-file-path-0) 270582939667))
+    goal check_bound-2-allowed, line 64 : (⟦len ≤ index⟧ where index = j.result, len = length loop-i.bytes) → (functions-reverse-panics_only_if this-call args.bytes)
+      check_bound-2 : { result : ⊤; ensures : { value : ⟦index < len⟧ where index = j.result, len = length loop-i.bytes; }; }
+      element-bytes-2 : { value : ℕ; is : get_elem? loop-i.bytes j.result ≡ Some element-bytes-2.value; }
+      ranges-bytes : { value : element-bytes-2.value < (2 ^ 8); }
+    goal check_bound-3-ends, line 64 : (functions-reverse-total_if this-call args.bytes) → (slice-check_bound-total_if this-call loop-i.i (length loop-i.bytes) (panicking-Location-make-At (&functions-file-path-0) 270582939656))
+    goal check_bound-3-allowed, line 64 : (⟦len ≤ index⟧ where index = loop-i.i, len = length loop-i.bytes) → (functions-reverse-panics_only_if this-call args.bytes)
+      check_bound-3 : { result : ⊤; ensures : { value : ⟦index < len⟧ where index = loop-i.i, len = length loop-i.bytes; }; }
+    goal check_bound-4-ends, line 65 : (functions-reverse-total_if this-call args.bytes) → (slice-check_bound-total_if this-call j.result (length (set loop-i.bytes loop-i.i element-bytes-2.value)) (panicking-Location-make-At (&functions-file-path-0) 274877906952))
+    goal check_bound-4-allowed, line 65 : (⟦len ≤ index⟧ where index = j.result, len = length (set loop-i.bytes loop-i.i element-bytes-2.value)) → (functions-reverse-panics_only_if this-call args.bytes)
+      check_bound-4 : { result : ⊤; ensures : { value : ⟦index < len⟧ where index = j.result, len = length (set loop-i.bytes loop-i.i element-bytes-2.value); }; }
+      element-bytes-3 : { value : ℕ; is : get_elem? (set loop-i.bytes loop-i.i element-bytes-2.value) j.result ≡ Some element-bytes-3.value; }
+    goal add-i-allowed, line 66 : ((address_space target) ≤ (loop-i.i + 1)) → (functions-reverse-panics_only_if this-call args.bytes)
+    goal add-i-ends, line 66 : (functions-reverse-total_if this-call args.bytes) → (panicking-failed_operator_at-total_if this-call 0 (&functions-file-path-0) 279172874248)
+      add-i : { passed : (loop-i.i + 1) < (address_space target); }
+      i : { result : ℕ; is : i.result ≡ loop-i.i + 1; range : i.result < (address_space target); }
+    goal loop-i-preserved, line 61 : functions-reverse.loop-i { this-call = this-call; args = args; bytes = { old = set (set loop-i.bytes loop-i.i element-bytes-2.value) j.result element-bytes.value; new = args.bytes.new; }; i = i.result; bytes-initial = args.bytes; i-initial = 0; target = target; }
+    goal loop-i-smaller, line 61 : (functions-reverse.loop-i-measure { args = { bytes = args.bytes.old; }; bytes = set (set loop-i.bytes loop-i.i element-bytes-2.value) j.result element-bytes.value; i = i.result; }) < (functions-reverse.loop-i-measure { args = { bytes = args.bytes.old; }; bytes = loop-i.bytes; i = loop-i.i; })
+    give those in proofs/Invariants.antt, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod invariants ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.given use functions-reverse-given
+      abbrev pub functions-reverse {𝓁} : functions-reverse-given {𝓁, _}
+      functions-reverse = record { loop-i = ..; loop-i-measure = ..; }
+    answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.needs use functions-reverse-loop-i-init-goal
+      pub functions-reverse-loop-i-init {𝓁} : functions-reverse-loop-i-init-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-reverse-loop-i-init known = grind_qf
+
+error: `functions-gcd` has goals that proofs/ doesn't answer
+  --> total/src/functions.rs:89:1
+   |
+89 | pub fn gcd(a: u32, b: u32) -> u32 {
+   | ^
+    given loop-b : functions-gcd-loop-b → Type κ
+    given loop-b-measure : functions-gcd-loop-b-measure → ℕ
+      -- functions-gcd-loop-b is { this-call : ThisCall; args : { a : ℕ; b : ℕ; }; a-2 : ℕ; b-2 : ℕ; a : ℕ; a-initial : ℕ; b : ℕ; b-initial : ℕ; target : Target; }
+      -- functions-gcd-loop-b-measure is { args : { a : ℕ; b : ℕ; }; a : ℕ; b : ℕ; }
+      this-call : ThisCall
+      args : { a : ℕ; b : ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { a : args.a < (2 ^ 32); b : args.b < (2 ^ 32); }
+    goal loop-b-init, line 91 : functions-gcd.loop-b { this-call = this-call; args = args; a-2 = args.a; b-2 = args.b; a = args.a; b = args.b; a-initial = args.a; b-initial = args.b; target = target; }
+      loop-b : { a : ℕ; b : ℕ; invariant : functions-gcd.loop-b { this-call = this-call; args = args; a-2 = args.a; b-2 = args.b; a = loop-b.a; b = loop-b.b; a-initial = args.a; b-initial = args.b; target = target; }; }
+      ranges-loop-b : { a; b; }
+      loop-b-test : { is : ¬ (loop-b.b ≡ 0); }
+    goal rem-rest-allowed, line 92 : (loop-b.b ≡ 0) → (functions-gcd-panics_only_if this-call args.a args.b)
+    goal rem-rest-ends, line 92 : (functions-gcd-total_if this-call args.a args.b) → (panicking-failed_operator_at-total_if this-call 9 (&functions-file-path-0) 390842023955)
+      rem-rest : { passed : 0 < loop-b.b; }
+      rest : { result : ℕ; is : rest.result ≡ loop-b.a % loop-b.b; range : rest.result < (2 ^ 32); }
+    goal loop-b-preserved, line 91 : functions-gcd.loop-b { this-call = this-call; args = args; a-2 = args.a; b-2 = args.b; a = loop-b.b; b = rest.result; a-initial = args.a; b-initial = args.b; target = target; }
+    goal loop-b-smaller, line 91 : (functions-gcd.loop-b-measure { args = { a = args.a; b = args.b; }; a = loop-b.b; b = rest.result; }) < (functions-gcd.loop-b-measure { args = { a = args.a; b = args.b; }; a = loop-b.a; b = loop-b.b; })
+    give those in proofs/Invariants.antt, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod invariants ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.given use functions-gcd-given
+      abbrev pub functions-gcd {𝓁} : functions-gcd-given {𝓁, _}
+      functions-gcd = record { loop-b = ..; loop-b-measure = ..; }
+    answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.needs use functions-gcd-loop-b-init-goal
+      pub functions-gcd-loop-b-init {𝓁} : functions-gcd-loop-b-init-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-gcd-loop-b-init known = grind_qf
+
+error: `functions-find_sorted` has goals that proofs/ doesn't answer
+  --> total/src/functions.rs:28:1
+   |
+28 | pub fn find_sorted(items: &[u32], key: u32) -> Option<usize> {
+   | ^
+    given loop-low : functions-find_sorted-loop-low → Type κ
+    given loop-low-measure : functions-find_sorted-loop-low-measure → ℕ
+      -- functions-find_sorted-loop-low is { this-call : ThisCall; args : { items : slice-RefSlice-Value ℕ; key : ℕ; }; items : slice-RefSlice-Value ℕ; key : ℕ; low : ℕ; low-initial : ℕ; high : ℕ; high-initial : ℕ; target : Target; }
+      -- functions-find_sorted-loop-low-measure is { args : { items : List ℕ; key : ℕ; }; items : List ℕ; key : ℕ; low : ℕ; high : ℕ; }
+      this-call : ThisCall
+      args : { items : slice-RefSlice-Value ℕ; key : ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { items-length : (2 * (length args.items.now)) < (address_space target); items-items : EachItem ℕ (λ item. item < (2 ^ 32)) args.items.now; key : args.key < (2 ^ 32); }
+      len-high : { result : ℕ; ensures : { value : ⟦result ≡ length self.now⟧ where self = args.items, result = len-high.result; }; range : len-high.result < (address_space target); }
+    goal loop-low-init, line 31 : functions-find_sorted.loop-low { this-call = this-call; args = args; items = args.items; key = args.key; low = 0; high = len-high.result; low-initial = 0; high-initial = len-high.result; target = target; }
+      loop-low : { low : ℕ; high : ℕ; invariant : functions-find_sorted.loop-low { this-call = this-call; args = args; items = args.items; key = args.key; low = loop-low.low; high = loop-low.high; low-initial = 0; high-initial = len-high.result; target = target; }; }
+      ranges-loop-low : { low : loop-low.low < (address_space target); high : loop-low.high < (address_space target); }
+      loop-low-test : { is : loop-low.low < loop-low.high; }
+    goal sub-allowed, line 32 : (loop-low.high < loop-low.low) → (functions-find_sorted-panics_only_if this-call args.items args.key)
+    goal sub-ends, line 32 : (functions-find_sorted-total_if this-call args.items args.key) → (panicking-failed_operator_at-total_if this-call 1 (&functions-file-path-0) 133143986204)
+      sub : { passed : loop-low.low ≤ loop-low.high; }
+    goal add-middle-allowed, line 32 : ((address_space target) ≤ (loop-low.low + ((loop-low.high - loop-low.low) / 2))) → (functions-find_sorted-panics_only_if this-call args.items args.key)
+    goal add-middle-ends, line 32 : (functions-find_sorted-total_if this-call args.items args.key) → (panicking-failed_operator_at-total_if this-call 0 (&functions-file-path-0) 133143986197)
+      add-middle : { passed : (loop-low.low + ((loop-low.high - loop-low.low) / 2)) < (address_space target); }
+      middle : { result : ℕ; is : middle.result ≡ loop-low.low + ((loop-low.high - loop-low.low) / 2); range : middle.result < (address_space target); }
+    goal check_bound-ends, line 33 : (functions-find_sorted-total_if this-call args.items args.key) → (slice-check_bound-total_if this-call middle.result (length args.items.now) (panicking-Location-make-At (&functions-file-path-0) 137438953483))
+    goal check_bound-allowed, line 33 : (⟦len ≤ index⟧ where index = middle.result, len = length args.items.now) → (functions-find_sorted-panics_only_if this-call args.items args.key)
+      check_bound : { result : ⊤; ensures : { value : ⟦index < len⟧ where index = middle.result, len = length args.items.now; }; }
+      element-items : { value : ℕ; is : get_elem? args.items.now middle.result ≡ Some element-items.value; }
+      ranges-items : { value : element-items.value < (2 ^ 32); }
+      if-items-key : { is : ¬ (element-items.value ≡ args.key); }
+    goal check_bound-else-items-key-ends, line 35 : (functions-find_sorted-total_if this-call args.items args.key) → (slice-check_bound-total_if this-call middle.result (length args.items.now) (panicking-Location-make-At (&functions-file-path-0) 146028888082))
+    goal check_bound-else-items-key-allowed, line 35 : (⟦len ≤ index⟧ where index = middle.result, len = length args.items.now) → (functions-find_sorted-panics_only_if this-call args.items args.key)
+      check_bound-else-items-key : { result : ⊤; ensures : { value : ⟦index < len⟧ where index = middle.result, len = length args.items.now; }; }
+      if-items-key-else-items-key : { is : element-items.value < args.key; }
+    goal add-low-allowed, line 36 : ((address_space target) ≤ (middle.result + 1)) → (functions-find_sorted-panics_only_if this-call args.items args.key)
+    goal add-low-ends, line 36 : (functions-find_sorted-total_if this-call args.items args.key) → (panicking-failed_operator_at-total_if this-call 0 (&functions-file-path-0) 150323855378)
+      -- no longer known: if-items-key-else-items-key
+      if-items-key-else-items-key : { high : ℕ; low : ℕ; branch :
+      | inl way
+        if-items-key-else-items-key : { is : element-items.value < args.key; }
+        add-low : { passed : (middle.result + 1) < (address_space target); }
+        high-is : if-items-key-else-items-key.high ≡ loop-low.high
+        low-is : if-items-key-else-items-key.low ≡ middle.result + 1
+      | inr way
+        if-items-key-else-items-key : { is : args.key ≤ element-items.value; }
+        high-is : if-items-key-else-items-key.high ≡ middle.result
+        low-is : if-items-key-else-items-key.low ≡ loop-low.low
+      }
+      ranges-if-items-key-else-items-key : { high; low; }
+    goal loop-low-preserved, line 31 : functions-find_sorted.loop-low { this-call = this-call; args = args; items = args.items; key = args.key; low = if-items-key-else-items-key.low; high = if-items-key-else-items-key.high; low-initial = 0; high-initial = len-high.result; target = target; }
+    goal loop-low-smaller, line 31 : (functions-find_sorted.loop-low-measure { args = { items = args.items.now; key = args.key; }; items = args.items.now; key = args.key; low = if-items-key-else-items-key.low; high = if-items-key-else-items-key.high; }) < (functions-find_sorted.loop-low-measure { args = { items = args.items.now; key = args.key; }; items = args.items.now; key = args.key; low = loop-low.low; high = loop-low.high; })
+    give those in proofs/Invariants.antt, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod invariants ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.given use functions-find_sorted-given
+      abbrev pub functions-find_sorted {𝓁} : functions-find_sorted-given {𝓁, _}
+      functions-find_sorted = record { loop-low = ..; loop-low-measure = ..; }
+    answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.needs use functions-find_sorted-loop-low-init-goal
+      pub functions-find_sorted-loop-low-init {𝓁} : functions-find_sorted-loop-low-init-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-find_sorted-loop-low-init known = grind_qf
+
+error: `functions-average` has goals that its tactic doesn't prove
+  --> total/src/functions.rs:13:1
+   |
+13 | pub fn average(values: &[u32]) -> Option<u32> {
+   | ^
+    given loop-value : functions-average-loop-value → Type κ
+      -- functions-average-loop-value is { this-call : ThisCall; args : { values : slice-RefSlice-Value ℕ; }; values : slice-RefSlice-Value ℕ; sum : ℕ; sum-initial : ℕ; value-iterator : slice-iter-Iter-Value ℕ; value-iterator-initial : slice-iter-Iter-Value ℕ; target : Target; }
+      -- each loop's invariant is ⊤ until Invariants.antt gives these
+      this-call : ThisCall
+      args : { values : slice-RefSlice-Value ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { values-length : (2 * (length args.values.now)) < (address_space target); values-items : EachItem ℕ (λ item. item < (2 ^ 32)) args.values.now; }
+      is_empty : { result : Bool; ensures : { value : ⟦result ≡ eqb (length self.now) 0⟧ where self = args.values, result = is_empty.result; }; }
+      if-is_empty : { is : is_empty.result ≡ false; }
+      into_iter : { result : slice-iter-Iter-Value ℕ; ensures : { value : ⟦into_iter_gives self result⟧ where self = args.values, result = into_iter.result; }; }
+      loop-value : { sum : ℕ; value-iterator : slice-iter-Iter-Value ℕ; is-finite : ((slice-iter-impl-Iterator-for-Iter-a-T-members ℕ).remaining.at_most loop-value.value-iterator) < endless; invariant : ⊤; }
+      ranges-loop-value : { sum : loop-value.sum < (2 ^ 64); }
+      borrow-next : { new : slice-iter-Iter-Value ℕ; }
+      next : { result : option-Option-Value (RefValue ℕ); ensures : { value : ⟦next_gives self.old result self.new⟧ where self = { old = loop-value.value-iterator; new = borrow-next.new; }, result = next.result; }; range-variants : { Some : (this-field-0 : RefValue ℕ) → (next.result ≡ option-Option-make-Some (RefValue ℕ) this-field-0) → this-field-0.now < (2 ^ 32); }; }
+      in-Some : { field-0 : RefValue ℕ; is : next.result ≡ option-Option-make-Some (RefValue ℕ) in-Some.field-0; }
+      ranges-value : { value : in-Some.field-0.now < (2 ^ 32); }
+    goal add-sum-allowed, line 19 : ((2 ^ 64) ≤ (loop-value.sum + in-Some.field-0.now)) → (functions-average-panics_only_if this-call args.values)
+    give those in proofs/Invariants.antt, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod invariants ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.given use functions-average-given
+      abbrev pub functions-average {𝓁} : functions-average-given {𝓁, _}
+      functions-average = record { loop-value = ..; }
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.needs use functions-average-add-sum-allowed-goal
+      pub functions-average-add-sum-allowed {𝓁} : functions-average-add-sum-allowed-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-average-add-sum-allowed known = grind_qf
+
+error: `functions-midpoint` has goals that its tactic doesn't prove
+  --> total/src/functions.rs:24:1
+   |
+24 | pub fn midpoint(low: usize, high: usize) -> usize {
+   | ^
+      this-call : ThisCall
+      args : { low : ℕ; high : ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { low : args.low < (address_space target); high : args.high < (address_space target); }
+    goal sub-allowed, line 25 : (args.high < args.low) → (functions-midpoint-panics_only_if this-call args.low args.high)
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.needs use functions-midpoint-sub-allowed-goal
+      pub functions-midpoint-sub-allowed {𝓁} : functions-midpoint-sub-allowed-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-midpoint-sub-allowed known = grind_qf
+
+error: `functions-word_counts` has goals that its tactic doesn't prove
+   --> total/src/functions.rs:113:1
+    |
+113 | pub fn word_counts(text: &str) -> HashMap<String, usize> {
+    | ^
+    given loop-word : functions-word_counts-loop-word → Type κ
+      -- functions-word_counts-loop-word is { this-call : ThisCall; args : { text : str-RefStr-Value; }; text : str-RefStr-Value; counts : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; counts-initial : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; word-iterator : str-split-SplitWhitespace-Value; word-iterator-initial : str-split-SplitWhitespace-Value; target : Target; }
+      -- each loop's invariant is ⊤ until Invariants.antt gives these
+      this-call : ThisCall
+      args : { text : str-RefStr-Value; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { text-facts : str-RefStr-facts target args.text; }
+      new-counts : { result : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; ensures : { value : ⟦specs.raw.size result.field-0.raw ≡ 0⟧ where result = new-counts.result; }; }
+      split_whitespace : { result : str-split-SplitWhitespace-Value; ensures : { value : ⟦result ≡ self.now⟧ where self = args.text, result = split_whitespace.result; }; }
+      loop-word : { counts : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; word-iterator : str-split-SplitWhitespace-Value; is-finite : (str-split-impl-Iterator-for-SplitWhitespace-a-members.remaining.at_most loop-word.word-iterator) < endless; invariant : ⊤; }
+      borrow-next : { new : str-split-SplitWhitespace-Value; }
+      next : { result : option-Option-Value str-RefStr-Value; ensures : { value : ⟦next_gives self.old result self.new⟧ where self = { old = loop-word.word-iterator; new = borrow-next.new; }, result = next.result; }; range-variants : { Some : (this-field-0 : str-RefStr-Value) → (next.result ≡ option-Option-make-Some str-RefStr-Value this-field-0) → str-RefStr-facts target this-field-0; }; }
+      in-Some : { field-0 : str-RefStr-Value; is : next.result ≡ option-Option-make-Some str-RefStr-Value in-Some.field-0; }
+      ranges-value-field-0 : { word-facts : str-RefStr-facts target in-Some.field-0; }
+      to_string : { result : string-String-Value; ensures : { value : ⟦to_string_gives self.now result⟧ where self = { now = in-Some.field-0; }, result = to_string.result; }; range-facts : string-String-facts target to_string.result; }
+      borrow-entry : { new : lang-rust-collections-hash_map-HashMap-Value string-String-Value ℕ hash-build-FoldState-Value; }
+    goal entry-ends, line 116 : (functions-word_counts-total_if this-call args.text) → (lang-rust-collections-hash_map-impl-HashMap-K-V-S-4-entry-total_if string-String-Value ℕ hash-build-FoldState-Value (lang-rust-traits-impl-LooseHash-for-T-members string-String-Value string-impl-PartialEq-for-String-members string-impl-Eq-for-String-members string-impl-Hash-for-String-members) (lang-rust-traits-impl-LoosePartialEq-for-T-members string-String-Value string-impl-PartialEq-for-String-members) (lang-rust-traits-impl-LooseEq-for-T-members string-String-Value string-impl-PartialEq-for-String-members string-impl-Eq-for-String-members) string-String-impl-Drop-members hash-fold-FoldHasher-Value hash-fold-impl-Hasher-for-FoldHasher-members (ops-impl-Drop-for-T-members hash-fold-FoldHasher-Value) hash-build-impl-BuildHasher-for-FoldState-members this-call { old = loop-word.counts; new = borrow-entry.new; } to_string.result)
+    goal entry-allowed, line 116 : (lang-rust-collections-hash_map-impl-HashMap-K-V-S-4-entry-panics_only_if string-String-Value ℕ hash-build-FoldState-Value (lang-rust-traits-impl-LooseHash-for-T-members string-String-Value string-impl-PartialEq-for-String-members string-impl-Eq-for-String-members string-impl-Hash-for-String-members) (lang-rust-traits-impl-LoosePartialEq-for-T-members string-String-Value string-impl-PartialEq-for-String-members) (lang-rust-traits-impl-LooseEq-for-T-members string-String-Value string-impl-PartialEq-for-String-members string-impl-Eq-for-String-members) string-String-impl-Drop-members hash-fold-FoldHasher-Value hash-fold-impl-Hasher-for-FoldHasher-members (ops-impl-Drop-for-T-members hash-fold-FoldHasher-Value) hash-build-impl-BuildHasher-for-FoldState-members this-call { old = loop-word.counts; new = borrow-entry.new; } to_string.result) → (functions-word_counts-panics_only_if this-call args.text)
+      entry : { result : collections-hash_map-loose-Entry-Value string-String-Value ℕ; }
+      or_insert : { result : MutValue ℕ; range : or_insert.result.old < (address_space target); }
+    goal add-or_insert-allowed, line 116 : ((address_space target) ≤ (or_insert.result.old + 1)) → (functions-word_counts-panics_only_if this-call args.text)
+    the contract of `entry` lets it run forever or panic
+      so goal entry-ends and 1 more like it are false, unless that code is never reached
+    to let `word_counts` do that too, mark it `#[partial]`, which cancels `#![total]`
+    give those in proofs/Invariants.antt, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod invariants ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.given use functions-word_counts-given
+      abbrev pub functions-word_counts {𝓁} : functions-word_counts-given {𝓁, _}
+      functions-word_counts = record { loop-word = ..; }
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each other goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.needs use functions-word_counts-add-or_insert-allowed-goal
+      pub functions-word_counts-add-or_insert-allowed {𝓁} : functions-word_counts-add-or_insert-allowed-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-word_counts-add-or_insert-allowed known = grind_qf
+
+error: `functions-deposit` has goals that its tactic doesn't prove
+   --> total/src/functions.rs:145:1
+    |
+145 | pub fn deposit(account: &mut Account, amount: u64) {
+    | ^
+      this-call : ThisCall
+      args : { account : MutValue functions-Account-Value; amount : ℕ; }
+      target : Target
+      target-width : address_space target ≡ 2 ^ usize_bits
+      wide_words : { pointer_size : target.pointer_size ≡ bits64; address_space : address_space target ≡ 2 ^ 64; }
+      ranges : { account-balance : args.account.old.balance < (2 ^ 64); amount : args.amount < (2 ^ 64); }
+    goal add-balance-allowed, line 146 : ((2 ^ 64) ≤ (args.account.old.balance + args.amount)) → (functions-deposit-panics_only_if this-call args.account args.amount)
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.total.crate.needs use functions-deposit-add-balance-allowed-goal
+      pub functions-deposit-add-balance-allowed {𝓁} : functions-deposit-add-balance-allowed-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      functions-deposit-add-balance-allowed known = grind_qf
+
+found 7 errors
+INFO: Found 1 target...
+Target //total:total failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+INFO: Elapsed time: 7.675s, Critical Path: 6.97s
+INFO: 8 processes: 2 internal, 6 processwrapper-sandbox.
+ERROR: Build did NOT complete successfully

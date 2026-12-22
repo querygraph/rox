@@ -9,5 +9,6 @@ Rox is at the experiment stage. The question is what Rattle can prove about ordi
 | `safe/` | Is there no undefined behavior? |
 | `nopanic/` | Does it also never panic? |
 | `total/` | Does it also always finish? |
+| `rules/` | Can a one-line rule settle two functions that really can panic? |
 
-`PREDICTIONS.md` was written before the first check. `tools/lab.sh` starts the container that runs the proofs. It expects Rattle, already built, in `../rattle`.
+`RESULTS.md` has the answers. `PREDICTIONS.md` was written before the first check. `tools/lab.sh` starts the container that runs the proofs. It expects Rattle, already built, in `../rattle`.
