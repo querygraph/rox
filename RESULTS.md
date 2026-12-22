@@ -10,7 +10,7 @@ Measured on 2026-12-22 with Rattle 3237c1496 in Docker on an Intel iMac Pro, lim
 
 Nobody wrote a contract or a proof. The generated part is a root file that sets the crate's mark and a four-line file that turns on the default tactic.
 
-**The five open functions.** `midpoint` and `deposit` really can panic. Each is proved in `rules/` once a one-line `panics_only_if` says when, but that needs a `.rt` file. `find_sorted` needs a loop invariant. `average` and `word_counts` would overflow only on enormous inputs. `word_counts` also has a goal from the library's hash map, which states no panic condition we could use here.
+**The five open functions.** `midpoint` and `deposit` really can panic. Each is proved in `rules/` once a one-line `panics_only_if` says when, but that needs a `.rt` file. `find_sorted` needs a loop invariant. `average` and `word_counts` would overflow only on enormous inputs. `word_counts` also has a goal that the library's hash map doesn't panic, which we haven't looked into.
 
 **Checks on the result.** The 15 and the 13 were built again without the open functions, and passed. Four planted bugs were each caught in the right function: a missing guard before `unsafe`, two indices off by one, and a wrong balance check.
 
