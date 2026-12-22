@@ -1,0 +1,24 @@
+# Goal
+
+Build Rox as a practical version of Rust with proofs from Rattle.
+
+**Practical** means that you keep writing Rust in your own `.rs` files, with your own editor and `rustc`. Rox tells you something useful before you write a single rule, and asks for a rule only when it can say what the rule buys.
+
+## What we hold to
+
+- **Claim only what a passing build proved.** A function is "never panics" only if one Rattle build proved it along with everything it calls. Anything else is "may panic" or "not confirmed".
+- **Say what isn't covered.** A proof is about Rattle's build of the code, and not `rustc`'s. Rattle is a research preview with known holes.
+- **Plain words first.** Name the line, the operation and the condition. Keep Rattle's own goal one step away.
+- **The user's file is never edited.** Marks go in a private copy.
+
+## Milestones
+
+1. **`rox check FILE.rs`.** For each function: is it safe, can it panic, and where and why.
+2. **Rules beside the code.** A one-line rule, such as "panics only when `high < low`", kept where `rustc` ignores it. Rox puts it in the private copy. A caller is then checked against the rule.
+3. **VS Code.** Verify above each function, the reason at its line, and Review the rule, sharing what it can with Vox.
+4. **Real projects.** Files with `mod` and `use crate::`, then a Cargo package with no outside dependencies. Say exactly what stops the rest.
+5. **More to prove.** Loops that always end, loop invariants and full contracts.
+
+## Now
+
+Milestone 1 works on single files. Next is milestone 2.
