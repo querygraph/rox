@@ -10,7 +10,7 @@ $ rox check bank.rs
   ✓ swap_ends  safe, never panics
 ```
 
-You don't change the file or write a proof. The first check of a small file takes 10 to 30 seconds, and asking again about the same text takes about a second. `--fresh` proves everything again. `--json` prints a report for other tools. The exit status is 0 if every function is proved safe and never panics, 1 if not, and 2 if the file couldn't be checked.
+You don't change the file or write a proof. The first check of a small file takes 10 to 30 seconds, and asking again about the same text takes a tenth of a second. `--fresh` proves everything again. `--json` prints a report for other tools. The exit status is 0 if every function is proved safe and never panics, 1 if not, and 2 if the file couldn't be checked.
 
 ## What the words mean
 

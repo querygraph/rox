@@ -29,7 +29,8 @@ Options of `rox check`:
 Option of both:
   --visible         read a JSON object from standard input, with the text of files by full path, and use it in place of what is saved
 
-Exit status: 0 if every function is proved safe, never panics beyond its rule and keeps its rules, 1 if not, and 2 if the check couldn't run.
+Exit status: 0 if every function is proved safe, never panics beyond its rule and keeps its rules, 1 if not, which includes code that
+Rattle or Rox can't read, and 2 if the check couldn't run.
 ";
 
 #[derive(Default)]
@@ -151,11 +152,8 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     } else {
         show(&report, &of, &shown, start.elapsed().as_secs_f64());
     }
-    if !report.refused.is_empty() {
-        return Ok(2);
-    }
     let held = report.approvals.iter().all(|each| ["approved", "not checked"].contains(&each.standing));
-    Ok(u8::from(!(held && shown.iter().all(|v| settled(v)))))
+    Ok(u8::from(!(held && report.refused.is_empty() && shown.iter().all(|v| settled(v)))))
 }
 
 fn label(verdict: &Verdict) -> (&'static str, String) {
