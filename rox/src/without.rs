@@ -51,6 +51,17 @@ pub struct Lost {
     pub names: BTreeSet<String>,
     /// These count only after a `.` or a `::`.
     pub methods: BTreeSet<String>,
+    /// A type's own methods, by its name. `Other::new` can't mean one of them.
+    pub own_methods: BTreeSet<(String, String)>,
+    /// What each file loses only for itself, since it imports it and doesn't pass it on.
+    pub imports: BTreeMap<String, Imports>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Imports {
+    pub names: BTreeSet<String>,
+    /// The methods of the traits that it imports. Other files can't call them.
+    pub methods: BTreeSet<String>,
 }
 
 pub type Cuts = Vec<(String, Vec<(usize, usize)>)>;
@@ -156,18 +167,63 @@ fn is_upper(text: &str) -> bool {
 }
 
 impl Lost {
-    /// Whether any word from `start` up to `end` is lost.
-    fn in_any(&self, items: &[Token], start: usize, end: usize) -> bool {
-        (start..end.min(items.len())).any(|i| match items[i].kind {
-            Kind::Word => {
-                let word = word(&items[i]);
-                self.names.contains(word) || self.methods.contains(word) && i > 0 && items[i - 1].is_in(&[".", "::"])
-            }
-            // A name in a format string.
-            Kind::Text | Kind::Raw => items[i].text.contains('{') && self.names.iter().any(|name| items[i].text.contains(name.as_str())),
-            _ => false,
-        })
+    fn size(&self) -> usize {
+        let imports: usize = self.imports.values().map(|each| each.names.len() + each.methods.len()).sum();
+        self.names.len() + self.methods.len() + self.own_methods.len() + imports
     }
+
+    /// What another crate that uses this one has to know.
+    pub fn outside(&self) -> Lost {
+        Lost { imports: BTreeMap::new(), ..self.clone() }
+    }
+}
+
+const STD: [&str; 3] = ["std", "core", "alloc"];
+
+/// What the words of a crate's files say about how its names meet.
+#[derive(Default)]
+struct Paths {
+    modules: BTreeSet<String>,
+    /// Names that can stand for another type, from `type A = B` and `use B as A`.
+    aliases: BTreeSet<String>,
+    /// Files that import all of another module of this crate, and so perhaps what that imports.
+    take_all: BTreeSet<String>,
+}
+
+impl Paths {
+    fn new(read: &[(&str, Vec<Token>)]) -> Paths {
+        let mut found = Paths::default();
+        let after = |items: &[Token], kind: &str| {
+            let named = items.windows(2).filter(|pair| pair[0].is(kind) && pair[1].is_word());
+            named.map(|pair| word(&pair[1]).to_string()).collect::<Vec<_>>()
+        };
+        for (_, items) in read {
+            found.modules.extend(after(items, "mod"));
+            found.aliases.extend([after(items, "type"), after(items, "as")].concat());
+        }
+        for (name, items) in read {
+            for at in (0..items.len()).filter(|&i| items[i].is("use")) {
+                let end = (at..items.len()).find(|&i| items[i].is(";")).unwrap_or(items.len());
+                let own = |part: &Part| part.path.iter().find(|t| t.is_word()).is_some_and(|t| found.is_own(word(t)));
+                if parts(items, at + 1, end).iter().any(|part| part.name == "*" && own(part)) {
+                    found.take_all.insert(name.to_string());
+                }
+            }
+        }
+        found
+    }
+
+    fn is_own(&self, head: &str) -> bool {
+        ["crate", "self", "super"].contains(&head) || self.modules.contains(head)
+    }
+}
+
+/// The first word of the path that this word is in.
+fn head(items: &[Token], mut at: usize) -> &str {
+    while at > 1 && items[at - 1].is("::") && items[at - 2].is_word() {
+        at -= 2;
+    }
+    word(&items[at])
 }
 
 /// A part of a `use`, with its start, its end, the name that it brings, or `*`, and the tokens of its path.
@@ -281,23 +337,26 @@ pub type Missing = [(String, Vec<Text>)];
 pub fn without(files: &[(&str, &[char])], missing: &Missing, refused: &[(String, usize)], before: Lost) -> Result<Found, Stop> {
     let known = missing.iter().map(|(name, sources)| (name.clone(), names(sources))).collect();
     let mut lost = before;
+    lost.imports.clear();
     lost.names.extend(missing.iter().map(|(name, _)| name.clone()));
     let read: Vec<(&str, Vec<Token>)> = files.iter().map(|(name, text)| (*name, tokens(text))).collect();
     let own = own_traits(&read);
+    let paths = Paths::new(&read);
     // An impl of a trait that goes does no harm to its type. So an impl takes its type along only once all else is settled.
     let mut settled = false;
     loop {
-        let size = (lost.names.len(), lost.methods.len());
+        let size = lost.size();
         let mut cuts = Cuts::new();
         let mut asides = BTreeSet::new();
         for (name, items) in &read {
-            let mut walk = Walk { file: name, items, missing, known: &known, refused, own: &own, settled, lost, cuts: vec![], asides: vec![] };
+            let mut walk =
+                Walk { file: name, items, missing, known: &known, refused, own: &own, paths: &paths, of: None, settled, lost, cuts: vec![], asides: vec![] };
             walk.all(split(items, 0, items.len()), None)?;
             cuts.push((name.to_string(), walk.cuts));
             asides.extend(walk.asides.into_iter().map(|at| (name.to_string(), at)));
             lost = walk.lost;
         }
-        let same = size == (lost.names.len(), lost.methods.len());
+        let same = size == lost.size();
         if same && settled {
             return Ok(Found { lost, cuts, asides });
         }
@@ -312,6 +371,9 @@ struct Walk<'a> {
     known: &'a Vec<(String, Names)>,
     refused: &'a [(String, usize)],
     own: &'a BTreeMap<String, BTreeSet<String>>,
+    paths: &'a Paths,
+    /// The type of the impl that we are in, if it is of no trait and has a plain name.
+    of: Option<String>,
     settled: bool,
     lost: Lost,
     cuts: Vec<(usize, usize)>,
@@ -331,8 +393,72 @@ impl<'a> Walk<'a> {
         get(self.missing, name).is_some()
     }
 
+    /// Whether any word from `start` up to `end` is lost.
     fn loses(&self, start: usize, end: usize) -> bool {
-        self.lost.in_any(self.items, start, end)
+        let items = self.items;
+        (start..end.min(items.len())).any(|i| match items[i].kind {
+            Kind::Word => self.loses_word(i),
+            // A name in a format string.
+            Kind::Text | Kind::Raw => {
+                let mut names = self.lost.names.iter().chain(self.imports().flat_map(|each| &each.names));
+                items[i].text.contains('{') && names.any(|name| items[i].text.contains(name.as_str()))
+            }
+            _ => false,
+        })
+    }
+
+    /// What this file can see of what files import.
+    fn imports(&self) -> impl Iterator<Item = &Imports> {
+        let all = self.paths.take_all.contains(self.file);
+        self.lost.imports.iter().filter(move |(file, _)| all || *file == self.file).map(|(_, each)| each)
+    }
+
+    fn loses_word(&self, i: usize) -> bool {
+        let (items, name) = (self.items, word(&self.items[i]));
+        let follows = |sign: &str| i > 0 && items[i - 1].is(sign);
+        let head = head(items, i);
+        if self.loses_name(name, if follows("::") { head } else { "" }) {
+            return true;
+        }
+        if !follows(".") && !follows("::") {
+            return false;
+        }
+        let of = if follows("::") && i > 1 { word(&items[i - 2]) } else { "" };
+        if STD.contains(&head) && !is_upper(of) {
+            return false; // a function in a module of `std`
+        }
+        // A trait's own bodies have no such type.
+        let of = if of == "Self" { self.of.as_deref().unwrap_or(of) } else { of };
+        let is_plain = is_upper(of) && of != "Self" && !self.paths.aliases.contains(of);
+        self.lost.methods.contains(name)
+            || self.imports().any(|each| each.methods.contains(name))
+            || self.lost.own_methods.iter().any(|(owner, method)| method == name && (!is_plain || owner == of))
+    }
+
+    /// Whether a name is lost, in a path that starts with `head`, if that is there.
+    fn loses_name(&self, name: &str, head: &str) -> bool {
+        if STD.contains(&head) && !self.lost.names.contains(head) {
+            return false;
+        }
+        self.lost.names.contains(name)
+            || self.imports().any(|each| each.names.contains(name))
+            || self.paths.is_own(head) && self.lost.imports.values().any(|each| each.names.contains(name))
+    }
+
+    fn loses_path(&self, path: &[&str]) -> bool {
+        path.iter().any(|name| self.loses_name(name, path[0]))
+    }
+
+    /// Lose what a `use` brings. Unless it says `pub`, only its own file has that.
+    fn lose_import(&mut self, item: &Item, names: &[String], methods: &BTreeSet<String>) {
+        if (item.start..item.at).any(|i| self.items[i].is("pub")) {
+            self.lost.names.extend(names.iter().cloned());
+            self.lost.methods.extend(methods.iter().cloned());
+        } else {
+            let own = self.lost.imports.entry(self.file.to_string()).or_default();
+            own.names.extend(names.iter().cloned());
+            own.methods.extend(methods.iter().cloned());
+        }
     }
 
     /// Whether this is a call of a macro in this file that writes nothing but impls, each for a type that is lost.
@@ -373,7 +499,11 @@ impl<'a> Walk<'a> {
             // A call that stayed could find another method of the same name.
             self.lost.methods.extend(members(self.items, item));
         }
-        if owner.is_some() { &mut self.lost.methods } else { &mut self.lost.names }.insert(name);
+        match (&self.of, owner) {
+            (Some(of), Some("type")) => self.lost.own_methods.insert((of.clone(), name)),
+            (_, Some(_)) => self.lost.methods.insert(name),
+            (_, None) => self.lost.names.insert(name),
+        };
         self.cut(item.first, item.end);
         Ok(())
     }
@@ -493,7 +623,13 @@ impl<'a> Walk<'a> {
         let of = split_at.unwrap_or(parameters) + 1;
         if !gone && !self.loses(item.at, block) {
             let kept = self.cuts.len();
+            // The last word of its path, as in `module::Type<T>`.
+            let end = (of..bounds).find(|&i| items[i].is("<")).unwrap_or(bounds);
+            let plain = (of..end).all(|i| items[i].is_word() || items[i].is("::")) && end > of && !generic.contains(&items[end - 1].text.as_str());
+            self.of = (split_at.is_none() && plain).then(|| word(&items[end - 1]).to_string());
             gone = self.all(split(items, block + 1, item.end), Some(if split_at.is_some() { "trait" } else { "type" }))?;
+            self.of = None;
+
             if !gone {
                 return Ok(());
             }
@@ -509,9 +645,7 @@ impl<'a> Walk<'a> {
                     path.push(word(token));
                 }
             }
-            if path.iter().any(|word| self.lost.names.contains(*word))
-                || !self.refuses(item.first, item.end + 1) && path.last().is_some_and(|last| BY_ARGUMENT.contains(last))
-            {
+            if self.loses_path(&path) || !self.refuses(item.first, item.end + 1) && path.last().is_some_and(|last| BY_ARGUMENT.contains(last)) {
                 return Ok(());
             }
             let is_std = |(name, _): &&(&str, &[&str])| path.last() == Some(name) && !self.own.contains_key(*name);
@@ -553,7 +687,7 @@ impl<'a> Walk<'a> {
             match word(&items[at + 2]) {
                 "derive" => {
                     for part in parts(items, at + 4, end - 1) {
-                        if part.path.iter().any(|t| self.lost.names.contains(word(t))) {
+                        if self.loses_path(&part.path.iter().filter(|t| t.is_word()).map(|t| word(t)).collect::<Vec<_>>()) {
                             let only_its_trait = ONLY_THEIR_TRAIT.contains(&part.name);
                             helped |= only_its_trait;
                             gone |= !only_its_trait;
@@ -590,7 +724,7 @@ impl<'a> Walk<'a> {
                 let renamed = words.len() > 2 && words[words.len() - 2] == "as";
                 let source = words[words.len() - if renamed { 3 } else { 1 }];
                 if let Some(methods) = known.methods.get(source) {
-                    self.lost.methods.extend(methods.iter().cloned());
+                    self.lose_import(item, &[], methods);
                 } else if is_upper(source) && !known.items.contains(source) && !sources.is_empty() {
                     return self.stop(item, format!("Rox can't find `{source}` in `{}`", words[0]));
                 }
@@ -601,14 +735,14 @@ impl<'a> Walk<'a> {
                 // Rattle's `std` doesn't have it.
                 if part.name == "*" {
                     let names = items.iter().filter(|t| t.is_word() && PROCESSOR.iter().any(|start| t.text.starts_with(start)));
-                    self.lost.names.extend(names.map(|t| word(t).to_string()));
+                    self.lose_import(item, &names.map(|t| word(t).to_string()).collect::<Vec<_>>(), &BTreeSet::new());
                 }
-            } else if !words.iter().any(|w| self.lost.names.contains(*w)) {
+            } else if words.is_empty() || !self.loses_path(&words) {
                 continue;
             }
             going.push((part.start, part.end));
             if !["_", "*", "self"].contains(&part.name) {
-                self.lost.names.insert(part.name.to_string());
+                self.lose_import(item, &[part.name.to_string()], &BTreeSet::new());
             }
         }
         if going.len() == parts.len() && !parts.is_empty() {

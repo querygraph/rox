@@ -116,7 +116,7 @@ fn macros_and_attributes() {
 
 #[test]
 fn what_another_crate_lost() {
-    let before = Lost { names: ["gone".to_string()].into(), methods: ["odd".to_string()].into() };
+    let before = Lost { names: ["gone".to_string()].into(), methods: ["odd".to_string()].into(), ..Lost::default() };
     let found = left_of("fn f() { low::gone() } fn g(x: u8) { x.odd() } fn h() {}", before, "none", "").unwrap();
     assert_eq!(found.1, ["f", "g"]);
 }
@@ -266,4 +266,37 @@ fn rox_stops_where_a_refused_item_could_be_missed() {
 fn a_lost_trait_takes_its_methods_along() {
     let code = "const N: u8 = §1; trait T { const M: u8 = N; fn m(&self) {} } impl T for u8 {} trait U { fn m(&self) {} } impl U for u8 {} fn f() { 1u8.m() }";
     assert_eq!(left(code).unwrap(), "trait U { fn m(&self) {} } impl U for u8 {} fn f() { 1u8.m() } -f");
+}
+
+/// The functions that are set aside or cut, in a crate of two files that lacks `serde`.
+fn lost_in(one: &str, other: &str) -> Vec<String> {
+    let files = [("one.rs", text(one)), ("other.rs", text(other))];
+    let refs: Vec<(&str, &[char])> = files.iter().map(|(name, code)| (*name, code.as_slice())).collect();
+    let found = without(&refs, &[("serde".to_string(), vec![text(SERDE)])], &[], Lost::default()).unwrap();
+    let mut names = vec![];
+    for ((name, code), (_, cuts)) in files.iter().zip(&found.cuts) {
+        let is_lost = |at: usize| found.asides.contains(&(name.to_string(), at)) || cuts.iter().any(|(start, end)| (*start..*end).contains(&at));
+        names.extend(functions(code).into_iter().filter(|f| is_lost(f.name_at)).map(|f| f.name));
+    }
+    names
+}
+
+/// `error` from a logging crate has nothing to do with `std::error`, and only files that import a trait can call its methods.
+#[test]
+fn a_private_import_is_lost_only_in_its_file() {
+    let other = "fn a(v: Value) {} fn b(x: &[u8]) -> usize { x.len() } fn c() { std::load::x() }";
+    assert_eq!(lost_in("use serde::{Value, Shout, load}; fn f() { load() }", other), ["f"]);
+    // Each of these can bring it here after all.
+    assert_eq!(lost_in("mod one; pub use serde::{Value, Shout, load};", other), ["a", "b"]);
+    assert_eq!(lost_in("mod one; use serde::{Value, Shout};", &format!("use super::*; {other}")), ["a", "b"]);
+    assert_eq!(lost_in("mod one; use serde::Value;", &format!("use crate::one::Value; {other}")), ["a"]);
+    assert_eq!(lost_in("mod one; use serde::Value;", "fn a(v: super::Value) {} fn b(v: one::Value) {}"), ["a", "b"]);
+}
+
+/// `B::new` can't mean the `new` of `A`, unless `B` is another name for it. A method call doesn't say.
+#[test]
+fn a_lost_method_belongs_to_its_type() {
+    let one = "struct A; struct B; impl A { fn new(v: serde::Value) {} } impl B { fn new() {} fn own() { Self::new() } } trait T { fn t() { Self::new() } }";
+    assert_eq!(lost_in(one, "fn f() { A::new() } fn g() { B::new() } fn h(b: B) { b.new() }"), ["A::new", "T::t", "f", "h"]);
+    assert_eq!(lost_in(one, "type C = A; use one::B as D; fn f() { C::new() } fn g() { D::new() }"), ["A::new", "T::t", "f", "g"]);
 }

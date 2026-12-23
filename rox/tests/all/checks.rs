@@ -350,3 +350,22 @@ fn a_rule_that_fails_where_safety_needs_it() {
     let found = report(code, false, answer, |_| yes());
     assert_eq!((safe(&found), found.functions[0].rules[0].proved), (vec!["yes, if", "no"], "no"));
 }
+
+/// Rattle's name for a callee has its type. One of ours with the same last word isn't it.
+#[test]
+fn a_callee_is_named_only_if_its_type_fits() {
+    let code = "struct Ours; impl Drop for Ours { fn drop(&mut self) {} }\nfn read() {}\nfn f() {}\n";
+    for (callee, expected) in [
+        ("bytes-impl-Drop-for-Bytes-drop", "calls `Bytes::drop`, which may panic"),
+        ("impl-Drop-for-Ours-drop", "calls `Ours::drop`, which may panic"),
+        ("io-impl-Read-for-File-read", "`step` may panic, as far as Rox can tell"),
+        ("read", "calls `read`, which may panic"),
+    ] {
+        let answer = |text: &str| match text.contains("#[never_panics] fn f") {
+            true => no(vec![with_goal(problem("goals", "src/lib.rt", 3, 17), "step-allowed", 3, &format!("({callee}-panics_only_if this-call args.a) → (p)"))]),
+            false => yes(),
+        };
+        let found = report(code, false, |_| yes(), answer);
+        assert_eq!(found.functions.last().unwrap().reasons[0].message, expected, "{callee}");
+    }
+}

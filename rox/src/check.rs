@@ -380,9 +380,13 @@ impl Check {
 
     /// Work out afresh what to leave out. If we can't, say where and why, and change nothing.
     fn leave_out(&mut self, names: &str) -> Result<(), (Place, String)> {
-        let lost: Vec<Lost> = self.uses().iter().filter_map(|c| c.lost.clone()).collect();
-        let before =
-            Lost { names: lost.iter().flat_map(|l| l.names.iter().cloned()).collect(), methods: lost.iter().flat_map(|l| l.methods.iter().cloned()).collect() };
+        let mut before = Lost::default();
+        for lost in self.uses().iter().filter_map(|c| c.lost.as_ref()).map(Lost::outside) {
+            before.names.extend(lost.names);
+            before.methods.extend(lost.methods);
+            before.own_methods.extend(lost.own_methods);
+        }
+
         // A macro can name a module, so we look in every file that is there, and not only in those we know of.
         let sources = |each: &Arc<Crate>| {
             let mut found = vec![];
@@ -1128,14 +1132,19 @@ impl Check {
         if let Some(entry) = self.entries.iter().rev().find(is_it) {
             return Some(entry.function.name.clone());
         }
-        let end = rattle_name.rsplit('-').next().unwrap_or_default();
-        let named = |check: &Check| check.entries.iter().filter(|e| e.function.last() == end).map(|e| e.function.name.clone()).collect::<Vec<_>>();
+        let words: Vec<&str> = rattle_name.split('-').collect();
+        let end = *words.last()?;
+        // Many types have a method of that name, so its type or its trait has to be there too.
+        let fits = |f: &Function| f.last() == end && f.name.rsplit_once("::").map_or(!words.contains(&"impl"), |(of, _)| words.contains(&last(of)));
+        let named = |check: &Check| check.entries.iter().filter(|e| fits(&e.function)).map(|e| e.function.name.clone()).collect::<Vec<_>>();
         let same = named(self);
         if same.len() == 1 && rattle_name.contains("-for-") {
             return same.into_iter().next();
         }
         let others: Vec<String> = self.uses().iter().flat_map(|each| named(each)).collect();
-        others.into_iter().next().filter(|_| same.is_empty() && self.uses().iter().map(|each| named(each).len()).sum::<usize>() == 1)
+        let is_only = same.is_empty() && others.len() == 1;
+        let dropped = re!(r"-impl-Drop-for-(\w+)-drop$").captures(rattle_name).map(|found| format!("{}::drop", &found[1]));
+        others.into_iter().next().filter(|_| is_only).or(dropped)
     }
 
     /// The one function of that last name with rules of this kind, and those rules.
