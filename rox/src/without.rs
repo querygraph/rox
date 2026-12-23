@@ -25,6 +25,11 @@ const BY_ARGUMENT: [&str; 2] = ["From", "TryFrom"];
 /// Traits whose operators look for the exact types on both sides, and the methods that could find another impl.
 /// Without the impl, `a == b` has no meaning, unless `b` turns into another type by itself. See `stays_itself`.
 const COMPARES: [(&str, &[&str]); 2] = [("PartialEq", &["eq", "ne"]), ("PartialOrd", &["partial_cmp", "lt", "le", "gt", "ge"])];
+/// Traits that only a call of these methods could take from another type. Whatever else needs the impl has no meaning without it.
+const BY_METHOD: [(&str, &[&str]); 4] =
+    [("IntoIterator", &["into_iter"]), ("FromIterator", &["from_iter"]), ("Extend", &["extend"]), ("Default", &["default"])];
+/// What a bare number is if nothing else decides. Without an impl for these, it could become what another impl is for.
+const FALLBACK: [&str; 2] = ["i32", "f64"];
 
 /// Modules of `std` that have no traits. A name from one can be lost like one of a missing crate. A lost trait could change what a call means.
 const NO_TRAITS: [&str; 12] = ["arch", "cell", "collections", "env", "ffi", "fs", "path", "process", "rc", "sync", "thread", "time"];
@@ -208,6 +213,15 @@ fn names(sources: &[Text]) -> Names {
             let following = word(&items[i + 1]).to_string();
             if items[i].is_in(&["struct", "enum", "union", "type", "fn", "const", "static", "mod", "as"]) {
                 found.items.insert(following);
+            } else if items[i].is("pub") && items[i + 1].is("use") {
+                // What it passes on from `std` is no trait either, if it comes from a module without any.
+                let end = (i..items.len()).find(|&at| items[at].is(";")).unwrap_or(items.len());
+                let parts = parts(&items, i + 2, end);
+                let is_plain = |part: &&Part| {
+                    let words: Vec<&str> = part.path.iter().filter(|t| t.is_word()).map(|t| word(t)).collect();
+                    matches!(words[..], ["std" | "core" | "alloc", module, name] if NO_TRAITS.contains(&module) && !YET_TRAITS.contains(&name))
+                };
+                found.items.extend(parts.iter().filter(is_plain).map(|part| part.name.to_string()));
             } else if items[i].is("macro_rules") && i + 2 < items.len() {
                 found.items.insert(items[i + 2].text.clone());
             } else if items[i].is("trait") && items[i + 1].is_word() {
@@ -421,6 +435,23 @@ impl<'a> Walk<'a> {
                     }
                 }
                 "impl" => self.an_impl(item, gone)?,
+                "trait" if item.block.is_some() => {
+                    let block = item.block.unwrap_or(item.end);
+                    // A default body can be set aside, as any other.
+                    let defaults: Vec<(usize, usize, usize)> = split(items, block + 1, item.end)
+                        .iter()
+                        .filter(|each| each.kind == "fn")
+                        .filter_map(|each| Some((each.block?, each.end, each.name?)))
+                        .collect();
+                    let in_default = |i: usize| defaults.iter().any(|(from, to, _)| *from <= i && i <= *to);
+                    if gone || (item.start..item.end + 1).any(|i| !in_default(i) && self.loses(i, i + 1)) {
+                        self.lose(item, owner)?;
+                    } else {
+                        let lost = defaults.iter().filter(|(from, to, _)| self.loses(*from, *to));
+                        let names: Vec<usize> = lost.map(|(_, _, name)| items[*name].start).collect();
+                        self.asides.extend(names);
+                    }
+                }
                 "extern" => {
                     if gone || self.loses(item.start, item.end + 1) {
                         return self.stop(item, "a block of foreign functions needs it");
@@ -483,10 +514,11 @@ impl<'a> Walk<'a> {
             {
                 return Ok(());
             }
-            let compares = COMPARES.iter().find(|(name, _)| path.last() == Some(name) && !self.own.contains_key(*name));
-            if let Some((name, methods)) = compares
-                && let Some(at) = (parameters + 1..split_at).find(|&i| items[i].is(name) && is(items, i + 1, "<"))
-                && self.stays_itself(at + 2)
+            let is_std = |(name, _): &&(&str, &[&str])| path.last() == Some(name) && !self.own.contains_key(*name);
+            let stays = |name: &str| (parameters + 1..split_at).any(|i| items[i].is(name) && is(items, i + 1, "<") && self.stays_itself(i + 2));
+            let compares = COMPARES.iter().find(is_std).filter(|(name, _)| stays(name));
+            if let Some((_, methods)) = compares.or(BY_METHOD.iter().find(is_std))
+                && !items[item.at..block].iter().any(|t| t.is_in(&FALLBACK))
             {
                 self.lost.methods.extend(methods.iter().map(|method| method.to_string()));
                 return Ok(());

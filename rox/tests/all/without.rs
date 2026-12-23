@@ -167,6 +167,39 @@ fn a_refused_item_goes_with_what_needs_it() {
     );
 }
 
+/// A crate can pass on a type of `std`, and then a missing one still says that it is no trait.
+#[test]
+fn what_a_missing_crate_passes_on() {
+    let of = |source: &str| left_of("use low::Span; fn f(s: Span) {} fn g() {}", Lost::default(), "low", source).map(|found| found.0);
+    assert_eq!(of("pub use std::time::{Instant, Span};").unwrap(), "fn g() {}");
+    for source in ["use std::time::Span;", "pub use std::io::Span;", "pub use other::Span;", "pub use std::time::*;"] {
+        assert_eq!(of(source), None, "{source}");
+    }
+}
+
+#[test]
+fn a_default_body_is_set_aside() {
+    let code = "const W: u8 = §1; trait T { fn a(&self) -> u8 { W } fn b(&self); } fn f(t: impl T) { t.a() }";
+    assert_eq!(left(code).unwrap(), "trait T { fn a(&self) -> u8 { W } fn b(&self); } fn f(t: impl T) { t.a() } -a");
+    let code = "struct W(§str); trait T { fn a(&self) -> &W { loop {} } } fn f(t: impl T) {} fn g() {}";
+    assert_eq!(left(code).unwrap(), "fn g() {}");
+}
+
+/// Only a call of the method could mean something else, so the type stays.
+#[test]
+fn a_lost_way_to_make_or_walk_a_type() {
+    let of = |what: &str, method: &str| {
+        left(&format!("struct W(§str); struct K; impl {what} for K {{ type O = W; }} fn f(k: K) {{ k.{method}() }} fn g(k: K) {{}}"))
+    };
+    for (what, method) in [("IntoIterator", "into_iter"), ("Extend<u8>", "extend"), ("Default", "default"), ("core::iter::FromIterator<u8>", "from_iter")] {
+        assert_eq!(of(what, method).unwrap(), format!("struct K; fn f(k: K) {{ k.{method}() }} fn g(k: K) {{}} -f"), "{what}");
+    }
+    // A bare number would turn into what is left, and a missing `clone` or `deref` finds one of another type.
+    for what in ["Extend<i32>", "Clone", "Deref", "Iterator"] {
+        assert_eq!(of(what, "x").unwrap(), "", "{what}");
+    }
+}
+
 /// The impl comes first, and its trait goes too. So nothing can mean something else, and the type stays.
 #[test]
 fn an_impl_before_its_lost_trait() {
