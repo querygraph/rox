@@ -150,6 +150,25 @@ fn a_function_that_a_macro_writes() {
     assert_eq!(report.aside.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["make!::raw"]);
 }
 
+/// Rattle gives the place of the whole call, and names the function that it is about.
+#[test]
+fn a_problem_in_one_function_of_a_call() {
+    let code = "macro_rules! f { ($(fn $n:ident() $b:block)+) => { $(#[inline] fn $n() $b)+ } }\nf! { fn raw() { one() } fn a_raw() { two() } fn fine() {} }\n";
+    let of = |name: &'static str| {
+        move |text: &str| {
+            let goal = with_goal(problem(&format!("`{name}` has goals that proofs/ doesn't answer"), "src/file.rs", 2, 1), "x-requires", 2, "p");
+            if text.contains("one()") { no(vec![goal]) } else { yes() }
+        }
+    };
+    let found = report(code, false, of("raw"), |_| yes());
+    assert_eq!(safe(&found), ["no", "yes, if", "yes, if"]);
+    // The name is matched as a whole, with or without its module.
+    assert_eq!(safe(&report(code, false, of("low-raw"), |_| yes())), ["no", "yes, if", "yes, if"]);
+    // A name that no function there has says nothing, so the call goes.
+    let other = report(code, false, of("other"), |_| yes());
+    assert!(!safe(&other).contains(&"yes, if") && !safe(&other).contains(&"yes"), "{:?}", safe(&other));
+}
+
 #[test]
 fn an_impl_of_sync() {
     let plain = |text: &str| if text.contains("Sync") { no(vec![problem("this impl would let another thread", "src/file.rs", 2, 1)]) } else { yes() };

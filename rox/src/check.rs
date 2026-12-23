@@ -997,7 +997,7 @@ impl Check {
                 }
                 continue;
             }
-            let owner = file.and_then(|file| self.owner(file, offset));
+            let owner = file.and_then(|file| self.owner(file, offset).or_else(|| self.named(file, offset, problem)));
             // What a body borrows can also be reported at the type that it returns.
             let is_of_body = |key: usize| offset > self.entries[key].function.body || OF_A_BODY.contains(&&*problem.message) && !self.aside.contains(&key);
             if let Some(key) = owner.filter(|&key| !problem.goals.is_empty() || is_of_body(key)) {
@@ -1070,6 +1070,21 @@ impl Check {
     fn is_off(&self, file: usize, offset: usize) -> bool {
         let File { plain, text, .. } = &self.files[file];
         !self.settled.contains(&file) && offset < text.len() && text[offset].is_whitespace() && !plain[offset].is_whitespace()
+    }
+
+    /// The function that a problem names, if it is one of those that the call here gets: `f! { fn a() { .. } fn b() { .. } }`.
+    /// Rattle gives such a problem the place of the whole call.
+    fn named(&self, file: usize, offset: usize, problem: &Problem) -> Option<usize> {
+        let name = re!(r"^`([\w-]+)` has goals ").captures(&problem.message).filter(|_| !problem.goals.is_empty())?[1].to_string();
+        let plain = &self.files[file].plain;
+        let of = called(plain, offset)?;
+        let is_it = |entry: &Entry| {
+            let own = entry.function.last();
+            entry.file == file && (name == own || name.ends_with(&format!("-{own}"))) && called(plain, entry.function.start).as_ref() == Some(&of)
+        };
+        let mut all = (0..self.entries.len()).filter(|&key| is_it(&self.entries[key]));
+        // If it is aside already, the problem is with more than its body.
+        all.next().filter(|key| all.next().is_none() && !self.is_aside(*key))
     }
 
     /// Set aside the functions that a macro of this crate wrote where the problem is. False if that sets nothing new aside.
