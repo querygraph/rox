@@ -52,18 +52,26 @@ class Uses(unittest.TestCase):
             seen.append(crates)
             return {name: rattle.Result(True, []) for name in crates}
         report = check(found, build)
-        self.assertEqual(len(seen), 4)
+        self.assertEqual([len(each) for each in seen], [2, 4, 2], 'the two in the middle share a build')
         places = [place.split('/', 1)[1] for place, *_ in rattle._places(seen[-1]) if '/' in place and '_calm' in place]
         self.assertEqual(sorted(places), ['deps/left', 'deps/low', 'deps/right'])
         self.assertIn('Checked together with left 0.1.0, low 0.1.0, right 0.1.0.', report.notes)
 
-    def test_a_crate_that_rattle_refuses_stops_the_ones_that_use_it(self):
+    def test_what_needs_a_crate_that_rattle_refuses_is_left_out(self):
         self.package('low', 'pub fn a(x: Odd) {}')
-        app = self.package('app', 'pub fn b() {}', low='path = "../low"')
-        self.lock(app)
-        report = check(crate.find(app), lambda crates: {name: rattle.Result(False, [rattle.Problem('no such type', 'src/lib.rs', 1, 11)]) for name in crates})
+        self.package('app', 'pub fn b() {}\npub fn c() { low::a(1) }', low='path = "../low"')
+        glob = self.package('glob', 'use low::*;\npub fn b() {}', low='path = "../low"')
+
+        def build(crates):
+            return {name: rattle.Result('Odd' not in str(each), [rattle.Problem('no such type', 'src/lib.rs', 1, 11)] if 'Odd' in str(each) else []) for name, each in crates.items()}
+        for folder in (self.top / 'app', glob):
+            self.lock(folder)
+        report = check(crate.find(self.top / 'app'), build)
+        self.assertEqual([(v.safe, v.panics) for v in report.functions], [('yes, if', 'never'), ('unknown', 'unknown')])
+        self.assertEqual(report.notes[:2], ['Rattle gives no verdict on low 0.1.0. lib.rs line 1: no such type.', 'Rox left out what needs `low`, and checked the rest.'])
+        report = check(crate.find(glob), build)
         self.assertEqual([v.safe for v in report.functions], ['unknown'])
-        self.assertEqual(report.notes, ['Rattle gives no verdict on the crate low 0.1.0, which this one uses, so nothing here is confirmed. lib.rs line 1: no such type.'])
+        self.assertIn('could bring in any name', report.refused[0].message)
 
     def test_what_is_refused(self):
         self.package('low')
@@ -77,8 +85,7 @@ class Uses(unittest.TestCase):
             crate.find(app, {str(app / 'Cargo.toml'): '[package]\nname = "app"'})
         renamed = self.package('renamed', '', other='path = "../low", package = "low"')
         self.lock(renamed)
-        with self.assertRaisesRegex(ValueError, 'rename'):
-            crate.find(renamed)
+        self.assertIn('rename', crate.find(renamed).uses['other'].unread)
 
     def test_an_optional_crate_counts_only_if_it_is_on(self):
         manifest = {'dependencies': {'a': {'optional': True}}, 'features': {'x': ['dep:a']}}

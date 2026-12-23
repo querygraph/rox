@@ -20,6 +20,7 @@ class Crate:
     name: str = ''  # with its version, if it is a dependency
     uses: dict = field(default_factory=dict)  # the other crates that it uses, by the name that it has for each
     beside: dict = field(default_factory=dict)  # other text in the project that decides what is checked, by its path from the folder
+    unread: str = ''  # why Rox doesn't try to check it
     script: bool = False  # whether Cargo would run a build script for it
 
 
@@ -82,7 +83,10 @@ def _used(found, visible, made):
     """The crate that Cargo found. One that several others use is made once."""
     if found['name'] not in made:
         manifest = found['folder'] / 'Cargo.toml'
-        crate = Crate(found['root'].parent, found['root'].name, {}, found['edition'], found['features'], found['name'], script=found['script'])
+        if not found['root']:  # such as a procedural macro, which has no items that we could name
+            made[found['name']] = Crate(found['folder'], '', name=found['name'], unread=found['unread'])
+            return made[found['name']]
+        crate = Crate(found['root'].parent, found['root'].name, {}, found['edition'], found['features'], found['name'], script=found['script'], unread=found['unread'])
         if found['near']:
             crate.beside[pathlib.Path(os.path.relpath(manifest, crate.folder)).as_posix()] = manifest.read_text(encoding='utf-8')
         _add_files(crate, found['root'], visible)

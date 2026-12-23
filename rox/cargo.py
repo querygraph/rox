@@ -33,30 +33,32 @@ def packages(manifest):
     top = next(p['id'] for p in data['packages'] if pathlib.Path(p['manifest_path']).resolve() == manifest.resolve())
     found, libraries = {}, {}
 
-    def visit(id, by):
+    def visit(id):
         if id in found:
             return found[id]
         package, wanted = known[id], nodes[id]
         kinds = {kind: target for target in package['targets'] for kind in target['kind']}
         name = f'{package["name"]} {package["version"]}'
         library = kinds.get('lib') or kinds.get('rlib')
+        unread = ''
         if id != top:
             if 'proc-macro' in kinds:
-                raise ValueError(f'{by} uses {name}, a procedural macro, and Rattle has none.')
-            if not library:
-                raise ValueError(f'{by} uses {name}, which has no library that Rox can read.')
-            other = libraries.setdefault(library['name'], name)
-            if other != name:
-                raise ValueError(f'This uses both {other} and {name}, and Rox can take only one version of a crate.')
+                unread = 'it is a procedural macro, and Rattle has none'
+            elif not library:
+                unread = 'it has no library that Rox can read'
+            elif (other := libraries.setdefault(library['name'], name)) != name:
+                unread = f'{other} is used too, and Rox can take only one version of a crate'
         each = found[id] = {'name': name, 'library': library and library['name'], 'root': library and pathlib.Path(library['src_path']), 'edition': package['edition'],
                             'features': tuple(sorted(nodes[id]['features'])), 'folder': pathlib.Path(package['manifest_path']).parent,
-                            'near': package['source'] is None, 'script': 'custom-build' in kinds, 'uses': {}}
+                            'near': package['source'] is None, 'script': 'custom-build' in kinds, 'uses': {}, 'unread': unread}
         for used in wanted['deps']:
             if any(kind['kind'] is None for kind in used['dep_kinds']):
-                child = visit(used['pkg'], name)
-                if used['name'] != child['library']:
-                    raise ValueError(f'{name} calls {child["name"]} `{used["name"]}`, and Rox can\'t rename a crate yet.')
+                child = visit(used['pkg'])
+                if used['name'] != child['library'] and child['library'] and not child['unread']:
+                    child['unread'] = f'{name} calls it `{used["name"]}`, and Rox can\'t rename a crate yet'
                 each['uses'][used['name']] = child
+        if id != top and not unread and any('procedural macro' in child['unread'] for child in each['uses'].values()):
+            each['unread'] = 'it is built on procedural macros, and Rattle has none'
         return each
 
-    return visit(top, ''), pathlib.Path(data['workspace_root'])
+    return visit(top), pathlib.Path(data['workspace_root'])

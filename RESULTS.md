@@ -50,4 +50,6 @@ For `semver`, Rattle's message is that a constant takes more steps than its limi
 
 ## A crate that uses others
 
-A project of four functions that uses `strsim`, `percent-encoding` and `scopeguard` took 158 seconds the first time. All four functions are safe if the parts set aside in those crates are. A smaller one is in `tests/files/uses`.
+A project of four functions that uses `strsim`, `percent-encoding` and `scopeguard` took 158 seconds the first time, and 106 once crates that don't use each other shared builds. All four functions are safe if the parts set aside in those crates are. A smaller one is in `tests/files/uses`.
+
+Rattle can't read `serde`, `serde_json` or `anyhow`. A project of eight functions that uses all three, and `strsim`, took 34 seconds in a second run, which remembered some of the answers. Six functions are safe if the other two are, and three of the six never panic. The two are `load`, which parses JSON, and `main`.

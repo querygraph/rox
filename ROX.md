@@ -35,6 +35,7 @@ All five milestones work on the cases below. Everything is local: **no remote, n
 | Functions that a macro writes, and an `unsafe impl` of `Send` or `Sync`, are set aside by name | `tests/files/made.rs`, `percent-encoding`, `scopeguard` |
 | Crates that use other crates, with Cargo's versions and features | `rox/cargo.py`, `tests/files/uses`, `tests/test_cargo.py` |
 | A verdict goes stale when `Cargo.toml`, `Cargo.lock` or a crate in a nearby folder changes | `editors/vscode/test/host.js` |
+| What needs a crate that Rattle can't read, such as `serde`, is left out, and the rest is checked | `rox/without.py`, `tests/test_without.py`, `tests/files/uses/part` |
 | Which functions always end, with `--ends` | `tests/files/ends.rs` |
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
 | Real crates | `tools/trial.py --crates`. RESULTS.md has the table. |
@@ -48,7 +49,7 @@ All five milestones work on the cases below. Everything is local: **no remote, n
 
 1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
 2. **Five crates still give nothing.** RESULTS.md says why. Don't leave out other impls to get past them: a method call could then mean another method. For `heck`, writing `String` for `Self::Owned` in an `impl` for `str` works in a small file. `semver` needs Rattle to prove a cast from a number to a pointer.
-3. **Faster first checks with dependencies.** Each crate that a project uses is checked after the last one. Those that don't use each other could share builds, as in `rox/together.py`. Renamed crates, and two versions of one, are refused.
+3. **Leave out less.** `rox/without.py` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate. The same rules could get past a refused item in the crate itself, as in `glob` and `either`.
 4. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
 5. **Speed.** The same text is answered from `~/.cache/rox` in about a second. New text still takes one build of 5 to 15 seconds a round. Predict the functions that lose their promise from the last check, and build that copy beside the fresh one.
 6. **Setup.** The extension needs the `rox-lab` container, which takes a Rattle that was hours in the building. Vox ships an offline image, and Rox could too.

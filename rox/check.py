@@ -10,7 +10,7 @@ import bisect
 import hashlib
 import re
 
-from . import examples, explain, rattle, rules as rule_book
+from . import examples, explain, rounds, without, rattle, rules as rule_book
 from .conditions import as_module, settled
 from .crate import marked_name
 from .source import Copy, called, closing, functions, loops as loops_in, macros, thread_impls, tokens, without_tests
@@ -148,6 +148,17 @@ def outline(crate, name):
             'folder': str(crate.folder), 'file': name, 'files': sorted(_texts(crate))}
 
 
+def _closure(crate):
+    """All the crates that a crate uses, itself or through others."""
+    found, waiting = {}, list(crate.uses.values())
+    while waiting:
+        each = waiting.pop()
+        if each.name not in found:
+            found[each.name] = each
+            waiting += each.uses.values()
+    return list(found.values())
+
+
 def _texts(crate):
     return crate.files | crate.beside
 
@@ -167,6 +178,8 @@ class _Check:
     def __init__(self, crate, build, others=None):
         self.crate, self.build = crate, build
         self.others = {} if others is None else others  # the check of each crate that this one uses, by its name and version
+        self.present = {}  # those of them that Rattle could read, by the name that this crate has for each
+        self.lost, self.cuts = None, {}  # the names that need one that it couldn't read, and what we leave out for them
         self.proved = None  # the plain copy that Rattle took, and the marked one if it did
         self.files = {name: File(name, text, crate.features, name == crate.root) for name, text in crate.files.items()}
         self.verdicts, self.rules, self.reasons = {}, {}, {}
@@ -241,33 +254,80 @@ class _Check:
         return self.report
 
     def _check_others(self):
-        """Check each crate that this one uses, once each. False if one of them stops us."""
-        for name, crate in self.crate.uses.items():
-            if crate.name not in self.others:
-                self.others[crate.name] = _Check(crate, self.build, self.others)
-                self.others[crate.name].run()
-            other = self.others[crate.name]
-            if not other.proved:
-                self.report.notes += [each for each in other.report.notes if each.startswith('Rattle gives no verdict on the crate')] or [
-                    f'Rattle gives no verdict on the crate {crate.name}, which this one uses, so nothing here is confirmed.'
-                    + ''.join(f' {p.file} line {p.line}: {p.message}.' for p in other.report.refused[:1])]
-                return False
+        """Check the crates that this one uses, those that don't use each other at once. False if we can't go on."""
+        waiting = {crate.name: crate for crate in self._closure() if crate.name not in self.others}
+        while waiting:
+            ready = [crate for crate in waiting.values() if not any(used.name in waiting for used in crate.uses.values())]
+            checks = [_Check(crate, None, self.others) for crate in ready]
+
+            def job(each):
+                def run(ask):
+                    each.build = ask
+                    if not each.crate.unread:
+                        each.run()
+                return run
+            for error in rounds.run([job(each) for each in checks], self.build):
+                if error:
+                    raise error
+            for each in checks:
+                self.others[each.crate.name] = each
+                del waiting[each.crate.name]
+        self.present = {name: crate for name, crate in self.crate.uses.items() if self.others[crate.name].proved}
+        absent = {name: crate for name, crate in self.crate.uses.items() if name not in self.present}
+        lost = [self.others[crate.name].lost for crate in self._uses() if self.others[crate.name].lost]
+        if (absent or lost) and not self._leave_out(absent, lost):
+            return False
         if self.crate.script:
             self.report.notes.append(f'{self.crate.name or "This crate"} has a build script, which Rox doesn\'t run. A `cfg` that it sets is taken to be off.')
-        if self.crate.uses:
+        if self.present:
             self.report.notes += [each for used in self._uses() for each in self.others[used.name].report.notes if 'build script' in each and each not in self.report.notes]
             if not self.crate.name:
                 self.report.notes.append(f'Checked together with {", ".join(sorted(used.name for used in self._uses()))}.')
         return True
 
+    def _leave_out(self, absent, lost):
+        """Leave out what needs the crates in `absent`, or what those that we have lost themselves. False if we can't."""
+        def sources(crate):
+            # A macro can name a module, so we look in every file that is there, and not only in those we know of.
+            return [text for each in [crate, *_closure(crate)] if each.root
+                    for text in {path: path.read_text(errors='replace') for path in each.folder.rglob('*.rs')}.values()]
+
+        before = without.Lost(set().union(*(each.names for each in lost)), set().union(*(each.methods for each in lost)))
+        names = _list(absent) if absent else 'other crates'
+        why = [f'Rattle gives no verdict on {crate.name}, because {crate.unread}.' if crate.unread else f'Rattle gives no verdict on {crate.name}.'
+               + ''.join(f' {p.file} line {p.line}: {p.message}.' for p in self.others[crate.name].report.refused[:1]) for crate in absent.values()]
+        self.report.notes += why
+        try:
+            found = without.without({name: file.text for name, file in self.files.items()}, {name: sources(crate) for name, crate in absent.items()}, before)
+        except without.Stop as stop:
+            name, offset, reason = stop.args
+            self.report.refused.append(Place(name, self.files[name].line(offset), f'this needs {names}, and Rox can\'t leave it out: {reason}'))
+            self.report.notes.append('So nothing here is confirmed.')
+            return False
+        self.lost, self.cuts = found.lost, found.cuts
+        for key, verdict in self.verdicts.items():
+            name, function = key
+            if (name, function.name_at) in found.asides or self._is_cut(name, function.start):
+                self.aside.add(key)
+                self._explain(key, Reason(verdict.line, f'this needs {names}, or something here that does'))
+        if self.aside or any(self.cuts.values()):
+            self.report.notes.append(f'Rox left out what needs {names}, and checked the rest.')
+        return True
+
+    def _is_cut(self, name, offset):
+        return any(start <= offset < end for start, end in self.cuts.get(name, ()))
+
+    def _closure(self):
+        return _closure(self.crate)
+
     def _uses(self):
-        """The crates that this one uses, and those that they use."""
-        found, waiting = {}, list(self.crate.uses.values())
+        """The crates that this one uses, and those that they use, without the ones that Rattle can't read."""
+        found, waiting = {}, list(self.present.values())
         while waiting:
             crate = waiting.pop()
             if crate.name not in found:
                 found[crate.name] = crate
-                waiting += crate.uses.values()
+                waiting += self.others[crate.name].present.values()
         return list(found.values())
 
     def _others_aside(self):
@@ -358,7 +418,7 @@ class _Check:
         return self.build({name: self.built[name] for name in names})
 
     def _packages(self, marked):
-        return {name: self.others[crate.name].proved[marked] for name, crate in self.crate.uses.items()}
+        return {name: self.others[crate.name].proved[marked] for name, crate in self.present.items()}
 
     def _is_aside(self, key):
         """Whether a function, or one that it is inside, is set aside."""
@@ -372,11 +432,11 @@ class _Check:
         """
         marks = []
         for name, function in self.aside:
-            if name == file.name and not any(n == name and f.start < function.start and function.end <= f.end for n, f in self.aside):
+            if name == file.name and not self._is_cut(name, function.start) and not any(n == name and f.start < function.start and function.end <= f.end for n, f in self.aside):
                 inside = slice(function.body + 1, function.end - 1)
                 text = text[:inside.start] + re.sub(r'[^\n]', ' ', text[inside]) + text[inside.stop:]
                 marks.append((inside.start, ' loop {} '))
-        for name, start, end in self.unshared:
+        for name, start, end in [*self.unshared, *((file.name, *cut) for cut in self.cuts.get(file.name, ()))]:
             if name == file.name:
                 text = text[:start] + re.sub(r'[^\n]', ' ', text[start:end]) + text[end:]
         return text, marks
@@ -457,7 +517,7 @@ class _Check:
             word = '#[never_panics] ' if self.each_type else '#[partial] '
             text, bodies = self._without_aside(file, file.text)
             marks += bodies
-            marks += [(at, word) for at in file.types if ((name, at) in self.partial) != self.each_type]
+            marks += [(at, word) for at in file.types if not self._is_cut(name, at) and ((name, at) in self.partial) != self.each_type]
             for function in file.functions:
                 key = name, function
                 if self._is_aside(key):

@@ -16,7 +16,7 @@ Build Rox as a practical version of Rust with proofs from Rattle.
 1. **`rox check FILE.rs`.** For each function: is it safe, can it panic, and where and why.
 2. **Rules beside the code.** A one-line rule, such as "panics only when `high < low`", kept where `rustc` ignores it. Rox puts it in the private copy. A caller is then checked against the rule.
 3. **VS Code.** Verify above each function, the reason at its line, and Review the rule, on a core that Vox can share.
-4. **Real projects.** Files with `mod` and `use crate::`, then a Cargo package with no outside dependencies. Say exactly what stops the rest.
+4. **Real projects.** Files with `mod` and `use crate::`, then a Cargo package, with the crates that it uses. Say exactly what stops the rest.
 5. **More to prove.** Loops that always end, loop invariants and full contracts.
 
 ## Now

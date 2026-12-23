@@ -3,6 +3,7 @@
 import pathlib
 import unittest
 
+from rox import rounds
 from rox.crate import Crate
 from rox.rattle import Result, Unavailable
 from rox.together import check_all
@@ -29,6 +30,18 @@ class Together(unittest.TestCase):
         def build(crates):
             raise Unavailable('no')
         self.assertEqual([type(r) for r in check_all(self.crates(), build)], [Unavailable] * 3)
+
+
+class SameName(unittest.TestCase):
+    def test_two_that_use_one_name_get_their_own_answers(self):
+        names = []
+
+        def build(crates):
+            names.append(sorted(crates))
+            return {name: f'answer to {crate}' for name, crate in crates.items()}
+        jobs = [lambda ask, text=text: ask({'same': text})['same'] for text in ('a', 'b', 'a')]
+        self.assertEqual(rounds.run(jobs, build), ['answer to a', 'answer to b', 'answer to a'])
+        self.assertEqual([len(each) for each in names], [2], 'the same crate is built once')
 
 
 if __name__ == '__main__':
