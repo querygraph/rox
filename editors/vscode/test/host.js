@@ -93,6 +93,11 @@ async function run() {
   const last = await check('careless')
   assert.equal(last.verdict, 'partial', JSON.stringify(last))
   assert.match(problems().map(p => p.message).join(), /subtraction may go below zero, when `a < b`/)
+
+  // Only when asked, Rox runs the code to show a panic.
+  await vscode.workspace.getConfiguration('rox').update('examples', true, vscode.ConfigurationTarget.Global)
+  const shown = await until(async () => { const r = await check('careless'); return r?.verdict === 'partial' && r }, 'no verdict with examples')
+  assert.equal(shown.sentence, 'safe, panics on `careless(0, 1)`')
   await fs.writeFile(path.join(folder, 'success'), '')
 }
 

@@ -38,11 +38,11 @@ Both editors show one of these five, with these icons.
 |---|---|---|---|
 | `proved` | The function meets its rule, or is safe and never panics if it has none | Verified | safe, never panics, or only when its rule says |
 | `partial` | Something was proved, but not all that a reader may expect | No direct claim | safe, may panic or may not end, or safe if the functions set aside are |
-| `refuted` | A concrete input breaks it | V110 | None yet. Rox has no counterexamples. |
+| `refuted` | A concrete input breaks it | V110 | None yet. With `--examples`, Rox shows an input that panics, but a function that may panic breaks no claim, so it stays `partial`. |
 | `open` | Rox or Vox couldn't prove it. The code may still be right. | V302, V303, V402 | not proved safe, or a rule isn't proved |
 | `unknown` | There is no verdict, because the code is unsupported or a tool failed | V201, V202, V301, V304, V401, V501 | not confirmed |
 
-An approved rule that has changed (V306 in Vox) is not a sixth verdict. The proof passes and the reader has something to do. The verdict stays `proved`, but the title and the link above the function show a warning in its place, and there is a problem at the function. That holds for every function that a check covers, and also when an approved rule is deleted.
+An approved rule that has changed (V306 in Vox) is not a sixth verdict. The proof passes and the reader has something to do. The verdict stays `proved`, but the title and the link above the function show a warning in its place, and there is a problem at the function. That holds for every function that a check covers, and also when an approved rule is deleted. If a proof passes but its rule couldn't be compared, the title says that instead. A failed proof keeps its own words.
 
 ## Differences that should stay
 
@@ -83,7 +83,7 @@ The format is `approved-rules-1`, for both tools:
 | `capture({file, outline})` | Say which files make up the snapshot |
 | `check({snapshot, id, options, signal, progress})` | Run the tool, with progress and a way to cancel |
 | `read(report, snapshot, id)` | Check the report, then give each function a verdict, a sentence and rows for the view |
-| `rule(result, id)` | Give what has to be read, and its digest, or nothing |
+| `rule(result, id)` | Give what has to be read, and its digest. `undefined` says that there is no rule, and `null` that it couldn't be read, as when a proof fails. |
 | `commands({context, register, reset, options, log, window, current})` | Add the tool's own commands, such as opening a proof |
 | `affectsOutline(filename)` | Say whether a change to this file makes every function list stale |
 | `agrees(snapshot, outline)` | Say whether the files are still the ones that the function list was made from |
@@ -100,5 +100,5 @@ Vox's checks of its own report, such as both kernels and no axioms, stay in Vox'
 
 ## What each could take from the other
 
-- **Rox from Vox:** counterexamples, `--only`, a worker that stays up between checks, and an offline image in the VSIX.
+- **Rox from Vox:** an input that breaks a rule, `--only`, a worker that stays up between checks, and an offline image in the VSIX.
 - **Vox from Rox:** what a function does without any rule, the verdict on every function at once, and a cache that also keeps failures, so that asking again about code that fails is quick.

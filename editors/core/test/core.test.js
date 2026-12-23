@@ -74,6 +74,12 @@ test('a proof does not hide an approval that no longer holds', () => {
   }
 })
 
+test('a rule that could not be read says nothing about its approval', () => {
+  assert.deepEqual([standing(null, {digest: 'p'}), standing(null), standing(undefined, {digest: 'p'})], ['unknown', 'none', 'removed'])
+  for (const verdict of ['proved', 'partial']) assert.equal(headline({verdict, sentence: 'fine'}, 'unknown').sentence, 'approved rule not compared')
+  for (const verdict of ['refuted', 'open', 'unknown']) assert.equal(headline({verdict, sentence: 'as is'}, 'unknown').sentence, 'as is')
+})
+
 test('approvals keep the place and shape that Vox 0.7.2 gave them', () => {
   const kept = new Map([['t.rule:["/x/a.t","f"]', {function: 'A.f', digest: 'p', sources: {'a.t': 'old'}}]])
   const saved = new Approvals({get: k => kept.get(k)}, 't').get('/x/a.t', 'f')

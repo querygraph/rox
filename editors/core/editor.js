@@ -109,6 +109,7 @@ async function install(context, adapter) {
     const compare = saved ? changes(saved, now.snapshot).map(({file}) =>
       ({label: 'Compare ' + file, icon: 'diff', detail: 'Approved · current', run: 'compareRule', arguments: [file]})) : []
     const forget = {label: 'Forget the approval', icon: 'trash', run: 'forgetRule'}
+    if (where === 'unknown') return [{label: 'The rule you approved wasn\'t compared', icon: 'question', detail: '', children: [...compare, forget]}]
     if (where === 'removed') return [{label: 'The rule you approved is gone', icon: 'warning', children: [...compare, forget], open: true, detail: ''}]
     if (where === 'approved') return [{label: 'Matches the rule you approved', icon: 'pass', detail: current.title, children: [...current.rows, forget]}]
     const changed = where === 'changed'

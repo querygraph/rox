@@ -1,6 +1,7 @@
 'use strict'
 
 // The smallest whole adapter. A line `name = body ; rule` is a function, and it is proved unless its body is `no`.
+// The rule can't be read if the body is `no`, or if it is `lost`.
 const fs = require('node:fs')
 const path = require('node:path')
 const {hash} = require('./core/text')
@@ -28,10 +29,10 @@ module.exports = {
   agrees: (snapshot, outline) => (snapshot.files['toy.project'] && hash(snapshot.files['toy.project'])) === outline.project,
   check: async ({snapshot}) => lines(snapshot.files[snapshot.file].toString()),
   read: (found, {file}) => ({problems: [], rows: [], functions: Object.fromEntries(found.map(f => [f.name,
-    {verdict: f.body === 'no' ? 'open' : 'proved', sentence: f.body, place: {file, line: f.line}, rule: f.rule, facts: {line: f.line}}]))}),
+    {verdict: f.body === 'no' ? 'open' : 'proved', sentence: f.body, place: {file, line: f.line}, rule: ['no', 'lost'].includes(f.body) ? null : f.rule, facts: {line: f.line}}]))}),
   rule(result, id) {
     const rule = result.functions[id]?.rule
-    return rule && {digest: hash(rule), title: rule, rows: [], contract: {rule}}
+    return rule === null ? null : rule && {digest: hash(rule), title: rule, rows: [], contract: {rule}}
   },
   commands({context, register, reset}) {
     seen.context = context

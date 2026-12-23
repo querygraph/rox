@@ -31,6 +31,7 @@ All five milestones work on the cases below. Everything is local: **no remote, n
 | Safe, never panics, may panic, with the line and reason | `tools/confirm.py` compares every file in `tests/files` with `tests/expected.json` |
 | Rules on functions, methods, modules, signed numbers and loops | `tests/files/rules.rs` and `tests/files/rules/` |
 | Setting aside a function that Rattle can't read, and checking the rest | `tests/files/aside.rs`, with callers that go wrong only after the call |
+| An input that panics, with `--examples`, found by running the code under limits | `rox/examples.py`, `tests/test_examples.py` |
 | Which functions always end, with `--ends` | `tests/files/ends.rs` |
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
 | Real crates | `tools/trial.py --crates`. RESULTS.md has the table. |
@@ -42,7 +43,7 @@ All five milestones work on the cases below. Everything is local: **no remote, n
 ## Do this next
 
 1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
-2. **Counterexamples.** An open goal often names its condition, such as `high < low`. Running the function on such an input would turn "may panic" into "panics on `midpoint(1, 0)`".
+2. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
 3. **Speed.** The same text is answered from `~/.cache/rox` in about a second. New text still takes one build of 5 to 15 seconds a round. Predict the functions that lose their promise from the last check, and build that copy beside the fresh one.
 4. **Setup.** The extension needs the `rox-lab` container, which takes a Rattle that was hours in the building. Vox ships an offline image, and Rox could too.
 5. **Sizes for recursion.** `--ends` can't take a measure for a function that calls itself.

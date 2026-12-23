@@ -24,7 +24,7 @@ def _panics(verdict):
     if any(rule.proved == 'no' for rule in verdict.rules):
         return '✗', 'safe, but a rule isn\'t proved'
     if verdict.panics == 'may':
-        return '!', 'safe, may panic'
+        return '!', f'safe, panics on `{verdict.example["call"]}`' if verdict.example else 'safe, may panic'
     if verdict.panics == 'unknown':
         return '?', 'safe, panics not confirmed'
     if verdict.panics != 'never':
@@ -56,6 +56,8 @@ def show(report, texts, shown, seconds):
             for rule in verdict.rules:
                 if rule.proved == 'yes' and not rule.text.startswith('panics'):
                     print(f'      proved: {rule.text}')
+            if verdict.example:
+                print(f'      ran it: {verdict.example["message"]}' + (f' (line {verdict.example["line"]})' if verdict.example['line'] else ''))
             for reason in verdict.reasons:
                 place(file, reason)
     if report.refused:
@@ -101,6 +103,8 @@ def main():
     command.add_argument('--json', action='store_true', help='print a report for other tools')
     command.add_argument('--approved', type=pathlib.Path, metavar='FILE', help='also fail if a rule isn\'t the one that was approved, going by a file '
                                                                                'that the editor exported')
+    command.add_argument('--examples', action='store_true', help='also run the functions that may panic, on small and extreme values, to find an '
+                                                                 'input that shows it')
     command.add_argument('--fresh', action='store_true', help='prove everything again, even what Rox remembers')
     command.add_argument('--ends', action='store_true', help='also say which functions always end, which takes longer')
     command.add_argument('--progress', action='store_true', help='print a JSON line on standard error before each build')
@@ -120,7 +124,7 @@ def main():
         rattle.start()
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         build = rattle.build if options.fresh else memory.remembering()
-        report = check(crate, telling(build) if options.progress else build, options.ends)
+        report = check(crate, telling(build) if options.progress else build, options.ends, options.examples)
         if options.approved:
             report.approvals = approvals.compare(options.approved, crate, report.functions)
     except (OSError, ValueError, rattle.Unavailable) as error:

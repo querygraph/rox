@@ -98,7 +98,7 @@ def _type(words):
     return re.sub(r'\s+', ' ', text).replace('& mut ', '&mut ').replace('& ', '&').strip()
 
 
-def _signature(text, function):
+def signature(text, function):
     items = [t for t in tokens(text) if function.start <= t.start < function.body]
     at = next(i for i, t in enumerate(items) if t.text == 'fn') + 2
     if items[at].text == '<':
@@ -148,7 +148,7 @@ def read(text, found, fields):
                     raise Unreadable('there is no function right below this rule')
                 if not function.rattle and function.owner:
                     raise Unreadable('Rattle takes no rule on a trait\'s method')
-                parameters, returns = _signature(text, function)
+                parameters, returns = signature(text, function)
                 scope = Scope(kind, parameters, returns, fields, {})
                 rules[function].append(Rule(kind, body, line, proposition(m[1], scope)))
             elif m := re.fullmatch(r'(?:invariant|decreases)\s+(.+)', body):
@@ -160,7 +160,7 @@ def read(text, found, fields):
                     raise Unreadable('give this loop a label, as in `\'search: loop`, so that Rox can name it')
                 if not function.rattle:
                     raise Unreadable('Rox can\'t name this function for Rattle')
-                parameters, returns = _signature(text, function)
+                parameters, returns = signature(text, function)
                 scope = Scope(kind, parameters, returns, fields, _locals(text, function))
                 rules[function].append(Rule(kind, body, line, (proposition if kind == 'invariant' else measure)(m[1], scope), loop.name))
             else:
@@ -178,14 +178,14 @@ def promise(text, function, rules, fields):
     seen = [rule.text for rule in rules if rule.kind in ('panics', 'ensures')]
     if not seen:
         return None
-    signature = [t.text for t in tokens(text) if function.start <= t.start < function.body]
-    types, waiting = {}, [function.owner, *signature]
+    words = [t.text for t in tokens(text) if function.start <= t.start < function.body]
+    types, waiting = {}, [function.owner, *words]
     while waiting:
         name = waiting.pop()
         if name in fields and name not in types:
             types[name] = fields[name]
             waiting += [t.text for type in fields[name].values() for t in tokens(type)]
-    found = {'function': function.name, 'signature': ' '.join(signature), 'rules': seen, 'types': dict(sorted(types.items()))}
+    found = {'function': function.name, 'signature': ' '.join(words), 'rules': seen, 'types': dict(sorted(types.items()))}
     return found | {'digest': hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()}
 
 
@@ -207,7 +207,7 @@ def measure(text, scope):
 
 def likely_measure(loop, text, function, fields):
     """What falls on each turn, going by a `while`'s condition, or None. Rattle has to prove it, so a bad guess claims nothing."""
-    parameters, returns = _signature(text, function)
+    parameters, returns = signature(text, function)
     scope = Scope('decreases', parameters, returns, fields, _locals(text, function))
     for part in loop.condition.split('&&'):
         match = re.fullmatch(r'\s*([^<>=!|]+?)\s*(<=|>=|<|>|!=)\s*([^<>=!|]+?)\s*', part)

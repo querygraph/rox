@@ -15,8 +15,10 @@ class Approvals {
   }
 }
 
-// 'none' without a rule, and otherwise 'new', 'approved', 'changed' or 'removed'.
+// 'none' without a rule, and otherwise 'new', 'approved', 'changed' or 'removed'. A tool gives null for a rule that
+// it couldn't read, for example because the proof failed. That says nothing about an approval, so it is 'unknown'.
 function standing(rule, approved) {
+  if (rule === null) return approved ? 'unknown' : 'none'
   if (!rule) return approved ? 'removed' : 'none'
   if (!approved) return 'new'
   return approved.digest === rule.digest ? 'approved' : 'changed'

@@ -56,6 +56,17 @@ async function run() {
   assert.equal(await title('first'), '$(verified-filled) Toy: yes')
   assert.deepEqual(problems(), [[2, 'approval']])
 
+  // A failure that hides the rule is shown as itself. A proof whose rule can't be read isn't green, and neither is "gone".
+  await replace('first = yes', 'first = no')
+  const failed = await check('first')
+  assert.deepEqual([failed.verdict, failed.rule, failed.title], ['open', 'unknown', '$(circle-slash) Toy: first · no'])
+  await replace('first = no', 'first = lost')
+  const lost = await check('first')
+  assert.deepEqual([lost.verdict, lost.rule, lost.title], ['proved', 'unknown', '$(warning) Toy: first · approved rule not compared'])
+  assert.deepEqual(problems().filter(p => p[0] === 1), [])
+  await replace('first = lost', 'first = yes')
+  assert.equal((await check('first')).rule, 'approved')
+
   // A rule that was approved and then deleted isn't quietly fine.
   await replace(' ; smaller', '')
   const removed = await check('second')

@@ -10,7 +10,7 @@ import bisect
 import hashlib
 import re
 
-from . import explain, rattle, rules as rule_book
+from . import examples, explain, rattle, rules as rule_book
 from .conditions import as_module, settled
 from .crate import marked_name
 from .source import Copy, closing, functions, loops as loops_in, tokens, without_tests
@@ -53,6 +53,7 @@ class Verdict:
     rules: list = field(default_factory=list)
     id: str = ''  # its name, with `#2` and so on after the first of that name in a file
     ends: str = 'not asked'  # or yes, no or unknown
+    example: dict | None = None  # a call that panics, with the place and the message
     promise: dict | None = None  # what a person approves
     # Rattle assumes that the methods of a type parameter don't panic.
     assumes_type_parameters: bool = False
@@ -147,9 +148,15 @@ def outline(crate, name):
             'folder': str(crate.folder), 'file': name, 'files': sorted(crate.files)}
 
 
-def check(crate, build=rattle.build, ends=False):
-    """The report on a crate. With `ends`, also say which functions always return, which takes a few more builds."""
-    return _Check(crate, build).run(ends)
+def check(crate, build=rattle.build, ends=False, tried=False):
+    """The report on a crate. With `ends`, also say which functions always return, which takes a few more builds.
+
+    With `tried`, also run the functions that may panic, to find an input that shows it."""
+    checking = _Check(crate, build)
+    report = checking.run(ends)
+    if tried:
+        checking.find_examples()
+    return report
 
 
 class _Check:
@@ -220,6 +227,17 @@ class _Check:
         if ends and result.proved:
             self._find_ending()
         return self.report
+
+    def find_examples(self):
+        if self.aside or any(v.safe != 'yes' for v in self.verdicts.values()):
+            self.report.notes.append('Rox runs a crate to look for examples only if all of it is proved safe.')
+            return
+        files = {name: file.plain for name, file in self.files.items()}
+        found, note = examples.find(self.crate, files, {key: key for key, v in self.verdicts.items() if v.panics == 'may'})
+        for key, example in found.items():
+            self.verdicts[key].example = example
+        if note:
+            self.report.notes.append(note)
 
     def _find_ending(self):
         """Ask each function that has to be free of panics to end too, and take back what isn't proved."""

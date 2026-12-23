@@ -142,6 +142,11 @@
           "type": "boolean",
           "default": false,
           "description": "Also ask which functions always end. This takes a few more builds."
+        },
+        "rox.examples": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also run the functions that may panic, on small and extreme values, to find an input that shows it. This runs the code in the file, without access to the network or to write files on a Mac. A crate that uses files, the network or processes is never run."
         }
       }
     }

@@ -13,6 +13,8 @@ const verdicts = {
 function headline(found, standing) {
   if (standing === 'changed') return {icon: 'warning', sentence: 'approved rule changed'}
   if (standing === 'removed') return {icon: 'warning', sentence: 'approved rule is gone'}
+  // A failure is news of its own. A success must not hide that nobody compared the rule.
+  if (standing === 'unknown' && ['proved', 'partial'].includes(found.verdict)) return {icon: 'warning', sentence: 'approved rule not compared'}
   return {icon: verdicts[found.verdict].icon, sentence: found.sentence}
 }
 

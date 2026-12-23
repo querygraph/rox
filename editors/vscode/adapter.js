@@ -32,7 +32,7 @@ const capture = ({outline}) => ({directory: outline.folder, file: outline.file, 
 
 async function check({snapshot, options, signal, progress}) {
   const visible = Object.fromEntries(Object.entries(snapshot.files).map(([name, data]) => [path.join(snapshot.directory, name), data.toString()]))
-  return parsed(await process_.run(tool(options, ['check', ...(options.ends ? ['--ends'] : []), '--json', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
+  return parsed(await process_.run(tool(options, ['check', ...(options.ends ? ['--ends'] : []), ...(options.examples ? ['--examples'] : []), '--json', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
     JSON.stringify(visible), signal, line => {
       try {
         const {round} = JSON.parse(line)
@@ -50,7 +50,7 @@ function judge(found) {
   if (found.safe === 'no') return ['open', 'not proved safe']
   if (found.safe !== 'yes') return ['unknown', 'not confirmed']
   if (open) return ['open', 'safe, but a rule isn\'t proved']
-  if (found.panics === 'may') return ['partial', 'safe, may panic']
+  if (found.panics === 'may') return ['partial', found.example ? 'safe, panics on `' + found.example.call + '`' : 'safe, may panic']
   if (found.panics === 'unknown' || found.rules.some(rule => rule.proved === 'unknown')) return ['unknown', 'safe, panics not confirmed']
   if (found.panics === 'never') {
     if (found.ends === 'no') return ['partial', 'safe, never panics, may not end']
@@ -74,7 +74,9 @@ function read(report, snapshot) {
       detail: 'Line ' + reason.line, tooltip: reason.goal, place: {file: found.file, line: reason.line}}))
     const rules = found.rules.map(rule => ({label: rule.text, icon: {yes: 'pass', no: 'circle-slash', unknown: 'question', 'not asked': 'circle-outline'}[rule.proved],
       detail: {yes: 'Proved', no: 'Not proved', unknown: 'Not confirmed', 'not asked': 'Read when rox.ends is on'}[rule.proved], place: {file: found.file, line: rule.line}}))
-    const rows = [...rules, ...reasons]
+    const shown = found.example ? [{label: found.example.call, icon: 'debug-alt', detail: 'Ran it: ' + found.example.message,
+      place: found.example.file ? {file: found.example.file, line: found.example.line} : place}] : []
+    const rows = [...rules, ...shown, ...reasons]
     if (found.assumes_type_parameters && found.panics === 'never') {
       rows.push({label: 'Its type parameters\' methods don\'t panic', icon: 'info', detail: 'Assumed'})
     }
