@@ -397,6 +397,20 @@ pub fn called(text: &[char], offset: usize) -> Option<String> {
     None
 }
 
+/// The name of the `macro_rules` whose rules are around an offset.
+pub fn macro_around(text: &[char], offset: usize) -> Option<String> {
+    let items = tokens(text);
+    let starts = (0..items.len()).filter(|&i| says(&items, i, &["macro_rules", "!"]) && i + 3 < items.len());
+    let mut around = starts.filter(|&i| items[i + 3].start <= offset && offset < items[closing(&items, i + 3)].end);
+    around.next_back().map(|i| items[i + 2].text.clone())
+}
+
+/// Where a file calls the macro of this name.
+pub fn calls(text: &[char], name: &str) -> Vec<usize> {
+    let items = tokens(text);
+    (0..items.len()).filter(|&i| says(&items, i, &[name, "!"])).map(|i| items[i].start).collect()
+}
+
 /// The start, end and words of each `unsafe impl` of `Send` or `Sync`, which has no body to prove.
 pub fn thread_impls(text: &[char]) -> Vec<(usize, usize, String)> {
     let (items, mut found) = (tokens(text), vec![]);

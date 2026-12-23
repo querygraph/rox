@@ -12,7 +12,7 @@ use crate::krate::{Crate, without_off_modules, without_paths};
 use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
-use crate::source::{Copy, Function, Text, blank, called, get, last, loops, macros, put, string, text, thread_impls};
+use crate::source::{Copy, Function, Text, blank, called, calls, get, last, loops, macro_around, macros, put, string, text, thread_impls};
 use crate::without::{self, Cuts, Lost};
 use crate::{Unavailable, examples, rounds};
 use serde_json::json;
@@ -808,7 +808,9 @@ impl Check {
                 for goal in &problem.goals {
                     self.explain(key, Reason { line: goal.line, message: explain::safety(goal), goal: goal.text.clone() });
                 }
-            } else if !file.is_some_and(|file| self.set_macro_aside(file, offset, problem) || self.unshare(file, offset)) {
+            } else if !file
+                .is_some_and(|file| self.set_macro_aside(file, offset, problem) || self.set_callers_aside(file, offset, problem) || self.unshare(file, offset))
+            {
                 let stop = Place { file: name.to_string(), line: problem.line, message: problem.message.clone() };
                 places.extend(file.map(|_| (name.to_string(), offset)));
                 if !stops.contains(&stop) {
@@ -862,6 +864,41 @@ impl Check {
             };
             let place = format!("{message}, where {} line {} uses `{name}!`", self.files[user].name, problem.line);
             self.explain(key, Reason::new(self.entries[key].verdict.line, place));
+        }
+        self.aside.len() > before
+    }
+
+    /// Set aside the functions that call a macro of this crate, if the problem is inside that macro. Nothing reads a macro that isn't called.
+    /// False if that sets nothing new aside, or if a call isn't in a function.
+    fn set_callers_aside(&mut self, at: usize, offset: usize, problem: &Problem) -> bool {
+        let Some(name) = macro_around(&self.files[at].plain, offset) else { return false };
+        let (mut names, mut callers) = (vec![name], BTreeSet::new());
+        let mut next = 0;
+        while let Some(name) = names.get(next).cloned() {
+            for file in 0..self.files.len() {
+                for call in calls(&self.files[file].plain, &name) {
+                    if self.is_cut(file, call) {
+                        continue;
+                    }
+                    if let Some(key) = self.owner(file, call).filter(|&key| call > self.entries[key].function.body) {
+                        callers.insert(key);
+                    } else if let Some(other) = macro_around(&self.files[file].plain, call) {
+                        if !names.contains(&other) {
+                            names.push(other);
+                        }
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            next += 1;
+        }
+        let before = self.aside.len();
+        let place = format!("{}, in `{}!` at {} line {}", explain::unread(&problem.message), names[0], self.files[at].name, problem.line);
+        for key in callers {
+            if self.aside.insert(key) {
+                self.explain(key, Reason::new(self.entries[key].verdict.line, place.clone()));
+            }
         }
         self.aside.len() > before
     }

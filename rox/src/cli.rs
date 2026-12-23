@@ -34,7 +34,7 @@ Option of both:
   --visible         read a JSON object from standard input, with the text of files by full path, and use it in place of what is saved
 
 Exit status: 0 if every function is proved safe, never panics beyond its rule and keeps its rules, 1 if not, which includes code that
-Rattle or Rox can't read, and 2 if the check couldn't run.
+Rattle or Rox can't read and a file without functions in a crate that has some, and 2 if the check couldn't run.
 ";
 
 #[derive(Default)]
@@ -175,6 +175,11 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         say(serde_json::to_string_pretty(&report).map_err(|error| Unavailable(error.to_string()))?);
     } else {
         show(&report, &of, &shown, start.elapsed().as_secs_f64());
+    }
+    // To look at nothing isn't a success. A person may have named `lib.rs` and meant the crate.
+    if of_file && shown.is_empty() && report.approvals.is_empty() && !report.functions.is_empty() {
+        rattle::say(&format!("rox: {only} has no functions of its own. Name the crate's folder to see all {} in the crate.", report.functions.len()));
+        return Ok(1);
     }
     let held = report.approvals.iter().all(|each| ["approved", "not checked"].contains(&each.standing));
     Ok(u8::from(!(held && report.refused.is_empty() && shown.iter().all(|v| settled(v)))))

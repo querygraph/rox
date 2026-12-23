@@ -264,6 +264,19 @@ fn a_field_whose_drop_may_panic() {
     assert_eq!((panics(&never), never.builds), (vec!["unknown"], 2));
 }
 
+/// Rattle names the place in the macro, and only its callers need it.
+#[test]
+fn a_problem_inside_a_macro_that_functions_call() {
+    let code = "macro_rules! low { () => { 1u8 as odd } }\nmacro_rules! high { () => { low!() } }\nfn a() { low!(); }\nfn b() { high!(); }\nfn c() {}\n";
+    let answer = |text: &str| if text.contains("{ low!(); }") { no(vec![problem("nothing named `odd` is in scope", "src/file.rs", 1, 35)]) } else { yes() };
+    let one = report(code, false, answer, |_| yes());
+    assert_eq!((panics(&one), one.builds, one.refused.len()), (vec!["unknown", "unknown", "never"], 2, 0));
+    assert!(one.functions[1].reasons[0].message.contains("in `low!`"), "{:?}", one.functions[1]);
+    // A call in place of an item could write anything.
+    let refuse = |_: &str| no(vec![problem("nothing named `odd` is in scope", "src/file.rs", 1, 35)]);
+    assert_eq!(report(&format!("{code}low!();\n"), false, refuse, |_| yes()).refused.len(), 1);
+}
+
 /// Rattle reads what a `cfg` turns off, and can stop there. Nothing of it is built, so Rox leaves it out and goes on.
 #[test]
 fn what_is_off_and_refused() {
