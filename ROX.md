@@ -36,6 +36,7 @@ All five milestones work on the cases below. Everything is local: **no remote, n
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
 | Real crates | `tools/trial.py --crates`. RESULTS.md has the table. |
 | The packaged extension, and the core with a toy language, in a real VS Code | `editors/vscode/test_host.py`, about 15 seconds |
+| A verdict stays when a file is written again with the same text, and goes when it changes | `editors/core/test/toy/host.js` |
 | Approvals that a build can check | `rox check --approved`, `tests/test_approvals.py` |
 
 `python3 -m unittest discover -s tests` and `python3 editors/vscode/build.py` run the tests that need no container.

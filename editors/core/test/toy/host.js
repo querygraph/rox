@@ -38,6 +38,15 @@ async function run() {
   const first = await check('first')
   assert.deepEqual([first.verdict, first.rule, first.facts, first.problems, first.title], ['proved', 'new', {line: 2}, [], '$(verified-filled) Toy: first · yes'])
   assert.equal(await execute('toy.approveRule'), first.digest)
+
+  // The system may report a write late, or a write of the same text. Neither makes a verdict stale, but a real change does.
+  await fs.writeFile(file, doc.getText())
+  await new Promise(resolve => setTimeout(resolve, 2000))
+  assert.equal(await title('first'), '$(verified-filled) Toy: yes', 'a write of the same text dropped the verdict')
+  await fs.writeFile(file, doc.getText() + 'fourth = yes\n')
+  await until(async () => /Verify first/.test(await title('first')), 'a stale verdict stayed')
+  await until(() => doc.getText().includes('fourth'), 'the editor did not read the file again')
+
   await check('second')
   await execute('toy.approveRule')
   assert.equal(await title('third'), '$(circle-slash) Toy: no')

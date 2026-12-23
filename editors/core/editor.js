@@ -88,6 +88,14 @@ async function install(context, adapter) {
     if (state && (state.file === uri.fsPath || state.snapshot?.watched.has(uri.fsPath))) reset('Source changed · verify again')
   }
 
+  // The system can report a write late, or a write of the same text. Only other bytes make a result stale.
+  async function written(uri) {
+    const now = state
+    if (!now?.snapshot?.watched.has(uri.fsPath)) return invalidate(uri)
+    const same = await now.capture().then(taken => snapshots.same(now.snapshot, taken), () => false)
+    if (!same && state === now) invalidate(uri)
+  }
+
   function report(problems, snapshot) {
     const grouped = new Map()
     for (const problem of problems) {
@@ -175,10 +183,10 @@ async function install(context, adapter) {
       const snapshot = await capture()
       if (!current()) return
       reset()
-      state = Object.assign(attempt, {id: item.id, shown: item.shown, snapshot, title: '$(sync~spin) ' + name + ': Checking ' + item.shown})
+      state = Object.assign(attempt, {id: item.id, shown: item.shown, snapshot, capture, title: '$(sync~spin) ' + name + ': Checking ' + item.shown})
       attempt.watches = [...new Set([...snapshot.watched].map(file => path.dirname(file)))].map(folder => {
         const watch = workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), '*'))
-        for (const on of ['onDidChange', 'onDidCreate', 'onDidDelete']) watch[on](invalidate)
+        for (const on of ['onDidChange', 'onDidCreate', 'onDidDelete']) watch[on](written)
         return watch
       })
       update()
