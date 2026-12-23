@@ -174,12 +174,8 @@ impl Check {
     pub fn new(of: Arc<Crate>, past: Option<&Path>) -> Check {
         let files: Vec<File> = of.files.iter().map(|(name, text)| File::new(name, text, &of)).collect();
         let fields = rules::structs(files.iter().map(|f| f.text.as_slice()));
-        let mut sources = serde_json::Map::new();
-        for (name, text) in of.texts() {
-            sources.insert(name.clone(), json!(sha256(string(text).as_bytes())));
-        }
-        let mut report = Report::new(of.folder.to_string_lossy().into_owned(), &of.features, sources);
-        report.generated = of.generated.iter().map(|(name, text)| (name.clone(), json!(sha256(string(text).as_bytes())))).collect();
+        let mut report = Report::new(of.folder.to_string_lossy().into_owned(), &of.features, digests(of.texts()));
+        report.generated = digests(&of.generated);
         let (mut entries, mut firsts) = (vec![], vec![]);
         for (i, file) in files.iter().enumerate() {
             firsts.push(entries.len());
@@ -1541,6 +1537,11 @@ fn call_it(name: &str, library: &str, package: &mut Package) {
     if let Some(root) = package.files.get_mut(&package.root).filter(|_| !is_said) {
         *root += &format!("\n#[allow(unused_extern_crates)]\nextern crate {library} as {name};\n");
     }
+}
+
+/// The SHA-256 of each file.
+pub fn digests<'a>(files: impl IntoIterator<Item = &'a (String, Text)>) -> serde_json::Map<String, serde_json::Value> {
+    files.into_iter().map(|(name, text)| (name.clone(), json!(sha256(string(text).as_bytes())))).collect()
 }
 
 /// The Rust files of a crate alone, without its tests.

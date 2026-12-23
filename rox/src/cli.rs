@@ -25,6 +25,7 @@ PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
 Options of `rox check`:
   --ends            also say which functions always end, which takes longer
   --examples        also run the functions that may panic, on small and extreme values, to find an input that shows it
+  --crate NAME      check a crate that the project at PATH uses, as that project uses it. NAME can have a version
   --approved FILE   also fail if a rule isn't the one that was approved, going by a file that the editor exported
   --json            print a report for other tools
   --progress        print a JSON line on standard error before each build
@@ -46,7 +47,7 @@ Rattle or Rox can't read and a file without functions in a crate that has some, 
 #[derive(Default)]
 struct Options {
     command: String,
-    /// The crate to copy.
+    /// The crate to copy, or to check in place of the project.
     name: String,
     path: Option<PathBuf>,
     approved: Option<PathBuf>,
@@ -70,6 +71,8 @@ impl Options {
                 options.switches.push(word);
             } else if let Some(file) = word.strip_prefix("--approved=").filter(|_| options.command == "check") {
                 options.approved = Some(file.into());
+            } else if word == "--crate" && options.command == "check" {
+                options.name = words.next().filter(|name| !name.is_empty()).ok_or("`--crate` needs a name.")?;
             } else if word == "--approved" && options.command == "check" {
                 options.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
             } else if word.starts_with('-') || options.path.is_some() || options.command == "setup" {
@@ -152,7 +155,12 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         Visible::new()
     };
     let path = resolve(options.path.as_deref().unwrap_or(std::path::Path::new(".")));
-    let of = Arc::new(krate::find_with(&path, &visible, options.has("--build-scripts"))?);
+    let project = Arc::new(krate::find_with(&path, &visible, options.has("--build-scripts"))?);
+    let is_other = !options.name.is_empty();
+    let of = if is_other { krate::named(&project.closure(), &options.name, |c| &c.name)?.clone() } else { project.clone() };
+    if !of.unread.is_empty() {
+        return Err(Unavailable(format!("Rattle can't check {}: {}.", of.name, of.unread)));
+    }
     let only = relative(&path, &of.folder);
     if options.command == "functions" {
         say(file::outline(&of, &only)?);
@@ -169,6 +177,9 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     };
     let past = (!options.has("--fresh")).then(rattle::cache);
     let mut report = check::check_again(of.clone(), &build, options.has("--ends"), options.has("--examples"), past.as_deref())?;
+    if is_other {
+        report.workspace = check::digests(project.beside_only(&of));
+    }
     if let Some(approved) = &options.approved {
         let digest = |file: &str, id: &str| {
             let verdict = report.functions.iter().find(|v| v.file == file && v.id == id)?;
@@ -176,11 +187,14 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         };
         report.approvals = approvals::compare(approved, &of, digest)?;
     }
-    let of_file = path.extension().is_some_and(|e| e == "rs");
+    let of_file = !is_other && path.extension().is_some_and(|e| e == "rs");
     let shown: Vec<&Verdict> = report.functions.iter().filter(|v| !of_file || v.file == only).collect();
     if options.has("--json") {
         say(serde_json::to_string_pretty(&report).map_err(|error| Unavailable(error.to_string()))?);
     } else {
+        if is_other {
+            say(format!("{}, as {} uses it", of.name, path.display()));
+        }
         show(&report, &of, &shown, start.elapsed().as_secs_f64());
     }
     // To look at nothing isn't a success. A person may have named `lib.rs` and meant the crate.

@@ -2,9 +2,9 @@
 
 use crate::{Folder, no, panics, problem, safe, yes};
 use rox::cargo::uses_others;
-use rox::check::check;
+use rox::check::{check, digests};
 use rox::file::outline;
-use rox::krate::{Visible, find};
+use rox::krate::{Visible, find, named};
 use rox::rattle::{Crates, place};
 use rox::source::get;
 use std::path::{Path, PathBuf};
@@ -196,4 +196,30 @@ fn what_another_crate_gave_a_type() {
     let report = check(Arc::new(find(&app, &Default::default()).unwrap()), &build, false, false).unwrap();
     let of = |name: &str| report.functions.iter().find(|f| f.id == name).map(|f| f.safe).unwrap();
     assert_eq!((of("g"), of("h")), ("unknown", "yes, if"));
+}
+
+#[test]
+fn a_crate_can_be_named_and_is_as_the_project_uses_it() {
+    let top = Folder::default();
+    let low =
+        package(&top, "low", "#[cfg(feature = \"more\")] pub fn more() {} pub fn a() {}", "[features]\nmore = []\n[dev-dependencies]\nisnt-there = \"9\"");
+    let about = std::fs::read(low.join("Cargo.toml")).unwrap();
+    let app = package(&top, "app", "", "low = { path = \"../low\", features = [\"more\"] }");
+    lock(&app);
+    let found = find(&app, &Default::default()).unwrap();
+    let all = found.closure();
+    let of = named(&all, "low", |c| &c.name).unwrap();
+    assert!(Arc::ptr_eq(of, named(&all, "low@0.1.0", |c| &c.name).unwrap()));
+    assert!(named(&all, "lo", |c| &c.name).is_err_and(|why| why.0.contains("doesn't use a crate `lo`")));
+    assert_eq!(of.features, ["more"]);
+
+    let report = check(of.clone(), &|crates: &Crates| Ok(crates.keys().map(|name| (name.clone(), yes())).collect()), false, false).unwrap();
+    assert_eq!(report.functions.len(), 2);
+    let own = digests(of.texts());
+    assert!(own.len() == 2 && own.contains_key("lib.rs"), "{own:?}");
+    assert_eq!(report.sources, own);
+    assert_eq!(own["../Cargo.toml"], rox::rules::sha256(&about), "the author's file as it is, though a crate that its tests need isn't there");
+    let beside: Vec<&str> = found.beside_only(of).map(|(name, _)| name.as_str()).collect();
+    assert!(beside.contains(&"../Cargo.toml") && beside.contains(&"../Cargo.lock"), "{beside:?}");
+    assert!(!beside.iter().any(|name| name.contains("low")), "{beside:?}");
 }

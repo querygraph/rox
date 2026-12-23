@@ -87,6 +87,10 @@ pub struct Report {
     pub target: &'static str,
     /// The SHA-256 of each file that was checked.
     pub sources: Map<String, Value>,
+    /// The same for the files of the project that uses this crate, if the check was asked for by the crate's name. They choose its features and
+    /// the versions of what it uses, and aren't part of it.
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub workspace: Map<String, Value>,
     /// The same for each file that a build script wrote and an `include!` brought in. They aren't part of the crate as it is published.
     #[serde(skip_serializing_if = "Map::is_empty")]
     pub generated: Map<String, Value>,
@@ -121,6 +125,7 @@ impl Report {
 
             sources,
             program: program(),
+            workspace: Map::new(),
             generated: Map::new(),
             functions: vec![],
             refused: vec![],

@@ -147,6 +147,12 @@ impl Crate {
         found
     }
 
+    /// What is beside this project, without the files of one crate that it uses.
+    pub fn beside_only(&self, of: &Crate) -> impl Iterator<Item = &(String, Text)> {
+        let own: BTreeSet<PathBuf> = of.texts().map(|(name, _)| resolve(&of.folder.join(name))).collect();
+        self.beside.iter().filter(move |(name, _)| !own.contains(&resolve(&self.folder.join(name))))
+    }
+
     /// Every text that decides what is checked.
     pub fn texts(&self) -> impl Iterator<Item = &(String, Text)> {
         self.own_texts().chain(&self.beside)
@@ -168,6 +174,16 @@ fn as_saved(made: &[char], shown: &[char], saved: &[char]) -> Text {
         if shown == one && !is_ours { saved.to_vec() } else { one.to_vec() }
     };
     made.split(|&c| c == '\n').map(line).collect::<Vec<_>>().join(&'\n')
+}
+
+/// The one that a person means by `NAME`, `NAME@VERSION` or `NAME VERSION`.
+pub fn named<'a, T>(all: &'a [T], name: &str, full: impl Fn(&T) -> &str) -> Result<&'a T, Unavailable> {
+    let is_meant = |full: &str| full == name || full.replacen(' ', "@", 1) == name || full.split(' ').next() == Some(name);
+    match all.iter().filter(|each| is_meant(full(each))).collect::<Vec<_>>().as_slice() {
+        [] => Err(Unavailable(format!("This project doesn't use a crate `{name}`."))),
+        [one] => Ok(one),
+        many => Err(Unavailable(format!("Say which one: {}.", many.iter().map(|each| full(each).replacen(' ', "@", 1)).collect::<Vec<_>>().join(", ")))),
+    }
 }
 
 /// A full path without links. What isn't there keeps the name that it was given.

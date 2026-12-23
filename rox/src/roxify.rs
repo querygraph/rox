@@ -401,13 +401,7 @@ pub fn roxify(name: &str, path: &Path, build: &Build, may: May) -> Result<Made, 
     let project = krate::resolve(path);
     let project = if project.ends_with("Cargo.toml") { project.parent().unwrap_or(&project).to_path_buf() } else { project };
     let (found, _) = cargo::packages(&project.join("Cargo.toml"), &Default::default())?;
-    let of_name = |full: &str| full == name || full.replacen(' ', "@", 1) == name || full.split(' ').next() == Some(name);
-    let those: Vec<_> = found.iter().skip(1).filter(|f| of_name(&f.name)).collect();
-    let each = match those.as_slice() {
-        [] => return Err(no(format!("This project doesn't use a crate `{name}`."))),
-        [one] => *one,
-        many => return Err(no(format!("Say which one: {}.", many.iter().map(|f| f.name.replacen(' ', "@", 1)).collect::<Vec<_>>().join(", ")))),
-    };
+    let each = krate::named(found.get(1..).unwrap_or_default(), name, |f| &f.name)?;
     if each.near {
         return Err(no(format!("{} is in a folder of yours already, so you can change it there.", each.name)));
     }
