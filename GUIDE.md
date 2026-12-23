@@ -559,7 +559,9 @@ A method in `impl Trait for T` can't have a rule yet.
 | `rox functions PATH` | Lists the functions of a file |
 | `rox roxify NAME` | Copies a crate that you use, changed so that Rattle can check more of it |
 
-| Option of `rox check` | Does |
+With `rox check`, you can use these options:
+
+| Option | Does |
 |---|---|
 | `--examples` | Runs functions that may panic, to find an input that shows it |
 | `--ends` | Also says which functions always end |
@@ -581,6 +583,6 @@ Rattle checks each function against what the functions it calls promise. So if o
 
 Rox therefore starts by assuming that every function is safe and never panics, and asks Rattle for a proof. For each function that fails, it takes the promise back and asks again. It goes on until one build passes with all the promises that are left. Only that build counts, and Rox reports what it proved.
 
-Rattle's proofs are checked by [AnTT](https://github.com/anthropics/rattle), a small program for checking logic. Rattle produces the proof, and AnTT decides whether it holds.
+Rattle's proofs are checked by [AnTT](https://github.com/anthropics/rattle), the proof checker that comes with it. Rattle produces the proof, and AnTT decides whether it holds.
 
 The source of Rox is [on GitHub](https://github.com/querygraph/rox), under the Apache 2.0 licence. [ROX.md](https://github.com/querygraph/rox/blob/main/ROX.md) says where the project stands and what comes next.
