@@ -381,10 +381,15 @@ impl Check {
     /// Work out afresh what to leave out. If we can't, say where and why, and change nothing.
     fn leave_out(&mut self, names: &str) -> Result<(), (Place, String)> {
         let mut before = Lost::default();
-        for lost in self.uses().iter().filter_map(|c| c.lost.as_ref()).map(Lost::outside) {
-            before.names.extend(lost.names);
+        for lost in self.uses().iter().filter_map(|c| c.lost.as_ref()).map(Lost::passed_on) {
             before.methods.extend(lost.methods);
             before.own_methods.extend(lost.own_methods);
+        }
+        for (name, each) in &self.present {
+            // It can pass on what it uses itself.
+            let each = &self.others[&each.name];
+            let names = [each.clone()].into_iter().chain(each.uses()).filter_map(|c| Some(c.lost.as_ref()?.names.clone())).flatten().collect();
+            before.outside.insert(name.clone(), names);
         }
 
         // A macro can name a module, so we look in every file that is there, and not only in those we know of.
@@ -404,9 +409,13 @@ impl Check {
         (self.lost, self.cuts) = (Some(found.lost), found.cuts);
         for key in 0..self.entries.len() {
             let Entry { file, function, verdict, .. } = &self.entries[key];
-            let line = verdict.line;
             if (found.asides.contains(&(verdict.file.clone(), function.name_at)) || self.is_cut(*file, function.start)) && self.aside.insert(key) {
-                self.explain(key, Reason::new(line, format!("this needs {names}, or something here that does")));
+                let at = |offset| (verdict.file.clone(), offset);
+                let reason = match found.words.range(at(function.start)..at(function.end)).next() {
+                    Some(((_, offset), word)) => Reason::new(self.files[*file].line(*offset), format!("this needs `{word}`, which Rox left out")),
+                    None => Reason::new(verdict.line, format!("this needs {names}, or something here that does")),
+                };
+                self.explain(key, reason);
             }
         }
         Ok(())

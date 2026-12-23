@@ -300,3 +300,48 @@ fn a_lost_method_belongs_to_its_type() {
     assert_eq!(lost_in(one, "fn f() { A::new() } fn g() { B::new() } fn h(b: B) { b.new() }"), ["A::new", "T::t", "f", "h"]);
     assert_eq!(lost_in(one, "type C = A; use one::B as D; fn f() { C::new() } fn g() { D::new() }"), ["A::new", "T::t", "f", "g"]);
 }
+
+/// Only what is in braces is a name. The rest is a message.
+#[test]
+fn names_in_a_format_string() {
+    let code = |text: &str| format!("use serde::load; fn f(v: u8) {{ format!(\"{text}\") }}");
+    for text in ["load of {v}", "{v:?} load", "{{v}} load"] {
+        assert_eq!(asides(&code(text)), [""; 0], "{text}");
+    }
+    for text in ["{load}", "{v} {load:?}", "{v:load$}", "{v:>1$.load$}"] {
+        assert_eq!(asides(&code(text)), ["f"], "{text}");
+    }
+}
+
+#[test]
+fn the_word_that_made_a_function_go() {
+    let code = text("fn g() { serde::load(); } struct A(serde::Value); fn free() {} fn f() { let a = A; }");
+    let found = without(&[("lib.rs", &code)], &[("serde".to_string(), vec![text(SERDE)])], &[], Lost::default()).unwrap();
+    assert_eq!(found.words.into_values().collect::<Vec<_>>(), ["serde", "A"]);
+}
+
+/// A name that `low` lost is another `new` than ours, unless a path or a `use` leads there.
+#[test]
+fn a_name_that_another_crate_lost_needs_a_path() {
+    let gone = |code: &str| {
+        let before = Lost { outside: [("low".to_string(), ["new".to_string(), "Gone".to_string()].into())].into(), ..Lost::default() };
+        left_of(code, before, "none", "").unwrap().1
+    };
+    assert_eq!(
+        gone("struct A; impl A { fn new() {} } fn new() {} fn f() { new(); A::new() } fn g() { low::fine() } fn h() { low::new() } fn i() { low::a::new() }"),
+        ["h", "i"]
+    );
+    for lead in [
+        "use low::part;",
+        "use low::a::part;",
+        "use low::a::part::{self, b};",
+        "use low::a as part;",
+        "use low::a; use a::b as part;",
+        "extern crate low as part;",
+    ] {
+        assert_eq!(gone(&format!("{lead} fn f() {{ part::new() }} fn g() {{ part::fine() }}")), ["f"], "{lead}");
+    }
+    assert_eq!(gone("use low::*; fn f() { new() } fn g() {}"), ["f"]);
+    assert_eq!(gone("fn f() { use low::{fine, Gone}; Gone } fn g() { use low::{fine}; fine() }"), ["f"]);
+    assert_eq!(gone("use low::Gone as Other; fn f() { let x = Other; }"), ["f"]);
+}
