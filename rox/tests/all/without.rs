@@ -648,6 +648,22 @@ fn an_import_of_a_module_and_a_lost_function() {
     assert_eq!(of("fn f() {}"), (1, 0, 0));
 }
 
+/// A macro that writes each item it gets by itself loses only the one that is lost. Any other macro loses all.
+#[test]
+fn one_item_of_a_call() {
+    let each = "macro_rules! f { ($(fn $n:ident($a:ident: $t:ty) $b:block)+) => { $(f! { @one fn $n($a: $t) $b })+ }; (@one fn $n:ident($a:ident: $t:ty) $b:block) => { pub fn $n($a: $t) $b }; }";
+    let of = |rules: &str, code: &str| left(&format!("{rules} {code}")).unwrap().strip_prefix(rules).unwrap().trim().to_string();
+    let call = "f! { fn a(v: §serde::Value) {} fn b(v: u8) {} } fn c() { a(1) } fn d() { b(1) }";
+    let left = of(each, call);
+    assert!(left.contains("fn b(v: u8) {}") && !left.contains("fn a(") && left.ends_with("-c"), "{left}");
+    // With all of them lost, the call goes.
+    let none = of(each, "struct Gone(§str); f! { fn a(v: Gone) {} fn b(v: Gone) {} } fn d() {}");
+    assert!(!none.contains("f!") && none.contains("fn d() {}"), "{none}");
+    // This one writes something for the whole call, so the items don't stand alone.
+    let table = "macro_rules! f { ($(fn $n:ident($a:ident: $t:ty) $b:block)+) => { $(fn $n($a: $t) $b)+ pub const ALL: &[&str] = &[$(stringify!($n)),+]; } }";
+    assert!(!of(table, call).contains("fn b("), "{}", of(table, call));
+}
+
 /// Rattle wants `unsafe` before a foreign block. A block that is left out takes it along, and what is in a macro stays.
 #[test]
 fn a_foreign_block() {

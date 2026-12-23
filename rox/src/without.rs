@@ -1396,8 +1396,8 @@ impl<'a> Walk<'a> {
             || self.heard.crates.iter().any(|library| !self.paths.is_own(library) && self.rules.of(library, self.missing).iter().any(gives))
     }
 
-    /// Lose what a call of a macro of this crate writes, as if it stood here.
-    fn lose_made(&mut self, path: &[&str], name: &str, given: &[Token], call: &Item, in_impl: bool) -> bool {
+    /// What a call of a macro writes, for each macro that it could mean. None if we can't tell.
+    fn made_by(&self, path: &[&str], name: &str, given: &[Token], call: &Item) -> Option<Vec<Vec<Token>>> {
         // `use crate::__call as call;`
         let imported = self.imported(name).filter(|(_, source)| path.is_empty() && source != &name);
         let is_rules =
@@ -1427,7 +1427,7 @@ impl<'a> Walk<'a> {
         let mut all: Vec<_> = here.into_iter().chain(elsewhere.into_iter().filter(|made| !is_from_here || made.is_some())).collect();
         if is_theirs_too {
             // Which one it is, we can't tell.
-            return false;
+            return None;
         }
         if all.is_empty() || !is_ours {
             // `other::call!`, or `use other::call;` first.
@@ -1445,8 +1445,13 @@ impl<'a> Walk<'a> {
             }
         }
         let made: Option<Vec<Vec<Token>>> = all.into_iter().collect();
-        let Some(made) = made.filter(|made| !made.is_empty() && self.within < DEEPEST) else { return false };
+        made.filter(|made| !made.is_empty() && self.within < DEEPEST)
+    }
 
+    /// Lose what a call of a macro of this crate writes, as if it stood here.
+    fn lose_made(&mut self, path: &[&str], name: &str, given: &[Token], call: &Item, in_impl: bool) -> bool {
+        let Some(made) = self.made_by(path, name, given, call) else { return false };
+        let outer = if self.within == 0 { call.at } else { self.call };
         let before = self.lost.clone();
         for items in &made {
             let mut walk = Walk {
@@ -1469,15 +1474,59 @@ impl<'a> Walk<'a> {
                 return false;
             }
         }
-        self.cut(call.first, call.end);
         true
     }
+
+    /// Lose only some of the items that a macro gets, if it writes each by itself: `f! { fn a() { .. } fn b() { .. } }`.
+    /// It does if the call writes the same as one call for each item does, one after the other, with all of them and with those that stay.
+    fn lose_parts(&mut self, call: &Item, bang: usize, in_impl: bool) -> bool {
+        let (items, end) = (self.items, closing(self.items, bang + 1).min(call.end));
+        if self.within > 0 || !call.attributes.is_empty() || self.loses(call.start, bang + 1) || self.refuses(call.start, bang + 1) {
+            return false;
+        }
+        let parts = split(items, bang + 2, end);
+        let (gone, stay): (Vec<&Item>, Vec<&Item>) =
+            parts.iter().partition(|part| self.loses(part.first, part.end + 1) || self.refuses(part.first, part.end + 1));
+        if gone.is_empty() || stay.is_empty() {
+            return false;
+        }
+        let (path, name) = (before_in_path(items, bang - 1), word(&items[bang - 1]));
+        let texts = |made: Vec<Vec<Token>>| made.into_iter().map(|each| each.into_iter().map(|t| t.text).collect()).collect::<Vec<Vec<String>>>();
+        let writes = |given: &[Token]| self.made_by(&path, name, given, call).map(texts);
+        let is_each_alone = |some: &[&Item]| {
+            let given: Vec<Token> = some.iter().flat_map(|part| items[part.first..part.end + 1].iter().cloned()).collect();
+            let alone: Option<Vec<_>> = some.iter().map(|part| writes(&items[part.first..part.end + 1])).collect();
+            let joined = alone.filter(|alone| alone.windows(2).all(|two| two[0].len() == two[1].len()));
+            let joined = joined.map(|alone| (0..alone[0].len()).map(|i| alone.iter().flat_map(|made| made[i].clone()).collect()).collect::<Vec<Vec<String>>>());
+            joined.is_some() && joined == writes(&given)
+        };
+        let first = parts.first().is_none_or(|part| part.first == bang + 2);
+        if !first || !is_each_alone(&parts.iter().collect::<Vec<_>>()) || !is_each_alone(&stay) {
+            return false;
+        }
+        let before = self.lost.clone();
+        for part in &gone {
+            if !self.lose_made(&path, name, &items[part.first..part.end + 1], call, in_impl) {
+                self.lost = before;
+                return false;
+            }
+        }
+        for part in &gone {
+            self.cut(part.first, part.end);
+        }
+        true
+    }
+
     /// Lose all that a macro's call can write. False if we can't tell what that is.
     fn lose_written(&mut self, call: &Item, in_impl: bool) -> bool {
         let items = self.items;
         let Some(bang) = (call.at + 1..call.end).find(|&i| items[i].is("!")).filter(|bang| bang + 1 < call.end) else { return false };
+        if self.lose_parts(call, bang, in_impl) {
+            return true;
+        }
         let given = &items[bang + 2..closing(items, bang + 1).min(call.end)];
         if self.lose_made(&before_in_path(items, bang - 1), word(&items[bang - 1]), given, call, in_impl) {
+            self.cut(call.first, call.end);
             return true;
         }
         let name = word(&items[bang - 1]);

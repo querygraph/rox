@@ -48,10 +48,13 @@ fn a_macro_that_only_wraps_items() {
     let off = "macro_rules! off { ($($item:item)*) => { $( )* } }";
     assert!(left(&format!("{off} off! {{ fn f(v: serde::Value) {{}} }}")).is_some());
     // These could write something of their own, so all goes, with that.
-    for other in ["($($item:item)*) => { $( $item )* fn more() {} }", "($($item:item)*) => { mod a { $( $item )* } }", "($($item:tt)*) => { $( $item )* }"] {
+    for other in ["($($item:item)*) => { $( $item )* fn more() {} }", "($($item:item)*) => { mod a { $( $item )* } }"] {
         let found = left(&format!("macro_rules! odd {{ {other} }} odd! {{ fn f(v: serde::Value) {{}} fn h() {{}} }} fn g() {{ h() }}")).unwrap();
         assert!(!found.0.contains("odd!") && found.1 == ["g"], "{other}: {found:?}");
     }
+    // This one can't, whatever it gets.
+    let same = left("macro_rules! same { ($($item:tt)*) => { $( $item )* } } same! { fn f(v: serde::Value) {} fn h() {} } fn g() { h() }").unwrap();
+    assert!(same.0.contains("same! { fn h() {} }") && same.1.is_empty(), "{same:?}");
 }
 
 #[test]
