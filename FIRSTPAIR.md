@@ -38,3 +38,7 @@ publish_rox_guide --no-deploy
 ```
 
 Then commit and push what that changed in First Pair, which deploys it. Compare the public [PDF](https://firstpair.org/rox/pdf/) and [EPUB](https://firstpair.org/rox/epub/) with the build, and open [the reader](https://firstpair.org/read/rox/) and [its chapters](https://firstpair.org/read/rox/chapters/).
+
+## Published editions
+
+- **0.2.0-7c151140**, 2026-12-23: the first edition, with [Rox 0.2.0](https://github.com/querygraph/rox/releases/tag/v0.2.0). It has 21 pages and 15 chapters. First Pair published it in [d50aeee](https://github.com/firstpair/firstpair/commit/d50aeee). The public PDF and EPUB matched the build.
