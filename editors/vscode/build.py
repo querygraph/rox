@@ -11,7 +11,7 @@ if '--manifest' in sys.argv:
 subprocess.run(['node', '--test', *map(str, sorted([*core.glob('test/*.test.js'), *here.glob('test/*.test.js')]))], cwd=here, check=True)
 files = {name: here / name for name in ('package.json', 'extension.js', 'adapter.js', 'README.md')}
 files |= {f'core/{p.name}': p for p in core.glob('*.js')}
-files |= {'tool/bin/rox': root / 'bin/rox'} | {f'tool/rox/{p.name}': p for p in (root / 'rox').glob('*.py')}
+files |= {'tool/bin/rox': root / 'bin/rox'} | {f'tool/rox/{p.name}': p for p in [*(root / 'rox').glob('*.py'), root / 'rox/prover.json']}
 package = json.loads(made)
 target = root / f"_build/{package['name']}-{package['version']}.vsix"
 target.parent.mkdir(exist_ok=True)

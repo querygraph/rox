@@ -14,6 +14,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "SettingsError::fmt",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -25,6 +29,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "SettingsError::from",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -42,6 +50,10 @@
     }
    ],
    "rules": [],
+   "id": "parse_settings",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -79,10 +91,16 @@
     }
    ],
    "rules": [],
+   "id": "main",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   }
  ],
  "refused": [],
  "notes": [],
+ "aside": [],
+ "approvals": [],
  "builds": 2
 }

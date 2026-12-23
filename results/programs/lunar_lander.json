@@ -14,6 +14,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Pilot::throttle",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": true
   },
   {
@@ -25,6 +29,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Asleep::name",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -36,6 +44,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Braker::name",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -53,6 +65,10 @@
     }
    ],
    "rules": [],
+   "id": "Braker::throttle",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -75,6 +91,10 @@
     }
    ],
    "rules": [],
+   "id": "fly",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -117,10 +137,16 @@
     }
    ],
    "rules": [],
+   "id": "main",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   }
  ],
  "refused": [],
  "notes": [],
+ "aside": [],
+ "approvals": [],
  "builds": 2
 }

@@ -413,7 +413,7 @@ class _Check:
         self.built = getattr(self, 'built', {})
         for name in names:
             package = self._marked_package() if name == self.marked else self._plain_package()
-            package.uses = self._packages(name == self.marked)
+            package.uses, package.called = self._packages(name == self.marked), self.crate.library
             self.built[name] = package
         return self.build({name: self.built[name] for name in names})
 

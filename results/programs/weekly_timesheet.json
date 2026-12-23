@@ -25,6 +25,10 @@
     }
    ],
    "rules": [],
+   "id": "Time::minutes",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -36,6 +40,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Time::from_str",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -73,6 +81,10 @@
     }
    ],
    "rules": [],
+   "id": "Shift::parse",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -90,6 +102,10 @@
     }
    ],
    "rules": [],
+   "id": "Shift::paid_minutes",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -101,6 +117,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "hours_and_minutes",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -143,10 +163,16 @@
     }
    ],
    "rules": [],
+   "id": "main",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   }
  ],
  "refused": [],
  "notes": [],
+ "aside": [],
+ "approvals": [],
  "builds": 2
 }

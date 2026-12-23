@@ -20,6 +20,10 @@
     }
    ],
    "rules": [],
+   "id": "Board::new",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -47,6 +51,10 @@
     }
    ],
    "rules": [],
+   "id": "Board::neighbors",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -64,6 +72,10 @@
     }
    ],
    "rules": [],
+   "id": "Board::step",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -75,6 +87,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Board::population",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -86,6 +102,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Board::fmt",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -118,10 +138,16 @@
     }
    ],
    "rules": [],
+   "id": "main",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   }
  ],
  "refused": [],
  "notes": [],
+ "aside": [],
+ "approvals": [],
  "builds": 3
 }

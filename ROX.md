@@ -36,6 +36,7 @@ All five milestones work on the cases below. Everything is local: **no remote, n
 | Crates that use other crates, with Cargo's versions and features | `rox/cargo.py`, `tests/files/uses`, `tests/test_cargo.py` |
 | A verdict goes stale when `Cargo.toml`, `Cargo.lock` or a crate in a nearby folder changes | `editors/vscode/test/host.js` |
 | What needs a crate that Rattle can't read, such as `serde`, is left out, and the rest is checked | `rox/without.py`, `tests/test_without.py`, `tests/files/uses/part` |
+| A check without Bazel or a network, from one 153 MB file | `tools/pack.py`, `rox/rattle.py` |
 | Which functions always end, with `--ends` | `tests/files/ends.rs` |
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
 | Real crates | `tools/trial.py --crates`. RESULTS.md has the table. |
@@ -52,7 +53,7 @@ All five milestones work on the cases below. Everything is local: **no remote, n
 3. **Leave out less.** `rox/without.py` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate. The same rules could get past a refused item in the crate itself, as in `glob` and `either`.
 4. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
 5. **Speed.** The same text is answered from `~/.cache/rox` in about a second. New text still takes one build of 5 to 15 seconds a round. Predict the functions that lose their promise from the last check, and build that copy beside the fresh one.
-6. **Setup.** The extension needs the `rox-lab` container, which takes a Rattle that was hours in the building. Vox ships an offline image, and Rox could too.
+6. **Setup.** `tools/pack.py` makes one 153 MB file with all of Rattle that a check needs. It isn't published, which needs the user's yes. Nobody has tried it on another machine, or on an Apple chip. Rox doesn't fetch it by itself.
 7. **Sizes for recursion.** `--ends` can't take a measure for a function that calls itself.
 8. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix.
 
@@ -63,7 +64,7 @@ bin/rox → rox/cli.py → crate.py   find the crate's files
                        check.py   mark a copy, build, take back broken promises, repeat
                        rules.py   translate //@ comments into AnTT, by type
                        source.py  find functions, loops, attributes; map positions back
-                       rattle.py  run Bazel in the container, read its errors
+                       rattle.py  run Rattle's proof steps in Docker, read its errors
                        explain.py turn a goal into a sentence
                        conditions.py settle each cfg for the marked copy
                        memory.py  remember answers by content
@@ -85,13 +86,13 @@ Two crates are built each time. One is the author's files as they are, which dec
 - A measure sees through references, so it has no `.now` after a variable.
 - Constants that call another crate's `const fn` need `const_eval = True` in the build file.
 - A `.rt` file has no `core::`, no `alloc::` and no `#![no_std]`. Rox writes `std ::` in the marked copy.
-- Bazel doesn't cache a step that fails, and each of Rattle's steps repeats an error that stops it.
+- A crate is proved when `theorem` and `typing` pass, which is what Rattle's `bazel/proofs.bzl` asks of a library. Rox runs `interface`, `contracts`, `theorem` and `typing`, with the words that `tools/pack.py` read from Bazel, and none of the steps that make machine code. All saved verdicts, 11 crates and 26 sample programs gave the same answers both ways.
+- In the container, a crate's folder is named after a hash of all that goes into it. One run holds the lock at a time. Only what other crates read is kept, for the last 100.
 - A function whose body is `loop {}` promises its callers nothing, and Rattle still checks what they do after the call.
 - `main` takes `#[never_panics]`, but no clause about panics. A trait's impl takes no clauses at all.
 - `println!` may panic, because writing the output may fail. Rox says so in one line.
 - The default tactic needs `proofs/Lib.antt`. Invariants go in `proofs/Invariants.antt`, and a loop is named after its label, its `for` variable or the first variable of its condition.
 - `#![targets("x86_64-linux")]` makes `usize` 64 bits. Without it, each goal must also hold for 32.
-- With `--keep_going`, Bazel names the targets that passed only with `--show_result`. Rox trusts that line and never a quiet log.
 - In AnTT, unsigned subtraction stops at 0, so `rules.py` refuses it.
 
 ### Known gaps
@@ -101,9 +102,9 @@ Two crates are built each time. One is the author's files as they are, which dec
 - "Safe" comes from the untouched files, and "never panics" from the marked copy. An older edition's drop order could differ between the two.
 - Two functions of one name in one place, `#[path]` modules and workspaces are untested.
 
-## The container
+## The containers
 
-`rox-lab` runs the proofs. It is stopped, and `rox check` starts it. Its library proofs are in the Docker volume `rox-lab-cache`, so don't delete that: they take 5 minutes to rebuild. `tools/lab.sh start` makes a new container, and `tools/lab.sh run CMD` copies this folder in and runs something there. `tools/experiment.py` is the first experiment with its planted bugs, and `RESULTS.md` has what it found.
+`rox-rattle-ID` runs the proofs, and Rox makes it from the packed file. It holds nothing that can't be made again. `rox-lab` is only for `tools/pack.py` and the first experiments. It has Bazel and a built Rattle, and its volume `rox-lab-cache` holds Rattle's library proofs, so don't delete that. The Docker disk is almost full, with about 6 GB left on 2026-12-22, so look at `docker exec rox-lab df -h /` before adding to it.
 
 Colima shares only some folders of this Mac, and `~/src/rox` isn't one, so files are copied in. Changing that needs a Colima restart, which would interrupt other work.
 

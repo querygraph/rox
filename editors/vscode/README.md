@@ -13,4 +13,4 @@ pub fn midpoint(low: usize, high: usize) -> usize {
 
 Once you have read a rule, choose **Approve this rule**. If the signature, a rule or a type that they mention changes later, Rox tells you, even if the new proof passes.
 
-You need Docker, Python 3.11 or later, and the container that `tools/lab.sh start` in the Rox repository makes. A proof covers Rattle's build of the code and not `rustc`'s. Rattle is a research preview with known holes.
+You need Docker, Python 3.11 or later, and the file `rox-rattle-ID.tar.xz` in `~/.cache/rox`. The README of the Rox repository says how to get it. A proof covers Rattle's build of the code and not `rustc`'s. Rattle is a research preview with known holes.

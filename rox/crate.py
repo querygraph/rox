@@ -18,6 +18,7 @@ class Crate:
     edition: str = '2024'
     features: tuple = ()
     name: str = ''  # with its version, if it is a dependency
+    library: str = ''  # the name that code uses for it, if it is a dependency
     uses: dict = field(default_factory=dict)  # the other crates that it uses, by the name that it has for each
     beside: dict = field(default_factory=dict)  # other text in the project that decides what is checked, by its path from the folder
     unread: str = ''  # why Rox doesn't try to check it
@@ -86,7 +87,7 @@ def _used(found, visible, made):
         if not found['root']:  # such as a procedural macro, which has no items that we could name
             made[found['name']] = Crate(found['folder'], '', name=found['name'], unread=found['unread'])
             return made[found['name']]
-        crate = Crate(found['root'].parent, found['root'].name, {}, found['edition'], found['features'], found['name'], script=found['script'], unread=found['unread'])
+        crate = Crate(found['root'].parent, found['root'].name, {}, found['edition'], found['features'], found['name'], script=found['script'], unread=found['unread'], library=found['library'])
         if found['near']:
             crate.beside[pathlib.Path(os.path.relpath(manifest, crate.folder)).as_posix()] = manifest.read_text(encoding='utf-8')
         _add_files(crate, found['root'], visible)

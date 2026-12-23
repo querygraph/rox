@@ -29,8 +29,7 @@ class Memory(unittest.TestCase):
     def test_another_rattle_is_asked_again(self):
         self.ask('x', Result(True, []))
         self.ask('x', Result(True, []), version='2')
-        self.ask('x', Result(True, []), version=None)
-        self.assertEqual(len(self.asked), 3)
+        self.assertEqual(len(self.asked), 2)
 
     def test_a_failure_without_a_place_is_asked_again(self):
         for answer in (Result(False, []), Result(False, [Problem('crash')])):

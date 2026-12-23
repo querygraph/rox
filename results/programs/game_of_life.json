@@ -20,6 +20,10 @@
     }
    ],
    "rules": [],
+   "id": "World::new",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -52,6 +56,10 @@
     }
    ],
    "rules": [],
+   "id": "World::live_neighbors",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -69,6 +77,10 @@
     }
    ],
    "rules": [],
+   "id": "World::step",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -80,6 +92,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "World::population",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -91,6 +107,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "World::fmt",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -123,10 +143,16 @@
     }
    ],
    "rules": [],
+   "id": "main",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   }
  ],
  "refused": [],
  "notes": [],
+ "aside": [],
+ "approvals": [],
  "builds": 3
 }

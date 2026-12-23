@@ -14,6 +14,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "RingBuffer::new",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": true
   },
   {
@@ -36,6 +40,10 @@
     }
    ],
    "rules": [],
+   "id": "RingBuffer::push",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": true
   },
   {
@@ -53,6 +61,10 @@
     }
    ],
    "rules": [],
+   "id": "RingBuffer::newest",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": true
   },
   {
@@ -70,6 +82,10 @@
     }
    ],
    "rules": [],
+   "id": "RingBuffer::average",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": true
   },
   {
@@ -87,6 +103,10 @@
     }
    ],
    "rules": [],
+   "id": "RingBuffer::peak",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": true
   },
   {
@@ -98,6 +118,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Reading::amount",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -140,10 +164,16 @@
     }
    ],
    "rules": [],
+   "id": "main",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   }
  ],
  "refused": [],
  "notes": [],
+ "aside": [],
+ "approvals": [],
  "builds": 2
 }

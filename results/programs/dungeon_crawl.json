@@ -14,6 +14,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Fighter::new",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -25,6 +29,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Fighter::carrying",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -36,6 +44,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Fighter::is_alive",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -58,6 +70,10 @@
     }
    ],
    "rules": [],
+   "id": "Fighter::strike",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -95,6 +111,10 @@
     }
    ],
    "rules": [],
+   "id": "Fighter::pick_up",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -137,10 +157,16 @@
     }
    ],
    "rules": [],
+   "id": "main",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   }
  ],
  "refused": [],
  "notes": [],
+ "aside": [],
+ "approvals": [],
  "builds": 2
 }

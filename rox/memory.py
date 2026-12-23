@@ -1,7 +1,7 @@
 """Remember what Rattle said about a crate, so that the same files aren't proved twice.
 
-An answer is kept under a hash of everything that could change it: the crate's files, the build file and
-tactic that Rox adds, and the exact Rattle. If we can't tell which Rattle this is, nothing is remembered.
+An answer is kept under a hash of everything that could change it: the crate's files, how Rox
+asks about them, and the exact Rattle.
 Only a proof, or a failure at a named place in the crate, is kept. A crash or a timeout is always tried again.
 """
 
@@ -10,7 +10,6 @@ import hashlib
 import json
 import os
 import pathlib
-import subprocess
 
 from . import rattle
 
@@ -19,34 +18,18 @@ READER = pathlib.Path(rattle.__file__).read_text()  # read once, so that an edit
 
 
 def version():
-    """What identifies the Rattle in use: its commit, each file changed since, and the compiler. Or None."""
-    def git(*words):
-        # Without optional locks, git writes nothing in that folder.
-        return subprocess.run(['git', '--no-optional-locks', '-C', str(source), *words], capture_output=True, text=True, check=True).stdout
-    try:
-        source = rattle.source()
-        if source is None:
-            return None
-        parts = [git('rev-parse', 'HEAD')]
-        changed = git('status', '--porcelain', '-z', '--untracked-files=all', '--no-renames').split('\0')
-        for path in [source / entry[3:] for entry in changed if entry] + [source / 'rattle/build/rattle']:
-            seen = path.stat() if path.exists() else None
-            parts.append(f'{path} {seen and (seen.st_size, seen.st_mtime_ns)}')
-        return '\n'.join(parts)
-    except (OSError, subprocess.CalledProcessError):
-        return None
+    """What identifies the Rattle in use. The file that has it all is named after a hash of it."""
+    return rattle.PROVER['id']
 
 
 def _key(package, version):
-    parts = [version, rattle.BUILD, rattle.TACTIC, READER, json.dumps(asdict(package), sort_keys=True)]
+    parts = [version, READER, json.dumps(asdict(package), sort_keys=True)]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
 def remembering(build=rattle.build, folder=FOLDER, version=version):
     """A `build` that asks Rattle only about what it hasn't seen."""
     current = version()
-    if current is None:
-        return build
 
     def remembered(crates):
         # A crate's own name is in its invariants, and it is all that a name can change.

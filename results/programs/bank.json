@@ -14,6 +14,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "BankError::fmt",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -25,6 +29,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "dollars",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -42,6 +50,10 @@
     }
    ],
    "rules": [],
+   "id": "Bank::open",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -53,6 +65,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "Bank::account_mut",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -70,6 +86,10 @@
     }
    ],
    "rules": [],
+   "id": "Bank::transfer",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -117,10 +137,16 @@
     }
    ],
    "rules": [],
+   "id": "main",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   }
  ],
  "refused": [],
  "notes": [],
+ "aside": [],
+ "approvals": [],
  "builds": 2
 }

@@ -53,8 +53,10 @@ class Uses(unittest.TestCase):
             return {name: rattle.Result(True, []) for name in crates}
         report = check(found, build)
         self.assertEqual([len(each) for each in seen], [2, 4, 2], 'the two in the middle share a build')
-        places = [place.split('/', 1)[1] for place, *_ in rattle._places(seen[-1]) if '/' in place and '_calm' in place]
-        self.assertEqual(sorted(places), ['deps/left', 'deps/low', 'deps/right'])
+        top = rattle._place('app', seen[-1][next(name for name in seen[-1] if name.endswith('_calm'))], {})
+        self.assertEqual([each.name for each in top.below()], ['low', 'left', 'right'])
+        self.assertEqual(top._words('typing')[-7:], [w for each in top.below() for w in ('--contracts', f'work/{each.hash}/{each.name}.contracts')] + [f'work/{top.hash}/app.theorem'])
+        self.assertNotIn('low.rti', ' '.join(top._words('theorem')), 'a crate sees only those that it names')
         self.assertIn('Checked together with left 0.1.0, low 0.1.0, right 0.1.0.', report.notes)
 
     def test_what_needs_a_crate_that_rattle_refuses_is_left_out(self):

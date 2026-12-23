@@ -30,6 +30,10 @@
     }
    ],
    "rules": [],
+   "id": "Item::from_line",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -47,6 +51,10 @@
     }
    ],
    "rules": [],
+   "id": "Item::total",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -64,6 +72,10 @@
     }
    ],
    "rules": [],
+   "id": "Item::fmt",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -75,6 +87,10 @@
    "panics": "never",
    "reasons": [],
    "rules": [],
+   "id": "money",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -137,6 +153,10 @@
     }
    ],
    "rules": [],
+   "id": "print_receipt",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   },
   {
@@ -159,10 +179,16 @@
     }
    ],
    "rules": [],
+   "id": "main",
+   "ends": "not asked",
+   "example": null,
+   "promise": null,
    "assumes_type_parameters": false
   }
  ],
  "refused": [],
  "notes": [],
+ "aside": [],
+ "approvals": [],
  "builds": 3
 }

@@ -62,7 +62,9 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 
 ## Setup
 
-You need Docker, Python 3 and a built [Rattle](https://github.com/anthropics/rattle) in `../rattle`. Run `tools/lab.sh start` once. The first check also proves Rattle's library, which takes about 5 minutes.
+You need Docker, Python 3.11 or later, and one file, `rox-rattle-ID.tar.xz`, with `ID` as in `rox/prover.json`. It is 153 MB and has [Rattle](https://github.com/anthropics/rattle), its proved library and its logic. Put it in `~/.cache/rox`, or set `ROX_RATTLE` to its path. The first check unpacks it into Docker, which takes under a minute and 1.6 GB. After that, a check needs no network, and the prover has none.
+
+The file isn't published anywhere yet. To make it, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `tools/pack.py`. The prover is for x86-64. On an Apple chip, Docker would have to emulate that, which hasn't been tried.
 
 ## Limits
 
@@ -84,7 +86,7 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 | File | Job |
 |---|---|
 | `rox/source.py` | Finds functions and loops, and makes the marked copy |
-| `rox/rattle.py` | Runs Rattle in the container and reads its errors |
+| `rox/rattle.py` | Runs Rattle's proof steps in Docker and reads its errors |
 | `rox/crate.py` | Finds a crate's files |
 | `rox/rules.py` | Reads the rules in `//@` comments |
 | `rox/conditions.py` | Settles each `cfg` for the marked copy |
