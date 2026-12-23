@@ -23,7 +23,9 @@ const ONLY_THEIR_TRAIT: [&str; 2] = ["Serialize", "Deserialize"];
 const BY_ARGUMENT: [&str; 2] = ["From", "TryFrom"];
 
 /// Modules of `std` that have no traits. A name from one can be lost like one of a missing crate. A lost trait could change what a call means.
-const NO_TRAITS: [&str; 11] = ["cell", "collections", "env", "ffi", "fs", "path", "process", "rc", "sync", "thread", "time"];
+const NO_TRAITS: [&str; 12] = ["arch", "cell", "collections", "env", "ffi", "fs", "path", "process", "rc", "sync", "thread", "time"];
+/// How the names in `core::arch::x86_64` begin. `use core::arch::x86_64::*` brings them in. If one is not listed here, Rattle refuses what uses it.
+const PROCESSOR: [&str; 12] = ["_mm", "__m", "_MM", "__cpuid", "Cpuid", "_popcnt", "_lzcnt", "_tzcnt", "_bl", "_pext", "_pdep", "_xgetbv"];
 /// The exceptions, here or to come.
 const YET_TRAITS: [&str; 1] = ["Termination"];
 
@@ -516,9 +518,13 @@ impl<'a> Walk<'a> {
                 }
             } else if self.refuses(part.start, part.end)
                 && matches!(words[..], ["std" | "core" | "alloc", module, name, ..] if NO_TRAITS.contains(&module) && !YET_TRAITS.contains(&name) && name != "self")
-                && part.name != "*"
+                && (part.name != "*" || words[1] == "arch")
             {
                 // Rattle's `std` doesn't have it.
+                if part.name == "*" {
+                    let names = items.iter().filter(|t| t.is_word() && PROCESSOR.iter().any(|start| t.text.starts_with(start)));
+                    self.lost.names.extend(names.map(|t| word(t).to_string()));
+                }
             } else if !words.iter().any(|w| self.lost.names.contains(*w)) {
                 continue;
             }

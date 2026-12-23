@@ -171,6 +171,9 @@ fn a_refused_item_goes_with_what_needs_it() {
 fn a_name_that_std_lacks() {
     let code = "use std::process::{§Command, Stdio}; fn a() { Command::new() } fn b(s: Stdio) {} fn c() {}";
     assert_eq!(left(code).unwrap(), "use std::process::{ Stdio}; fn a() { Command::new() } fn b(s: Stdio) {} fn c() {} -a");
+    // A `*` from `core::arch` brings in only names that begin in a few ways, and none of a trait.
+    let code = "use std::arch::x86_64::§*; fn a() { _mm_pause() } fn b(v: __m128i) {} fn c() {}";
+    assert_eq!(left(code).unwrap(), "fn a() { _mm_pause() } fn c() {} -a");
     // These could be traits, or more than one name.
     for code in ["use std::process::§Termination; fn c() {}", "use std::io::§Seek; fn c() {}", "use std::process::§*; fn c() {}"] {
         assert_eq!(left(code).unwrap(), code.replace('§', ""));

@@ -1,6 +1,6 @@
 # Rox handoff
 
-Updated 2026-12-22. Last done: `rox roxify` makes a copy of a crate that Rattle can check. The source is public, under Apache 2.0.
+Updated 2026-12-22. Last done: `rox roxify` makes a copy of a crate that Rattle can check. Rox also follows `#[path]`, skips files for other targets, and leaves out what needs `core::arch`. Next: the commonest stops among the 100 most downloaded crates (`rox-dev copies`), which are macros that write items with a missing crate, and procedural macros. The source is public, under Apache 2.0.
 
 ## The goal, in the user's words
 
