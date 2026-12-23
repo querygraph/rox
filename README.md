@@ -39,6 +39,7 @@ pub fn deposit(account: &mut Account, amount: u64) {
 | Rule | Goes above | Says |
 |---|---|---|
 | `//@ panics only when C` | a function | If `C` is false, it doesn't panic. Rox then checks each caller against `C`. |
+| `//@ requires C` | an `unsafe fn` | Its callers have to see to `C`. Rox proves the function safe if `C` holds, and checks each call. |
 | `//@ ensures C` | a function | `C` holds whenever it returns |
 | `//@ invariant C` | a loop | `C` holds each time the loop's condition is tested |
 | `//@ decreases N` | a loop | `N` falls on each turn, so the loop ends. Only `--ends` reads it. |
@@ -47,6 +48,7 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 
 - It can use `&&`, `||`, `!`, `==>`, comparisons, `+`, `-`, `*`, `u8::MAX` and its like, fields and `.len()`. An unsigned number can be divided by one that you write out.
 - `result` is what the function returns. For a `&mut` parameter, say `old(x)` or `new(x)` in `ensures`.
+- `requires` is only for an `unsafe fn`. Safe code may call any other function with any value, so say when that one panics. What `ensures` and `invariant` say can help to prove that a call is safe. Code that Rox doesn't check has to meet `C` too, and nobody tells it.
 - An unsigned subtraction isn't allowed, because it could go below zero. Write `a + b == c` in place of `a == c - b`.
 - In an invariant, Rox takes a variable for `usize` unless its `let` gives a type, as in `let mut n: i32 = 0`.
 - With `--examples`, Rox also looks for an input that makes a function panic, such as `midpoint(1, 0)`. It builds a private copy with your `rustc`, with overflow checks on as in a debug build, and runs the functions that may panic on small and extreme values. **This runs the code**, so Rox does it only if you ask, only if the whole crate is proved safe, and never if the crate names files, the network, processes or foreign code. On a Mac, the run can't write files or connect. Finding nothing proves nothing.

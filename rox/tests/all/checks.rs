@@ -289,3 +289,64 @@ fn what_is_off_and_refused() {
     let on = report(&code.replace("windows", "unix"), false, answer, |_| yes());
     assert!(on.notes.iter().any(|note| note.contains("left that out")) && !on.notes.iter().any(|note| note.contains("turns off")), "{:?}", on.notes);
 }
+
+const ASKS: &str = "//@ requires i > 0\nunsafe fn raw(i: u8) {}\nfn keeps() { raw(1) }\nfn breaks() { raw(0) }\n";
+
+/// Rattle first sees the code without rules. It proves nothing there about `raw`, so Rox asks again with them.
+#[test]
+fn what_an_unsafe_function_requires() {
+    let answer = |text: &str| {
+        let goal = |line: usize, name: &str| {
+            let file = if text.contains("requires {") { "src/lib.rt" } else { "src/file.rs" };
+            no(vec![with_goal(problem("goals", file, line, text.lines().nth(line - 1).unwrap().find("fn ").unwrap() + 1), name, line, "p")])
+        };
+        match text {
+            _ if !text.contains("requires { (0 < i) }") => goal(2, "get_unchecked-requires"),
+            _ if text.contains("raw(0)") => goal(4, "raw-requires"),
+            _ => yes(),
+        }
+    };
+    let found = report(ASKS, false, answer, |_| yes());
+    assert_eq!(safe(&found), ["yes, if", "yes, if", "no"]);
+    assert_eq!(found.functions[0].rules[0].proved, "callers");
+    assert_eq!(found.functions[2].reasons[0].message, "calls `raw`, which requires i > 0, and that isn't proved here");
+    assert_eq!(found.builds, 3);
+}
+
+/// Without a problem Rox would never ask again, and nobody would have checked the callers.
+#[test]
+fn callers_are_checked_even_if_nothing_else_needs_it() {
+    let seen = Mutex::new(vec![]);
+    let answer = |text: &str| {
+        seen.lock().unwrap().push(text.contains("requires {"));
+        yes()
+    };
+    let found = report(ASKS, false, answer, |_| yes());
+    assert_eq!((safe(&found), seen.into_inner().unwrap()), (vec!["yes"; 3], vec![false, true]));
+}
+
+/// The file goes back to having no rules, and then nothing excuses `raw`.
+#[test]
+fn a_file_that_rattle_takes_only_without_rules() {
+    let answer = |text: &str| {
+        if text.contains("requires {") {
+            return no(vec![problem("a `cfg` needs an .rs file", "src/lib.rt", 3, 1)]);
+        }
+        if text.contains("raw(i: u8) {}") { no(vec![with_goal(problem("goals", "src/file.rs", 2, 10), "get_unchecked-requires", 2, "p")]) } else { yes() }
+    };
+    let found = report(ASKS, false, answer, |_| yes());
+    assert_eq!((safe(&found), found.functions[0].rules[0].proved), (vec!["no", "yes, if", "yes, if"], "unknown"));
+}
+
+/// What isn't proved can't make anything else safe.
+#[test]
+fn a_rule_that_fails_where_safety_needs_it() {
+    let code = "//@ ensures result > 0\nfn gives() -> u8 { 0 }\nfn takes() { raw(gives()) }\n";
+    let answer = |text: &str| match text.contains("ensures {") {
+        true => no(vec![with_goal(problem("goals", "src/lib.rt", 2, 4), "returns", 2, "p")]),
+        false if text.contains("raw(gives())") => no(vec![with_goal(problem("goals", "src/file.rs", 3, 4), "raw-requires", 3, "p")]),
+        false => yes(),
+    };
+    let found = report(code, false, answer, |_| yes());
+    assert_eq!((safe(&found), found.functions[0].rules[0].proved), (vec!["yes, if", "no"], "no"));
+}

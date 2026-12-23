@@ -29,6 +29,8 @@ test('each answer has its verdict and words', () => {
     [{safe: 'no', panics: 'unknown'}, 'open', 'not proved safe'],
     [{safe: 'yes, if'}, 'partial', 'safe if those set aside are, never panics'],
     [{safe: 'yes, if', panics: 'may'}, 'partial', 'safe if those set aside are, may panic'],
+    [{rules: [{...rule, text: 'requires a > 0', proved: 'callers'}]}, 'proved', 'safe for callers that meet its `requires`, never panics'],
+    [{safe: 'no', rules: [{...rule, text: 'requires a > 0', proved: 'callers'}]}, 'open', 'not proved safe'],
     [{safe: 'unknown', panics: 'unknown'}, 'unknown', 'not confirmed'],
     // Nothing is proved about a function that isn't known to be safe, whatever else the report says.
     [{safe: 'unknown', panics: 'never'}, 'unknown', 'not confirmed']]

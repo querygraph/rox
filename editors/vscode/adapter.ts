@@ -42,8 +42,14 @@ async function check({snapshot, options, signal, progress}: Question): Promise<R
 }
 
 function judge(found: FunctionVerdict): [Verdict, string] {
+  const [verdict, sentence] = answer(found)
+  const asks = found.rules.some(rule => rule.proved === 'callers')
+  return [verdict, asks && sentence.startsWith('safe') ? sentence.replace('safe', 'safe for callers that meet its `requires`') : sentence]
+}
+
+function answer(found: FunctionVerdict): [Verdict, string] {
   if (found.safe === 'yes, if') {
-    const [verdict, sentence] = judge({...found, safe: 'yes'})
+    const [verdict, sentence] = answer({...found, safe: 'yes'})
     return [verdict === 'proved' ? 'partial' : verdict, sentence.replace('safe', 'safe if those set aside are')]
   }
   const open = found.rules.find(rule => rule.proved === 'no')
@@ -64,6 +70,7 @@ const RULES = {
   yes: {icon: 'pass', detail: 'Proved'},
   no: {icon: 'circle-slash', detail: 'Not proved'},
   unknown: {icon: 'question', detail: 'Not confirmed'},
+  callers: {icon: 'references', detail: 'Each caller has to meet it'},
   'not asked': {icon: 'circle-outline', detail: 'Read when rox.ends is on'}
 }
 const LISTED = {proved: 'pass', partial: 'warning', refuted: 'error', open: 'circle-slash', unknown: 'question'}

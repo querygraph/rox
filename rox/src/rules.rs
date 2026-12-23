@@ -1,6 +1,7 @@
 //! Rules that an author writes in comments, which rustc ignores.
 //!
 //! ```text
+//!     //@ requires index < items.len()    (above an unsafe function)
 //!     //@ panics only when high < low
 //!     //@ ensures result <= 100
 //!     //@ invariant low <= high            (above a loop)
@@ -32,10 +33,16 @@ pub type Structs = Vec<(String, Fields)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// What each caller of an unsafe function has to see to.
+    Requires,
     Panics,
     Ensures,
     Invariant,
     Decreases,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 5] = [Kind::Requires, Kind::Panics, Kind::Ensures, Kind::Invariant, Kind::Decreases];
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -217,18 +224,25 @@ pub fn read(text: &[char], found: &[Function], fields: &Structs) -> (Vec<Vec<Rul
 /// The function that a rule is about, by its index, with the rule's kind, its clause and its loop.
 fn read_one(text: &[char], body: &str, following: Option<usize>, found: &[Function], fields: &Structs) -> Read<(usize, Kind, String, String)> {
     let one = |kind, words: &[&str]| after(body, words).map(|rest| (kind, rest));
-    if let Some((kind, expression)) = one(Kind::Panics, &["panics", "only", "when"]).or_else(|| one(Kind::Ensures, &["ensures"])) {
+    let above_function =
+        one(Kind::Panics, &["panics", "only", "when"]).or_else(|| one(Kind::Ensures, &["ensures"])).or_else(|| one(Kind::Requires, &["requires"]));
+    if let Some((kind, expression)) = above_function {
         let Some(of) = found.iter().position(|f| Some(f.start) == following) else { return refuse("there is no function right below this rule") };
         let function = &found[of];
         if function.rattle.is_empty() && !function.owner.is_empty() {
             return refuse("Rattle takes no rule on a trait's method");
+        }
+        if kind == Kind::Requires && !is_unsafe(text, function) {
+            return refuse(
+                "`requires` is for an `unsafe fn`. Safe code may call any other function with any value, so say when it panics, with `panics only when`",
+            );
         }
         let (parameters, returns) = signature(text, function);
         let scope = Scope { kind, parameters, returns, structs: fields, locals: vec![] };
         return Ok((of, kind, proposition(expression, &scope)?, String::new()));
     }
     let Some((kind, expression)) = one(Kind::Invariant, &["invariant"]).or_else(|| one(Kind::Decreases, &["decreases"])) else {
-        return refuse("a rule starts with `panics only when`, `ensures`, `invariant` or `decreases`");
+        return refuse("a rule starts with `requires`, `panics only when`, `ensures`, `invariant` or `decreases`");
     };
     let below = found.iter().enumerate().find_map(|(of, f)| loops(text, f).into_iter().find(|l| Some(l.start) == following).map(|l| (of, l)));
     let Some((of, a_loop)) = below else { return refuse("there is no loop right below this rule") };
@@ -243,6 +257,11 @@ fn read_one(text: &[char], body: &str, following: Option<usize>, found: &[Functi
     Ok((of, kind, clause, a_loop.name))
 }
 
+/// Whether a function is an `unsafe fn`.
+fn is_unsafe(text: &[char], function: &Function) -> bool {
+    tokens(&text[function.start..function.name_at]).iter().any(|t| t.is("unsafe"))
+}
+
 fn inside<'a>(text: &[char], function: &Function, kind: Kind, structs: &'a Structs) -> Scope<'a> {
     let (parameters, returns) = signature(text, function);
     Scope { kind, parameters, returns, structs, locals: locals(text, function) }
@@ -252,7 +271,7 @@ fn inside<'a>(text: &[char], function: &Function, kind: Kind, structs: &'a Struc
 ///
 /// It has the signature, the rules and the fields of each struct that they lead to. The digest changes if any does.
 pub fn promise(whole: &[char], function: &Function, rules: &[Rule], fields: &Structs) -> Option<Json> {
-    let seen: Vec<&str> = rules.iter().filter(|r| matches!(r.kind, Kind::Panics | Kind::Ensures)).map(|r| r.text.as_str()).collect();
+    let seen: Vec<&str> = rules.iter().filter(|r| matches!(r.kind, Kind::Requires | Kind::Panics | Kind::Ensures)).map(|r| r.text.as_str()).collect();
     if seen.is_empty() {
         return None;
     }
@@ -536,7 +555,7 @@ impl Reader<'_> {
                 return refuse(format!("`{word}` needs a parameter that is a `&mut`"));
             };
             if scope.kind != Kind::Ensures {
-                return refuse(format!("`{word}` belongs in `ensures`"));
+                return refuse(format!("`{word}` belongs in `ensures`. Here, `{name}` is its value at the call"));
             }
             self.expect(")")?;
             return self.typed(format!("{name}.{word}"), of, "");

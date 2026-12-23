@@ -22,6 +22,9 @@ use std::sync::Arc;
 
 const DIALECT: &str = "#![dialect(Rust)] ";
 const ROOT: &str = "#![targets(\"x86_64-linux\")] ";
+const PROOF: &str = "proofs/Invariants.antt";
+/// The rules that can show that code is safe.
+const OF_SAFETY: [Kind; 3] = [Kind::Requires, Kind::Ensures, Kind::Invariant];
 const DERIVES: &str = "#![total(derives)] ";
 const INVARIANTS: &str = "from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
@@ -126,14 +129,16 @@ pub struct Check {
     built_partial: BTreeSet<(usize, usize)>,
     /// Functions that Rattle takes only without a mark.
     unmarked: BTreeSet<usize>,
+    /// Whether what is safe is worked out with the rules too. Before that, the plain copy has none.
+    guided: bool,
     /// Files that Rattle takes only without marks.
     plain: BTreeSet<usize>,
     /// The name of each copy, and the last package that we asked about under it.
     names: [String; 2],
     built: Verdictless,
-    plain_copies: Vec<Copy>,
-    /// Each marked copy, by its path, with its file.
-    copies: Vec<(String, (usize, Copy))>,
+    /// Each copy of a file, by its path, with its file.
+    plain_copies: Copies,
+    copies: Copies,
     /// The function that each line of the proof file is for.
     invariant_lines: BTreeMap<usize, usize>,
     past: Option<PathBuf>,
@@ -145,6 +150,7 @@ pub struct Check {
     report: Report,
 }
 
+type Copies = Vec<(String, (usize, Copy))>;
 type Verdictless = BTreeMap<String, Arc<Package>>;
 const PLAIN: usize = 0;
 const MARKED: usize = 1;
@@ -203,6 +209,7 @@ impl Check {
             partial: BTreeSet::new(),
             built_partial: BTreeSet::new(),
             unmarked: BTreeSet::new(),
+            guided: false,
             plain: BTreeSet::new(),
             built: BTreeMap::new(),
             plain_copies: vec![],
@@ -234,9 +241,16 @@ impl Check {
             return Ok(());
         }
         let mut results = self.build(build, &[PLAIN, MARKED])?;
-        while !results[&self.names[PLAIN]].proved {
-            let problems = &results[&self.names[PLAIN]].problems;
-            if !self.const_eval && problems.iter().any(|p| p.message.contains("const_eval")) {
+        loop {
+            let result = &results[&self.names[PLAIN]];
+            let problems = &result.problems;
+            // Rattle refuses what it can't read before it proves anything. Once it reads all of the crate, the rules can help.
+            let helps = |rules: bool| !self.guided && rules && problems.iter().all(|p| !p.goals.is_empty());
+            if result.proved && !helps(self.has_rule(&[Kind::Requires])) {
+                break;
+            } else if helps(self.has_rule(&OF_SAFETY)) {
+                self.guided = true;
+            } else if !self.const_eval && problems.iter().any(|p| p.message.contains("const_eval")) {
                 // Its constants run another crate's functions. That costs time, so we ask only when it is needed.
                 self.const_eval = true;
             } else if !self.set_aside(problems) {
@@ -458,7 +472,9 @@ impl Check {
             return self.note("Rox runs a crate to look for examples only if all of it is proved safe.");
         }
         let files: Vec<(String, Text)> = self.files.iter().map(|f| (f.name.clone(), f.plain.clone())).collect();
-        let may = self.entries.iter().enumerate().filter(|(_, e)| e.verdict.panics == "may");
+        // To run a function on values that it doesn't allow would be undefined behavior.
+        let any_values = |e: &Entry| !e.rules.iter().any(|r| r.kind == Kind::Requires);
+        let may = self.entries.iter().enumerate().filter(|(_, e)| e.verdict.panics == "may" && any_values(e));
         let wanted: Vec<_> = may.map(|(key, e)| (key, e.verdict.file.as_str(), &e.function)).collect();
         let (found, note) = examples::find(&self.of, &files, &wanted);
         for (key, example) in found {
@@ -501,7 +517,7 @@ impl Check {
     }
 
     fn learn_ending(&mut self, problem: &Problem) {
-        if problem.file == "proofs/Invariants.antt" {
+        if problem.file == PROOF {
             for key in self.for_line(problem.line) {
                 self.not_ending(key, self.entries[key].verdict.line, &explain::refusal(&problem.message));
             }
@@ -630,8 +646,8 @@ impl Check {
             plans.extend([false, true].map(|any| self.callers_next(&news, any)));
         }
         let now = (self.open.clone(), self.dropped.clone(), self.aside.clone(), self.unmarked.clone(), self.unshared.clone());
-        let of_types = (self.partial.clone(), self.plain.clone(), self.each_type, self.const_eval);
-        let of_plain = |more: &Taken| !(more.aside.is_empty() && more.unshared.is_empty()) || more.const_eval;
+        let of_types = (self.partial.clone(), self.plain.clone(), self.each_type, self.const_eval, self.guided);
+        let of_plain = |more: &Taken| !(more.aside.is_empty() && more.unshared.is_empty()) || more.const_eval || more.guided;
         let mut found: Vec<Arc<Package>> = vec![];
         for plan in plans {
             let mut taken = taken.clone();
@@ -649,7 +665,7 @@ impl Check {
             }
         }
         (self.open, self.dropped, self.aside, self.unmarked, self.unshared) = now;
-        (self.partial, self.plain, self.each_type, self.const_eval) = of_types;
+        (self.partial, self.plain, self.each_type, self.const_eval, self.guided) = of_types;
         found
     }
 
@@ -696,6 +712,7 @@ impl Check {
             unshared: self.unshared.iter().map(|((file, ..), words)| (name(*file), words.clone())).collect(),
             partial: self.partial.iter().filter_map(nth).collect(),
             plain: self.plain.iter().map(|&file| name(file)).collect(),
+            guided: self.guided,
             each_type: self.each_type,
             const_eval: self.const_eval,
         }
@@ -717,7 +734,7 @@ impl Check {
         let of_types = (taken.partial.iter().filter_map(type_at).collect(), taken.plain.iter().filter_map(|name| files.get(name.as_str()).copied()).collect());
         (self.open, self.dropped, self.aside, self.unmarked, self.unshared) = sets;
         (self.partial, self.plain) = of_types;
-        (self.each_type, self.const_eval) = (taken.each_type, taken.const_eval);
+        (self.each_type, self.const_eval, self.guided) = (taken.each_type, taken.const_eval, taken.guided);
     }
 
     fn keep_rounds(&self) {
@@ -779,18 +796,39 @@ impl Check {
     }
 
     fn plain_package(&mut self) -> Package {
-        self.plain_copies = (0..self.files.len()).map(|file| self.plain_copy(file)).collect();
-        let files = self.files.iter().zip(&self.plain_copies).map(|(file, copy)| (file.name.clone(), string(&copy.text))).collect();
+        if self.guided {
+            let (package, copies) = self.ruled_package(false);
+            self.plain_copies = copies;
+            return package;
+        }
+        let copies: Vec<Copy> = (0..self.files.len()).map(|file| self.plain_copy(file)).collect();
+        let files = self.files.iter().zip(&copies).map(|(file, copy)| (file.name.clone(), string(&copy.text))).collect();
+        let path = |file: &File| format!("src/{}", file.name.strip_prefix("../").unwrap_or(&file.name));
+        self.plain_copies = copies.into_iter().enumerate().map(|(i, copy)| (path(&self.files[i]), (i, copy))).collect();
         self.package(&self.of.root, files, String::new())
+    }
+
+    /// Whether a function has a rule of one of these kinds that still stands.
+    fn has_rule(&self, kinds: &[Kind]) -> bool {
+        (0..self.files.len()).any(|file| self.file_has_rule(file, kinds))
+    }
+
+    fn file_has_rule(&self, file: usize, kinds: &[Kind]) -> bool {
+        let stands = |key: usize| self.entries[key].rules.iter().enumerate().any(|(i, r)| kinds.contains(&r.kind) && !self.dropped.contains(&(key, i)));
+        !self.plain.contains(&file) && (0..self.entries.len()).any(|key| self.entries[key].file == file && stands(key))
     }
 
     /// Set aside each function with a problem in its body. If there is none, say what stopped us, and return false.
     fn set_aside(&mut self, problems: &[Problem]) -> bool {
-        let (before, mut stops, mut places) = (self.aside.len() + self.unshared.len() + self.settled.len(), vec![], vec![]);
+        let known = |check: &Check| check.aside.len() + check.unshared.len() + check.settled.len() + check.dropped.len() + check.plain.len();
+        let (before, mut stops, mut places) = (known(self), vec![], vec![]);
         for problem in problems {
-            let name = problem.file.strip_prefix("src/").unwrap_or(&problem.file);
-            let file = self.files.iter().position(|f| f.name == name || f.name.strip_prefix("../") == Some(name));
-            let offset = file.map_or(0, |file| self.plain_copies[file].original(problem.line, problem.column));
+            let found = get(&self.plain_copies, &problem.file).map(|(file, copy)| (*file, copy.original(problem.line, problem.column)));
+            let (file, offset) = (found.map(|(file, _)| file), found.map_or(0, |(_, offset)| offset));
+            let name = file.map_or(problem.file.clone(), |file| self.files[file].name.clone());
+            if self.guided && self.learn_rules(problem, found) {
+                continue;
+            }
             if let Some(file) = file.filter(|&file| self.is_off(file, offset)) {
                 if self.settled.insert(file) {
                     self.note(format!("A `cfg` turns off {name} line {}, which Rattle can't read. Rox left out what is off in that file.", problem.line));
@@ -806,26 +844,59 @@ impl Check {
                     self.entries[key].verdict.safe = "no";
                 }
                 for goal in &problem.goals {
-                    self.explain(key, Reason { line: goal.line, message: explain::safety(goal), goal: goal.text.clone() });
+                    let message = explain::safety(goal, &|name| self.ruled(name, Kind::Requires));
+                    self.explain(key, Reason { line: goal.line, message, goal: goal.text.clone() });
                 }
             } else if !file
                 .is_some_and(|file| self.set_macro_aside(file, offset, problem) || self.set_callers_aside(file, offset, problem) || self.unshare(file, offset))
             {
-                let stop = Place { file: name.to_string(), line: problem.line, message: problem.message.clone() };
-                places.extend(file.map(|_| (name.to_string(), offset)));
+                let stop = Place { file: name.clone(), line: problem.line, message: problem.message.clone() };
+                places.extend(file.map(|_| (name, offset)));
                 if !stops.contains(&stop) {
                     stops.push(stop);
                 }
             }
         }
-        if self.aside.len() + self.unshared.len() + self.settled.len() > before
-            || places.len() >= stops.len() && !places.is_empty() && self.leave_out_items(places, &stops)
-        {
+        if known(self) > before || places.len() >= stops.len() && !places.is_empty() && self.leave_out_items(places, &stops) {
             return true;
         }
         self.report.refused.extend(stops);
         self.note("Rattle gives no verdict on this crate, so nothing else in it is confirmed.");
         false
+    }
+
+    /// Take back the rules that this problem is about, once the plain copy has them. False if it is about something else, or about more than rules.
+    fn learn_rules(&mut self, problem: &Problem, found: Option<(usize, usize)>) -> bool {
+        if problem.file == PROOF {
+            for key in self.for_line(problem.line) {
+                self.drop_rules(key, &[Kind::Invariant], Some(&explain::refusal(&problem.message)));
+            }
+            return true;
+        }
+        let Some((file, offset)) = found else { return false };
+        let owner = self.owner(file, offset);
+        if problem.goals.is_empty() {
+            if !self.file_has_rule(file, &OF_SAFETY) {
+                return false;
+            }
+            match owner.filter(|&key| offset <= self.entries[key].function.body && self.keeps_rules(key)) {
+                Some(key) => self.drop_rules(key, &Kind::ALL, Some(&explain::refusal(&problem.message))),
+                // The file went without rules before, so it can go so again.
+                None => self.no_marks(file, problem),
+            }
+            return true;
+        }
+        let Some(key) = owner else { return false };
+        let of_rule = |goal: &&Goal| explain::of_invariant(goal).is_some() || explain::of_ensures(goal);
+        let (rules, others): (Vec<&Goal>, Vec<&Goal>) = problem.goals.iter().partition(of_rule);
+        for goal in rules {
+            self.break_rule(key, goal);
+        }
+        others.is_empty()
+    }
+
+    fn keeps_rules(&self, key: usize) -> bool {
+        (0..self.entries[key].rules.len()).any(|i| !self.dropped.contains(&(key, i)))
     }
 
     /// Whether a `cfg` turns off what is at this place, and the copy still had it.
@@ -858,7 +929,7 @@ impl Check {
             let message = match problem.goals.first() {
                 Some(goal) => {
                     self.entries[key].verdict.safe = "no";
-                    explain::safety(goal)
+                    explain::safety(goal, &|name| self.ruled(name, Kind::Requires))
                 }
                 None => explain::unread(&problem.message),
             };
@@ -917,51 +988,81 @@ impl Check {
     fn marked_package(&mut self) -> Package {
         self.built_each_type = self.each_type;
         self.built_partial = self.partial.clone();
+        let (package, copies) = self.ruled_package(true);
+        self.copies = copies;
+        package
+    }
+
+    /// A copy with the rules in it. If it is `calm`, each function also has to be free of panics. If not, only files with rules differ from the plain copy.
+    fn ruled_package(&mut self, calm: bool) -> (Package, Copies) {
         let (mut files, mut given, mut copies) = (BTreeMap::new(), vec![], vec![]);
+        let is_plain: Vec<bool> = (0..self.files.len()).map(|file| self.plain.contains(&file) || !calm && !self.file_has_rule(file, &OF_SAFETY)).collect();
         for file in 0..self.files.len() {
             let name = self.files[file].name.clone();
-            if self.plain.contains(&file) {
+            if is_plain[file] {
                 let place = match self.of.places.iter().find(|(of, _)| *of == name) {
                     Some((_, place)) => place.replace(".rt", ".rs"),
                     None => name,
                 };
-                files.insert(place, string(&without_paths(&self.plain_copy(file).text)));
+                let mut copy = self.plain_copy(file);
+                copy.text = without_paths(&copy.text);
+                files.insert(place.clone(), string(&copy.text));
+                if !calm {
+                    copies.push((format!("src/{place}"), (file, copy)));
+                }
                 continue;
             }
             let (made, mut marks) = self.without_aside(file, &self.files[file].text);
-            let derives = if self.each_type { "" } else { DERIVES };
+            let derives = if self.each_type || !calm { "" } else { DERIVES };
             marks.push((0, if name == self.of.root { format!("{ROOT}{derives}{DIALECT}") } else { DIALECT.to_string() }));
             // The crate's mark is taken back from a type, and a type's own is left out.
             let word = if self.each_type { "#[never_panics] " } else { "#[partial] " };
             for &(at, _) in &self.files[file].types {
-                if !self.is_cut(file, at) && self.partial.contains(&(file, at)) != self.each_type {
+                if calm && !self.is_cut(file, at) && self.partial.contains(&(file, at)) != self.each_type {
                     marks.push((at, word.to_string()));
                 }
             }
             for i in 0..self.files[file].functions.len() {
                 let key = self.firsts[file] + i;
                 if !self.is_aside(key) {
-                    self.mark(key, &mut marks, &mut given);
+                    self.mark(key, calm, &mut marks, &mut given);
+                } else if self.is_outermost_aside(key) && !self.is_cut(file, self.entries[key].function.start) {
+                    // Its callers still have to meet what it asks of them.
+                    marks.extend(self.required(key));
                 }
             }
             let (target, copy) = (self.of.marked_name(&name), Copy::new(&without_paths(&made), marks));
             files.insert(target.clone(), string(&copy.text));
             copies.push((format!("src/{target}"), (file, copy)));
         }
-        self.copies = copies;
-        let root_is_plain = self.plain.iter().any(|&file| self.files[file].name == self.of.root);
+        let root_is_plain = (0..self.files.len()).any(|file| is_plain[file] && self.files[file].name == self.of.root);
         let invariants = self.invariants(&given);
-        self.package(if root_is_plain { &self.of.root } else { "lib.rt" }, files, invariants)
+        (self.package(if root_is_plain { &self.of.root } else { "lib.rt" }, files, invariants), copies)
+    }
+
+    /// Whether a function is set aside itself, and not only one around it.
+    fn is_outermost_aside(&self, key: usize) -> bool {
+        let Entry { file, function, .. } = &self.entries[key];
+        let around = |e: &Entry| e.file == *file && e.function.start < function.start && function.end <= e.function.end;
+        self.aside.contains(&key) && !self.aside.iter().any(|&other| around(&self.entries[other]))
+    }
+
+    /// What a function asks of its callers, and where that goes.
+    fn required(&self, key: usize) -> Option<(usize, String)> {
+        let Entry { function, rules, .. } = &self.entries[key];
+        let kept = rules.iter().enumerate().filter(|(i, r)| r.kind == Kind::Requires && !self.dropped.contains(&(key, *i)));
+        let clauses: String = kept.map(|(_, r)| format!("requires {{ {} }} ", r.clause)).collect();
+        Some((function.body, clauses)).filter(|(_, clauses)| !clauses.is_empty())
     }
 
     /// Mark one function with what it still promises.
-    fn mark(&mut self, key: usize, marks: &mut Vec<(usize, String)>, given: &mut Vec<Given>) {
+    fn mark(&mut self, key: usize, calm: bool, marks: &mut Vec<(usize, String)>, given: &mut Vec<Given>) {
         let measures = if self.ending.contains(&key) { self.measures(key) } else { None };
         let Entry { file, function, rules, .. } = &self.entries[key];
         let kept: Vec<&Rule> = rules.iter().enumerate().filter(|(i, _)| !self.dropped.contains(&(key, *i))).map(|(_, r)| r).collect();
         let of = |kind: Kind| kept.iter().filter(move |r| r.kind == kind);
-        let mut clauses: Vec<String> = vec![];
-        if !self.open.contains(&key) && !self.unmarked.contains(&key) {
+        let mut clauses: Vec<String> = self.required(key).into_iter().map(|(_, clauses)| clauses).collect();
+        if calm && !self.open.contains(&key) && !self.unmarked.contains(&key) {
             let limits: Vec<&str> = of(Kind::Panics).map(|r| r.clause.as_str()).collect();
             if limits.is_empty() {
                 marks.push((function.start, if self.ending.contains(&key) { "#[total] " } else { "#[never_panics] " }.to_string()));
@@ -1025,12 +1126,12 @@ impl Check {
         others.into_iter().next().filter(|_| same.is_empty() && self.uses().iter().map(|each| named(each).len()).sum::<usize>() == 1)
     }
 
-    /// The one function of that last name with a rule on when it panics, and the rule's condition.
-    fn ruled(&self, name: &str) -> Option<(String, String)> {
+    /// The one function of that last name with rules of this kind, and those rules.
+    fn ruled(&self, name: &str, kind: Kind) -> Option<(String, String)> {
         let of = |check: &Check| {
             let own = check.entries.iter().filter(|e| last(&e.function.name) == name);
-            let ruled = own.flat_map(|e| e.rules.iter().filter(|r| r.kind == Kind::Panics).map(|r| (e.function.name.clone(), r.text.clone())));
-            ruled.collect::<Vec<_>>()
+            let rules = |e: &Entry| e.rules.iter().filter(|r| r.kind == kind).map(|r| r.text.as_str()).collect::<Vec<_>>().join(" and ");
+            own.map(|e| (e.function.name.clone(), rules(e))).filter(|(_, rules)| !rules.is_empty()).collect::<Vec<_>>()
         };
         let mut found = of(self);
         found.extend(self.uses().iter().flat_map(|each| of(each)));
@@ -1039,7 +1140,7 @@ impl Check {
 
     /// Take back what this problem shows to be too much. Returns a message if we can't.
     fn learn(&mut self, problem: &Problem) -> Option<String> {
-        if problem.file == "proofs/Invariants.antt" {
+        if problem.file == PROOF {
             let known = self.invariant_lines.contains_key(&problem.line);
             let keys = self.for_line(problem.line);
             for &key in &keys {
@@ -1063,7 +1164,7 @@ impl Check {
             if explain::is_panic(goal) {
                 self.open.insert(key);
                 self.drop_rules(key, &[Kind::Panics], None);
-                let message = explain::panic(goal, &|name| self.callee(name), &|name| self.ruled(name));
+                let message = explain::panic(goal, &|name| self.callee(name), &|name| self.ruled(name, Kind::Panics));
                 self.explain(key, Reason { line: goal.line, message, goal: goal.text.clone() });
             } else if !self.break_rule(key, goal) {
                 return stuck;
@@ -1101,7 +1202,11 @@ impl Check {
                 return;
             }
         }
-        // Such as a `cfg`, which only an `.rs` file can use.
+        self.no_marks(file, problem);
+    }
+
+    /// Give Rattle this file without marks and rules. A `cfg` needs that, for example, since only an `.rs` file can use one.
+    fn no_marks(&mut self, file: usize, problem: &Problem) {
         self.plain.insert(file);
         let note = format!("Rattle can't say which functions in {} never panic: {}", self.files[file].name, problem.message);
         if !self.report.notes.iter().any(|each| each.starts_with(&note)) {
@@ -1164,7 +1269,7 @@ impl Check {
                 if self.dropped.contains(&(key, i)) {
                     shown.proved = "no";
                 } else if marked {
-                    shown.proved = "yes";
+                    shown.proved = if entry.rules[i].kind == Kind::Requires { "callers" } else { "yes" };
                 }
             }
             entry.verdict.reasons.sort_by_key(|r| r.line);

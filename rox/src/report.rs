@@ -22,7 +22,7 @@ impl Reason {
 pub struct RuleVerdict {
     pub line: usize,
     pub text: String,
-    /// yes, no, unknown, or not asked for a `decreases` without `ends`
+    /// yes, no, unknown, not asked for a `decreases` without `ends`, or callers for a `requires`, which each of them has to meet
     pub proved: &'static str,
 }
 

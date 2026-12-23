@@ -65,11 +65,11 @@ pub fn with_goal(problem: Problem, name: &str, line: usize, text: &str) -> Probl
 
 /// The report on one file. `plain` and `marked` stand in for Rattle, and get the text of each copy.
 pub fn report(text: &str, ends: bool, plain: impl Fn(&str) -> Verdict + Sync, marked: impl Fn(&str) -> Verdict + Sync) -> Report {
-    let answer = |package: &Arc<Package>| match package.files.get("lib.rt") {
-        Some(text) => marked(text),
-        None => plain(&package.files["file.rs"]),
+    let answer = |(name, package): (&String, &Arc<Package>)| {
+        let text = package.files.get("lib.rt").or(package.files.get("file.rs")).unwrap();
+        (name.clone(), if name.ends_with("_safe") { plain(text) } else { marked(text) })
     };
-    let build = |crates: &Crates| Ok(crates.iter().map(|(name, package)| (name.clone(), answer(package))).collect());
+    let build = |crates: &Crates| Ok(crates.iter().map(answer).collect());
     check(Arc::new(one_file("/x", text)), &build, ends, false).unwrap()
 }
 

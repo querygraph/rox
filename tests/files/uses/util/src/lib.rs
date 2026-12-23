@@ -5,3 +5,8 @@ pub fn half(a: u32) -> u32 { a / 2 }
 #[cfg(feature = "more")]
 pub fn less(a: u32) -> u32 { a - 1 }
 pub fn unread(v: &[u8]) -> u8 { unsafe { *v.get_unchecked(0) } }
+
+//@ requires index < items.len()
+pub unsafe fn at(items: &[u8], index: usize) -> u8 {
+    unsafe { *items.get_unchecked(index) }
+}

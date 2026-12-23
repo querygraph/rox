@@ -21,7 +21,7 @@ It was written on 2026-12-22 from Rox's code and from Vox 0.7.2, and corrected t
 | **Function** | Top-level binding, by the compiler's parser | Any `fn` with a body, by Rox's own scan | A name, a byte range, a name range and the source's SHA-256 |
 | **Snapshot** | The visible text of the module and its companions | The visible text of the crate's files | Each file's exact bytes. A result is dropped if any of them changes. |
 | **Safety** | No out-of-bounds read, no wrapped number | No undefined behavior. Panics are a separate question. | Always say which of the two is meant |
-| **Requires** | `[@@vox.requires valid]` | `//@ panics only when high < low` | A condition on the caller. See the difference below. |
+| **Requires** | `[@@vox.requires valid]` | `//@ panics only when high < low`, or `//@ requires i < v.len()` on an `unsafe fn` | A condition on the caller. See the difference below. |
 | **Ensures** | `[@@vox.ensures correct]` | `//@ ensures result <= 100` | True of each result that is returned |
 | **Invariant** | `[@@vox.invariant counted]` | `//@ invariant low <= high` | True each time the loop's condition is tested |
 | **Ending** | AnTT checks that the generated definitions end. Callbacks and tasks are assumed to. | Only on request, with `--ends` | Say so whenever a claim leaves it out |
@@ -47,7 +47,7 @@ An approved rule that has changed (V306 in Vox) is not a sixth verdict. The proo
 ## Differences that should stay
 
 - **Rules are written differently.** Vox names a predicate that is ordinary OxCaml, so it can also be run and tested. Rox writes an expression in a comment, because Rust has no place for a clause that `rustc` accepts without a macro crate. Both read as code and neither needs AnTT.
-- **A failed condition means something else.** Breaking Vox's `requires` leaves the function unspecified. Breaking Rox's `panics only when` makes it panic, which is defined. So Rox doesn't call it `requires`.
+- **A failed condition means something else.** Breaking Vox's `requires` leaves the function unspecified. Breaking Rox's `panics only when` makes it panic, which is defined. Rox's own `requires` is only for an `unsafe fn`, where a failed condition is undefined behavior. So Rox doesn't call it `requires`.
 - **The unit of work differs.** Vox proves the selection. Rox checks the crate and shows each function.
 - **The evidence differs.** Vox replays its proof with two AnTT kernels and shows the generated AnTT. Rox relies on Rattle's build, and has no proof file to open yet. The editor names the evidence and doesn't suggest that they are equal.
 

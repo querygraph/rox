@@ -170,8 +170,13 @@ pub fn unread(message: &str) -> String {
     format!("Rattle can't check this yet: {message}")
 }
 
-pub fn safety(goal: &Goal) -> String {
+/// Why a function isn't proved safe. `required` finds what the one function of that last name requires, as its author wrote it.
+pub fn safety(goal: &Goal, required: Ruled) -> String {
     if let Some(found) = re!(r"^(.*?)-requires(?:-.*)?$").captures(&goal.name) {
+        let step = found[1].rsplit('!').next().and_then(|n| n.split('-').next()).unwrap_or_default();
+        if let Some((name, rule)) = required(step) {
+            return format!("calls `{name}`, which {rule}, and that isn't proved here");
+        }
         return format!("`{}` has a condition for safe use that isn't proved", &found[1]);
     }
     if goal.text == BY_HAND {
@@ -183,6 +188,11 @@ pub fn safety(goal: &Goal) -> String {
 /// Whether a goal is about a loop's invariant: `init`, `preserved` or None.
 pub fn of_invariant(goal: &Goal) -> Option<&str> {
     ["init", "preserved"].into_iter().find(|part| goal.name.ends_with(&format!("-{part}")))
+}
+
+/// Whether a goal is what a function ensures itself.
+pub fn of_ensures(goal: &Goal) -> bool {
+    goal.name == "returns" || goal.name.starts_with("returns-clause")
 }
 
 /// Why a rule isn't proved.

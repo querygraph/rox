@@ -29,6 +29,7 @@ pub struct Taken {
     pub unshared: BTreeSet<(String, String)>,
     pub partial: BTreeSet<(String, usize)>,
     pub plain: BTreeSet<String>,
+    pub guided: bool,
     pub each_type: bool,
     pub const_eval: bool,
 }
@@ -49,6 +50,7 @@ impl Taken {
             unshared: less(&self.unshared, &before.unshared),
             partial: if each_type { self.partial.clone() } else { less(&self.partial, &before.partial) },
             plain: less(&self.plain, &before.plain),
+            guided: self.guided && !before.guided,
             each_type,
             const_eval: self.const_eval && !before.const_eval,
         }
@@ -65,7 +67,9 @@ impl Taken {
         self.unshared.extend(more.unshared.iter().cloned());
         self.partial.extend(more.partial.iter().cloned());
         self.plain.extend(more.plain.iter().cloned());
+        self.guided |= more.guided;
         self.each_type |= more.each_type;
+
         self.const_eval |= more.const_eval;
     }
 }

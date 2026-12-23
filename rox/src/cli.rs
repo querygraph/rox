@@ -235,6 +235,13 @@ fn copied(options: &Options) -> Result<u8, Unavailable> {
 }
 
 fn label(verdict: &Verdict) -> (&'static str, String) {
+    let (mark, words) = answer(verdict);
+    let asks = verdict.rules.iter().any(|r| r.proved == "callers");
+    // A mark alone could be read as safe for every caller.
+    (mark, if asks && words.starts_with("safe") { words.replacen("safe", "safe for callers that meet its `requires`", 1) } else { words })
+}
+
+fn answer(verdict: &Verdict) -> (&'static str, String) {
     match verdict.safe {
         "no" => ("✗", "not proved safe".to_string()),
         "unknown" => ("?", "not confirmed".to_string()),
@@ -268,7 +275,7 @@ fn panics(verdict: &Verdict) -> (&'static str, String) {
 fn settled(verdict: &Verdict) -> bool {
     verdict.safe == "yes"
         && ["never", "only when its rule says"].contains(&verdict.panics)
-        && verdict.rules.iter().all(|r| ["yes", "not asked"].contains(&r.proved))
+        && verdict.rules.iter().all(|r| ["yes", "not asked", "callers"].contains(&r.proved))
         && ["yes", "not asked"].contains(&verdict.ends)
 }
 
@@ -292,6 +299,9 @@ fn show(report: &Report, of: &krate::Crate, shown: &[&Verdict], seconds: f64) {
         for verdict in shown.iter().filter(|v| v.file == file) {
             let (mark, words) = label(verdict);
             say(format!("  {mark} {:<width$}  {words}", verdict.name));
+            for rule in verdict.rules.iter().filter(|r| r.proved == "callers") {
+                say(format!("      callers: {}", rule.text));
+            }
             for rule in verdict.rules.iter().filter(|r| r.proved == "yes" && !r.text.starts_with("panics")) {
                 say(format!("      proved: {}", rule.text));
             }
@@ -332,8 +342,8 @@ fn show(report: &Report, of: &krate::Crate, shown: &[&Verdict], seconds: f64) {
     }
     parts.push(format!("{never} never panic{}", if never == 1 { "s" } else { "" }));
     let rules: Vec<_> = shown.iter().flat_map(|v| &v.rules).collect();
-    if !rules.is_empty() {
-        let asked = rules.iter().filter(|r| r.proved != "not asked").count();
+    let asked = rules.iter().filter(|r| !["not asked", "callers"].contains(&r.proved)).count();
+    if asked > 0 {
         parts.push(format!("{} of {asked} rules proved", rules.iter().filter(|r| r.proved == "yes").count()));
     }
     say(format!("{all} function{}: {}. {seconds:.0} seconds.", if all == 1 { "" } else { "s" }, parts.join(", ")));

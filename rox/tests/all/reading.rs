@@ -245,6 +245,17 @@ fn rules_that_we_refuse() {
 }
 
 #[test]
+fn what_an_unsafe_function_requires() {
+    let code = |rule: &str, start: &str| clauses(&format!("//@ {rule}\n{start} fn f(v: &[u8], i: usize, t: &mut u8) {{}}"));
+    assert_eq!(code("requires i < v.len()", "pub unsafe"), ["(i < (length v.now))"]);
+    assert_eq!(code("requires t > 0", "unsafe extern \"C\""), ["(0 < t.old)"]);
+    for (rule, start) in [("requires i < v.len()", "pub"), ("requires new(t) > 0", "unsafe"), ("requires result == 1", "unsafe")] {
+        let found = code(rule, start);
+        assert!(found.len() == 1 && !found[0].contains(['≤', '<']), "{rule}: {found:?}");
+    }
+}
+
+#[test]
 fn invariants() {
     let code = "fn f(v: &[u8]) {\n let mut i = 0;\n //@ invariant i <= v.len()\n while i < v.len() { i += 1; }\n}";
     assert_eq!(clauses(code), ["(now.i ≤ (length now.v.now))"]);

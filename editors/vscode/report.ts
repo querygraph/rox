@@ -8,7 +8,7 @@ export interface Outline extends FunctionList {
 }
 
 export interface Reason {line: number, message: string, goal?: string}
-export interface RuleVerdict {line: number, text: string, proved: 'yes' | 'no' | 'unknown' | 'not asked'}
+export interface RuleVerdict {line: number, text: string, proved: 'yes' | 'no' | 'unknown' | 'not asked' | 'callers'}
 
 /** What a person approves: the signature, the rules, and the fields of the types that they lead to. */
 export interface Promised {
