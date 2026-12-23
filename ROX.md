@@ -55,6 +55,8 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 
 ## Do this next
 
+The aim is now coverage: all of Rust, or its most common subset. GOAL.md has the numbers. First measure the most downloaded crates in order, then fix what stops the most functions. Procedural macros matter most, since `serde` and its like use them, and Rattle has none. Expanding them before Rattle reads the code is the idea to try.
+
 The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` has been built and tried.
 
 1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
