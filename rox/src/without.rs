@@ -21,6 +21,9 @@ const KNOWN: [&str; 37] = [
 const ONLY_THEIR_TRAIT: [&str; 2] = ["Serialize", "Deserialize"];
 /// Another type's value has to be there for one of these to matter, and then a lost name shows it.
 const BY_ARGUMENT: [&str; 2] = ["From", "TryFrom"];
+/// Traits whose operators look for the exact types on both sides, and the methods that could find another impl.
+/// Without the impl, `a == b` has no meaning, unless `b` turns into another type by itself. See `stays_itself`.
+const COMPARES: [(&str, &[&str]); 2] = [("PartialEq", &["eq", "ne"]), ("PartialOrd", &["partial_cmp", "lt", "le", "gt", "ge"])];
 
 /// Modules of `std` that have no traits. A name from one can be lost like one of a missing crate. A lost trait could change what a call means.
 const NO_TRAITS: [&str; 12] = ["arch", "cell", "collections", "env", "ffi", "fs", "path", "process", "rc", "sync", "thread", "time"];
@@ -312,6 +315,12 @@ impl<'a> Walk<'a> {
         self.lost.in_any(self.items, start, end)
     }
 
+    /// Whether a value of the type at this token never turns into another type by itself, as a reference or a `Box` can.
+    fn stays_itself(&self, at: usize) -> bool {
+        let named = |kind: &str| (1..self.items.len()).any(|i| self.items[i - 1].is(kind) && self.items[i].text == self.items[at].text);
+        self.items[at].is_in(&["[", "str", "String", "Vec"]) || named("struct") || named("enum")
+    }
+
     /// Whether Rattle refuses a place from the token `start` up to `end`.
     fn refuses(&self, start: usize, end: usize) -> bool {
         let within = self.items[start].start..self.items.get(end).map_or(usize::MAX, |t| t.start);
@@ -446,6 +455,14 @@ impl<'a> Walk<'a> {
             if path.iter().any(|word| self.lost.names.contains(*word))
                 || !self.refuses(item.first, item.end + 1) && path.last().is_some_and(|last| BY_ARGUMENT.contains(last))
             {
+                return Ok(());
+            }
+            let compares = COMPARES.iter().find(|(name, _)| path.last() == Some(name) && !self.own.contains_key(*name));
+            if let Some((name, methods)) = compares
+                && let Some(at) = (parameters + 1..split_at).find(|&i| items[i].is(name) && is(items, i + 1, "<"))
+                && self.stays_itself(at + 2)
+            {
+                self.lost.methods.extend(methods.iter().map(|method| method.to_string()));
                 return Ok(());
             }
             trait_path = Some(path);

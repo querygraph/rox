@@ -167,6 +167,23 @@ fn a_refused_item_goes_with_what_needs_it() {
     );
 }
 
+/// A comparison without its impl has no meaning, so the types can stay. A method of that name could find another impl.
+#[test]
+fn a_refused_comparison() {
+    let rest = "fn f(a: B, b: [u8; 1]) -> bool { a == b[..] } fn g(a: B) { a.eq(&a) } fn h(a: B) { a.lt(&a) }";
+    let of = |header: &str, more: &str| left(&format!("struct B; {more} {header} {{ fn eq(&self, other: §&[u8]) -> bool {{ true }} }} {rest}"));
+    for header in ["impl PartialEq<[u8]> for B", "impl PartialEq<B> for [u8]", "impl core::cmp::PartialEq<B> for str", "impl PartialEq<Vec<u8>> for B"] {
+        assert_eq!(of(header, "").unwrap(), format!("struct B; {rest} -g"), "{header}");
+    }
+    // These arguments can turn into another type, and another trait can have that name.
+    for header in
+        ["impl PartialEq<&[u8]> for B", "impl PartialEq<Box<u8>> for B", "impl<T> PartialEq<T> for B", "impl PartialEq<Alias> for B", "impl PartialEq for B"]
+    {
+        assert!(!of(header, "").is_some_and(|left| left.contains("struct B")), "{header}");
+    }
+    assert!(!of("impl PartialEq<[u8]> for B", "trait PartialEq<T: ?Sized> { fn eq(&self, other: &T) -> bool; }").is_some_and(|left| left.contains("struct B")));
+}
+
 #[test]
 fn a_name_that_std_lacks() {
     let code = "use std::process::{§Command, Stdio}; fn a() { Command::new() } fn b(s: Stdio) {} fn c() {}";

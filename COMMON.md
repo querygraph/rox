@@ -111,6 +111,6 @@ A verdict goes when any file that it depends on has other bytes. VS Code's file 
 
 ## Exit status
 
-Both tools give 0 if everything is proved. They give 1 if there is an answer and it is anything else, which includes code that the tool can't read. They give 2 if there is no answer, because a tool is missing, failed or ran out of time. A run that someone stops gives neither 0 nor 1.
+Both tools give 0 if everything is proved. They give 1 if there is an answer and it is anything else, which includes code that the tool can't read. They give 2 if there is no answer, because a tool is missing, failed or ran out of time. A run that someone stops gives neither 0 nor 1. With several failures, report the earliest in the project's order.
 
 Both test how they compare approved rules against `editors/core/test/cases/approved-rules-1.json`.
