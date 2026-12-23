@@ -17,6 +17,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 const ITEMS: [&str; 13] = ["fn", "mod", "struct", "enum", "union", "use", "impl", "static", "const", "trait", "type", "macro_rules", "extern"];
+/// What can stand between `pub` and the name of an item.
+const DEFINE: [&str; 14] = ["const", "static", "mut", "fn", "struct", "enum", "union", "type", "trait", "mod", "unsafe", "extern", "async", "safe"];
 const BEFORE: [&str; 8] = ["pub", "unsafe", "async", "default", "extern", "const", "crate", "safe"];
 #[rustfmt::skip]
 const KNOWN: [&str; 37] = [
@@ -571,16 +573,58 @@ impl Paths {
                 let end = (at..items.len()).find(|&i| items[i].is(";")).unwrap_or(items.len());
                 for part in parts(items, at + 1, end) {
                     let path: Vec<&str> = part.path.iter().filter(|t| t.is_word()).map(|t| word(t)).rev().collect();
-                    if let [name, back @ ..] = &path[..]
-                        && !path.contains(&"as")
-                        && self.leads_to_module(file, back, name, &BTreeSet::new())
-                    {
-                        passed.entry(file.to_string()).or_default().insert(name.to_string());
+                    let [name, back @ ..] = &path[..] else { continue };
+                    if path.contains(&"as") || !self.leads_to_module(file, back, name, &BTreeSet::new()) {
+                        continue;
+                    }
+                    let of_file = passed.entry(file.to_string()).or_default();
+                    if part.name == "*" {
+                        of_file.extend(self.files_of(name).filter_map(|file| self.declared.get(file)).flatten().cloned());
+                    } else {
+                        of_file.insert(name.to_string());
                     }
                 }
             }
         }
         passed
+    }
+
+    /// The files that can hold a module of this name.
+    fn files_of<'b>(&'b self, name: &'b str) -> impl Iterator<Item = &'b String> {
+        self.names_of.iter().filter(move |(_, names)| names.contains(name)).map(|(file, _)| file)
+    }
+
+    /// The names that `use name::*` could bring another crate, or more: all that its files say `pub` of, and what they pass on in turn.
+    fn all_of(&self, name: &str, read: &[(&str, Vec<Token>)]) -> BTreeSet<String> {
+        let (mut found, mut seen, mut waiting) = (BTreeSet::new(), BTreeSet::new(), vec![name.to_string()]);
+        while let Some(name) = waiting.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            for file in self.files_of(&name) {
+                let Some((_, items)) = read.iter().find(|(of, _)| of == file) else { continue };
+                // `pub(crate)` is for this crate alone.
+                for at in (0..items.len()).filter(|&i| items[i].is("pub") && !is(items, i + 1, "(")) {
+                    let name = (at + 1..items.len()).find(|&i| !items[i].is_in(&DEFINE) && items[i].kind != Kind::Text);
+                    // Not the field of a struct, which nobody imports.
+                    found.extend(
+                        name.filter(|&i| items[i].is_word() && !items[i].is("use") && !(i == at + 1 && is(items, i + 1, ":")))
+                            .map(|i| word(&items[i]).to_string()),
+                    );
+                }
+                for at in (0..items.len()).filter(|&i| is_import(items, i) && i > 0 && items[i - 1].is("pub")) {
+                    let end = (at..items.len()).find(|&i| items[i].is(";")).unwrap_or(items.len());
+                    for part in parts(items, at + 1, end) {
+                        if part.name != "*" {
+                            found.insert(part.name.to_string());
+                        } else if let Some(last) = part.path.iter().rev().find(|t| t.is_word()) {
+                            waiting.push(word(last).to_string());
+                        }
+                    }
+                }
+            }
+        }
+        found
     }
 
     fn is_own(&self, head: &str) -> bool {
@@ -593,17 +637,26 @@ impl Paths {
 
     /// Whether a path in `here`, given from its last word to its first, leads to a file that declares this module.
     fn leads_to_module(&self, here: &str, path: &[&str], name: &str, gone: &BTreeSet<(String, String)>) -> bool {
-        let declares = |file: &str| self.declares(file, name) && !gone.iter().any(|(of, module)| of == file && module == name);
+        let has = |file: &str| {
+            // A module that goes takes the `use` of it along.
+            let passes = || self.passed.get(file).is_some_and(|names| names.contains(name)) && !gone.iter().any(|(_, module)| module == name);
+            self.declares(file, name) && !gone.iter().any(|(of, module)| of == file && module == name) || passes()
+        };
+        let knows = |head: &str| self.declares(here, head) || self.passed.get(here).is_some_and(|names| names.contains(head));
         match path {
-            [] | ["self"] => declares(here),
-            ["super"] => above(here).iter().any(|file| declares(file)),
-            ["crate"] => self.declared.keys().any(|file| !file.contains('/') && declares(file)),
-            [.., head] if !["crate", "self", "super"].contains(head) && !self.declares(here, head) => false,
-            [from, ..] => {
-                // A module that goes takes the `use` of it along.
-                let passes = |file: &str| self.passed.get(file).is_some_and(|names| names.contains(name)) && !gone.iter().any(|(_, module)| module == name);
-                self.names_of.iter().any(|(file, names)| names.contains(*from) && (declares(file) || passes(file)))
+            [] | ["self"] => has(here),
+            // From a module inside a file, the first of them is the file itself.
+            path if path.iter().all(|word| *word == "super") => {
+                let mut files = vec![here.to_string()];
+                path.iter().any(|_| {
+                    let found = files.iter().any(|file| has(file));
+                    files = files.iter().flat_map(|file| above(file)).collect();
+                    found
+                }) || files.iter().any(|file| has(file))
             }
+            ["crate"] => self.declared.keys().any(|file| !file.contains('/') && has(file)),
+            [.., head] if !["crate", "self", "super"].contains(head) && !knows(head) => false,
+            [from, ..] => self.files_of(from).any(|file| has(file)),
         }
     }
 
@@ -2091,6 +2144,11 @@ impl<'a> Walk<'a> {
             // The module stays, and the name is still lost for whatever else it meant.
             if !(part.name != "*" && self.brings_module(&whole)) {
                 going.push((part.start, part.end));
+            }
+            if part.name == "*" && (item.start..item.at).any(|i| items[i].is("pub")) {
+                // Here, Rattle says which of them something needs. Another crate has to know.
+                let from = words.last().map(|last| self.paths.all_of(last, self.read)).unwrap_or_default();
+                self.lost.for_others.extend(from);
             }
             if !["_", "*", "self"].contains(&part.name) {
                 self.lose_import(item, &[part.name.to_string()], &BTreeSet::new());

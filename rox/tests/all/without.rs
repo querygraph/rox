@@ -664,6 +664,50 @@ fn one_item_of_a_call() {
     assert!(!of(table, call).contains("fn b("), "{}", of(table, call));
 }
 
+/// `use glibc::*` brings in the module `signal`, so `signal::*` isn't about the lost function of that name.
+/// If such a line does go, other crates have to hear of each name that it could have passed on.
+#[test]
+fn a_module_that_a_star_brings() {
+    let missing = [("serde".to_string(), vec![("serde".to_string(), text(SERDE))])];
+    let of = |glibc: &str, signal: &str| {
+        let files = [
+            ("lib.rs", "mod glibc; use glibc::*; pub use signal::*; pub use low::signal;"),
+            ("glibc/mod.rs", glibc),
+            ("glibc/signal.rs", signal),
+            ("low.rs", "pub fn signal(v: serde::Value) {}"),
+        ];
+        let texts: Vec<_> = files.iter().map(|(name, code)| (*name, text(code))).collect();
+        let refs: Vec<(&str, &[char])> = texts.iter().map(|(name, text)| (*name, text.as_slice())).collect();
+        let found = without(&refs, &missing, &[], Lost::default()).unwrap();
+        let root = &found.cuts.iter().find(|(name, _)| name == "lib.rs").unwrap().1;
+        let star: usize = files[0].1.find("pub use signal").unwrap();
+        (root.iter().any(|(start, end)| (*start..*end).contains(&star)), found.lost.passed_on().names)
+    };
+    let constants = "pub const SIGFPE: i32 = 8; s! { pub struct Set { pub x: u8 } } c_enum! { pub SHUT = 0 } use core::cmp::Eq; pub const fn made() {} const OWN: u8 = 0; impl Set { fn len(&self) {} }";
+    let (is_cut, names) = of("pub mod signal;", constants);
+    assert!(!is_cut && !names.contains("SIGFPE") && names.contains("signal"), "{names:?}");
+    // Here nothing says that it is a module.
+    let (is_cut, names) = of("mod other;", constants);
+    assert!(is_cut && ["SIGFPE", "Set", "SHUT", "made"].iter().all(|name| names.contains(*name)), "{names:?}");
+    assert!(!["Eq", "OWN", "len", "fn", "x"].iter().any(|name| names.contains(*name)), "{names:?}");
+}
+
+/// In a module inside a file, `super` is the file, and `super::super` the one above.
+#[test]
+fn a_module_two_levels_up() {
+    let missing = [("serde".to_string(), vec![("serde".to_string(), text(SERDE))])];
+    let files = [
+        ("lib.rs", "mod sys; mod low; mod socket { pub mod inner; }"),
+        ("sys.rs", "pub mod socket { pub use super::super::socket::inner::*; }"),
+        ("socket/inner.rs", "pub struct A;"),
+        ("low.rs", "pub fn socket(v: serde::Value) {}"),
+    ];
+    let texts: Vec<_> = files.iter().map(|(name, code)| (*name, text(code))).collect();
+    let refs: Vec<(&str, &[char])> = texts.iter().map(|(name, text)| (*name, text.as_slice())).collect();
+    let found = without(&refs, &missing, &[], Lost::default()).unwrap();
+    assert!(found.cuts.iter().find(|(name, _)| name == "sys.rs").unwrap().1.is_empty(), "{:?}", found.cuts);
+}
+
 /// Rattle wants `unsafe` before a foreign block. A block that is left out takes it along, and what is in a macro stays.
 #[test]
 fn a_foreign_block() {
