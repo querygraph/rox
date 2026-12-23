@@ -1,0 +1,91 @@
+//! What Rox says about a crate.
+
+use crate::approvals::Approval;
+use crate::examples::Example;
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Reason {
+    pub line: usize,
+    pub message: String,
+    pub goal: String,
+}
+
+impl Reason {
+    pub fn new(line: usize, message: impl Into<String>) -> Reason {
+        Reason { line, message: message.into(), goal: String::new() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RuleVerdict {
+    pub line: usize,
+    pub text: String,
+    /// yes, no, unknown, or not asked for a `decreases` without `ends`
+    pub proved: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Verdict {
+    pub file: String,
+    pub name: String,
+    pub line: usize,
+    pub end_line: usize,
+    /// yes, yes if the functions set aside are, no, or unknown
+    pub safe: &'static str,
+    /// never, only when its rule says, may, or unknown
+    pub panics: &'static str,
+    pub reasons: Vec<Reason>,
+    pub rules: Vec<RuleVerdict>,
+    /// Its name, with `#2` and so on after the first of that name in a file.
+    pub id: String,
+    /// yes, no, unknown or not asked
+    pub ends: &'static str,
+    pub example: Option<Example>,
+    /// What a person approves.
+    pub promise: Option<Value>,
+    /// Rattle assumes that the methods of a type parameter don't panic.
+    pub assumes_type_parameters: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Place {
+    pub file: String,
+    pub line: usize,
+    pub message: String,
+}
+
+/// Something that every other answer takes to be safe.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Aside {
+    pub file: String,
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+    /// The other crate that it is in.
+    #[serde(rename = "crate", skip_serializing_if = "Option::is_none")]
+    pub other: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Report {
+    format: &'static str,
+    pub folder: String,
+    /// The SHA-256 of each file that was checked.
+    pub sources: Map<String, Value>,
+    pub functions: Vec<Verdict>,
+    /// Places that Rattle or Rox can't read.
+    pub refused: Vec<Place>,
+    pub notes: Vec<String>,
+    pub aside: Vec<Aside>,
+    /// How each rule in an exported file stands.
+    pub approvals: Vec<Approval>,
+    pub builds: usize,
+}
+
+impl Report {
+    pub fn new(folder: String, sources: Map<String, Value>) -> Report {
+        Report { format: "rox-check-1", folder, sources, functions: vec![], refused: vec![], notes: vec![], aside: vec![], approvals: vec![], builds: 0 }
+    }
+}

@@ -1,0 +1,116 @@
+//! Crates that use other crates, as Cargo names them. This needs Cargo, and no network.
+
+use crate::{Folder, no, panics, problem, safe, yes};
+use rox::cargo::uses_others;
+use rox::check::check;
+use rox::file::outline;
+use rox::krate::{Visible, find};
+use rox::rattle::{Crates, place};
+use rox::source::get;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+fn package(top: &Folder, name: &str, code: &str, uses: &str) -> PathBuf {
+    top.write(&format!("{name}/src/lib.rs"), code);
+    let about = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\n{uses}\n");
+    top.write(&format!("{name}/Cargo.toml"), &about).parent().unwrap().to_path_buf()
+}
+
+fn lock(folder: &Path) {
+    assert!(Command::new("cargo").args(["generate-lockfile", "--offline", "--quiet"]).current_dir(folder).status().unwrap().success());
+}
+
+fn files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = vec![];
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() { found.extend(files(&path)) } else { found.push((path.clone(), std::fs::read(&path).unwrap())) }
+    }
+    found.sort();
+    found
+}
+
+const LOW: &str = "low = { path = \"../low\" }";
+
+#[test]
+fn a_crate_that_two_others_use_is_there_once() {
+    let top = Folder::default();
+    package(&top, "low", "pub fn a() {}", "");
+    package(&top, "left", "", LOW);
+    package(&top, "right", "", LOW);
+    let app = package(&top, "app", "", "left = { path = \"../left\" }\nright = { path = \"../right\" }");
+    lock(&app);
+    let before = files(&top.0);
+    let found = find(&app, &Default::default()).unwrap();
+    let low_of = |name: &str| get(&get(&found.uses, name).unwrap().uses, "low").unwrap().clone();
+    assert!(Arc::ptr_eq(&low_of("left"), &low_of("right")));
+    assert_eq!(files(&top.0), before);
+    assert!(get(&found.beside, "../../low/src/lib.rs").is_some());
+    assert!(outline(&found, "lib.rs").unwrap()["files"].as_array().unwrap().contains(&"../Cargo.lock".into()));
+
+    let seen = Mutex::new(vec![]);
+    let build = |crates: &Crates| {
+        seen.lock().unwrap().push(crates.clone());
+        Ok(crates.keys().map(|name| (name.clone(), yes())).collect())
+    };
+    let report = check(Arc::new(found), &build, false, false).unwrap();
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(seen.iter().map(|each| each.len()).collect::<Vec<_>>(), [2, 4, 2], "the two in the middle share a build");
+    let marked = seen[2].iter().find(|(name, _)| name.ends_with("_calm")).unwrap().1;
+    let top = place("app", marked, &mut Default::default()).unwrap();
+    let below = top.below();
+    assert_eq!(below.iter().map(|each| each.name.as_str()).collect::<Vec<_>>(), ["low", "left", "right"]);
+    let mut last: Vec<String> = below.iter().flat_map(|each| ["--contracts".to_string(), format!("work/{}/{}.contracts", each.hash, each.name)]).collect();
+    last.push(format!("work/{}/app.theorem", top.hash));
+    assert!(top.words("typing").unwrap().ends_with(&last));
+    assert!(!top.words("theorem").unwrap().join(" ").contains("low.rti"), "a crate sees only those that it names");
+    assert!(report.notes.contains(&"Checked together with left 0.1.0, low 0.1.0, right 0.1.0.".to_string()));
+}
+
+#[test]
+fn what_needs_a_crate_that_rattle_refuses_is_left_out() {
+    let top = Folder::default();
+    package(&top, "low", "pub fn a(x: Odd) {}", "");
+    let app = package(&top, "app", "pub fn b() {}\npub fn c() { low::a(1) }", LOW);
+    let glob = package(&top, "glob", "use low::*;\npub fn b() {}", LOW);
+    let build = |crates: &Crates| {
+        let answer = |odd: bool| if odd { no(vec![problem("no such type", "src/lib.rs", 1, 11)]) } else { yes() };
+        Ok(crates.iter().map(|(name, each)| (name.clone(), answer(format!("{each:?}").contains("Odd")))).collect())
+    };
+    let run = |folder: &Path| {
+        lock(folder);
+        check(Arc::new(find(folder, &Default::default()).unwrap()), &build, false, false).unwrap()
+    };
+    let report = run(&app);
+    assert_eq!((safe(&report), panics(&report)), (vec!["yes, if", "unknown"], vec!["never", "unknown"]));
+    let notes = ["Rattle gives no verdict on low 0.1.0. lib.rs line 1: no such type.", "Rox left out what needs `low`, and checked the rest."];
+    assert_eq!(report.notes[..2], notes);
+    let report = run(&glob);
+    assert_eq!(safe(&report), ["unknown"]);
+    assert!(report.refused[0].message.contains("could bring in any name"));
+}
+
+#[test]
+fn what_is_refused() {
+    let top = Folder::default();
+    package(&top, "low", "", "");
+    let app = package(&top, "app", "", LOW);
+    let before = files(&top.0);
+    assert!(find(&app, &Default::default()).unwrap_err().0.contains("cargo fetch"));
+    assert_eq!(files(&top.0), before, "Rox wrote a lock file");
+    lock(&app);
+    let shown = Visible::from([(app.join("Cargo.toml").to_str().unwrap().to_string(), "[package]\nname = \"app\"".to_string())]);
+    assert!(find(&app, &shown).unwrap_err().0.contains("Save Cargo.toml first"));
+    let renamed = package(&top, "renamed", "", "other = { path = \"../low\", package = \"low\" }");
+    lock(&renamed);
+    assert!(get(&find(&renamed, &Default::default()).unwrap().uses, "other").unwrap().unread.contains("rename"));
+}
+
+#[test]
+fn an_optional_crate_counts_only_if_it_is_on() {
+    let with = |manifest: &str, features: &[&str]| uses_others(&manifest.parse().unwrap(), &features.iter().map(|f| f.to_string()).collect::<Vec<_>>());
+    let manifest = "[dependencies]\na = { optional = true }\n[features]\nx = [\"dep:a\"]";
+    assert_eq!([with(manifest, &[]), with(manifest, &["x"]), with(manifest, &["a"])], [false, true, true]);
+    assert!(with("[target.'cfg(unix)'.dependencies]\nb = \"1\"", &[]));
+}

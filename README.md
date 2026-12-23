@@ -3,7 +3,7 @@
 Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.com/querygraph/vox) is to OxCaml, and [COMMON.md](COMMON.md) has the ideas that they share. [GOAL.md](GOAL.md) says where it is going.
 
 ```
-$ bin/rox check bank.rs
+$ rox check bank.rs
   ! midpoint   safe, may panic
       line 25: the subtraction may go below zero, when `high < low`
         low + (high - low) / 2
@@ -56,15 +56,15 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 
 ## VS Code
 
-`python3 editors/vscode/build.py` makes `_build/rox-0.1.0.vsix`, which `code --install-extension` installs. Click **Verify** above a function. You can approve a rule once you have read it, and Rox tells you if it changes.
+`node editors/vscode/build.js` makes `_build/rox-0.1.0-PLATFORM.vsix` for the machine that you are on, which `code --install-extension` installs. Click **Verify** above a function. You can approve a rule once you have read it, and Rox tells you if it changes.
 
 **Export Approved Rules…** writes your approvals to a file that you can commit. `rox check src/lib.rs --approved rox-approvals.json` then fails on any machine if a rule isn't the one that was approved. The editor never takes an approval from that file.
 
 ## Setup
 
-You need Docker, Python 3.11 or later, and one file, `rox-rattle-ID.tar.xz`, with `ID` as in `rox/prover.json`. It is 153 MB and has [Rattle](https://github.com/anthropics/rattle), its proved library and its logic. Put it in `~/.cache/rox`, or set `ROX_RATTLE` to its path. The first check unpacks it into Docker, which takes under a minute and 1.6 GB. After that, a check needs no network, and the prover has none.
+You need Docker, a Rust toolchain to build Rox with `cargo install --path rox`, and one file, `rox-rattle-ID.tar.zst`, with `ID` as in `rox/prover.json`. It is 160 MB and has [Rattle](https://github.com/anthropics/rattle), its proved library and its logic. Put it in `~/.cache/rox`, or set `ROX_RATTLE` to its path. The first check unpacks it into Docker, which takes under a minute and 1.6 GB. After that, a check needs no network, and the prover has none.
 
-The file isn't published anywhere yet. To make it, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `tools/pack.py`. The prover is for x86-64. On an Apple chip, Docker would have to emulate that, which hasn't been tried.
+The file isn't published anywhere yet. To make it, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `cargo run --release --bin rox-dev pack` in `rox/`, which also needs `zstd`. The prover is for x86-64. On an Apple chip, Docker would have to emulate that, which hasn't been tried.
 
 ## Limits
 
@@ -85,16 +85,16 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 
 | File | Job |
 |---|---|
-| `rox/source.py` | Finds functions and loops, and makes the marked copy |
-| `rox/rattle.py` | Runs Rattle's proof steps in Docker and reads its errors |
-| `rox/crate.py` | Finds a crate's files |
-| `rox/rules.py` | Reads the rules in `//@` comments |
-| `rox/conditions.py` | Settles each `cfg` for the marked copy |
-| `rox/check.py` | Repeats the check until a build passes |
-| `rox/memory.py` | Remembers answers by content |
-| `rox/together.py` | Checks many crates in shared builds |
+| `rox/src/source.rs` | Finds functions and loops, and makes the marked copy |
+| `rox/src/rattle.rs` | Runs Rattle's proof steps in Docker and reads its errors |
+| `rox/src/krate.rs` | Finds a crate's files |
+| `rox/src/rules.rs` | Reads the rules in `//@` comments |
+| `rox/src/conditions.rs` | Settles each `cfg` for the marked copy |
+| `rox/src/check.rs` | Repeats the check until a build passes |
+| `rox/src/memory.rs` | Remembers answers by content |
+| `rox/src/rounds.rs` | Runs many checks in shared builds |
 | `editors/core` | The editor, without anything about Rust |
 | `editors/vscode` | The Rust adapter and the VSIX |
-| `rox/explain.py` | Turns an open goal into a sentence |
+| `rox/src/explain.rs` | Turns an open goal into a sentence |
 
-`python3 -m unittest discover -s tests` runs the tests that need no container, `tools/confirm.py` compares `tests/files` with saved verdicts from real Rattle, and `editors/vscode/test_host.py` tries the VSIX in VS Code. [RESULTS.md](RESULTS.md) has the first experiment.
+`cargo test` in `rox/` runs the tests that need no container, `rox-dev confirm` compares `tests/files` with saved verdicts from real Rattle, and `editors/vscode/test/try.js` tries the VSIX in VS Code. [RESULTS.md](RESULTS.md) has the first experiment.

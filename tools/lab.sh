@@ -15,7 +15,7 @@ start)
     chmod +x /usr/local/bin/bazel' ;;
 run)
   shift
-  tar -C "$here" --exclude .git --exclude results --no-xattrs -cf - . | docker exec -i rox-lab tar -C /src/rox -xf - --no-same-owner
+  tar -C "$here" --exclude .git --exclude results --exclude target --exclude _build --no-xattrs -cf - . | docker exec -i rox-lab tar -C /src/rox -xf - --no-same-owner
   docker exec -w /src/rox rox-lab "$@" ;;
 *) sed -n 2,5p "$0"; exit 2 ;;
 esac

@@ -1,8 +1,8 @@
 {
- "id": "51f898012c613e7a",
- "file": "rox-rattle-51f898012c613e7a.tar.xz",
- "sha256": "ff23efb260e8edb0e11cb6e6e8a70cb5f405a07e73267c7f8be529783567e83a",
- "bytes": 160794924,
+ "id": "8d27adf4487eeefd",
+ "file": "rox-rattle-8d27adf4487eeefd.tar.zst",
+ "sha256": "2253686529d886d1b7d13842dee310af060708e56f810779bd9d12ad667dca88",
+ "bytes": 160276015,
  "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
  "program": "bazel-out/k8-fastbuild/bin/external/rattle+/rattle",
  "environment": {

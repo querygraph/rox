@@ -1,0 +1,43 @@
+//! Prove things about ordinary Rust, using Rattle and AnTT.
+
+/// A pattern that is compiled once.
+macro_rules! re {
+    ($pattern:literal) => {{
+        static PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new($pattern).expect("a pattern that we wrote"));
+        &*PATTERN
+    }};
+}
+
+pub mod approvals;
+pub mod cargo;
+pub mod check;
+pub mod cli;
+pub mod conditions;
+pub mod examples;
+pub mod explain;
+pub mod file;
+pub mod krate;
+pub mod memory;
+pub mod rattle;
+pub mod report;
+pub mod rounds;
+pub mod rules;
+pub mod source;
+pub mod without;
+
+/// Why a check couldn't run, so that nothing is known.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unavailable(pub String);
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unavailable {}
+
+/// A failure to do something with a file, which it names.
+pub fn at(path: &std::path::Path) -> impl Fn(std::io::Error) -> Unavailable + '_ {
+    move |error| Unavailable(format!("{}: {error}", path.display()))
+}

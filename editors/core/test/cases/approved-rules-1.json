@@ -1,0 +1,24 @@
+{
+  "about": "How a tool compares a file of approved rules with a project. `now` has the digest of each function's rules, by file. `other` has files that exist and are not part of what was checked. A case has either the standing of each rule or `refused`.",
+  "now": {"src/a.x": {"f": "one", "g": "two"}},
+  "other": ["other.x"],
+  "cases": [
+    {"why": "the same digest", "rules": [{"file": "src/a.x", "function": "f", "digest": "one"}], "standings": ["approved"]},
+    {"why": "another digest", "rules": [{"file": "src/a.x", "function": "g", "digest": "one"}], "standings": ["changed"]},
+    {"why": "no such function", "rules": [{"file": "src/a.x", "function": "h", "digest": "one"}], "standings": ["gone"]},
+    {"why": "no such file", "rules": [{"file": "src/lost.x", "function": "f", "digest": "one"}], "standings": ["gone"]},
+    {"why": "a file that was not checked", "rules": [{"file": "other.x", "function": "f", "digest": "one"}], "standings": ["not checked"]},
+    {"why": "each on its own", "rules": [{"file": "src/a.x", "function": "f", "digest": "one"}, {"file": "src/a.x", "function": "g", "digest": "old"}], "standings": ["approved", "changed"]},
+    {"why": "more than we know is kept", "rules": [{"file": "src/a.x", "function": "f", "digest": "one", "contract": {"text": "x"}}], "standings": ["approved"]},
+    {"why": "no rules", "rules": [], "standings": []},
+    {"why": "an absolute path", "rules": [{"file": "/src/a.x", "function": "f", "digest": "one"}], "refused": true},
+    {"why": "a path that leaves the folder", "rules": [{"file": "../src/a.x", "function": "f", "digest": "one"}], "refused": true},
+    {"why": "a path for one system only", "rules": [{"file": "src\\a.x", "function": "f", "digest": "one"}], "refused": true},
+    {"why": "the same rule twice", "rules": [{"file": "src/a.x", "function": "f", "digest": "one"}, {"file": "src/a.x", "function": "f", "digest": "two"}], "refused": true},
+    {"why": "no digest", "rules": [{"file": "src/a.x", "function": "f"}], "refused": true},
+    {"why": "a digest that is not text", "rules": [{"file": "src/a.x", "function": "f", "digest": 1}], "refused": true},
+    {"why": "another tool's file", "tool": "another", "rules": [], "refused": true},
+    {"why": "another format", "format": "approved-rules-2", "rules": [], "refused": true},
+    {"why": "rules that are not a list", "rules": {}, "refused": true}
+  ]
+}

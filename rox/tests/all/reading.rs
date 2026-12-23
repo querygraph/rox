@@ -1,0 +1,254 @@
+//! What Rox reads in a file: functions, conditions and rules.
+
+use rox::conditions::{as_module, settled};
+use rox::file::outline;
+use rox::krate::{Visible, find};
+use rox::rules::{likely_measure, promise, read, structs};
+use rox::source::{Copy, functions, loops, string, text, without_tests};
+use serde_json::Value;
+use std::path::Path;
+
+fn names(code: &str) -> Vec<String> {
+    functions(&text(code)).into_iter().map(|f| f.name).collect()
+}
+
+fn lines(code: &str) -> Vec<usize> {
+    code.split('\n').map(|line| line.chars().count()).collect()
+}
+
+fn squeezed(code: &[char]) -> String {
+    string(code).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn names_say_what_a_function_is_in() {
+    let code = "fn a() {} mod m { impl<T: Fn(u8) -> u8> Tr<T> for S<T> where T: Copy { fn b(&self) { fn c() {} } } }
+        trait T { fn none(&self); fn d() {} } impl fmt::Display for &P { fn e() {} }";
+    assert_eq!(names(code), ["a", "m::S::b", "m::S::b::c", "T::d", "P::e"]);
+}
+
+#[test]
+fn text_is_not_code() {
+    let code = r##"
+        // fn no() {}
+        /* fn no() { /* } */ fn no() {} */
+        fn a<'a>(x: &'a str) -> char { let _ = r#"fn no() { ""#; let _ = "\"fn no() {"; '{' }
+        macro_rules! m { () => { fn no() {} } }
+        fn b(f: fn(u8) -> u8) { let _ = b'\''; }"##;
+    assert_eq!(names(code), ["a", "b"]);
+    assert!(functions(&text("fn no() { \"")).len() < 2, "text that never ends");
+}
+
+#[test]
+fn type_parameters() {
+    let code = "fn a<'a>(x: &'a u8) {} fn b<T>(x: T) {} fn c<const N: usize>() {} fn d(x: impl Copy) {} impl<T> S<T> { fn e() {} }";
+    let found: Vec<bool> = functions(&text(code)).iter().map(|f| f.generic).collect();
+    assert_eq!(found, [false, true, false, true, true]);
+}
+
+#[test]
+fn tests_are_left_out() {
+    let code = "fn a() {}\n#[cfg(test)]\nmod t {\n fn no() {}\n}\n#[test]\nfn no() {}\nfn b() {}\n";
+    let cut = string(&without_tests(&text(code)));
+    assert_eq!(names(&cut), ["a", "b"]);
+    assert_eq!(lines(&cut), lines(code));
+}
+
+#[test]
+fn first_words() {
+    let code = "#[inline] pub(crate) const unsafe fn a() {} extern \"C\" fn b() {} async fn c() {}";
+    let found: Vec<&str> = functions(&text(code)).iter().map(|f| &code[f.start..f.start + 6]).collect();
+    assert_eq!(found, ["pub(cr", "extern", "async "]);
+}
+
+#[test]
+fn rattle_names() {
+    let found = functions(&text("mod m { impl<T> S<T> { fn a() {} } fn b() {} } impl D for S { fn c() {} }"));
+    let found: Vec<(&str, &str)> = found.iter().map(|f| (f.rattle.as_str(), f.owner.as_str())).collect();
+    assert_eq!(found, [("m-impl-S-a", "S"), ("m-b", ""), ("", "S")]);
+}
+
+#[test]
+fn loop_names() {
+    let code = text("fn a() { while low < high { for &x in xs { } } 'scan: loop { } while let Some(y) = z { } }");
+    let found: Vec<String> = loops(&code, &functions(&code)[0]).into_iter().map(|l| l.name).collect();
+    assert_eq!(found, ["loop-low", "loop-x", "scan", "loop-y"]);
+}
+
+#[test]
+fn positions_in_a_copy() {
+    let code = "one two\nthree four";
+    let copy = Copy::new(&text(code), vec![(0, "#! ".into()), (4, "XX ".into()), (14, "YY ".into())]);
+    let made = string(&copy.text);
+    assert_eq!(made, "#! one XX two\nthree YY four");
+    for word in ["one", "two", "three", "four"] {
+        let (line, text) = made.split('\n').enumerate().find(|(_, l)| l.contains(word)).unwrap();
+        assert_eq!(copy.original(line + 1, text.find(word).unwrap() + 1), code.find(word).unwrap());
+    }
+}
+
+fn settle(code: &str, features: &[&str]) -> String {
+    let features: Vec<String> = features.iter().map(|f| f.to_string()).collect();
+    let found = settled(&text(code), &features);
+    assert_eq!(lines(&string(&found)), lines(code));
+    squeezed(&found)
+}
+
+#[test]
+fn conditions_on_items() {
+    assert_eq!(settle("#[cfg(windows)]\n#[inline] pub fn a() { x; }\n#[cfg(not(windows))] pub fn a() {}", &[]), "pub fn a() {}");
+    let code = "#[cfg(feature = \"std\")] use std::{a, b}; #[cfg(all(unix, any(feature = \"x\", target_pointer_width = \"32\")))] mod m;";
+    assert_eq!(settle(code, &["std"]), "use std::{a, b};");
+    assert_eq!(settle("#[cfg(docsrs)] const A: [u8; 2] = { [1; 2] }; const B: u8 = 1;", &[]), "const B: u8 = 1;");
+}
+
+#[test]
+fn conditions_on_attributes() {
+    assert_eq!(settle("#[cfg_attr(feature = \"p\", no_panic)] fn a() {}", &[]), "fn a() {}");
+    assert_eq!(settle("#[cfg_attr(unix, derive(Clone, Copy))] struct A;", &[]), "#[ derive(Clone, Copy) ] struct A;");
+}
+
+#[test]
+fn conditions_that_stay() {
+    for code in [
+        "struct A { #[cfg(windows)] x: u8, y: u8 }",
+        "macro_rules! m { ($w:literal) => { #[cfg(target_os = $w)] fn a() {} } }",
+        "m!(u8 #[cfg(unix)]);",
+        "#![cfg(windows)] fn a() {}",
+        "#[cfg(version(\"1.2\"))] fn a() {}",
+        "#[cfg(",
+    ] {
+        assert_eq!(settle(code, &[]), code);
+    }
+}
+
+#[test]
+fn names_of_the_standard_library() {
+    let module = |code: &str, is_root| squeezed(&as_module(&text(code), is_root));
+    let code = "#![no_std] extern crate alloc; use core::fmt; fn f(x: ::core::u8) { a::core::b(); alloc::vec![] }";
+    assert_eq!(module(code, true), "use std ::fmt; fn f(x: ::std ::u8) { a::core::b(); std ::vec![] }");
+    assert_eq!(module("#[rustfmt::skip] mod a;", false), "mod a;");
+    assert_eq!(module("mod core; use core::x;", false), "mod core; use core::x;");
+}
+
+/// The clause of each rule, then why each other one can't be read.
+fn clauses(code: &str) -> Vec<String> {
+    let code = text(code);
+    let (rules, wrong) = read(&code, &functions(&code), &structs([code.as_slice()]));
+    rules.into_iter().flatten().map(|r| r.clause).chain(wrong.into_iter().map(|(_, why)| why)).collect()
+}
+
+fn one(rule: &str, signature: &str, returns: &str) -> String {
+    let code = format!("struct P {{ x: u32, pub y: i32 }}\n//@ {rule}\n#[inline]\npub fn f({signature}) -> {returns} {{}}");
+    let found = clauses(&code);
+    assert_eq!(found.len(), 1, "{found:?}");
+    found.into_iter().next().unwrap()
+}
+
+#[test]
+fn rules_in_antt() {
+    for (rule, signature, returns, expected) in [
+        ("panics only when a + b * 2 < 9 || a == 1 && !(b != 2)", "a: usize, b: usize", "bool", "(((a + (b * 2)) < 9) ⊎ ((a ≡ 1) × (¬ (b ≢ 2))))"),
+        ("panics only when a > b", "a: usize, b: usize", "bool", "(b < a)"),
+        ("ensures a == 1 ==> b == 2 ==> result", "a: usize, b: usize", "bool", "((a ≡ 1) → ((b ≡ 2) → (result ≡ true)))"),
+        ("panics only when p.x == 0", "p: &'a P", "bool", "(p.now.x ≡ 0)"),
+        ("panics only when p.x == 0", "p: &mut P", "bool", "(p.old.x ≡ 0)"),
+        ("ensures new(p).x == old(p).x + 1", "p: &mut P", "bool", "(p.new.x ≡ (p.old.x + 1))"),
+        ("panics only when i >= v.len()", "v: &[u8], i: usize", "bool", "((length v.now) ≤ i)"),
+        ("panics only when p.y <= -1", "p: P", "bool", "(p.y ≤ℤ ((pos 0) -ℤ (pos 1)))"),
+        ("ensures result == a - 1", "a: i32", "i32", "(result ≡ (a -ℤ (pos 1)))"),
+        ("panics only when a == u128::MAX", "a: u128", "bool", "(a ≡ (340282366920938463463374607431768211455))"),
+        ("panics only when a == i8::MIN || a == i8::MAX", "a: i8", "bool", "((a ≡ ((pos 0) -ℤ (pos 128))) ⊎ (a ≡ (pos 127)))"),
+    ] {
+        assert_eq!(one(rule, signature, returns), expected);
+    }
+}
+
+#[test]
+fn rules_that_we_refuse() {
+    for (rule, signature) in [
+        ("panics only when a - b == 0", "a: u8, b: u8"),
+        ("panics only when a < b", "a: u8, b: i8"),
+        ("panics only when a / b == 0", "a: u8, b: u8"),
+        ("panics only when a", "a: u8"),
+        ("panics only when a.z == 1", "a: P"),
+        ("panics only when c == 1", "a: u8"),
+        ("ensures a == 1", "a: &mut u8"),
+        ("panics only when a == 1 }", "a: u8"),
+        ("panics only when a < 1.5", "a: f64"),
+        ("always a", "a: u8"),
+    ] {
+        let found = one(rule, signature, "bool");
+        assert!(!found.contains(['≡', '≤', '<', 'ℤ']), "{rule}: {found}");
+    }
+}
+
+#[test]
+fn invariants() {
+    let code = "fn f(v: &[u8]) {\n let mut i = 0;\n //@ invariant i <= v.len()\n while i < v.len() { i += 1; }\n}";
+    assert_eq!(clauses(code), ["(now.i ≤ (length now.v.now))"]);
+    assert!(clauses("fn f() { let _ = \"\n//@ ensures\n\"; }").is_empty(), "a rule in a string");
+}
+
+#[test]
+fn measures_that_a_condition_suggests() {
+    for (condition, expected) in [
+        ("low < high", Some("(now.high - now.low)")),
+        ("b != 0", Some("now.b")),
+        ("i < v.len() && v[i] != 0", Some("((length now.v) - now.i)")),
+        ("i <= 9", Some("((9 + 1) - now.i)")),
+        ("n > 1", Some("(now.n - 1)")),
+        ("next()", None),
+        ("s < 9", None),
+        ("let Some(x) = it", None),
+    ] {
+        let code = text(&format!("fn f(v: &mut [u8], s: i32) {{ while {condition} {{ }} }}"));
+        let function = &functions(&code)[0];
+        let a_loop = &loops(&code, function)[0];
+        assert_eq!(likely_measure(a_loop, &code, function, &vec![]).as_deref(), expected, "{condition}");
+    }
+}
+
+const PROMISED: &str = "struct In { x: u8 }\nstruct Out { i: In }\n//@ ensures result == o.i.x\nfn f(o: &Out) -> u8 { o.i.x }\nfn g() {}";
+
+pub fn promises(code: &str) -> Vec<Option<Value>> {
+    let code = text(code);
+    let (found, fields) = (functions(&code), structs([code.as_slice()]));
+    let (rules, _) = read(&code, &found, &fields);
+    found.iter().zip(rules).map(|(f, rules)| promise(&code, f, &rules, &fields)).collect()
+}
+
+#[test]
+fn a_promise_covers_the_types_that_it_leads_to() {
+    let first = promises(PROMISED);
+    let types: Vec<&String> = first[0].as_ref().unwrap()["types"].as_object().unwrap().keys().collect();
+    assert_eq!(types, ["In", "Out"]);
+    assert_eq!(first[1], None);
+    for (old, new) in [("{ x: u8 }", "{ x: u8, y: u8 }"), ("== o.i.x", "<= o.i.x"), ("fn f(o", "pub fn f(o")] {
+        assert_ne!(promises(&PROMISED.replacen(old, new, 1))[0], first[0], "{new}");
+    }
+    let changed = PROMISED.replace("{ o.i.x }", "{ let a = o.i.x; a }").replace("fn f(o", "fn  f( o");
+    assert_eq!(promises(&changed)[0], first[0], "the body and the layout are free");
+    assert_eq!(promises(&PROMISED.replace('\n', "\r\n")), first, "so are line endings");
+}
+
+/// People keep these digests in their projects, so another version of Rox has to give the same ones.
+#[test]
+fn a_digest_never_changes() {
+    let found = promises("struct É { x: u8 }\n//@ panics only when é.x == 0\npub fn f(é: &É) -> u8 { 1 }");
+    assert_eq!(found[0].as_ref().unwrap()["digest"], "a4e7407379f0ea28341308f057c72a41fc8afed746c1290dab4db51b3f1ab6fe");
+}
+
+#[test]
+fn an_outline_has_places_in_bytes_and_ids_that_differ() {
+    let code = "// é\nimpl A { fn f() {} }\nimpl B<u8> { fn f() {} }\nimpl B<u16> { fn f() {} }\n";
+    let path = Path::new("/nowhere/a.rs");
+    let visible = Visible::from([("/nowhere/a.rs".to_string(), code.to_string())]);
+    let found = outline(&find(path, &visible).unwrap(), "a.rs").unwrap();
+    let all = found["functions"].as_array().unwrap();
+    assert_eq!(all.iter().map(|f| f["id"].as_str().unwrap()).collect::<Vec<_>>(), ["A::f", "B::f", "B::f#2"]);
+    for f in all {
+        let part = |key: &str| &code[f[key][0].as_u64().unwrap() as usize..f[key][1].as_u64().unwrap() as usize];
+        assert_eq!((part("nameBytes"), part("bytes")), ("f", "fn f() {}"));
+    }
+}

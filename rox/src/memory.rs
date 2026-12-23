@@ -1,0 +1,56 @@
+//! Remember what Rattle said about a crate, so that the same files aren't proved twice.
+//!
+//! An answer is kept under a hash of everything that could change it: the crate's files, how Rox
+//! asks about them, and the exact Rattle.
+//! Only a proof, or a failure at a named place in the crate, is kept. A crash or a timeout is always tried again.
+
+use crate::Unavailable;
+use crate::rattle::{Build, Crates, PROVER, Package, Verdict, Verdicts, cache};
+use crate::rules::sha256;
+use std::path::{Path, PathBuf};
+
+const READER: &str = include_str!("rattle.rs");
+
+/// What identifies the Rattle in use. The file that has it all is named after a hash of it.
+pub fn version() -> String {
+    PROVER["id"].to_string()
+}
+
+/// Ask `build` only about what it hasn't answered. The answers are in `folder`.
+pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) -> Result<Verdicts, Unavailable> {
+    let place = |package: &Package| folder.join(format!("{}.json", sha256(format!("{version}\n{}\n{READER}", package.digest()).as_bytes())));
+    let (mut found, mut fresh) = (Verdicts::new(), Crates::new());
+    for (name, package) in crates {
+        match load(&place(package)) {
+            Some(verdict) => drop(found.insert(name.clone(), verdict)),
+            None => drop(fresh.insert(name.clone(), package.clone())),
+        }
+    }
+    if !fresh.is_empty() {
+        for (name, verdict) in build(&fresh)? {
+            if verdict.proved || !verdict.problems.is_empty() && verdict.problems.iter().all(|p| !p.file.is_empty() && p.line > 0) {
+                save(&place(&fresh[&name]), &verdict);
+            }
+            found.insert(name, verdict);
+        }
+    }
+    Ok(found)
+}
+
+/// A `build` that asks Rattle only about what it hasn't seen.
+pub fn build(crates: &Crates) -> Result<Verdicts, Unavailable> {
+    remembered(crates, &crate::rattle::build, &cache(), &version())
+}
+
+fn load(place: &Path) -> Option<Verdict> {
+    serde_json::from_slice(&std::fs::read(place).ok()?).ok()
+}
+
+/// Without room to write it, the answer is only asked again.
+fn save(place: &Path, verdict: &Verdict) {
+    let partial: PathBuf = place.with_extension(crate::rattle::unique());
+    let written = place.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&partial, serde_json::to_vec(verdict)?));
+    if written.and_then(|()| std::fs::rename(&partial, place)).is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+}

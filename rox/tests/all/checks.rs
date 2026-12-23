@@ -1,0 +1,193 @@
+//! The loop that takes promises back, against a stand-in for Rattle.
+
+use crate::{no, one_file, panics, problem, report, safe, with_goal, yes};
+use rox::check::check;
+use rox::rattle::{Crates, Package, Verdict};
+use rox::{Unavailable, rounds};
+use std::sync::{Arc, Mutex};
+
+const FILE: &str = "fn low(a: u8) -> u8 { a - 1 }\nfn high(a: u8) -> u8 { low(a) }\nfn fine() {}\n";
+
+/// `low` always panics, and `high` only fails once `low` admits it.
+fn stand_in(text: &str) -> Verdict {
+    let lines: Vec<&str> = text.split('\n').collect();
+    if lines[0].contains("#[never_panics]") {
+        let at = lines[0].find("fn").unwrap() + 1;
+        return no(vec![with_goal(problem("`low` has goals", "src/lib.rt", 1, at), "sub-allowed", 1, "(args.a < 1) → (p)")]);
+    }
+    if lines.len() > 1 && lines[1].contains("#[never_panics]") {
+        return no(vec![with_goal(problem("`high` has goals", "src/lib.rt", 2, 17), "low-allowed", 2, "(low-panics_only_if this-call args.a) → (p)")]);
+    }
+    yes()
+}
+
+#[test]
+fn callers_of_a_function_that_may_panic() {
+    let report = report(FILE, false, |_| yes(), stand_in);
+    assert_eq!(panics(&report), ["may", "may", "never"]);
+    let reasons: Vec<(usize, &str)> = report.functions.iter().flat_map(|v| &v.reasons).map(|r| (r.line, r.message.as_str())).collect();
+    assert_eq!(reasons, [(1, "the subtraction may go below zero, when `a < 1`"), (2, "calls `low`, which may panic")]);
+    assert_eq!(report.builds, 3);
+}
+
+#[test]
+fn nothing_is_claimed_without_a_verdict() {
+    let broken = report(FILE, false, |_| yes(), |_| no(vec![problem("internal error", "", 2, 1)]));
+    assert_eq!(panics(&broken), ["unknown"; 3]);
+    let goal = with_goal(problem("`low` has goals", "src/file.rs", 1, 1), "get_unchecked-requires", 1, "p");
+    let unsafe_one = report(FILE, false, |_| no(vec![goal.clone()]), stand_in);
+    assert_eq!((safe(&unsafe_one), panics(&unsafe_one)), (vec!["no", "unknown", "unknown"], vec!["unknown"; 3]));
+}
+
+#[test]
+fn a_derive_that_may_panic_costs_no_function_its_mark() {
+    let answer = |text: &str| {
+        if text.contains("#[partial] pub struct") {
+            return yes();
+        }
+        no(vec![with_goal(problem("`T-impl-Clone-clone` has goals", "src/lib.rt", 2, 1), "add-allowed", 2, "p")])
+    };
+    let report = report("\n#[derive(Clone)] #[repr(C)] pub struct T(u8);\nstruct U;\nfn f() {}\n", false, |_| yes(), answer);
+    assert_eq!((panics(&report), report.builds), (vec!["never"], 2));
+}
+
+/// Neither of the first two takes a mark, so the crate's has to go, and the third type gets its own.
+#[test]
+fn types_that_hold_themselves_and_have_no_derive() {
+    let answer = |text: &str| {
+        if text.contains("#![total(derives)]") {
+            return no([2, 3].map(|line| problem("it needs a size", "src/lib.rt", line, 1)).to_vec());
+        }
+        Verdict { proved: text.contains("#[never_panics] struct V") && !text.contains("] struct T"), problems: vec![] }
+    };
+    let code = "\nstruct T(Option<Box<T>>);\nstruct U(Option<Box<U>>);\n\n\n\n\n#[derive(Clone)] struct V;\nfn f() {}\n";
+    let report = report(code, false, |_| yes(), answer);
+    assert_eq!((panics(&report), report.builds), (vec!["never"], 2));
+}
+
+#[test]
+fn a_function_that_cannot_be_marked_costs_only_itself() {
+    let answer = |text: &str| if text.contains("#[never_panics] fn f") { no(vec![problem("no", "src/lib.rt", 2, 20)]) } else { yes() };
+    assert_eq!(panics(&report("\nfn f() {}\nfn g() {}\n", false, |_| yes(), answer)), ["unknown", "never"]);
+}
+
+const ENDS: &str = "fn slow() {}\nfn calls() { slow() }\nfn fine() {}\nfn may(a: u8) -> u8 { a - 1 }\n";
+
+fn stand_in_for_ends(text: &str) -> Verdict {
+    if text.contains("#[never_panics] fn may") {
+        return no(vec![with_goal(problem("goals", "src/lib.rt", 4, 30), "sub-allowed", 4, "(args.a < 1) → (p)")]);
+    }
+    for (i, (name, line)) in ["slow", "calls"].iter().zip(text.split('\n')).enumerate() {
+        if line.contains("#[total]") {
+            let place = problem("goals", "src/lib.rt", i + 1, line.find("fn ").unwrap() + 1);
+            return no(vec![with_goal(place, &format!("{name}-ends"), i + 1, "p → (slow-total_if x)")]);
+        }
+    }
+    yes()
+}
+
+#[test]
+fn a_caller_of_one_that_may_not_end() {
+    let asked = report(ENDS, true, |_| yes(), stand_in_for_ends);
+    assert_eq!(asked.functions.iter().map(|v| v.ends).collect::<Vec<_>>(), ["no", "no", "yes", "unknown"]);
+    assert_eq!(panics(&asked), ["never", "never", "never", "may"]);
+    assert_eq!(asked.functions[1].reasons[0].message, "may not end: calls `slow`, which may not end");
+    let not_asked = report(ENDS, false, |_| yes(), stand_in_for_ends);
+    assert!(not_asked.functions.iter().all(|v| v.ends == "not asked"));
+}
+
+#[test]
+fn the_rest_is_checked_and_says_what_it_assumes() {
+    let seen = Mutex::new(String::new());
+    let plain = |text: &str| {
+        if text.contains("strange") {
+            no(vec![problem("no such macro", "src/file.rs", 1, 18)])
+        } else if text.contains("unsafe") {
+            no(vec![with_goal(problem("`raw` has goals", "src/file.rs", 2, 4), "x-requires", 2, "p")])
+        } else {
+            yes()
+        }
+    };
+    let marked = |text: &str| {
+        *seen.lock().unwrap() = text.to_string();
+        yes()
+    };
+    let report = report("fn odd() -> u8 { strange!() }\nfn raw() -> u8 { unsafe { x } }\nfn fine() {}\n", false, plain, marked);
+    assert_eq!((safe(&report), panics(&report)), (vec!["unknown", "no", "yes, if"], vec!["unknown", "unknown", "never"]));
+    assert_eq!(report.aside.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["odd", "raw"]);
+    assert!(report.notes.last().unwrap().contains("assumes that `odd` and `raw` are safe"));
+    let seen = seen.into_inner().unwrap();
+    let lines: Vec<&str> = seen.split('\n').collect();
+    assert_eq!(lines[2], "#[never_panics] fn fine() {}");
+    assert!(!lines[..2].concat().contains("never_panics"));
+}
+
+#[test]
+fn a_problem_outside_every_body_stops_the_check() {
+    let macros = "macro_rules! make { () => { fn odd(x: Odd) {} } }\nmake!();\nfn fine() {}\n";
+    for (code, line, column) in [("fn odd() -> u8 { strange!() }\nfn fine() {}\n", 1, 13), (macros, 2, 1)] {
+        let report = report(code, false, |_| no(vec![problem("no such type", "src/file.rs", line, column)]), |_| yes());
+        assert!(safe(&report).iter().all(|s| *s == "unknown"));
+        assert_eq!(report.refused.iter().map(|p| p.message.as_str()).collect::<Vec<_>>(), ["no such type"]);
+    }
+}
+
+#[test]
+fn a_function_that_a_macro_writes() {
+    let code = "macro_rules! make { ($t:ty) => { impl T for $t { fn raw(self) -> u8 { unsafe { x } } fn ok() {} } }; }\nmake!(u8);\nfn fine() {}\n";
+    let goal = with_goal(problem("`impl-T-for-u8-raw` has goals that its tactic doesn't prove", "src/file.rs", 2, 1), "x-requires", 2, "p");
+    let plain = |text: &str| {
+        if text.contains("unsafe") {
+            return no(vec![goal.clone()]);
+        }
+        assert!(text.contains("fn ok() {}") && text.contains("loop {}"));
+        yes()
+    };
+    let report = report(code, false, plain, |_| yes());
+    assert_eq!(report.functions.iter().map(|v| (v.id.as_str(), v.safe)).collect::<Vec<_>>(), [("fine", "yes, if"), ("make!::raw", "no")]);
+    assert_eq!(report.aside.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["make!::raw"]);
+}
+
+#[test]
+fn an_impl_of_sync() {
+    let plain = |text: &str| if text.contains("Sync") { no(vec![problem("this impl would let another thread", "src/file.rs", 2, 1)]) } else { yes() };
+    let report = report("struct S<T>(T);\nunsafe impl<T> Sync for S<T> where T: Sync {}\nfn fine() {}\n", false, plain, |_| yes());
+    assert_eq!(safe(&report), ["yes, if"]);
+    assert_eq!(serde_json::to_string(&report.aside).unwrap(), r#"[{"file":"file.rs","id":"unsafe impl Sync for S","line":2}]"#);
+}
+
+#[test]
+fn checks_that_share_a_build_keep_their_own_answers() {
+    let sizes = Mutex::new(vec![]);
+    let build = |crates: &Crates| {
+        sizes.lock().unwrap().push(crates.len());
+        Ok(crates.iter().map(|(name, c)| (name.clone(), c.files.get("lib.rt").map_or(yes(), |text| stand_in(text)))).collect())
+    };
+    let texts = [FILE.to_string(), "\n\nfn fine() {}\n".to_string(), FILE.replace("fine", "good")];
+    let crates = || texts.iter().enumerate().map(|(i, text)| Arc::new(one_file(&format!("/{i}"), text)));
+    let reports = rounds::run(crates().map(|c| move |ask: &rox::rattle::Build| check(c, ask, false, false)).collect(), &build);
+    let found: Vec<Vec<&str>> = reports.iter().map(|r| panics(r.as_ref().unwrap())).collect();
+    assert_eq!(found, [vec!["may", "may", "never"], vec!["never"], vec!["may", "may", "never"]]);
+    assert_eq!(sizes.into_inner().unwrap(), [6, 2, 2]);
+
+    let failing = |_: &Crates| Err(Unavailable("no".to_string()));
+    let reports = rounds::run(crates().map(|c| move |ask: &rox::rattle::Build| check(c, ask, false, false)).collect(), &failing);
+    assert!(reports.iter().all(|r| *r == Err(Unavailable("no".to_string()))), "a build that fails stops them all");
+}
+
+#[test]
+fn two_checks_that_use_one_name_get_their_own_answers() {
+    let sizes = Mutex::new(vec![]);
+    let build = |crates: &Crates| {
+        sizes.lock().unwrap().push(crates.len());
+        Ok(crates.iter().map(|(name, c)| (name.clone(), no(vec![problem(&c.root, "", 0, 0)]))).collect())
+    };
+    let job = |root: &'static str| {
+        move |ask: &rox::rattle::Build| {
+            let package = Arc::new(Package { root: root.to_string(), ..Package::default() });
+            ask(&Crates::from([("same".to_string(), package)])).unwrap()["same"].problems[0].message.clone()
+        }
+    };
+    assert_eq!(rounds::run(["a", "b", "a"].map(job).into(), &build), ["a", "b", "a"]);
+    assert_eq!(sizes.into_inner().unwrap(), [2], "the same crate is built once");
+}

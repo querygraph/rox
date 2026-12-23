@@ -1,0 +1,262 @@
+//! `rox check PATH` and `rox functions PATH`.
+
+use crate::krate::{self, Visible, relative, resolve};
+use crate::report::{Report, Verdict};
+use crate::source::{get, string};
+use crate::{Unavailable, approvals, check, examples, file, memory, rattle};
+use serde_json::json;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::Instant;
+
+const HELP: &str = "Prove things about ordinary Rust, using Rattle and AnTT.
+
+rox check PATH       say which functions are safe, and which can panic
+rox functions PATH   list the functions of a file, for an editor
+
+PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
+
+Options of `rox check`:
+  --ends            also say which functions always end, which takes longer
+  --examples        also run the functions that may panic, on small and extreme values, to find an input that shows it
+  --approved FILE   also fail if a rule isn't the one that was approved, going by a file that the editor exported
+  --fresh           prove everything again, even what Rox remembers
+  --json            print a report for other tools
+  --progress        print a JSON line on standard error before each build
+
+Option of both:
+  --visible         read a JSON object from standard input, with the text of files by full path, and use it in place of what is saved
+
+Exit status: 0 if every function is proved safe, never panics beyond its rule and keeps its rules, 1 if not, and 2 if the check couldn't run.
+";
+
+#[derive(Default)]
+struct Options {
+    command: String,
+    path: Option<PathBuf>,
+    approved: Option<PathBuf>,
+    switches: Vec<String>,
+}
+
+impl Options {
+    fn read(words: impl Iterator<Item = String>) -> Result<Options, String> {
+        let (mut options, mut words) = (Options::default(), words);
+        options.command = words.next().unwrap_or_default();
+        let allowed: &[&str] = match options.command.as_str() {
+            "check" => &["--ends", "--examples", "--fresh", "--json", "--progress", "--visible"],
+            "functions" => &["--visible"],
+            "" => return Err("Say `check` or `functions`.".to_string()),
+            other => return Err(format!("Rox has no command `{other}`.")),
+        };
+        while let Some(word) = words.next() {
+            if allowed.contains(&word.as_str()) {
+                options.switches.push(word);
+            } else if let Some(file) = word.strip_prefix("--approved=").filter(|_| options.command == "check") {
+                options.approved = Some(file.into());
+            } else if word == "--approved" && options.command == "check" {
+                options.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
+            } else if word.starts_with('-') || options.path.is_some() {
+                return Err(format!("Rox doesn't expect `{word}` there."));
+            } else {
+                options.path = Some(word.into());
+            }
+        }
+        if options.path.is_none() { Err("Say which file or folder.".to_string()) } else { Ok(options) }
+    }
+
+    fn has(&self, switch: &str) -> bool {
+        self.switches.iter().any(|s| s == switch)
+    }
+}
+
+fn say(line: impl std::fmt::Display) {
+    // A reader such as `head` may have stopped listening.
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
+/// Runs the command line, and gives the exit status.
+pub fn main() -> u8 {
+    let words: Vec<String> = std::env::args_os().skip(1).map(|w| w.to_string_lossy().into_owned()).collect();
+    if words.iter().any(|w| w == "--help" || w == "-h") {
+        say(HELP.trim_end());
+        return 0;
+    }
+    let options = match Options::read(words.into_iter()) {
+        Ok(options) => options,
+        Err(why) => {
+            rattle::say(&format!("rox: {why} `rox --help` lists what it takes."));
+            return 2;
+        }
+    };
+    match run(&options) {
+        Ok(status) => status,
+        Err(Unavailable(why)) => {
+            rattle::say(&format!("rox: {why}"));
+            2
+        }
+    }
+}
+
+/// When we are asked to stop, stop what we started too.
+pub fn stop_with_us() -> Result<(), Unavailable> {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM]).map_err(|e| Unavailable(e.to_string()))?;
+    std::thread::spawn(move || {
+        if let Some(signal) = signals.forever().next() {
+            rattle::stop();
+            examples::stop();
+            std::process::exit(128 + signal);
+        }
+    });
+    Ok(())
+}
+
+fn run(options: &Options) -> Result<u8, Unavailable> {
+    let start = Instant::now();
+    let visible: Visible = if options.has("--visible") {
+        serde_json::from_reader(std::io::stdin()).map_err(|error| Unavailable(format!("--visible: {error}")))?
+    } else {
+        Visible::new()
+    };
+    let path = resolve(options.path.as_deref().unwrap_or(std::path::Path::new(".")));
+    let of = Arc::new(krate::find(&path, &visible)?);
+    let only = relative(&path, &of.folder);
+    if options.command == "functions" {
+        say(file::outline(&of, &only)?);
+        return Ok(0);
+    }
+    stop_with_us()?;
+    rattle::start()?;
+    let round = AtomicUsize::new(0);
+    let build = |crates: &rattle::Crates| {
+        if options.has("--progress") {
+            rattle::say(&json!({"round": round.fetch_add(1, Relaxed) + 1}).to_string());
+        }
+        if options.has("--fresh") { rattle::build(crates) } else { memory::build(crates) }
+    };
+    let mut report = check::check(of.clone(), &build, options.has("--ends"), options.has("--examples"))?;
+    if let Some(approved) = &options.approved {
+        let digest = |file: &str, id: &str| {
+            let verdict = report.functions.iter().find(|v| v.file == file && v.id == id)?;
+            verdict.promise.as_ref()?["digest"].as_str().map(str::to_string)
+        };
+        report.approvals = approvals::compare(approved, &of, digest)?;
+    }
+    let of_file = path.extension().is_some_and(|e| e == "rs");
+    let shown: Vec<&Verdict> = report.functions.iter().filter(|v| !of_file || v.file == only).collect();
+    if options.has("--json") {
+        say(serde_json::to_string_pretty(&report).map_err(|error| Unavailable(error.to_string()))?);
+    } else {
+        show(&report, &of, &shown, start.elapsed().as_secs_f64());
+    }
+    if !report.refused.is_empty() {
+        return Ok(2);
+    }
+    let held = report.approvals.iter().all(|each| ["approved", "not checked"].contains(&each.standing));
+    Ok(u8::from(!(held && shown.iter().all(|v| settled(v)))))
+}
+
+fn label(verdict: &Verdict) -> (&'static str, String) {
+    match verdict.safe {
+        "no" => ("✗", "not proved safe".to_string()),
+        "unknown" => ("?", "not confirmed".to_string()),
+        "yes, if" => ("!", panics(verdict).1.replacen("safe", "safe if those set aside are", 1)),
+        _ => panics(verdict),
+    }
+}
+
+fn panics(verdict: &Verdict) -> (&'static str, String) {
+    if verdict.rules.iter().any(|r| r.proved == "no") {
+        return ("✗", "safe, but a rule isn't proved".to_string());
+    }
+    match (verdict.panics, &verdict.example) {
+        ("may", Some(example)) => ("!", format!("safe, panics on `{}`", example.call)),
+        ("may", None) => ("!", "safe, may panic".to_string()),
+        ("unknown", _) => ("?", "safe, panics not confirmed".to_string()),
+        ("never", _) => {
+            let ends = match verdict.ends {
+                "yes" => ", always ends",
+                "no" => ", may not end",
+                _ => "",
+            };
+            let assumed = if verdict.assumes_type_parameters { " if its type parameters' methods don't" } else { "" };
+            ("✓", format!("safe, never panics{ends}{assumed}"))
+        }
+        _ => ("✓", format!("safe, {}", verdict.rules.iter().find(|r| r.text.starts_with("panics")).map_or("", |r| &r.text))),
+    }
+}
+
+/// Whether everything that Rox asks of a function is proved.
+fn settled(verdict: &Verdict) -> bool {
+    verdict.safe == "yes"
+        && ["never", "only when its rule says"].contains(&verdict.panics)
+        && verdict.rules.iter().all(|r| ["yes", "not asked"].contains(&r.proved))
+        && ["yes", "not asked"].contains(&verdict.ends)
+}
+
+fn show(report: &Report, of: &krate::Crate, shown: &[&Verdict], seconds: f64) {
+    let place = |file: &str, line: usize, message: &str| {
+        say(format!("      line {line}: {message}"));
+        let text = get(&of.files, file).map(|text| string(text)).unwrap_or_default();
+        if let Some(code) = line.checked_sub(1).and_then(|i| text.lines().nth(i)) {
+            say(format!("        {}", code.trim()));
+        }
+    };
+    let width = shown.iter().map(|v| v.name.chars().count()).max().unwrap_or(0);
+    let mut files: Vec<&str> = vec![];
+    for verdict in shown {
+        if !files.contains(&verdict.file.as_str()) {
+            files.push(&verdict.file);
+        }
+    }
+    for file in files {
+        say(file);
+        for verdict in shown.iter().filter(|v| v.file == file) {
+            let (mark, words) = label(verdict);
+            say(format!("  {mark} {:<width$}  {words}", verdict.name));
+            for rule in verdict.rules.iter().filter(|r| r.proved == "yes" && !r.text.starts_with("panics")) {
+                say(format!("      proved: {}", rule.text));
+            }
+            if let Some(example) = &verdict.example {
+                let line = if example.line > 0 { format!(" (line {})", example.line) } else { String::new() };
+                say(format!("      ran it: {}{line}", example.message));
+            }
+            for reason in &verdict.reasons {
+                place(file, reason.line, &reason.message);
+            }
+        }
+    }
+    if !report.refused.is_empty() {
+        say("Rox stopped here:");
+        for item in &report.refused {
+            say(format!("  {}", item.file));
+            place(&item.file, item.line, &item.message);
+        }
+    }
+    report.notes.iter().for_each(say);
+    for each in &report.approvals {
+        let words = match each.standing {
+            "approved" => "is the one that was approved",
+            "changed" => "isn't the one that was approved",
+            "gone" => "was approved and is gone",
+            _ => "wasn't compared, because its file isn't in this crate",
+        };
+        say(format!("The rule for `{}` in {} {words}.", each.function, each.file));
+    }
+    let count = |is: &dyn Fn(&Verdict) -> bool| shown.iter().filter(|v| is(v)).count();
+    let (all, never, supposed) = (shown.len(), count(&|v| v.panics == "never"), count(&|v| v.safe == "yes, if"));
+    let mut parts = vec![format!("{} safe", count(&|v| v.safe == "yes"))];
+    if supposed > 0 {
+        parts.push(format!("{supposed} safe if those set aside are"));
+    }
+    parts.push(format!("{never} never panic{}", if never == 1 { "s" } else { "" }));
+    let rules: Vec<_> = shown.iter().flat_map(|v| &v.rules).collect();
+    if !rules.is_empty() {
+        let asked = rules.iter().filter(|r| r.proved != "not asked").count();
+        parts.push(format!("{} of {asked} rules proved", rules.iter().filter(|r| r.proved == "yes").count()));
+    }
+    say(format!("{all} function{}: {}. {seconds:.0} seconds.", if all == 1 { "" } else { "s" }, parts.join(", ")));
+    say("This covers Rattle's build of the code, and not rustc's. Running out of stack or memory isn't covered.");
+}

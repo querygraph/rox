@@ -53,5 +53,5 @@ test('a rule comes with what has to be read', () => {
 
 test('package.json is up to date', () => {
   const at = name => JSON.parse(fs.readFileSync(require.resolve('../' + name), 'utf8'))
-  assert.deepEqual(at('package.json'), manifest(at('manifest.json')), 'run build.py --manifest')
+  assert.deepEqual(at('package.json'), manifest(at('manifest.json')), 'run node build.js --manifest')
 })

@@ -1,0 +1,20 @@
+[package]
+name = "rox"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Prove things about ordinary Rust, using Rattle and AnTT."
+default-run = "rox"
+
+[dependencies]
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+signal-hook = "0.3"
+tar = { version = "0.4", default-features = false }
+toml = "1"
+
+[profile.release]
+overflow-checks = true

@@ -25,11 +25,11 @@ Nobody wrote a contract or a proof. The generated part is a root file that sets 
 
 **Limits.** The functions are small, self-contained and written for this test. Nothing here uses Cargo dependencies, traits with generics, threads or async. The proof covers Rattle's build of the code and not rustc's.
 
-To repeat: `tools/lab.sh start`, then `tools/lab.sh run python3 tools/experiment.py confirm` and `time`.
+The script for this first experiment, `tools/experiment.py`, is in the history up to commit 159fb71.
 
 ## Real crates
 
-Measured on 2026-12-22 with `tools/trial.py --crates`, on copies from crates.io with their default features. The functions are the ones that Rox lists, so one that a macro writes is counted only if it is set aside. The first run of all eleven took 146 seconds.
+Measured on 2026-12-22 with `rox-dev trial`, on copies from crates.io with their default features. The functions are the ones that Rox lists, so one that a macro writes is counted only if it is set aside. The first run of all eleven took 146 seconds.
 
 | Crate | Functions | Safe | Safe if those set aside are | Never panic | May panic | What stops the rest |
 |---|---|---|---|---|---|---|
@@ -64,3 +64,13 @@ Since 2026-12-22, Rox asks Rattle for the proof steps itself. The answers were t
 | 26 of Rattle's sample programs, 150 functions | 278 | 138 |
 | The 11 crates above | 146, before some of them got further | 93 |
 | The project that uses three crates | 106 | 74 |
+
+## From Python to Rust
+
+On 2026-12-22, Rox moved from Python to Rust. The two versions gave the same reports, byte for byte, before the Python went:
+
+- The places and names of all functions in 2,336 real files, a third of them damaged at random. Rust took 4.5 seconds in one process, and Python 48 in 14.
+- 1,898 reports against a stand-in for Docker, whose made-up proofs and errors depend only on the exact text that it is sent. Some took 9 rounds. Of 11 mistakes planted in the Rust version, it noticed 10, some only once the cases were made harsher. The last, in how a rule says a negative number, is one that a unit test covers.
+- With real Rattle: the 19 saved verdicts, the 11 crates, the 26 sample programs, two projects that use other crates, and the examples.
+
+The time of a check is Rattle's, so that stayed the same.

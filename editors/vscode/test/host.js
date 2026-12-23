@@ -1,6 +1,6 @@
 'use strict'
 
-// Runs inside VS Code, against the packaged extension and real Rattle. test_host.py starts it.
+// Runs inside VS Code, against the packaged extension and real Rattle. try.js starts it.
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const fs = require('node:fs/promises')
@@ -85,7 +85,8 @@ async function run() {
   assert.deepEqual([wrong.verdict, wrong.sentence], ['open', 'safe, but a rule isn\'t proved'], JSON.stringify(wrong))
 
   // Cancelling leaves nothing behind, and the next check still works.
-  await replace('a + b', 'a - b')
+  // Rox answers at once about text that it has seen, so this text is new.
+  await replace('a + b', 'a - b /* ' + Date.now() + ' */')
   const pending = check('careless')
   await until(async () => (await lenses()).some(l => /Checking/.test(l.command?.title)), 'the check did not start')
   await execute('rox.cancel')

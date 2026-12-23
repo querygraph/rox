@@ -1,6 +1,6 @@
 'use strict'
 
-// The core in a real VS Code, with a language that needs no prover. editors/vscode/test_host.py starts it.
+// The core in a real VS Code, with a language that needs no prover. ../../dev/try.js starts it.
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const fs = require('node:fs/promises')

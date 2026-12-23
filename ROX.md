@@ -20,55 +20,63 @@ The user added two requests on 2026-12-22:
 
 [COMMON.md](COMMON.md) answers the second, and `editors/core` the first. They also said that approvals "can be exported of course, must be portable".
 
+The same day the user chose to port Rox from Python to Rust, one part at a time with identical answers, and then said:
+
+> no more python please except where necessary in the codebase
+
+The port is done, and there is no Python left here. Write tools in Rust, editor code in JavaScript, and the rest in shell.
+
 The core and COMMON.md live here. The Vox session owns Vox's adapter and a hashed copy of the core, on its branch `shared-editor`. Neither session edits the other's repository, so send changes as text or a patch.
 
 ## Where it stands
 
-All five milestones work on the cases below. Everything is local: **no remote, nothing pushed or published**, and nobody has asked for that yet.
+All five milestones work on the cases below. `rox/` is a Rust crate with two programs: `rox`, and `rox-dev` for those who work on it. Everything is local: **no remote, nothing pushed or published**, and nobody has asked for that yet.
 
 | Works, seen against real Rattle | Evidence |
 |---|---|
-| Safe, never panics, may panic, with the line and reason | `tools/confirm.py` compares every file in `tests/files` with `tests/expected.json` |
+| Safe, never panics, may panic, with the line and reason | `rox-dev confirm` compares every file in `tests/files` with `tests/expected.json` |
 | Rules on functions, methods, modules, signed numbers and loops | `tests/files/rules.rs` and `tests/files/rules/` |
 | Setting aside a function that Rattle can't read, and checking the rest | `tests/files/aside.rs`, with callers that go wrong only after the call |
-| An input that panics, with `--examples`, found by running the code under limits | `rox/examples.py`, `tests/test_examples.py` |
+| An input that panics, with `--examples`, found by running the code under limits | `rox/src/examples.rs`, `rox/tests/all/examples.rs` |
 | Functions that a macro writes, and an `unsafe impl` of `Send` or `Sync`, are set aside by name | `tests/files/made.rs`, `percent-encoding`, `scopeguard` |
-| Crates that use other crates, with Cargo's versions and features | `rox/cargo.py`, `tests/files/uses`, `tests/test_cargo.py` |
+| Crates that use other crates, with Cargo's versions and features | `rox/src/cargo.rs`, `tests/files/uses`, `rox/tests/all/cargo.rs` |
 | A verdict goes stale when `Cargo.toml`, `Cargo.lock` or a crate in a nearby folder changes | `editors/vscode/test/host.js` |
-| What needs a crate that Rattle can't read, such as `serde`, is left out, and the rest is checked | `rox/without.py`, `tests/test_without.py`, `tests/files/uses/part` |
-| A check without Bazel or a network, from one 153 MB file | `tools/pack.py`, `rox/rattle.py` |
+| What needs a crate that Rattle can't read, such as `serde`, is left out, and the rest is checked | `rox/src/without.rs`, `rox/tests/all/without.rs`, `tests/files/uses/part` |
+| A check without Bazel or a network, from one 160 MB file | `rox-dev pack`, `rox/src/rattle.rs` |
 | Which functions always end, with `--ends` | `tests/files/ends.rs` |
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
-| Real crates | `tools/trial.py --crates`. RESULTS.md has the table. |
-| The packaged extension, and the core with a toy language, in a real VS Code | `editors/vscode/test_host.py`, about 15 seconds |
+| Real crates | `rox-dev trial`. RESULTS.md has the table. |
+| The packaged extension, and the core with a toy language, in a real VS Code | `editors/vscode/test/try.js`, about 20 seconds once the proofs are remembered |
 | A verdict stays when a file is written again with the same text, and goes when it changes | `editors/core/test/toy/host.js` |
-| Approvals that a build can check | `rox check --approved`, `tests/test_approvals.py` |
+| Approvals that a build can check | `rox check --approved`, `rox/tests/all/answers.rs` |
 
-`python3 -m unittest discover -s tests` and `python3 editors/vscode/build.py` run the tests that need no container.
+`cargo test` in `rox/` and `node editors/vscode/build.js` run the tests that need no container.
 
 ## Do this next
 
+The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` has been built and tried.
+
 1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
 2. **Five crates still give nothing.** RESULTS.md says why. Don't leave out other impls to get past them: a method call could then mean another method. For `heck`, writing `String` for `Self::Owned` in an `impl` for `str` works in a small file. `semver` needs Rattle to prove a cast from a number to a pointer.
-3. **Leave out less.** `rox/without.py` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate. The same rules could get past a refused item in the crate itself, as in `glob` and `either`.
+3. **Leave out less.** `rox/src/without.rs` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate. The same rules could get past a refused item in the crate itself, as in `glob` and `either`.
 4. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
-5. **Speed.** The same text is answered from `~/.cache/rox` in about a second. New text still takes one build of 5 to 15 seconds a round. Predict the functions that lose their promise from the last check, and build that copy beside the fresh one.
-6. **Setup.** `tools/pack.py` makes one 153 MB file with all of Rattle that a check needs. It isn't published, which needs the user's yes. Nobody has tried it on another machine, or on an Apple chip. Rox doesn't fetch it by itself.
+5. **Speed.** The same text is answered from `~/.cache/rox` in under 0.1 seconds. A change to `rattle.rs` drops those answers. New text still takes one build of 5 to 15 seconds a round. Predict the functions that lose their promise from the last check, and build that copy beside the fresh one.
+6. **Setup.** `rox-dev pack` makes one 160 MB file with all of Rattle that a check needs. It isn't published, which needs the user's yes. Nobody has tried it on another machine, or on an Apple chip. Rox doesn't fetch it by itself.
 7. **Sizes for recursion.** `--ends` can't take a measure for a function that calls itself.
 8. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix.
 
 ## How it works
 
 ```
-bin/rox → rox/cli.py → crate.py   find the crate's files
-                       check.py   mark a copy, build, take back broken promises, repeat
-                       rules.py   translate //@ comments into AnTT, by type
-                       source.py  find functions, loops, attributes; map positions back
-                       rattle.py  run Rattle's proof steps in Docker, read its errors
-                       explain.py turn a goal into a sentence
-                       conditions.py settle each cfg for the marked copy
-                       memory.py  remember answers by content
-                       together.py  check many crates in shared builds
+rox/src/  cli.rs → krate.rs    find the crate's files
+                       check.rs      mark a copy, build, take back broken promises, repeat
+                       rules.rs      translate //@ comments into AnTT, by type
+                       source.rs     find functions, loops, attributes; map positions back
+                       rattle.rs     run Rattle's proof steps in Docker, read its errors
+                       explain.rs    turn a goal into a sentence
+                       conditions.rs settle each cfg for the marked copy
+                       memory.rs     remember answers by content
+                       rounds.rs     run many crates in shared builds
 editors/core           the editor, with nothing about a language
 editors/vscode         the Rust adapter, the VSIX and its tests
 ```
@@ -86,25 +94,25 @@ Two crates are built each time. One is the author's files as they are, which dec
 - A measure sees through references, so it has no `.now` after a variable.
 - Constants that call another crate's `const fn` need `const_eval = True` in the build file.
 - A `.rt` file has no `core::`, no `alloc::` and no `#![no_std]`. Rox writes `std ::` in the marked copy.
-- A crate is proved when `theorem` and `typing` pass, which is what Rattle's `bazel/proofs.bzl` asks of a library. Rox runs `interface`, `contracts`, `theorem` and `typing`, with the words that `tools/pack.py` read from Bazel, and none of the steps that make machine code. All saved verdicts, 11 crates and 26 sample programs gave the same answers both ways.
+- A crate is proved when `theorem` and `typing` pass, which is what Rattle's `bazel/proofs.bzl` asks of a library. Rox runs `interface`, `contracts`, `theorem` and `typing`, with the words that `rox-dev pack` read from Bazel, and none of the steps that make machine code. All saved verdicts, 11 crates and 26 sample programs gave the same answers both ways.
 - In the container, a crate's folder is named after a hash of all that goes into it. One run holds the lock at a time. Only what other crates read is kept, for the last 100.
 - A function whose body is `loop {}` promises its callers nothing, and Rattle still checks what they do after the call.
 - `main` takes `#[never_panics]`, but no clause about panics. A trait's impl takes no clauses at all.
 - `println!` may panic, because writing the output may fail. Rox says so in one line.
 - The default tactic needs `proofs/Lib.antt`. Invariants go in `proofs/Invariants.antt`, and a loop is named after its label, its `for` variable or the first variable of its condition.
 - `#![targets("x86_64-linux")]` makes `usize` 64 bits. Without it, each goal must also hold for 32.
-- In AnTT, unsigned subtraction stops at 0, so `rules.py` refuses it.
+- In AnTT, unsigned subtraction stops at 0, so `rules.rs` refuses it.
 
 ### Known gaps
 
-- `source.py` isn't a Rust parser. It decides what to list and where to mark. A mistake there should make Rattle refuse the copy, but a function made by a macro isn't listed at all.
-- `conditions.py` copies Rattle's table of `cfg` values. If a newer Rattle changes it, the marked copy could differ from the plain one.
+- `source.rs` isn't a Rust parser. It decides what to list and where to mark. A mistake there should make Rattle refuse the copy, but a function made by a macro isn't listed at all.
+- `conditions.rs` copies Rattle's table of `cfg` values. If a newer Rattle changes it, the marked copy could differ from the plain one.
 - "Safe" comes from the untouched files, and "never panics" from the marked copy. An older edition's drop order could differ between the two.
 - Two functions of one name in one place, `#[path]` modules and workspaces are untested.
 
 ## The containers
 
-`rox-rattle-ID` runs the proofs, and Rox makes it from the packed file. It holds nothing that can't be made again. `rox-lab` is only for `tools/pack.py` and the first experiments. It has Bazel and a built Rattle, and its volume `rox-lab-cache` holds Rattle's library proofs, so don't delete that. The Docker disk is almost full, with about 6 GB left on 2026-12-22, so look at `docker exec rox-lab df -h /` before adding to it.
+`rox-rattle-ID` runs the proofs, and Rox makes it from the packed file. It holds nothing that can't be made again. `rox-lab` is only for `rox-dev pack` and the first experiments. It has Bazel and a built Rattle, and its volume `rox-lab-cache` holds Rattle's library proofs, so don't delete that. The Docker disk is almost full, with about 6 GB left on 2026-12-22, so look at `docker exec rox-lab df -h /` before adding to it.
 
 Colima shares only some folders of this Mac, and `~/src/rox` isn't one, so files are copied in. Changing that needs a Colima restart, which would interrupt other work.
 
