@@ -46,16 +46,14 @@
   "each.rs past: safe yes, if, panics never",
   "  rule 73 no: ensures items[items.len()] == 0",
   "  line 73: Rox can't prove this rule",
-  "each.rs contains: safe yes, if, panics may",
+  "each.rs contains: safe yes, if, panics never",
   "  rule 77 no: ensures (forall|i, j| i < j && j < items.len() ==> items[i] <= items[j]) && !result ==> forall|i| i < items.len() ==> items[i] != key",
-  "  rule 81 no: invariant low <= high && high <= items.len()",
+  "  rule 81 yes: invariant low <= high && high <= items.len()",
   "  rule 82 no: invariant (forall|i, j| i < j && j < items.len() ==> items[i] <= items[j]) ==> forall|i| i < low ==> items[i] < key",
   "  rule 83 no: invariant (forall|i, j| i < j && j < items.len() ==> items[i] <= items[j]) ==> forall|i| i >= high && i < items.len() ==> items[i] > key",
   "  line 77: Rox can't prove this rule",
-  "  line 81: Rox can't prove that the invariant holds after each turn of the loop",
   "  line 82: Rox can't prove that the invariant holds after each turn of the loop",
   "  line 83: Rox can't prove that the invariant holds after each turn of the loop",
-  "  line 86: the index may be out of bounds",
   "set aside: each.rs bad",
   "This assumes that `bad` is safe, which Rox couldn't confirm."
  ],
@@ -109,6 +107,19 @@
   "set aside: made.rs first_of!::first",
   "set aside: made.rs unsafe impl Sync for Kept",
   "This assumes that `also_bad`, `first_of!::first` and `unsafe impl Sync for Kept` are safe, which Rox couldn't confirm."
+ ],
+ "one_wrong.rs": [
+  "one_wrong.rs climb: safe yes, panics never",
+  "  rule 3 yes: ensures result <= 10",
+  "  rule 7 yes: invariant i <= 10",
+  "  rule 8 no: invariant steps == 3",
+  "  rule 9 yes: invariant steps <= i",
+  "  line 8: Rox can't prove that the invariant holds when the loop starts",
+  "one_wrong.rs sum: safe yes, panics never",
+  "  rule 24 yes: invariant total + 255 * left <= 25500",
+  "  rule 25 yes: invariant left <= 100",
+  "  rule 26 no: invariant total > 5",
+  "  line 26: Rox can't prove that the invariant holds when the loop starts"
  ],
  "package/Cargo.toml": [
   "lib.rs twice: safe yes, panics may",

@@ -345,3 +345,18 @@ fn a_name_that_another_crate_lost_needs_a_path() {
     assert_eq!(gone("fn f() { use low::{fine, Gone}; Gone } fn g() { use low::{fine}; fine() }"), ["f"]);
     assert_eq!(gone("use low::Gone as Other; fn f() { let x = Other; }"), ["f"]);
 }
+
+/// Whatever needs an impl of a trait without methods has no meaning when it is gone. So its type can stay.
+#[test]
+fn an_impl_of_a_trait_with_only_constants() {
+    let of = |header: &str, more: &str| {
+        left(&format!("trait Zero {{ const ZERO: Self; }} struct B; {more} {header} {{ const ZERO: Self = §; }} fn f(b: B) {{}}")).unwrap_or_default()
+    };
+    assert_eq!(of("impl Zero for B", ""), "trait Zero { const ZERO: Self; } struct B; fn f(b: B) {}");
+    assert!(of("impl<T: Zero> Zero for Wrapping<T>", "").contains("fn f(b: B)"));
+    // Another impl can turn on it, and a bare number could become another type.
+    assert!(!of("impl Zero for B", "trait Loud { fn len(&self); } impl<T: Zero> Loud for T { fn len(&self) {} }").contains("struct B"));
+    assert!(!of("impl Zero for Wrapping<i32>", "fn g(w: Wrapping<u8>) {}").contains("fn g"));
+    assert!(of("impl Zero for Wrapping<u8>", "fn g(w: Wrapping<u8>) {}").contains("fn g"));
+    assert!(!of("impl Zero for B", "trait Zero { const ZERO: Self; fn len(&self); }").contains("struct B"));
+}

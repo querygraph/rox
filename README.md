@@ -54,6 +54,7 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 - `result` is what the function returns. For a `&mut` parameter, say `old(x)` or `new(x)` in `ensures`.
 - `requires` is only for an `unsafe fn`. Safe code may call any other function with any value, so say when that one panics. What `ensures` and `invariant` say can help to prove that a call is safe. Code that Rox doesn't check has to meet `C` too, and nobody tells it.
 - An unsigned subtraction isn't allowed, because it could go below zero. Write `a + b == c` in place of `a == c - b`.
+- If the invariants of a function don't hold together, Rox tries them one by one. It keeps those that hold, and says which don't.
 - In an invariant, Rox takes a variable for `usize` unless its `let` gives a type, as in `let mut n: i32 = 0`.
 - With `--examples`, Rox also looks for an input that makes a function panic, such as `midpoint(1, 0)`. It builds a private copy with your `rustc`, with overflow checks on as in a debug build, and runs the functions that may panic on small and extreme values. **This runs the code**, so Rox does it only if you ask, only if the whole crate is proved safe, and never if the crate names files, the network, processes or foreign code. On a Mac, the run can't write files or connect. Finding nothing proves nothing.
 - With `--ends`, Rox also says which functions always end. It guesses what falls on each turn from a `while`'s condition, so many loops need no rule. In `decreases`, an unsigned subtraction stops at zero.

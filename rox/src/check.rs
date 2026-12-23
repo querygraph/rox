@@ -13,6 +13,7 @@ use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
 use crate::source::{Copy, Function, Text, blank, called, calls, get, last, loops, macro_around, macros, put, string, text, thread_impls};
+use crate::trial::Trial;
 use crate::without::{self, Cuts, Lost};
 use crate::{Unavailable, examples, rounds};
 use serde_json::json;
@@ -143,6 +144,9 @@ pub struct Check {
     copies: Copies,
     /// The function that each line of the proof file is for.
     invariant_lines: BTreeMap<usize, usize>,
+    /// The functions whose invariants we try one by one, and those that had such a trial.
+    trials: BTreeMap<usize, Trial>,
+    tried: BTreeSet<usize>,
     past: Option<PathBuf>,
     /// What each round of the last check took back, and all that had been taken back at each round of this one.
     expected: Vec<Taken>,
@@ -217,6 +221,8 @@ impl Check {
             plain_copies: vec![],
             copies: vec![],
             invariant_lines: BTreeMap::new(),
+            trials: BTreeMap::new(),
+            tried: BTreeSet::new(),
         }
     }
 
@@ -248,24 +254,31 @@ impl Check {
             let problems = &result.problems;
             // Rattle refuses what it can't read before it proves anything. Once it reads all of the crate, the rules can help.
             let helps = |rules: bool| !self.guided && rules && problems.iter().all(|p| !p.goals.is_empty());
-            if result.proved && !helps(self.has_rule(&[Kind::Requires])) {
+            if result.proved && self.trials.is_empty() && !helps(self.has_rule(&[Kind::Requires])) {
                 break;
             } else if helps(self.has_rule(&OF_SAFETY)) {
                 self.guided = true;
             } else if !self.const_eval && problems.iter().any(|p| p.message.contains("const_eval")) {
                 // Its constants run another crate's functions. That costs time, so we ask only when it is needed.
                 self.const_eval = true;
-            } else if !self.set_aside(problems) {
-                return Ok(());
+            } else {
+                let (moved, rest) = if self.guided { self.go_on_trying(problems, true) } else { (false, problems.clone()) };
+                if (!moved || !rest.is_empty()) && !result.proved && !self.set_aside(&rest) {
+                    return Ok(());
+                }
             }
             results = self.build(build, &[PLAIN, MARKED])?;
         }
         self.say_safe();
         let mut result = results.remove(&self.names[MARKED]).unwrap_or_else(|| unreachable!("each package has a verdict"));
-        while !result.proved {
+        while !result.proved || !self.trials.is_empty() {
+            let (moved, rest) = self.go_on_trying(&result.problems, false);
             let before = (self.taken_back(), self.each_type);
-            let stuck: Vec<String> = result.problems.iter().filter_map(|problem| self.learn(problem)).collect();
-            if !stuck.is_empty() || before == (self.taken_back(), self.each_type) {
+            let stuck: Vec<String> = rest.iter().filter_map(|problem| self.learn(problem)).collect();
+            if !stuck.is_empty() || !moved && before == (self.taken_back(), self.each_type) {
+                if result.proved {
+                    break;
+                }
                 let why = stuck.into_iter().next().unwrap_or("Rattle failed without saying where.".to_string());
                 self.note(format!("Rox couldn't confirm the rest: {why}"));
                 break;
@@ -388,7 +401,7 @@ impl Check {
         for (name, each) in &self.present {
             // It can pass on what it uses itself.
             let each = &self.others[&each.name];
-            let names = [each.clone()].into_iter().chain(each.uses()).filter_map(|c| Some(c.lost.as_ref()?.names.clone())).flatten().collect();
+            let names = [each.clone()].into_iter().chain(each.uses()).filter_map(|c| Some(c.lost.as_ref()?.passed_on().names)).flatten().collect();
             before.outside.insert(name.clone(), names);
         }
 
@@ -1210,6 +1223,57 @@ impl Check {
         self.entries[key].rules.iter().any(|r| r.kind == kind)
     }
 
+    /// Try the invariants of a function one by one if they fail together. Gives whether there is something new to ask, and the problems
+    /// of the other functions. What a function on trial says otherwise can come from the invariants that it lacks.
+    fn go_on_trying(&mut self, problems: &[Problem], is_plain: bool) -> (bool, Vec<Problem>) {
+        let mut failures: BTreeMap<usize, String> = BTreeMap::new();
+        let mut owners = vec![];
+        for problem in problems {
+            let copies = if is_plain { &self.plain_copies } else { &self.copies };
+            let owner = match self.invariant_lines.get(&problem.line).filter(|_| problem.file == PROOF) {
+                Some(&key) => Some(key),
+                None => get(copies, &problem.file).and_then(|(file, copy)| self.owner(*file, copy.original(problem.line, problem.column))),
+            };
+            let goal = problem.goals.iter().find(|goal| explain::of_invariant(goal).is_some());
+            let why = goal.map(explain::rule).or_else(|| (problem.file == PROOF).then(|| explain::refusal(&problem.message)));
+            failures.extend(owner.zip(why));
+            owners.push(owner);
+        }
+        let mut moved = false;
+        let mut ended = BTreeSet::new();
+        for (key, mut trial) in std::mem::take(&mut self.trials) {
+            let step = trial.next(failures.remove(&key));
+            moved |= step.drop.is_some() || step.add.is_some();
+            self.dropped.extend(step.drop.map(|i| (key, i)));
+            if let Some(i) = step.add {
+                self.dropped.remove(&(key, i));
+            }
+            let Some(failed) = step.end else {
+                self.trials.insert(key, trial);
+                continue;
+            };
+            if step.drop.is_none() {
+                ended.insert(key); // so this answer is about what it ends with
+            }
+            for (i, why) in failed {
+                self.explain(key, Reason::new(self.entries[key].rules[i].line, why));
+            }
+        }
+        for (key, why) in failures {
+            let live = self.entries[key].rules.iter().enumerate().filter(|(i, r)| r.kind == Kind::Invariant && !self.dropped.contains(&(key, *i)));
+            let live: Vec<usize> = live.map(|(i, _)| i).collect();
+            if live.len() > 1 && self.tried.insert(key) {
+                self.dropped.extend(live[1..].iter().map(|&i| (key, i)));
+                self.trials.insert(key, Trial::new(live, why));
+                moved = true;
+            }
+        }
+        let is_other =
+            |owner: Option<usize>| !owner.is_some_and(|key| self.trials.contains_key(&key) || self.tried.contains(&key) && moved && !ended.contains(&key));
+        let rest = problems.iter().zip(owners).filter(|(_, owner)| is_other(*owner)).map(|(problem, _)| problem.clone()).collect();
+        (moved, rest)
+    }
+
     /// Learn from code that Rattle refused before it proved anything.
     fn learn_refusal(&mut self, problem: &Problem, file: usize, offset: usize, owner: Option<usize>) {
         let of_cfg = problem.message.contains("cfg");
@@ -1265,6 +1329,9 @@ impl Check {
     }
 
     fn drop_rules(&mut self, key: usize, kinds: &[Kind], message: Option<&str>) {
+        if kinds.contains(&Kind::Invariant) {
+            self.trials.remove(&key);
+        }
         for i in 0..self.entries[key].rules.len() {
             let Rule { kind, line, .. } = self.entries[key].rules[i];
             if kinds.contains(&kind)

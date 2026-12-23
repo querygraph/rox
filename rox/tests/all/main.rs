@@ -7,6 +7,7 @@ mod examples;
 mod foresight;
 mod reading;
 mod roxify;
+mod trial;
 mod without;
 
 use rox::check::check;

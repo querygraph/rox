@@ -25,6 +25,7 @@ pub mod rounds;
 pub mod roxify;
 pub mod rules;
 pub mod source;
+pub mod trial;
 pub mod without;
 
 /// Why a check couldn't run, so that nothing is known.

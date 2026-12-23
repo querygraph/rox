@@ -1,6 +1,6 @@
 # Rox handoff
 
-Updated 2026-12-23. Last done: `//@ requires` on an `unsafe fn`, and `forall`, `exists` and `v[i]` in rules. Next: prove a sorted search (`contains` in `tests/files/each.rs`), and keep the other invariants of a function when one fails, since now all go. Real projects that use Tokio get answers now, since a private import is lost only in its own file: A name that another crate lost counts only in a path from there. `mini-redis` went from 2 of 122 functions to 53. Next there: `atoi` in `get_decimal`, and why calls into `bytes` may panic.
+Updated 2026-12-23. Last done: when the invariants of a function fail together, `trial.rs` finds which hold. An impl that Rattle refuses for a trait without functions goes alone, so `num-traits` as published has 107 of 108 functions "safe if". A private import is lost only in its own file, and a name that another crate lost counts only in a path from there: `mini-redis` went from 2 of 122 functions to 53. Next: the `ensures` of a sorted search (`contains` in `tests/files/each.rs`), why calls into `bytes` may panic, and procedural macros, which a copy could hold already expanded.
 
 Before that: `rox roxify` makes a copy of a crate that Rattle can check. Rox also follows `#[path]`, skips files for other targets, and leaves out what needs `core::arch`. The editors are in TypeScript. Next: the commonest stops among the 100 most downloaded crates (`rox-dev copies`), which are macros that write items with a missing crate, and procedural macros. The source is public, under Apache 2.0.
 

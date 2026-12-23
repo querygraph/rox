@@ -58,6 +58,8 @@ pub struct Lost {
     pub imports: BTreeMap<String, Imports>,
     /// What the crates that this one uses have lost, by the name that it has for each. That counts only in a path from there.
     pub outside: BTreeMap<String, BTreeSet<String>>,
+    /// Names that are only lost to other crates, since we can't see how those use them.
+    pub for_others: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -174,12 +176,13 @@ fn is_upper(text: &str) -> bool {
 impl Lost {
     fn size(&self) -> usize {
         let imports: usize = self.imports.values().map(|each| each.names.len() + each.methods.len()).sum();
-        self.names.len() + self.methods.len() + self.own_methods.len() + imports
+        self.names.len() + self.methods.len() + self.own_methods.len() + self.for_others.len() + imports
     }
 
     /// What another crate that uses this one has to know.
     pub fn passed_on(&self) -> Lost {
-        Lost { imports: BTreeMap::new(), outside: BTreeMap::new(), ..self.clone() }
+        let names = self.names.union(&self.for_others).cloned().collect();
+        Lost { names, methods: self.methods.clone(), own_methods: self.own_methods.clone(), ..Lost::default() }
     }
 
     /// Follow each `use` of another crate that has lost something. Its modules lead there too.
@@ -231,6 +234,27 @@ struct Paths {
     aliases: BTreeSet<String>,
     /// Files that import all of another module of this crate, and so perhaps what that imports.
     take_all: BTreeSet<String>,
+    /// What an impl of another trait can depend on.
+    bounds: BTreeSet<String>,
+    /// Traits that have a function.
+    can_do: BTreeSet<String>,
+}
+
+/// The words of each impl's header, without the trait that it is of.
+fn bounds(items: &[Token]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for at in (0..items.len()).filter(|&i| items[i].is("impl")) {
+        let end = (at..items.len()).find(|&i| items[i].is_in(&["{", ";"])).unwrap_or(items.len());
+        let split = (at..end).find(|&i| items[i].is("for") && !is(items, i + 1, "<"));
+        let mut depth = 0;
+        let mut of = None;
+        for i in split.into_iter().flat_map(|split| at + 1..split) {
+            depth += i32::from(items[i].is("<")) - i32::from(items[i].is(">") && !items[i - 1].is("-"));
+            of = if depth == 0 && items[i].is_word() { Some(word(&items[i])) } else { of };
+        }
+        found.extend(items[at..end].iter().filter(|t| t.is_word() && Some(word(t)) != of).map(|t| word(t).to_string()));
+    }
+    found
 }
 
 impl Paths {
@@ -241,6 +265,14 @@ impl Paths {
             named.map(|pair| word(&pair[1]).to_string()).collect::<Vec<_>>()
         };
         for (_, items) in read {
+            found.bounds.extend(bounds(items));
+            for i in (0..items.len().saturating_sub(1)).filter(|&i| items[i].is("trait")) {
+                let of = Item::new(items, i, items.len());
+                // A macro in there could write one.
+                if items[of.block.unwrap_or(of.end)..of.end].iter().any(|t| t.is("fn") || t.is("!")) {
+                    found.can_do.insert(word(&items[i + 1]).to_string());
+                }
+            }
             found.modules.extend(after(items, "mod"));
             found.aliases.extend([after(items, "type"), after(items, "as")].concat());
         }
@@ -726,6 +758,16 @@ impl<'a> Walk<'a> {
                 && !items[item.at..block].iter().any(|t| t.is_in(&FALLBACK))
             {
                 self.lost.methods.extend(methods.iter().map(|method| method.to_string()));
+                return Ok(());
+            }
+            // A trait without methods can't change what a call means. All that needs this impl has no meaning without it.
+            if let [name] = path[..]
+                && self.own.contains_key(name)
+                && !self.paths.can_do.contains(name)
+                && !self.paths.bounds.contains(name)
+                && !items[item.at..block].iter().any(|t| t.is_in(&FALLBACK))
+            {
+                self.lost.for_others.insert(name.to_string());
                 return Ok(());
             }
             trait_path = Some(path);
