@@ -98,6 +98,27 @@ async function run() {
   await vscode.workspace.getConfiguration('rox').update('examples', true, vscode.ConfigurationTarget.Global)
   const shown = await until(async () => { const r = await check('careless'); return r?.verdict === 'partial' && r }, 'no verdict with examples')
   assert.equal(shown.sentence, 'safe, panics on `careless(0, 1)`')
+
+  // A verdict on a crate that uses another also goes stale with the Cargo files and with that other crate.
+  await vscode.workspace.getConfiguration('rox').update('examples', false, vscode.ConfigurationTarget.Global)
+  for (const name of ['app', 'low']) await fs.mkdir(path.join(folder, name, 'src'), {recursive: true})
+  const manifest = (name, more) => '[package]\nname = "' + name + '"\nversion = "0.1.0"\nedition = "2021"\n' + more
+  const cargo = path.join(folder, 'app/Cargo.toml'), low = path.join(folder, 'low/src/lib.rs'), app = path.join(folder, 'app/src/lib.rs')
+  await fs.writeFile(cargo, manifest('app', '[dependencies]\nlow = { path = "../low" }\n'))
+  await fs.writeFile(path.join(folder, 'low/Cargo.toml'), manifest('low', ''))
+  await fs.writeFile(low, 'pub fn half(a: u8) -> u8 { a / 2 }\n')
+  await fs.writeFile(app, 'pub fn quarter(a: u8) -> u8 { low::half(a) / 2 }\n')
+  require('node:child_process').execFileSync('cargo', ['generate-lockfile', '--offline'], {cwd: path.join(folder, 'app')})
+  const other = await vscode.workspace.openTextDocument(app)
+  await vscode.window.showTextDocument(other)
+  const title = async () => (await execute('vscode.executeCodeLensProvider', other.uri, 20))[0]?.command?.title || ''
+  for (const [changed, text] of [[low, 'pub fn half(a: u8) -> u8 { a / 3 }\n'], [cargo, await fs.readFile(cargo, 'utf8') + '# more\n']]) {
+    const answer = await until(async () => { const r = await execute('rox.verifyFunction', other.uri, other.version, 'quarter'); return r?.verdict !== 'unknown' && r }, 'no verdict with another crate')
+    assert.equal(answer.sentence, 'safe, never panics')
+    assert.match(await title(), /never panics/)
+    await fs.writeFile(changed, text)
+    await until(async () => /Verify quarter/.test(await title()), 'a stale verdict stayed after a change to ' + changed)
+  }
   await fs.writeFile(path.join(folder, 'success'), '')
 }
 

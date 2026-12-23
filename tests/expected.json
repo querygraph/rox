@@ -184,5 +184,26 @@
   "unsound.rs fine: safe yes, if, panics never",
   "set aside: unsound.rs first",
   "This assumes that `first` is safe, which Rox couldn't confirm."
+ ],
+ "uses/app/Cargo.toml": [
+  "lib.rs calm: safe unknown, panics unknown",
+  "lib.rs wary: safe unknown, panics unknown",
+  "lib.rs full: safe unknown, panics unknown",
+  "lib.rs same: safe unknown, panics unknown",
+  "lib.rs relies: safe unknown, panics unknown",
+  "lib.rs bad: safe no, panics unknown",
+  "  line 7: `get_unchecked` has a condition for safe use that isn't proved",
+  "stopped at deps/my_util/src/lib.rs 7: `unread` has goals that its tactic doesn't prove",
+  "Checked together with equivalent 1.0.3, my-util 0.1.0.",
+  "Rattle gives no verdict on this crate, so nothing else in it is confirmed."
+ ],
+ "uses/util/Cargo.toml": [
+  "lib.rs room: safe yes, if, panics only when its rule says",
+  "  rule 2 yes: panics only when tank.limit < tank.level",
+  "lib.rs half: safe yes, if, panics never",
+  "lib.rs unread: safe no, panics unknown",
+  "  line 7: `get_unchecked` has a condition for safe use that isn't proved",
+  "set aside: lib.rs unread",
+  "This assumes that `unread` is safe, which Rox couldn't confirm."
  ]
 }

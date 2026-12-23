@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 import io
+import json
 import pathlib
 import re
 import subprocess
@@ -15,12 +16,14 @@ JOBS = 8  # other containers share these cores
 
 BUILD = '''load("@rattle//bazel:rules.bzl", "rattle_library")
 
+package(default_visibility = ["//visibility:public"])
+
 rattle_library(
     name = "{name}",{extra}
     crate_edition = "{edition}",
     crate_features = {features},
     root = "src/{root}",
-    deps = ["@rattle//library/std"],
+    deps = {deps},
 )
 '''
 BY_HAND = 'a proof by hand'
@@ -41,8 +44,9 @@ class Package:
     files: dict  # each path below `src/`, and its text
     edition: str = '2024'
     features: tuple = ()
-    invariants: str = ''
+    invariants: str = ''  # with THIS_CRATE for its name
     const_eval: bool = False  # whether its constants run another crate's functions
+    uses: dict = field(default_factory=dict)  # the Package of each crate that it uses, by name
 
 
 @dataclass
@@ -99,21 +103,37 @@ def start():
         raise Unavailable(f'The container {CONTAINER} isn\'t there. Start Docker, then run tools/lab.sh start.')
 
 
+def _places(crates):
+    """Each crate and each one that it uses, with its folder, its name and the crate that it is for."""
+    found = {}
+
+    def add(crate, top):
+        for name, each in crate.uses.items():
+            if (place := f'{top}/deps/{name}') not in found:
+                found[place] = place, name, each, top
+                add(each, top)
+    for name, crate in crates.items():
+        found[name] = name, name, crate, name
+        add(crate, name)
+    return list(found.values())
+
+
 def build(crates):
     """Prove several crates in one build. `crates` maps a name to its Package."""
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode='w') as archive:
-        for name, crate in crates.items():
+        for place, name, crate, top in _places(crates):
             features = '[' + ', '.join(f'"{f}"' for f in crate.features) + ']'
             files = {f'src/{path}': text for path, text in crate.files.items()}
             files['BUILD.bazel'] = BUILD.format(name=name, root=crate.root, edition=crate.edition, features=features,
+                                                deps=json.dumps(['@rattle//library/std', *(f'//gen/{top}/deps/{each}' for each in sorted(crate.uses))]),
                                                 extra='\n    const_eval = True,' if crate.const_eval else '')
             files['proofs/Lib.antt'] = TACTIC
             if crate.invariants:
-                files['proofs/Invariants.antt'] = crate.invariants
+                files['proofs/Invariants.antt'] = crate.invariants.replace('THIS_CRATE', name)
             for path, content in files.items():
                 data = content.encode()
-                entry = tarfile.TarInfo(f'{name}/{path}')
+                entry = tarfile.TarInfo(f'{place}/{path}')
                 entry.size = len(data)
                 archive.addfile(entry, io.BytesIO(data))
     names = ' '.join(crates)

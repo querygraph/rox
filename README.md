@@ -66,7 +66,15 @@ You need Docker, Python 3 and a built [Rattle](https://github.com/anthropics/rat
 
 ## Limits
 
-A crate can have several files, but no dependencies, so `use serde::..` is refused, and so are procedural macros. Test code is left out.
+A crate can have several files, and it can use other crates. Rox asks Cargo for the exact versions and features in the lock file, checks each of those crates first, and then yours against what was proved about them. It writes nothing in your project and downloads nothing, so run `cargo fetch` first. The first check of a new dependency can take minutes, and after that it is remembered.
+
+- If Rattle can't read a crate that you use, Rox can't say anything about yours. Many published crates are still like that.
+- Procedural macros such as `serde`'s are refused. So are two versions of one crate, and a crate that you rename.
+- Build scripts aren't run, and Rox says so when there is one.
+- Features are those of `cargo metadata`, which can include ones that only your tests turn on.
+- `--examples` doesn't run a crate that uses others yet, and `--ends` counts a call to another crate as one that may not end.
+
+Test code is left out.
 
 ## How it works
 

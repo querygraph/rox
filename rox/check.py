@@ -145,7 +145,11 @@ def outline(crate, name):
             'functions': [{'id': id, 'name': f.name.split('::')[-1], 'shown': f.name, 'bytes': [at(f.start), at(f.end)],
                            'nameBytes': [at(f.name_at), at(f.name_at + len(f.name.split('::')[-1]))]}
                           for f, id in zip(file.functions, ids(file.functions))],
-            'folder': str(crate.folder), 'file': name, 'files': sorted(crate.files)}
+            'folder': str(crate.folder), 'file': name, 'files': sorted(_texts(crate))}
+
+
+def _texts(crate):
+    return crate.files | crate.beside
 
 
 def check(crate, build=rattle.build, ends=False, tried=False):
@@ -160,8 +164,10 @@ def check(crate, build=rattle.build, ends=False, tried=False):
 
 
 class _Check:
-    def __init__(self, crate, build):
+    def __init__(self, crate, build, others=None):
         self.crate, self.build = crate, build
+        self.others = {} if others is None else others  # the check of each crate that this one uses, by its name and version
+        self.proved = None  # the plain copy that Rattle took, and the marked one if it did
         self.files = {name: File(name, text, crate.features, name == crate.root) for name, text in crate.files.items()}
         self.verdicts, self.rules, self.reasons = {}, {}, {}
         self.open = set()  # functions that may panic
@@ -175,7 +181,7 @@ class _Check:
         self.partial = set()  # types whose derives we ask nothing of
         self.unmarked = set()  # functions that Rattle takes only without a mark
         self.plain = set()  # files that Rattle takes only without marks
-        self.report = Report(str(crate.folder), {name: hashlib.sha256(text.encode()).hexdigest() for name, text in crate.files.items()}, [], [], [])
+        self.report = Report(str(crate.folder), {name: hashlib.sha256(text.encode()).hexdigest() for name, text in _texts(crate).items()}, [], [], [])
         fields = rule_book.structs({name: file.text for name, file in self.files.items()})
         self.fields = fields
         for name, file in self.files.items():
@@ -200,6 +206,8 @@ class _Check:
     def run(self, ends=False):
         if any(self.files[name].plain != text for name, text in self.crate.files.items()):
             self.report.notes.append('Test code was left out.')
+        if not self._check_others():
+            return self.report
         key = 'c' + hashlib.sha256(f'{self.crate.folder}/{self.crate.root}'.encode()).hexdigest()[:12]
         plain, self.marked = key + '_safe', key + '_calm'
         results = self._build(plain, self.marked)
@@ -212,10 +220,11 @@ class _Check:
             results = self._build(plain, self.marked)
         for key, verdict in self.verdicts.items():
             if not self._is_aside(key):
-                verdict.safe = 'yes, if' if self.aside or self.unshared else 'yes'
-        if self.aside or self.unshared:
+                verdict.safe = 'yes, if' if self._supposes() else 'yes'
+        if self._supposes():
             self.report.aside = [{'file': key[0], 'id': self.verdicts[key].id} for key in self.verdicts if key in self.aside]
             self.report.aside += [{'file': name, 'id': words, 'line': self.files[name].line(start)} for (name, start, _), words in self.unshared.items()]
+            self.report.aside += [{'file': '', 'id': f'{each["crate"]}::{each["id"]}', 'crate': each['crate']} for each in self._others_aside()]
             self.report.notes.append(f'This assumes that {_list([each['id'] for each in self.report.aside])} {"is" if len(self.report.aside) == 1 else "are"} safe, which Rox couldn\'t confirm.')
         result = results[self.marked]
         while not result.proved:
@@ -225,12 +234,53 @@ class _Check:
                 self.report.notes.append('Rox couldn\'t confirm the rest: ' + (stuck or 'Rattle failed without saying where.'))
                 break
             result = self._build(self.marked)[self.marked]
+        self.proved = self.built[plain], self.built[self.marked if result.proved else plain]
         self._conclude(result.proved)
         if ends and result.proved:
             self._find_ending()
         return self.report
 
+    def _check_others(self):
+        """Check each crate that this one uses, once each. False if one of them stops us."""
+        for name, crate in self.crate.uses.items():
+            if crate.name not in self.others:
+                self.others[crate.name] = _Check(crate, self.build, self.others)
+                self.others[crate.name].run()
+            other = self.others[crate.name]
+            if not other.proved:
+                self.report.notes += [each for each in other.report.notes if each.startswith('Rattle gives no verdict on the crate')] or [
+                    f'Rattle gives no verdict on the crate {crate.name}, which this one uses, so nothing here is confirmed.'
+                    + ''.join(f' {p.file} line {p.line}: {p.message}.' for p in other.report.refused[:1])]
+                return False
+        if self.crate.script:
+            self.report.notes.append(f'{self.crate.name or "This crate"} has a build script, which Rox doesn\'t run. A `cfg` that it sets is taken to be off.')
+        if self.crate.uses:
+            self.report.notes += [each for used in self._uses() for each in self.others[used.name].report.notes if 'build script' in each and each not in self.report.notes]
+            if not self.crate.name:
+                self.report.notes.append(f'Checked together with {", ".join(sorted(used.name for used in self._uses()))}.')
+        return True
+
+    def _uses(self):
+        """The crates that this one uses, and those that they use."""
+        found, waiting = {}, list(self.crate.uses.values())
+        while waiting:
+            crate = waiting.pop()
+            if crate.name not in found:
+                found[crate.name] = crate
+                waiting += crate.uses.values()
+        return list(found.values())
+
+    def _others_aside(self):
+        return [{'crate': crate.name.split()[0], 'id': each['id']} for crate in self._uses() for each in self.others[crate.name].report.aside if not each.get('crate')]
+
+    def _supposes(self):
+        """Whether an answer here takes something to be safe that wasn't confirmed."""
+        return bool(self.aside or self.unshared or self._others_aside())
+
     def find_examples(self):
+        if self.crate.uses:
+            self.report.notes.append('Rox doesn\'t look for examples in a crate that uses others yet.')
+            return
         if self.aside or self.unshared or any(v.safe != 'yes' for v in self.verdicts.values()):
             self.report.notes.append('Rox runs a crate to look for examples only if all of it is proved safe.')
             return
@@ -300,7 +350,15 @@ class _Check:
 
     def _build(self, *names):
         self.report.builds += 1
-        return self.build({name: self._marked_package() if name == self.marked else self._plain_package() for name in names})
+        self.built = getattr(self, 'built', {})
+        for name in names:
+            package = self._marked_package() if name == self.marked else self._plain_package()
+            package.uses = self._packages(name == self.marked)
+            self.built[name] = package
+        return self.build({name: self.built[name] for name in names})
+
+    def _packages(self, marked):
+        return {name: self.others[crate.name].proved[marked] for name, crate in self.crate.uses.items()}
 
     def _is_aside(self, key):
         """Whether a function, or one that it is inside, is set aside."""
@@ -430,7 +488,7 @@ class _Check:
         self.invariant_lines = {}
         if not given:
             return ''
-        text = INVARIANTS.format(crate=self.marked, given=', '.join(name + '-given' for _, name, _, _ in given))
+        text = INVARIANTS.format(crate='THIS_CRATE', given=', '.join(name + '-given' for _, name, _, _ in given))
         for key, name, loops, measures in given:
             # Rattle wants each loop named. One without an invariant gets one that says nothing.
             by_loop = {loop.name: ['⊤'] for loop in loops_in(self.files[key[0]].text, key[1]) if loop.name}
@@ -451,11 +509,15 @@ class _Check:
             return key[1].name
         last = rattle_name.split('-')[-1]
         same = [f.name for _, f in self.verdicts if f.name.split('::')[-1] == last]
-        return same[0] if len(same) == 1 and '-for-' in rattle_name else None
+        if len(same) == 1 and '-for-' in rattle_name:
+            return same[0]
+        others = [f.name for used in self._uses() for _, f in self.others[used.name].verdicts if f.name.split('::')[-1] == last]
+        return others[0] if len(others) == 1 and not same else None
 
     def _ruled(self, last):
         """The one function of that last name with a rule on when it panics, and the rule's condition."""
-        found = [(key[1].name, r.text) for key, rules in self.rules.items() for r in rules
+        checks = [self, *(self.others[used.name] for used in self._uses())]
+        found = [(key[1].name, r.text) for each in checks for key, rules in each.rules.items() for r in rules
                  if r.kind == 'panics' and key[1].name.split('::')[-1] == last]
         return found[0] if len(found) == 1 else None
 

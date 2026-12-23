@@ -11,7 +11,7 @@ function tool(options, args) {
   const command = options.executable || bundled
   if (!path.isAbsolute(command)) throw Error('Choose an absolute path for rox.executable.')
   // An editor started from the Dock doesn't have the shell's search path.
-  const folders = [...(process.env.PATH || '').split(path.delimiter), path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
+  const folders = [...(process.env.PATH || '').split(path.delimiter), path.join(os.homedir(), '.cargo/bin'), path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
   const env = {...process.env, PATH: [...new Set(folders.filter(p => path.isAbsolute(p)))].join(path.delimiter)}
   return {command, args, env, cwd: options.cwd}
 }
@@ -94,7 +94,7 @@ function read(report, snapshot) {
     ...(stopped.length ? [{label: 'Rox stopped here', icon: 'error', children: stopped, open: true}] : []),
     ...(report.aside?.length ? [{label: 'Set aside', icon: 'eye-closed', open: true, children: report.functions
       .filter(f => report.aside.some(a => a.file === f.file && a.id === f.id)).map(f => ({label: f.name, icon: 'question', detail: 'Taken to be safe', place: {file: f.file, line: f.line}}))
-      .concat(report.aside.filter(a => a.line).map(a => ({label: a.id, icon: 'question', detail: 'Taken to be right', place: {file: a.file, line: a.line}})))}] : []),
+      .concat(report.aside.filter(a => a.line || a.crate).map(a => ({label: a.id, icon: 'question', detail: 'Taken to be right', ...(a.line ? {place: {file: a.file, line: a.line}} : {})})))}] : []),
     {label: 'Every function in this crate', icon: 'symbol-function', children: others},
     ...report.notes.map(note => ({label: note, icon: 'info', tooltip: note})),
     {label: 'What this covers', icon: 'info', detail: '', children: [

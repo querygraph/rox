@@ -38,7 +38,7 @@ Measured on 2026-12-22 with `tools/trial.py --crates`, on copies from crates.io 
 | shlex 2.0.1 | 34 | 0 | 30 | 16 | 14 | Rattle has no `join` for a `Vec<Cow<[u8]>>`. Three functions are set aside by name, four in all. |
 | unicode-ident 1.0.27 | 2 | 0 | 0 | 0 | 0 | Both functions use `get_unchecked`, which needs a proof |
 | itoa 1.0.19 | 13 | 0 | 6 | 1 | 0 | Seven functions are set aside, three of them written by macros. A `cfg` that a macro is given can't be settled, so Rattle says little about panics. |
-| semver 1.0.28 | 92 | 0 | 0 | 0 | 0 | A constant takes more steps than Rattle's limit |
+| semver 1.0.28 | 92 | 0 | 0 | 0 | 0 | A constant turns a number into a pointer, and Rattle can't prove anything about that yet |
 | percent-encoding 2.3.2 | 26 | 0 | 22 | 11 | 11 | Four functions are set aside, one of them written by a macro |
 | scopeguard 1.2.0 | 12 | 0 | 10 | 10 | 0 | Two functions are set aside, and so is its `unsafe impl Sync` |
 | heck 0.5.0 | 23 | 0 | 0 | 0 | 0 | Rattle can't read `Self::Owned` in an `impl` for `str` |
@@ -46,4 +46,8 @@ Measured on 2026-12-22 with `tools/trial.py --crates`, on copies from crates.io 
 
 So Rattle takes 2 of 11 whole, and Rox gets answers from four more by setting parts aside: 31 functions are safe, and 68 are safe if the parts set aside are. Five crates give nothing. In four of them Rattle stops outside any function's body. In `unicode-ident`, nothing is left once both functions are set aside.
 
-`semver` was also tried with a limit of 300 million steps. That stopped earlier, because the trial left out `const_eval`, so it doesn't say whether a higher limit helps. Changing the limit makes Bazel rebuild Rattle's libraries, which took 6 to 7 minutes each way.
+For `semver`, Rattle's message is that a constant takes more steps than its limit. Small copies of that constant show the cause: with the cast alone, Rattle says that "no proof can be generated yet for a cast from a number to a pointer". So a higher limit isn't expected to help.
+
+## A crate that uses others
+
+A project of four functions that uses `strsim`, `percent-encoding` and `scopeguard` took 158 seconds the first time. All four functions are safe if the parts set aside in those crates are. A smaller one is in `tests/files/uses`.
