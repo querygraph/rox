@@ -1,12 +1,12 @@
-'use strict'
-
 // What the shared editor needs to know about Rust and Rox.
-const path = require('node:path')
-const os = require('node:os')
-const process_ = require('./core/process')
-const {hash} = require('./core/text')
+import os from 'node:os'
+import path from 'node:path'
+import * as process_ from './core/process.ts'
+import {hash} from './core/text.ts'
+import type {Adapter, Options, Place, Problem, Question, Result, Row, Rule, Snapshot, Verdict} from './core/types.ts'
+import type {FunctionVerdict, Judged, Outline, Report} from './report.ts'
 
-function tool(options, args) {
+function tool(options: Options, args: string[]): process_.Tool {
   const bundled = path.join(options.extension, 'tool', 'bin', 'rox')
   const command = options.executable || bundled
   if (!path.isAbsolute(command)) throw Error('Choose an absolute path for rox.executable.')
@@ -16,7 +16,7 @@ function tool(options, args) {
   return {command, args, env, cwd: options.cwd}
 }
 
-function parsed({out, err}) {
+function parsed({out, err}: process_.Ended) {
   try {
     return JSON.parse(out)
   } catch {
@@ -24,13 +24,13 @@ function parsed({out, err}) {
   }
 }
 
-async function outline({file, text, options, signal}) {
+async function outline({file, text, options, signal}: {file: string, text: string, options: Options, signal: AbortSignal}): Promise<Outline> {
   return parsed(await process_.run(tool(options, ['functions', '--visible', file]), JSON.stringify({[file]: text}), signal))
 }
 
-const capture = ({outline}) => ({directory: outline.folder, file: outline.file, names: outline.files})
+const capture = ({outline}: {outline: Outline}) => ({directory: outline.folder, file: outline.file, names: outline.files})
 
-async function check({snapshot, options, signal, progress}) {
+async function check({snapshot, options, signal, progress}: Question): Promise<Report> {
   const visible = Object.fromEntries(Object.entries(snapshot.files).map(([name, data]) => [path.join(snapshot.directory, name), data.toString()]))
   return parsed(await process_.run(tool(options, ['check', ...(options.ends ? ['--ends'] : []), ...(options.examples ? ['--examples'] : []), '--json', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
     JSON.stringify(visible), signal, line => {
@@ -41,7 +41,7 @@ async function check({snapshot, options, signal, progress}) {
     }))
 }
 
-function judge(found) {
+function judge(found: FunctionVerdict): [Verdict, string] {
   if (found.safe === 'yes, if') {
     const [verdict, sentence] = judge({...found, safe: 'yes'})
     return [verdict === 'proved' ? 'partial' : verdict, sentence.replace('safe', 'safe if those set aside are')]
@@ -56,27 +56,34 @@ function judge(found) {
     if (found.ends === 'no') return ['partial', 'safe, never panics, may not end']
     return ['proved', 'safe, never panics' + (found.ends === 'yes' ? ', always ends' : '')]
   }
-  if (found.panics === 'only when its rule says') return ['proved', 'safe, ' + found.rules.find(rule => rule.text.startsWith('panics')).text]
+  if (found.panics === 'only when its rule says') return ['proved', 'safe, ' + found.rules.find(rule => rule.text.startsWith('panics'))!.text]
   throw Error('Rox gave a verdict that this extension doesn\'t know.')
 }
 
-function read(report, snapshot) {
+const RULES = {
+  yes: {icon: 'pass', detail: 'Proved'},
+  no: {icon: 'circle-slash', detail: 'Not proved'},
+  unknown: {icon: 'question', detail: 'Not confirmed'},
+  'not asked': {icon: 'circle-outline', detail: 'Read when rox.ends is on'}
+}
+const LISTED = {proved: 'pass', partial: 'warning', refuted: 'error', open: 'circle-slash', unknown: 'question'}
+
+function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'>): Result<Judged> {
   if (report.format !== 'rox-check-1') throw Error('This extension needs another version of Rox.')
   const names = Object.keys(snapshot.files)
   if (Object.keys(report.sources).length !== names.length || !names.every(name => report.sources[name] === hash(snapshot.files[name]))) {
     throw Error('Rox checked other files than the ones shown here. Verify again.')
   }
-  const functions = {}, problems = [], others = []
+  const functions: Record<string, Judged> = {}, problems: Problem[] = [], others: Row[] = []
   for (const found of report.functions) {
     const [verdict, sentence] = judge(found)
-    const place = {file: found.file, line: found.line}
+    const place: Place = {file: found.file, line: found.line}
     const reasons = found.reasons.map(reason => ({label: reason.message, icon: found.safe === 'no' ? 'error' : 'warning',
       detail: 'Line ' + reason.line, tooltip: reason.goal, place: {file: found.file, line: reason.line}}))
-    const rules = found.rules.map(rule => ({label: rule.text, icon: {yes: 'pass', no: 'circle-slash', unknown: 'question', 'not asked': 'circle-outline'}[rule.proved],
-      detail: {yes: 'Proved', no: 'Not proved', unknown: 'Not confirmed', 'not asked': 'Read when rox.ends is on'}[rule.proved], place: {file: found.file, line: rule.line}}))
-    const shown = found.example ? [{label: found.example.call, icon: 'debug-alt', detail: 'Ran it: ' + found.example.message,
-      place: found.example.file ? {file: found.example.file, line: found.example.line} : place}] : []
-    const rows = [...rules, ...shown, ...reasons]
+    const rules = found.rules.map(rule => ({label: rule.text, ...RULES[rule.proved], place: {file: found.file, line: rule.line}}))
+    const shown: Row[] = found.example ? [{label: found.example.call, icon: 'debug-alt', detail: 'Ran it: ' + found.example.message,
+      place: found.example.file ? {file: found.example.file, line: found.example.line!} : place}] : []
+    const rows: Row[] = [...rules, ...shown, ...reasons]
     if (found.assumes_type_parameters && found.panics === 'never') {
       rows.push({label: 'Its type parameters\' methods don\'t panic', icon: 'info', detail: 'Assumed'})
     }
@@ -84,16 +91,16 @@ function read(report, snapshot) {
       problems.push({message: found.name + ': ' + reason.message, place: {file: found.file, line: reason.line}, severe: found.safe === 'no', code: 'rox'})
     }
     if (found.file === snapshot.file) functions[found.id] = {verdict, sentence, place, rows, promise: found.promise}
-    others.push({label: found.name, detail: sentence, place, icon: {proved: 'pass', partial: 'warning', open: 'circle-slash', unknown: 'question'}[verdict]})
+    others.push({label: found.name, detail: sentence, place, icon: LISTED[verdict]})
   }
   for (const item of report.refused) {
     problems.push({message: item.message, place: {file: item.file, line: item.line}, severe: true, code: 'rox'})
   }
   const stopped = report.refused.map(item => ({label: item.message, icon: 'error', detail: item.file + ' · ' + item.line, place: {file: item.file, line: item.line}}))
-  const rows = [
+  const rows: Row[] = [
     ...(stopped.length ? [{label: 'Rox stopped here', icon: 'error', children: stopped, open: true}] : []),
     ...(report.aside?.length ? [{label: 'Set aside', icon: 'eye-closed', open: true, children: report.functions
-      .filter(f => report.aside.some(a => a.file === f.file && a.id === f.id)).map(f => ({label: f.name, icon: 'question', detail: 'Taken to be safe', place: {file: f.file, line: f.line}}))
+      .filter(f => report.aside!.some(a => a.file === f.file && a.id === f.id)).map((f): Row => ({label: f.name, icon: 'question', detail: 'Taken to be safe', place: {file: f.file, line: f.line}}))
       .concat(report.aside.filter(a => a.line || a.crate).map(a => ({label: a.id, icon: 'question', detail: 'Taken to be right', ...(a.line ? {place: {file: a.file, line: a.line}} : {})})))}] : []),
     {label: 'Every function in this crate', icon: 'symbol-function', children: others},
     ...report.notes.map(note => ({label: note, icon: 'info', tooltip: note})),
@@ -106,7 +113,7 @@ function read(report, snapshot) {
 }
 
 // A person reads the signature, the rules and the types that they lead to.
-function rule(result, id) {
+function rule(result: Result<Judged>, id: string): Rule | undefined {
   const promise = result.functions[id]?.promise
   if (!promise) return
   const {digest, ...contract} = promise
@@ -117,4 +124,5 @@ function rule(result, id) {
       detail: Object.entries(fields).map(([field, type]) => field + ': ' + type).join(', ')}))]}
 }
 
-module.exports = {id: 'rox', name: 'Rox', extension: '.rs', outline, capture, check, read, rule}
+
+export const adapter = {id: 'rox', name: 'Rox', extension: '.rs', outline, capture, check, read, rule} satisfies Adapter<Outline, Report, Judged>

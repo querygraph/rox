@@ -1,35 +1,33 @@
-'use strict'
+// The core in a real VS Code, with a language that needs no prover. ../../dev/try.ts starts it.
+import assert from 'node:assert/strict'
+import {writeFileSync} from 'node:fs'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import * as vscode from 'vscode'
+import {seen} from './adapter.ts'
 
-// The core in a real VS Code, with a language that needs no prover. ../../dev/try.js starts it.
-const assert = require('node:assert/strict')
-const path = require('node:path')
-const fs = require('node:fs/promises')
-const vscode = require('vscode')
+const execute = (command: string, ...args: unknown[]): Thenable<any> => vscode.commands.executeCommand(command, ...args)
 
-const execute = (...args) => vscode.commands.executeCommand(...args)
-
-async function until(action, message) {
+async function until<T>(action: () => T | Promise<T>, message: string) {
   for (let i = 0; i < 100; i++) {
     const value = await action()
-    if (value) return value
+    if (value) return value as Exclude<T, undefined | false>
     await new Promise(resolve => setTimeout(resolve, 100))
   }
-  assert.fail(message)
+  throw new assert.AssertionError({message})
 }
 
-async function run() {
-  const folder = vscode.workspace.workspaceFolders[0].uri.fsPath, file = path.join(folder, 'a.toy')
+export async function run() {
+  const folder = vscode.workspace.workspaceFolders![0].uri.fsPath, file = path.join(folder, 'a.toy')
   await fs.writeFile(file, '// é\nfirst = yes ; big\nsecond = yes ; small\nthird = no\n')
   const doc = await vscode.workspace.openTextDocument(file)
   await vscode.window.showTextDocument(doc)
-  const extension = vscode.extensions.getExtension('test.toy')
-  await extension.activate()
-  const {seen} = require(path.join(extension.extensionPath, 'adapter.js'))
-  assert(seen.context.subscriptions)
-  const title = async id => (await execute('vscode.executeCodeLensProvider', doc.uri, 20)).find(l => l.command?.arguments?.[2] === id)?.command.title
-  const check = id => execute('toy.verifyFunction', doc.uri, doc.version, id)
+  await vscode.extensions.getExtension('test.toy')!.activate()
+  assert(seen.context?.subscriptions)
+  const title = async (id: string): Promise<string> => (await execute('vscode.executeCodeLensProvider', doc.uri, 20)).find((l: vscode.CodeLens) => l.command?.arguments?.[2] === id)?.command.title
+  const check = (id: string) => execute('toy.verifyFunction', doc.uri, doc.version, id)
   const problems = () => vscode.languages.getDiagnostics(doc.uri).filter(d => d.source === 'Toy').map(d => [d.range.start.line, d.code])
-  const replace = async (from, to) => {
+  const replace = async (from: string, to: string) => {
     const at = doc.getText().indexOf(from), change = new vscode.WorkspaceEdit()
     change.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + from.length)), to)
     assert(at >= 0 && await vscode.workspace.applyEdit(change))
@@ -84,7 +82,7 @@ async function run() {
   await execute('toy.exportApprovals', target)
   const text = await fs.readFile(target.fsPath, 'utf8')
   assert(!text.includes(folder), 'an exported approval names a folder on this machine')
-  assert.deepEqual(JSON.parse(text).rules.map(r => [r.file, r.function, r.contract.rule]), [['a.toy', 'first', 'bigger'], ['a.toy', 'second', 'small']])
+  assert.deepEqual(JSON.parse(text).rules.map((r: any) => [r.file, r.function, r.contract.rule]), [['a.toy', 'first', 'bigger'], ['a.toy', 'second', 'small']])
   // Editing that file approves nothing here.
   await fs.writeFile(target.fsPath, text.replaceAll(/"digest": "\w+"/g, '"digest": "' + first.digest + '"'))
   assert.equal((await check('second')).rule, 'removed')
@@ -94,7 +92,7 @@ async function run() {
   // A change right after the verdict, before the system watches the files, makes it stale too.
   for (const text of ['one', 'two', 'three', 'four']) {
     assert.equal((await until(async () => { const r = await check('first'); return r?.verdict === 'proved' && r }, 'no verdict')).rule, 'approved')
-    require('node:fs').writeFileSync(path.join(folder, 'toy.project'), text)
+    writeFileSync(path.join(folder, 'toy.project'), text)
     await until(async () => /Verify first/.test(await title('first')), 'a stale verdict stayed after a quick change')
   }
   await fs.rm(path.join(folder, 'toy.project'))
@@ -123,4 +121,3 @@ async function run() {
   await fs.writeFile(path.join(folder, 'success'), '')
 }
 
-module.exports = {run}

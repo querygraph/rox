@@ -2,19 +2,26 @@
 
 // The smallest whole adapter. A line `name = body ; rule` is a function, and it is proved unless its body is `no`.
 // The rule can't be read if the body is `no`, or if it is `lost`.
-const fs = require('node:fs')
-const path = require('node:path')
-const {hash} = require('./core/text')
+import fs from 'node:fs'
+import path from 'node:path'
+import type {ExtensionContext} from 'vscode'
+import {hash} from '../../text.ts'
+import type {Adapter, Found, FunctionList} from '../../types.ts'
 
-const seen = {outlines: 0, disposed: 0, context: undefined}
-const lines = text => text.split('\n').flatMap((line, i) => {
+interface Line {name: string, body: string, rule?: string, line: number}
+interface Outline extends FunctionList {project?: string}
+interface Judged extends Found {rule?: string | null}
+
+/** For the tests. */
+export const seen: {outlines: number, disposed: number, context?: ExtensionContext} = {outlines: 0, disposed: 0}
+const lines = (text: string): Line[] => text.split('\n').flatMap((line, i) => {
   const match = /^(\w+) = (\w+)(?: ; (.+))?$/.exec(line)
   return match ? [{name: match[1], body: match[2], rule: match[3], line: i + 1}] : []
 })
-const project = folder => fs.existsSync(path.join(folder, 'toy.project')) ? hash(fs.readFileSync(path.join(folder, 'toy.project'))) : undefined
+const project = (folder: string) => fs.existsSync(path.join(folder, 'toy.project')) ? hash(fs.readFileSync(path.join(folder, 'toy.project'))) : undefined
 
-module.exports = {
-  seen, id: 'toy', name: 'Toy', extension: '.toy',
+export const adapter: Adapter<Outline, Line[], Judged> = {
+  id: 'toy', name: 'Toy', extension: '.toy',
   outline({file, text}) {
     seen.outlines++
     let at = 0
@@ -32,7 +39,7 @@ module.exports = {
     {verdict: f.body === 'no' ? 'open' : 'proved', sentence: f.body, place: {file, line: f.line}, rule: ['no', 'lost'].includes(f.body) ? null : f.rule, facts: {line: f.line}}]))}),
   rule(result, id) {
     const rule = result.functions[id]?.rule
-    return rule === null ? null : rule && {digest: hash(rule), title: rule, rows: [], contract: {rule}}
+    return rule ? {digest: hash(rule), title: rule, rows: [], contract: {rule}} : rule === null ? null : undefined
   },
   commands({context, register, reset}) {
     seen.context = context

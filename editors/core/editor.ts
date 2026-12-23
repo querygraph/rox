@@ -1,22 +1,37 @@
-'use strict'
-
 // Everything about verifying in an editor that isn't about one language. An adapter supplies the rest.
-// COMMON.md lists its parts, and test/adapter.js in this folder is the smallest one.
-const vscode = require('vscode')
-const path = require('node:path')
-const fs = require('node:fs/promises')
-const {performance} = require('node:perf_hooks')
-const text = require('./text')
-const snapshots = require('./snapshots')
-const {Approvals, standing, changes, exported} = require('./approvals')
-const {Outline} = require('./outline')
-const {Results} = require('./view')
-const {documents} = require('./documents')
-const {checked, headline} = require('./verdicts')
+// types.ts says what an adapter has, and test/toy/adapter.ts is the smallest one.
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import {performance} from 'node:perf_hooks'
+import * as vscode from 'vscode'
+import {commands, window, workspace} from 'vscode'
+import {Approvals, changes, exported, standing} from './approvals.ts'
+import {documents} from './documents.ts'
+import {Outline} from './outline.ts'
+import * as snapshots from './snapshots.ts'
+import * as text from './text.ts'
+import type {Item} from './text.ts'
+import type {Adapter, Failure, Found, FunctionList, Options, Place, Problem, Result, Row, Snapshot} from './types.ts'
+import {checked, headline} from './verdicts.ts'
+import {Results} from './view.ts'
 
-const {window, workspace, commands} = vscode
+/** A request to verify. It has no `id` until a function is chosen. */
+interface Attempt {file: string, id?: string, shown: string, abort: AbortController, running: boolean}
 
-function visible(file) {
+/** The check that the editor shows. It has a result once it is done. */
+interface State<F extends Found> extends Attempt {
+  id: string
+  snapshot: Snapshot
+  capture: () => Promise<Snapshot>
+  title: string
+  watches?: vscode.FileSystemWatcher[]
+  timer?: NodeJS.Timeout
+  result?: Result<F>
+  seconds?: number
+}
+type Done<F extends Found> = State<F> & {result: Result<F>, seconds: number}
+
+function visible(file: string) {
   const open = workspace.textDocuments.find(doc => doc.uri.scheme === 'file' && doc.fileName === file)
   if (open) return {text: open.getText(), dirty: open.isDirty}
 }
@@ -25,23 +40,23 @@ function visible(file) {
 // first after this many milliseconds, then at this interval, or more seldom if reading the files is slow.
 const FIRST = 500, OFTEN = 3000
 
-const toRange = (content, place) => {
+const toRange = (content: string, place: Place) => {
   const [from, to] = text.range(content, place)
   return new vscode.Range(...from, ...to)
 }
 
-async function install(context, adapter) {
+export async function install<L extends FunctionList, R, F extends Found>(context: vscode.ExtensionContext, adapter: Adapter<L, R, F>) {
   if (!workspace.isTrusted) return
   const {id, name} = adapter
   const cwd = (context.storageUri || context.globalStorageUri).fsPath
   await fs.mkdir(cwd, {recursive: true, mode: 0o700})
-  const options = () => ({cwd, storage: context.globalStorageUri.fsPath, extension: context.extensionPath,
+  const options = (): Options => ({cwd, storage: context.globalStorageUri.fsPath, extension: context.extensionPath,
     ...Object.fromEntries(Object.keys(context.extension.packageJSON.contributes.configuration.properties)
       .map(key => [key.slice(id.length + 1), workspace.getConfiguration().get(key)]))})
-  const isSource = doc => doc?.uri.scheme === 'file' && doc.fileName.endsWith(adapter.extension)
-  const setContext = (key, value) => commands.executeCommand('setContext', id + '.' + key, value)
+  const isSource = (doc?: vscode.TextDocument): doc is vscode.TextDocument => doc?.uri.scheme === 'file' && doc.fileName.endsWith(adapter.extension)
+  const setContext = (key: string, value: boolean) => commands.executeCommand('setContext', id + '.' + key, value)
 
-  let state, ticket = 0
+  let state: State<F> | undefined, ticket = 0
   const approvals = new Approvals(context.globalState, id)
   const approvedText = documents(context, id + '-approved')
   const results = new Results(context, adapter)
@@ -50,13 +65,14 @@ async function install(context, adapter) {
   const status = window.createStatusBarItem(id + '.verify', vscode.StatusBarAlignment.Left, 10)
   status.name = name + ' function verification'
   const outline = new Outline(adapter, options, () => state, id => where(id))
-  const subscribe = (...items) => context.subscriptions.push(...items)
-  const register = (key, f) => subscribe(commands.registerCommand(id + '.' + key, f))
+  const subscribe = (...items: vscode.Disposable[]) => context.subscriptions.push(...items)
+  const register = (key: string, f: (...args: any[]) => unknown) => subscribe(commands.registerCommand(id + '.' + key, f))
 
+  const isDone = (now: State<F>): now is Done<F> => !!now.result
   const rule = () => state?.result && adapter.rule?.(state.result, state.id)
   const approved = () => state && approvals.get(state.file, state.id)
   // One check can give many functions a verdict, and each has its own approval.
-  const where = id => standing(state?.result && adapter.rule?.(state.result, id), state && approvals.get(state.file, id))
+  const where = (id: string) => standing(state?.result && adapter.rule?.(state.result, id), state && approvals.get(state.file, id))
 
   function update() {
     const doc = window.activeTextEditor?.document, active = isSource(doc)
@@ -75,7 +91,7 @@ async function install(context, adapter) {
     status.show()
   }
 
-  function reset(reason) {
+  function reset(reason?: string) {
     const previous = state
     state = undefined
     previous?.abort.abort()
@@ -86,7 +102,7 @@ async function install(context, adapter) {
     update()
   }
 
-  function invalidate(uri) {
+  function invalidate(uri: vscode.Uri) {
     if (uri.scheme !== 'file') return
     outline.forget(uri.fsPath)
     if (adapter.affectsOutline?.(uri.fsPath)) outline.clear()
@@ -94,12 +110,12 @@ async function install(context, adapter) {
   }
 
   // The system can report a write late, or a write of the same text. Only other bytes make a result stale.
-  async function compare(now) {
+  async function compare(now: State<F>) {
     const same = await now.capture().then(taken => snapshots.same(now.snapshot, taken), () => false)
     if (!same && state === now) now.snapshot.watched.forEach(file => invalidate(vscode.Uri.file(file)))
   }
 
-  function keepComparing(now, wait) {
+  function keepComparing(now: State<F>, wait: number) {
     now.timer = setTimeout(async () => {
       const start = performance.now()
       await compare(now)
@@ -107,10 +123,10 @@ async function install(context, adapter) {
     }, wait)
   }
 
-  const written = uri => state?.snapshot?.watched.has(uri.fsPath) ? compare(state) : invalidate(uri)
+  const written = (uri: vscode.Uri) => state?.snapshot?.watched.has(uri.fsPath) ? compare(state) : invalidate(uri)
 
-  function report(problems, snapshot) {
-    const grouped = new Map()
+  function report(problems: Problem[], snapshot: Snapshot) {
+    const grouped = new Map<string, vscode.Diagnostic[]>()
     for (const problem of problems) {
       const {file} = problem.place
       if (!Object.hasOwn(snapshot.files, file)) continue
@@ -124,7 +140,7 @@ async function install(context, adapter) {
   }
 
   // What a person has to do about the rule, with everything they need to read.
-  function ruleRows(now) {
+  function ruleRows(now: State<F>): Row[] {
     const current = rule(), saved = approved(), where = standing(current, saved)
     if (where === 'none') return []
     const compare = saved ? changes(saved, now.snapshot).map(({file}) =>
@@ -132,6 +148,7 @@ async function install(context, adapter) {
     const forget = {label: 'Forget the approval', icon: 'trash', run: 'forgetRule'}
     if (where === 'unknown') return [{label: 'The rule you approved wasn\'t compared', icon: 'question', detail: '', children: [...compare, forget]}]
     if (where === 'removed') return [{label: 'The rule you approved is gone', icon: 'warning', children: [...compare, forget], open: true, detail: ''}]
+    if (!current) return []
     if (where === 'approved') return [{label: 'Matches the rule you approved', icon: 'pass', detail: current.title, children: [...current.rows, forget]}]
     const changed = where === 'changed'
     return [{label: changed ? 'The rule you approved has changed' : 'Review the rule', icon: changed ? 'warning' : 'checklist', detail: current.title, open: true,
@@ -140,13 +157,13 @@ async function install(context, adapter) {
   }
 
   // An approval that no longer holds is a problem at the function, even when its proof passes.
-  function problems(now) {
+  function problems(now: Done<F>): Problem[] {
     const broken = Object.entries(now.result.functions).filter(([id, found]) => found.place && ['changed', 'removed'].includes(where(id)))
-    return [...now.result.problems, ...broken.map(([id, found]) => ({place: found.place, severe: true, code: 'approval',
+    return [...now.result.problems, ...broken.map(([id, found]) => ({place: found.place!, severe: true, code: 'approval',
       message: where(id) === 'changed' ? 'The rule for ' + id + ' is not the one you approved.' : 'The rule you approved for ' + id + ' is gone.'}))]
   }
 
-  function show(now, reveal = true) {
+  function show(now: Done<F>, reveal = true) {
     const found = now.result.functions[now.id], top = headline(found, where(now.id))
     now.title = '$(' + top.icon + ') ' + name + ': ' + now.shown + ' · ' + top.sentence
     report(problems(now), now.snapshot)
@@ -157,22 +174,22 @@ async function install(context, adapter) {
     update()
   }
 
-  async function choose(doc, items) {
+  async function choose(doc: vscode.TextDocument, items: Item[]) {
     const choices = items.map(item => ({label: item.shown, item, description: 'Line ' + (doc.positionAt(item.from).line + 1)}))
     return (await window.showQuickPick(choices, {title: name + ' · ' + path.basename(doc.fileName),
       placeHolder: 'Choose a function to verify', matchOnDescription: true}))?.item
   }
 
-  async function verify(pick, uri, version, requested) {
+  async function verify(pick: boolean, uri?: vscode.Uri, version?: number, requested?: string) {
     // A link carries its own place, since the focus can be in another group.
     const active = window.activeTextEditor
     const editor = uri && active?.document.fileName !== uri.fsPath ?
       window.visibleTextEditors.find(e => e.document.uri.toString() === uri.toString()) : active
     const doc = editor?.document
-    if (!isSource(doc)) return void window.showInformationMessage('Open a local ' + adapter.extension + ' file first.')
+    if (!editor || !isSource(doc)) return void window.showInformationMessage('Open a local ' + adapter.extension + ' file first.')
     if (version !== undefined && version !== doc.version) return void window.showInformationMessage('The file changed. Choose a function again.')
     const mine = ++ticket, at = doc.version, selection = editor.selection
-    const attempt = {file: doc.fileName, id: requested, shown: requested || 'the file', abort: new AbortController(), running: true}
+    const attempt: Attempt = {file: doc.fileName, id: requested, shown: requested || 'the file', abort: new AbortController(), running: true}
     const current = () => mine === ticket && !attempt.abort.signal.aborted && doc.version === at && !doc.isClosed
     let started = performance.now()
     try {
@@ -199,10 +216,11 @@ async function install(context, adapter) {
       const snapshot = await capture()
       if (!current()) return
       reset()
-      state = Object.assign(attempt, {id: item.id, shown: item.shown, snapshot, capture, title: '$(sync~spin) ' + name + ': Checking ' + item.shown})
-      attempt.watches = [...new Set([...snapshot.watched].map(file => path.dirname(file)))].map(folder => {
+      const now: State<F> = Object.assign(attempt, {id: item.id, shown: item.shown, snapshot, capture, title: '$(sync~spin) ' + name + ': Checking ' + item.shown})
+      state = now
+      now.watches = [...new Set([...snapshot.watched].map(file => path.dirname(file)))].map(folder => {
         const watch = workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), '*'))
-        for (const on of ['onDidChange', 'onDidCreate', 'onDidDelete']) watch[on](written)
+        for (const on of ['onDidChange', 'onDidCreate', 'onDidDelete'] as const) watch[on](written)
         return watch
       })
       update()
@@ -211,7 +229,7 @@ async function install(context, adapter) {
       const raw = await window.withProgress({location: vscode.ProgressLocation.Notification,
         title: name + ' · Verifying ' + item.shown, cancellable: true}, async (progress, token) => {
         const listener = token.onCancellationRequested(() => { if (state === attempt) reset('Verification cancelled') })
-        const say = message => {
+        const say = (message: string) => {
           if (state !== attempt) return
           progress.report({message})
           log.appendLine('  ' + message)
@@ -225,19 +243,20 @@ async function install(context, adapter) {
       if (state !== attempt) return
       const result = checked(adapter.read(raw, snapshot, item.id), item.id)
       const found = result.functions[item.id]
-      Object.assign(attempt, {result, running: false, seconds: (performance.now() - started) / 1000})
-      log.appendLine('  ' + found.sentence + ' · ' + attempt.seconds.toFixed(1) + ' s')
-      keepComparing(attempt, FIRST)
-      show(attempt)
+      const done: Done<F> = Object.assign(now, {result, running: false, seconds: (performance.now() - started) / 1000})
+      log.appendLine('  ' + found.sentence + ' · ' + done.seconds.toFixed(1) + ' s')
+      keepComparing(done, FIRST)
+      show(done)
       return {id: item.id, verdict: found.verdict, sentence: found.sentence, rule: standing(rule(), approved()),
-        title: attempt.title, digest: rule()?.digest, problems: problems(attempt), facts: found.facts, seconds: attempt.seconds}
-    } catch (error) {
+        title: done.title, digest: rule()?.digest, problems: problems(done), facts: found.facts, seconds: done.seconds}
+    } catch (thrown) {
       if (!current()) return
+      const error = thrown as Failure
       log.appendLine(error.stack || String(error))
       const message = (error.message || String(error)).slice(0, 450)
-      if (state === attempt) {
-        Object.assign(attempt, {running: false, title: '$(question) ' + name + ': No verdict'})
-        report(error.problems || [], attempt.snapshot)
+      if (state && state === attempt) {
+        Object.assign(state, {running: false, title: '$(question) ' + name + ': No verdict'})
+        report(error.problems || [], state.snapshot)
         results.set([{label: 'No verdict', icon: 'question', detail: attempt.shown},
           ...(error.problems || []).map(p => ({label: p.message, icon: 'error', place: p.place})),
           {label: 'Show details', icon: 'output', run: 'showOutput'}], true)
@@ -263,23 +282,23 @@ async function install(context, adapter) {
       reset('Settings changed · verify again')
     }),
     {dispose: () => { state?.watches?.forEach(watch => watch.dispose()); clearTimeout(state?.timer); state?.abort.abort(); adapter.dispose?.() }})
-  register('verifyFunction', (...args) => verify(false, ...args))
+  register('verifyFunction', (...args: [uri?: vscode.Uri, version?: number, requested?: string]) => verify(false, ...args))
   register('selectFunction', () => verify(true))
   register('approveRule', async () => {
     const now = state, current = rule()
-    if (!current || !['new', 'changed'].includes(standing(current, approved()))) return
+    if (!now || !current || !['new', 'changed'].includes(standing(current, approved()))) return
     await approvals.approve(now.file, now.id, current, now.snapshot)
-    if (now === state) show(now)
+    if (now === state && isDone(now)) show(now)
     return current.digest
   })
   register('forgetRule', async () => {
     const now = state
     if (!now) return
     await approvals.forget(now.file, now.id)
-    if (now === state && now.result) show(now)
+    if (now === state && isDone(now)) show(now)
   })
   // Writes the approvals of the functions in this file for a build to check. Nothing here ever reads them back.
-  register('exportApprovals', async target => {
+  register('exportApprovals', async (target?: vscode.Uri) => {
     const now = state
     if (!now?.result) return
     const source = vscode.Uri.file(now.file)
@@ -287,22 +306,25 @@ async function install(context, adapter) {
     target ||= await window.showSaveDialog({title: name + ' · Export approved rules', filters: {JSON: ['json']},
       defaultUri: vscode.Uri.joinPath(root, id + '-approvals.json')})
     if (!target || now !== state) return
-    const before = await fs.readFile(target.fsPath, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error })
+    const before = await fs.readFile(target.fsPath, 'utf8').catch((error: Failure) => {
+      if (error.code !== 'ENOENT') throw error
+      return undefined
+    })
     const file = path.relative(path.dirname(target.fsPath), now.file).split(path.sep).join('/')
     const all = Object.fromEntries(Object.keys(now.result.functions).map(key => [key, approvals.get(now.file, key)]))
     await fs.writeFile(target.fsPath, exported(id, before, file, all))
     window.setStatusBarMessage(name + ' · Exported the approved rules', 3000)
     return target
   })
-  register('compareRule', async file => {
-    const saved = state?.snapshot && approved()
-    const change = saved && changes(saved, state.snapshot).find(c => c.file === file)
+  register('compareRule', async (file: string) => {
+    const now = state, saved = approved()
+    const change = now && saved && changes(saved, now.snapshot).find(c => c.file === file)
     if (!change) return
     await commands.executeCommand('vscode.diff', approvedText('approved/' + file, change.before),
       approvedText('current/' + file, change.after), 'Approved rule · ' + file, {preview: true})
     return change
   })
-  register('goToSource', async place => {
+  register('goToSource', async (place: Place) => {
     const snapshot = state?.snapshot
     if (!snapshot || !Object.hasOwn(snapshot.files, place.file)) return
     const doc = await workspace.openTextDocument(vscode.Uri.file(path.join(snapshot.directory, place.file)))
@@ -319,4 +341,3 @@ async function install(context, adapter) {
   update()
 }
 
-module.exports = {install}

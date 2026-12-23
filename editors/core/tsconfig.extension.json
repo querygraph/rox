@@ -1,0 +1,8 @@
+{
+  // What runs inside VS Code. It loads CommonJS. `core` is a link beside the adapter, and stays a folder in the output.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "preserveSymlinks": true
+  }
+}

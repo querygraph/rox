@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "What it takes to build and test the editors. Nothing here ships in an extension.",
+  "license": "Apache-2.0",
+  "engines": {"node": ">=22.18"},
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.93.0",
+    "typescript": "7.1.2"
+  }
+}

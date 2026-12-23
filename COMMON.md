@@ -74,7 +74,7 @@ The format is `approved-rules-1`, for both tools:
 
 ## One editor, two adapters
 
-`editors/core` has everything about VS Code that isn't about a language: the links above functions, the results view, snapshots, stale results, cancelling, approvals and comparing rules. It must never mention a language or a tool, and a test checks that. `core/manifest.js` makes most of `package.json`. Each extension is a short `manifest.json` and an adapter with these parts:
+`editors/core` has everything about VS Code that isn't about a language: the links above functions, the results view, snapshots, stale results, cancelling, approvals and comparing rules. It must never mention a language or a tool, and a test checks that. `core/manifest.ts` makes most of `package.json`. Each extension is a short `manifest.json` and an adapter with these parts, whose types are in `core/types.ts`:
 
 | Part | Job |
 |---|---|
@@ -90,6 +90,8 @@ The format is `approved-rules-1`, for both tools:
 | `dispose()` | Stop anything that stays up between checks. It is called when settings change and at the end. |
 
 Vox's checks of its own report, such as both kernels and no axioms, stay in Vox's adapter. The core shows only what an adapter's `read` accepted. The last four parts can be left out. `editors/core/test/toy` is the smallest whole adapter.
+
+The editors are written in TypeScript only. `tsc` compiles them to plain JavaScript without a bundler, and Node runs the tests and `dev/` as they are. Nothing that only builds or tests them ships in an extension. The types of one tool's report stay beside its adapter, since the core names no tool.
 
 ## Keeping them aligned
 

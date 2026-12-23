@@ -1,20 +1,19 @@
-'use strict'
+// Runs inside VS Code, against the packaged extension and real Rattle. try.ts starts it.
+import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import * as vscode from 'vscode'
 
-// Runs inside VS Code, against the packaged extension and real Rattle. try.js starts it.
-const assert = require('node:assert/strict')
-const path = require('node:path')
-const fs = require('node:fs/promises')
-const vscode = require('vscode')
+const execute = (command: string, ...args: unknown[]): Thenable<any> => vscode.commands.executeCommand(command, ...args)
 
-const execute = (...args) => vscode.commands.executeCommand(...args)
-
-async function until(action, message) {
+async function until<T>(action: () => T | Promise<T>, message: string) {
   for (let i = 0; i < 100; i++) {
     const value = await action()
-    if (value) return value
+    if (value) return value as Exclude<T, undefined | false>
     await new Promise(resolve => setTimeout(resolve, 100))
   }
-  assert.fail(message)
+  throw new assert.AssertionError({message})
 }
 
 const CODE = `pub struct Tank { pub level: u32, pub limit: u32 }
@@ -28,17 +27,17 @@ pub fn room(tank: &Tank) -> u32 {
 pub fn careless(a: u32, b: u32) -> u32 { a + b }
 `
 
-async function run() {
-  const folder = vscode.workspace.workspaceFolders[0].uri.fsPath, file = path.join(folder, 'tank.rs')
+export async function run() {
+  const folder = vscode.workspace.workspaceFolders![0].uri.fsPath, file = path.join(folder, 'tank.rs')
   await fs.writeFile(file, CODE)
   const doc = await vscode.workspace.openTextDocument(file)
   await vscode.window.showTextDocument(doc)
-  await vscode.extensions.getExtension('querygraph.rox').activate()
-  const lenses = () => execute('vscode.executeCodeLensProvider', doc.uri, 20)
-  const link = async id => until(async () => (await lenses()).find(l => l.command?.arguments?.[2] === id)?.command, 'no link for ' + id)
-  const check = async id => { const c = await link(id); return execute(c.command, ...c.arguments) }
+  await vscode.extensions.getExtension('querygraph.rox')!.activate()
+  const lenses = (): Thenable<vscode.CodeLens[]> => execute('vscode.executeCodeLensProvider', doc.uri, 20)
+  const link = async (id: string) => until(async () => (await lenses()).find(l => l.command?.arguments?.[2] === id)?.command, 'no link for ' + id)
+  const check = async (id: string) => { const c = await link(id); return execute(c.command, ...c.arguments!) }
   const problems = () => vscode.languages.getDiagnostics(doc.uri).filter(d => d.source === 'Rox')
-  const replace = async (from, to) => {
+  const replace = async (from: string, to: string) => {
     const at = doc.getText().indexOf(from), change = new vscode.WorkspaceEdit()
     assert(at >= 0, from)
     change.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + from.length)), to)
@@ -66,7 +65,7 @@ async function run() {
   const target = vscode.Uri.file(path.join(folder, 'rox-approvals.json'))
   await execute('rox.exportApprovals', target)
   const {rules} = JSON.parse(await fs.readFile(target.fsPath, 'utf8'))
-  assert.deepEqual(rules.map(r => [r.file, r.function, r.digest]), [['tank.rs', 'room', second.digest]])
+  assert.deepEqual(rules.map((r: any) => [r.file, r.function, r.digest]), [['tank.rs', 'room', second.digest]])
 
   // A weaker rule is still proved, and a person has to read it again.
   await replace('tank.limit < tank.level', 'tank.limit <= tank.level')
@@ -88,7 +87,7 @@ async function run() {
   // Rox answers at once about text that it has seen, so this text is new.
   await replace('a + b', 'a - b /* ' + Date.now() + ' */')
   const pending = check('careless')
-  await until(async () => (await lenses()).some(l => /Checking/.test(l.command?.title)), 'the check did not start')
+  await until(async () => (await lenses()).some(l => /Checking/.test(l.command?.title ?? '')), 'the check did not start')
   await execute('rox.cancel')
   assert.equal(await pending, undefined)
   const last = await check('careless')
@@ -103,13 +102,13 @@ async function run() {
   // A verdict on a crate that uses another also goes stale with the Cargo files and with that other crate.
   await vscode.workspace.getConfiguration('rox').update('examples', false, vscode.ConfigurationTarget.Global)
   for (const name of ['app', 'low']) await fs.mkdir(path.join(folder, name, 'src'), {recursive: true})
-  const manifest = (name, more) => '[package]\nname = "' + name + '"\nversion = "0.1.0"\nedition = "2021"\n' + more
+  const manifest = (name: string, more: string) => '[package]\nname = "' + name + '"\nversion = "0.1.0"\nedition = "2021"\n' + more
   const cargo = path.join(folder, 'app/Cargo.toml'), low = path.join(folder, 'low/src/lib.rs'), app = path.join(folder, 'app/src/lib.rs')
   await fs.writeFile(cargo, manifest('app', '[dependencies]\nlow = { path = "../low" }\n'))
   await fs.writeFile(path.join(folder, 'low/Cargo.toml'), manifest('low', ''))
   await fs.writeFile(low, 'pub fn half(a: u8) -> u8 { a / 2 }\n')
   await fs.writeFile(app, 'pub fn quarter(a: u8) -> u8 { low::half(a) / 2 }\n')
-  require('node:child_process').execFileSync('cargo', ['generate-lockfile', '--offline'], {cwd: path.join(folder, 'app')})
+  execFileSync('cargo', ['generate-lockfile', '--offline'], {cwd: path.join(folder, 'app')})
   const other = await vscode.workspace.openTextDocument(app)
   await vscode.window.showTextDocument(other)
   const title = async () => (await execute('vscode.executeCodeLensProvider', other.uri, 20))[0]?.command?.title || ''
@@ -123,4 +122,3 @@ async function run() {
   await fs.writeFile(path.join(folder, 'success'), '')
 }
 
-module.exports = {run}

@@ -40,18 +40,18 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 | An input that panics, with `--examples`, found by running the code under limits | `rox/src/examples.rs`, `rox/tests/all/examples.rs` |
 | Functions that a macro writes, and an `unsafe impl` of `Send` or `Sync`, are set aside by name | `tests/files/made.rs`, `percent-encoding`, `scopeguard` |
 | Crates that use other crates, with Cargo's versions and features | `rox/src/cargo.rs`, `tests/files/uses`, `rox/tests/all/cargo.rs` |
-| A verdict goes stale when `Cargo.toml`, `Cargo.lock` or a crate in a nearby folder changes | `editors/vscode/test/host.js` |
+| A verdict goes stale when `Cargo.toml`, `Cargo.lock` or a crate in a nearby folder changes | `editors/vscode/test/host.ts` |
 | What needs a crate that Rattle can't read, such as `serde`, is left out, and the rest is checked | `rox/src/without.rs`, `rox/tests/all/without.rs`, `tests/files/uses/part` |
 | An item that Rattle can't read, such as an `impl` for `str`, is left out with all that could then mean something else | `rox/src/without.rs`, `tests/files/left_out.rs`, and `glob`, `heck` and `semver` |
 | A check without Bazel or a network, from one 158 MB file | `rox-dev pack`, `rox/src/rattle.rs` |
 | Which functions always end, with `--ends` | `tests/files/ends.rs` |
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
 | Real crates | `rox-dev trial`. RESULTS.md has the table. |
-| The packaged extension, and the core with a toy language, in a real VS Code | `editors/vscode/test/try.js`, about 20 seconds once the proofs are remembered |
+| The packaged extension, and the core with a toy language, in a real VS Code | `editors/vscode/test/try.ts`, about 20 seconds once the proofs are remembered |
 | A verdict stays when a file is written again with the same text, and goes when it changes, even if VS Code's watcher misses that | `editors/core/test/toy/host.js` |
 | Approvals that a build can check | `rox check --approved`, `rox/tests/all/answers.rs` |
 
-`cargo test` in `rox/` and `node editors/vscode/build.js` run the tests that need no container.
+`cargo test` in `rox/` and `node editors/vscode/build.ts` run the tests that need no container.
 
 ## Do this next
 

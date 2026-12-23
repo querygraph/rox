@@ -1,17 +1,34 @@
-'use strict'
+import * as vscode from 'vscode'
+import {functions} from './text.ts'
+import type {Item} from './text.ts'
+import type {Adapter, Found, FunctionList, Options, Result, Standing} from './types.ts'
+import {headline} from './verdicts.ts'
 
-const vscode = require('vscode')
-const {functions} = require('./text')
-const {headline} = require('./verdicts')
+interface Read<L> {data: L, items: Item[]}
+interface Kept<L> {parsed: Promise<Read<L>>, version: number, abort: AbortController, document: vscode.TextDocument}
+
+/** What the links need to know of the check that is shown. */
+export interface Shown {file: string, id?: string, running: boolean, result?: Pick<Result, 'functions'>}
 
 // The links above functions. A file is read again after a pause in typing. Only a command starts a proof.
-class Outline {
-  constructor(adapter, options, state, standing) {
-    Object.assign(this, {adapter, options, state, standing, cache: new Map(), changed: new vscode.EventEmitter()})
+export class Outline<L extends FunctionList, R, F extends Found> implements vscode.CodeLensProvider {
+  adapter: Adapter<L, R, F>
+  options: () => Options
+  state: () => Shown | undefined
+  standing: (id: string) => Standing
+  cache = new Map<string, Kept<L>>()
+  changed = new vscode.EventEmitter<void>()
+  onDidChangeCodeLenses: vscode.Event<void>
+
+  constructor(adapter: Adapter<L, R, F>, options: () => Options, state: () => Shown | undefined, standing: (id: string) => Standing) {
+    this.adapter = adapter
+    this.options = options
+    this.state = state
+    this.standing = standing
     this.onDidChangeCodeLenses = this.changed.event
   }
 
-  get(document) {
+  get(document: vscode.TextDocument): Promise<Read<L>> {
     const file = document.fileName, version = document.version
     const old = this.cache.get(file)
     if (old?.document === document && old.version === version) return old.parsed
@@ -27,7 +44,7 @@ class Outline {
     return parsed
   }
 
-  forget(file) {
+  forget(file: string) {
     this.cache.get(file)?.abort.abort()
     this.cache.delete(file)
   }
@@ -41,12 +58,12 @@ class Outline {
     this.changed.dispose()
   }
 
-  async provideCodeLenses(document, token) {
+  async provideCodeLenses(document: vscode.TextDocument, token: vscode.CancellationToken) {
     if (!vscode.workspace.isTrusted || !this.options().codeLens) return []
     const version = document.version
     if (document.isDirty) await new Promise(resolve => setTimeout(resolve, 400))
     if (token.isCancellationRequested || version !== document.version || document.isClosed) return []
-    let items
+    let items: Item[]
     try {
       ({items} = await this.get(document))
     } catch {
@@ -62,7 +79,7 @@ class Outline {
     })
   }
 
-  title(file, item) {
+  title(file: string, item: Item) {
     const state = this.state()
     if (!state) return
     if (state.running) return state.file === file && state.id === item.id ? '$(sync~spin) ' + this.adapter.name + ': Checking ' + item.shown : undefined
@@ -73,4 +90,3 @@ class Outline {
   }
 }
 
-module.exports = {Outline}

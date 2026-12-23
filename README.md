@@ -56,7 +56,7 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 
 ## VS Code
 
-`node editors/vscode/build.js` makes `_build/rox-0.1.0-PLATFORM.vsix` for the machine that you are on, which `code --install-extension` installs. Click **Verify** above a function. You can approve a rule once you have read it, and Rox tells you if it changes.
+`npm ci` in `editors` and then `node editors/vscode/build.ts` make `_build/rox-0.1.0-PLATFORM.vsix` for the machine that you are on, which `code --install-extension` installs. Click **Verify** above a function. You can approve a rule once you have read it, and Rox tells you if it changes.
 
 **Export Approved Rules…** writes your approvals to a file that you can commit. `rox check src/lib.rs --approved rox-approvals.json` then fails on any machine if a rule isn't the one that was approved. The editor never takes an approval from that file.
 
@@ -125,7 +125,7 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 | `editors/vscode` | The Rust adapter and the VSIX |
 | `rox/src/explain.rs` | Turns an open goal into a sentence |
 
-`cargo test` in `rox/` runs the tests that need no container, `rox-dev confirm` compares `tests/files` with saved verdicts from real Rattle, and `editors/vscode/test/try.js` tries the VSIX in VS Code. [RESULTS.md](RESULTS.md) has the first experiment.
+`cargo test` in `rox/` runs the tests that need no container, `rox-dev confirm` compares `tests/files` with saved verdicts from real Rattle, and `editors/vscode/test/try.ts` tries the VSIX in VS Code. [RESULTS.md](RESULTS.md) has the first experiment.
 
 ## Licence
 

@@ -1,13 +1,30 @@
-'use strict'
+interface Command {command: string, title: string, category?: string, icon?: string, enablement?: string}
+type Menus = Record<string, {command: string, when?: string, group?: string}[]>
+
+/** A tool's manifest.json. The rest of it goes into package.json as it is. */
+export interface Own {
+  id: string
+  name: string
+  extension: string
+  version?: string
+  publisher?: string
+  displayName?: string
+  description?: string
+  files?: string[]
+  commands?: Command[]
+  menus?: Menus
+  settings?: Record<string, unknown>
+  [more: string]: unknown
+}
 
 // A tool's own menu items come after the core's, and may be in places where the core has none.
-const joined = (own, core) => Object.fromEntries([...new Set([...Object.keys(core), ...Object.keys(own)])]
+const joined = (own: Menus, core: Menus): Menus => Object.fromEntries([...new Set([...Object.keys(core), ...Object.keys(own)])]
   .map(place => [place, [...(core[place] || []), ...(own[place] || [])]]))
 
 // The parts of package.json that every extension on this core has. `own` is a tool's manifest.json.
-function manifest(own) {
+export function manifest(own: Own) {
   const {id, name, extension, files = [], commands = [], menus = {}, settings = {}, ...rest} = own
-  const command = (key, title, icon, enablement) => ({command: id + '.' + key, title, category: name,
+  const command = (key: string, title: string, icon?: string, enablement?: string): Command => ({command: id + '.' + key, title, category: name,
     ...(icon ? {icon: '$(' + icon + ')'} : {}), ...(enablement ? {enablement: id + '.' + enablement} : {})})
   const here = 'resourceScheme == file && resourceExtname == ' + extension + ' && isWorkspaceTrusted'
   const view = 'view == ' + id + '.results && ' + id + '.'
@@ -52,4 +69,3 @@ function manifest(own) {
   }
 }
 
-module.exports = {manifest}

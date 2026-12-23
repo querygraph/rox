@@ -1,7 +1,7 @@
-'use strict'
+import type {Found, Result, Standing, Verdict} from './types.ts'
 
 // The five verdicts, and how an editor shows each. COMMON.md says what they mean.
-const verdicts = {
+export const verdicts: Record<Verdict, {icon: string}> = {
   proved: {icon: 'verified-filled'},
   partial: {icon: 'warning'},
   refuted: {icon: 'error'},
@@ -10,7 +10,7 @@ const verdicts = {
 }
 
 // How the title and the links show a result. An approval that no longer holds comes before the verdict.
-function headline(found, standing) {
+export function headline(found: Pick<Found, 'verdict' | 'sentence'>, standing: Standing) {
   if (standing === 'changed') return {icon: 'warning', sentence: 'approved rule changed'}
   if (standing === 'removed') return {icon: 'warning', sentence: 'approved rule is gone'}
   // A failure is news of its own. A success must not hide that nobody compared the rule.
@@ -19,7 +19,7 @@ function headline(found, standing) {
 }
 
 // Refuse what an adapter gives unless every part of it has a known meaning.
-function checked(result, id) {
+export function checked<R extends Pick<Result, 'functions'>>(result: R, id: string): R {
   for (const [name, found] of Object.entries(result.functions)) {
     if (!Object.hasOwn(verdicts, found.verdict) || typeof found.sentence !== 'string') throw Error('There is no clear verdict for ' + name + '.')
   }
@@ -27,4 +27,3 @@ function checked(result, id) {
   return result
 }
 
-module.exports = {verdicts, checked, headline}

@@ -1,13 +1,12 @@
-'use strict'
-
 // A zip file with the same bytes for the same content, on any machine.
-const zlib = require('node:zlib')
+import zlib from 'node:zlib'
+
+export interface Entry {name: string, data: Buffer, program?: boolean}
 
 const JANUARY_2026 = ((2026 - 1980) << 9 | 1 << 5 | 1) << 16
 
-/** `entries` has a name, the content and whether it is a program, for each. */
-function zip(entries) {
-  const parts = [], index = []
+export function zip(entries: Entry[]) {
+  const parts: Buffer[] = [], index: Buffer[] = []
   let at = 0
   for (const {name, data, program} of entries) {
     const path = Buffer.from(name), small = zlib.deflateRawSync(data, {level: 9})
@@ -36,4 +35,3 @@ function zip(entries) {
   return Buffer.concat([...parts, list, end])
 }
 
-module.exports = {zip}
