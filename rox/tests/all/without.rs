@@ -167,6 +167,17 @@ fn a_refused_item_goes_with_what_needs_it() {
     );
 }
 
+/// A macro that writes only impls goes with their types. Any other could have written something that stays in use.
+#[test]
+fn a_macro_for_a_lost_type() {
+    let of = |body: &str| left(&format!("struct W(§str); macro_rules! all {{ ($($t:ty),*) => {{ $({body})* }}; }} all!(u8, u16); fn f() {{}}"));
+    let gone = of("impl Index<$t> for W { fn index(&self) {} } impl<T> From<T> for &W where T: Copy {}").unwrap();
+    assert!(gone.ends_with("}; } fn f() {}"), "{gone}");
+    for body in ["impl From<W> for $t {}", "impl A for W {} impl A for $t {}", "impl A for W {} struct More;", "impl W { fn a() {} }", "const A: W = 1;"] {
+        assert_eq!(of(body), None, "{body}");
+    }
+}
+
 /// A comparison without its impl has no meaning, so the types can stay. A method of that name could find another impl.
 #[test]
 fn a_refused_comparison() {

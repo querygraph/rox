@@ -6,6 +6,7 @@
 //! keeps its header and is set aside. We compare words and not meanings, so we lose too much rather than too little.
 //! Where a name could be lost without a word that shows it, such as in `use other::*`, we stop.
 
+use crate::roxify::only_impls;
 use crate::source::{Kind, Text, Token, body_or_end, closing, get, tokens};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -315,6 +316,24 @@ impl<'a> Walk<'a> {
         self.lost.in_any(self.items, start, end)
     }
 
+    /// Whether this is a call of a macro in this file that writes nothing but impls, each for a type that is lost.
+    /// Nothing that stays can use one of those.
+    fn only_for_lost_types(&self, call: &Item) -> bool {
+        let items = self.items;
+        let name = &items[call.at].text;
+        if !is(items, call.at + 1, "!") || !only_impls(&[items.to_vec()]).contains(name) {
+            return false;
+        }
+        let rules = (0..items.len()).filter(|&i| items[i].is("macro_rules") && is(items, i + 1, "!") && items.get(i + 2).is_some_and(|t| t.text == *name));
+        rules.map(|i| i + 3..closing(items, i + 3)).all(|body| {
+            body.clone().filter(|&i| items[i].is("impl")).all(|i| {
+                let header = i..(i..body.end).find(|&at| items[at].is("{")).unwrap_or(body.end);
+                let bounds = header.clone().find(|&at| items[at].is("where")).unwrap_or(header.end);
+                header.clone().find(|&at| items[at].is("for") && !is(items, at + 1, "<")).is_some_and(|of| self.loses(of + 1, bounds))
+            })
+        })
+    }
+
     /// Whether a value of the type at this token never turns into another type by itself, as a reference or a `Box` can.
     fn stays_itself(&self, at: usize) -> bool {
         let named = |kind: &str| (1..self.items.len()).any(|i| self.items[i - 1].is(kind) && self.items[i].text == self.items[at].text);
@@ -370,7 +389,9 @@ impl<'a> Walk<'a> {
             let gone = self.attributes(item) | self.refuses(item.first, own_end);
             match item.kind {
                 "call" | "other" => {
-                    if gone || self.loses(item.start, item.end + 1) {
+                    if (gone || self.loses(item.start, item.end + 1)) && self.only_for_lost_types(item) {
+                        self.cut(item.first, item.end);
+                    } else if gone || self.loses(item.start, item.end + 1) {
                         return self.stop(item, "a macro here writes items with it");
                     }
                 }

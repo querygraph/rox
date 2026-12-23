@@ -1,6 +1,6 @@
 # Rox handoff
 
-Updated 2026-12-22. Last done: `rox roxify` makes a copy of a crate that Rattle can check. Rox also follows `#[path]`, skips files for other targets, and leaves out what needs `core::arch`. Next: the commonest stops among the 100 most downloaded crates (`rox-dev copies`), which are macros that write items with a missing crate, and procedural macros. The source is public, under Apache 2.0.
+Updated 2026-12-22. Last done: `rox roxify` makes a copy of a crate that Rattle can check. Rox also follows `#[path]`, skips files for other targets, and leaves out what needs `core::arch`. The editors are in TypeScript. Next: the commonest stops among the 100 most downloaded crates (`rox-dev copies`), which are macros that write items with a missing crate, and procedural macros. The source is public, under Apache 2.0.
 
 ## The goal, in the user's words
 
@@ -24,7 +24,7 @@ The same day the user chose to port Rox from Python to Rust, one part at a time 
 
 > no more python please except where necessary in the codebase
 
-The port is done, and there is no Python left here. Write tools in Rust, editor code in JavaScript, and the rest in shell.
+The port is done, and there is no Python left here. Write tools in Rust, editor code in TypeScript, and the rest in shell. The user has since said "TypeScript everywhere, no JavaScript". VS Code loads what `tsc` makes of it, and nobody commits that.
 
 The core and COMMON.md live here. The Vox session owns Vox's adapter and a hashed copy of the core, on its branch `shared-editor`. Neither session edits the other's repository, so send changes as text or a patch.
 
@@ -48,12 +48,14 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
 | Real crates | `rox-dev trial`. RESULTS.md has the table. |
 | The packaged extension, and the core with a toy language, in a real VS Code | `editors/vscode/test/try.ts`, about 20 seconds once the proofs are remembered |
-| A verdict stays when a file is written again with the same text, and goes when it changes, even if VS Code's watcher misses that | `editors/core/test/toy/host.js` |
+| A verdict stays when a file is written again with the same text, and goes when it changes, even if VS Code's watcher misses that | `editors/core/test/toy/host.ts` |
 | Approvals that a build can check | `rox check --approved`, `rox/tests/all/answers.rs` |
 
-`cargo test` in `rox/` and `node editors/vscode/build.ts` run the tests that need no container.
+`cargo test` in `rox/` and `node editors/vscode/build.ts` run the tests that need no container. The second needs `npm ci` in `editors` once.
 
 ## Do this next
+
+The user asked on 2026-12-22 for a demo on a realistic project, and named Tokio. The choice is [mini-redis](https://github.com/tokio-rs/mini-redis), the Tokio team's teaching project. Rox reads `async` code, but nothing in `tokio` or `bytes` yet. `bytes` is first, since both need it. Then come rules for mini-redis's `frame.rs` and `parse.rs`, which read what a client sends.
 
 The aim is now coverage: all of Rust, or its most common subset. GOAL.md has the numbers. First measure the most downloaded crates in order, then fix what stops the most functions. Procedural macros matter most, since `serde` and its like use them, and Rattle has none. Expanding them before Rattle reads the code is the idea to try.
 
