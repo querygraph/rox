@@ -81,8 +81,8 @@ struct Graph<'a> {
     found: Vec<Found>,
     /// The id of each one in `found`.
     ids: Vec<&'a str>,
-    /// The package that has each library's name.
-    libraries: Vec<(String, String)>,
+    /// The name of each library so far.
+    libraries: Vec<String>,
 }
 
 impl<'a> Graph<'a> {
@@ -100,27 +100,31 @@ impl<'a> Graph<'a> {
         let name = format!("{} {}{copy}", text(&package["name"]), text(&package["version"]));
         let library = target("lib").or(target("rlib"));
         let mut unread = String::new();
+        let mut called = library.map(|l| text(&l["name"]).to_string());
         if !is_top {
             if target("proc-macro").is_some() {
                 unread = "it is a procedural macro, and Rattle has none".to_string();
-            } else if let Some(library) = library {
-                let called = text(&library["name"]);
-                match self.libraries.iter().find(|(n, _)| n == called) {
-                    Some((_, other)) if *other != name => unread = format!("{other} is used too, and Rox can take only one version of a crate"),
-                    Some(_) => {}
-                    None => self.libraries.push((called.to_string(), name.clone())),
+            } else if let Some(called) = &mut called {
+                // A second version needs another name. `Check` tells the crates that use it.
+                if self.libraries.contains(called) {
+                    let version: String = text(&package["version"]).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+                    *called = format!("{called}_{version}");
                 }
+                if self.libraries.contains(called) {
+                    unread = "another crate has its name and version".to_string();
+                }
+                self.libraries.push(called.clone());
             } else {
                 unread = "it has no library that Rox can read".to_string();
             }
         }
         let mut features: Vec<String> = list(&node["features"]).map(|f| text(f).to_string()).collect();
         features.sort();
-        let (at, was_read) = (self.found.len(), unread.is_empty());
+        let at = self.found.len();
         self.ids.push(id);
         self.found.push(Found {
             name: name.clone(),
-            library: library.map(|l| text(&l["name"]).to_string()),
+            library: called,
             root: library.map(|l| PathBuf::from(text(&l["src_path"]))),
             edition: text(&package["edition"]).to_string(),
             features,
@@ -133,16 +137,8 @@ impl<'a> Graph<'a> {
         for used in list(&node["deps"]) {
             if list(&used["dep_kinds"]).any(|kind| kind["kind"].is_null()) {
                 let child = self.visit(text(&used["pkg"]))?;
-                let called = text(&used["name"]);
-                let each = &mut self.found[child];
-                if each.unread.is_empty() && each.library.as_ref().is_some_and(|library| library != called) {
-                    each.unread = format!("{name} calls it `{called}`, and Rox can't rename a crate yet");
-                }
-                self.found[at].uses.push((called.to_string(), child));
+                self.found[at].uses.push((text(&used["name"]).to_string(), child));
             }
-        }
-        if !is_top && was_read && self.found[at].uses.iter().any(|(_, child)| self.found[*child].unread.contains("procedural macro")) {
-            self.found[at].unread = "it is built on procedural macros, and Rattle has none".to_string();
         }
         Some(at)
     }

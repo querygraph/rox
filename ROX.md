@@ -1,6 +1,8 @@
 # Rox handoff
 
-Updated 2026-12-23. Last done: when the invariants of a function fail together, `trial.rs` finds which hold. An impl that Rattle refuses for a trait without functions goes alone, so `num-traits` as published has 107 of 108 functions "safe if". A private import is lost only in its own file, and a name that another crate lost counts only in a path from there: `mini-redis` went from 2 of 122 functions to 53. Next: the `ensures` of a sorted search (`contains` in `tests/files/each.rs`), why calls into `bytes` may panic, and procedural macros, which a copy could hold already expanded.
+Updated 2026-12-23. Last done: Rox leaves out much less when it can't read a crate. It works out what a macro's call writes (`expand.rs`, `written.rs`), loses a name only where a `use` or a path leads to it, and checks two versions of one crate side by side. Without `libc`, `tokio` loses 1% of its text, where it lost 67%. `rox/examples/leaves.rs` asks `rustc` whether what is left still builds, for every crate and dependency of a big project: about 1,190 cases, of which some 930 build, 42 don't, and Rox stops at the rest. A copy that `rox roxify` makes keeps what Rattle can't read, unless that stops the whole check or `--smaller` asks for it to go. A report now also says which features and target it is about, and when a proof counts only for a build with overflow checks, debug assertions and `panic = "abort"`. Next: the macros that still stop it, the `ensures` of a sorted search (`contains` in `tests/files/each.rs`), why calls into `bytes` may panic, and procedural macros, which a copy could hold already expanded.
+
+Before that: when the invariants of a function fail together, `trial.rs` finds which hold, and `num-traits` as published has 107 of 108 functions "safe if".
 
 Before that: `rox roxify` makes a copy of a crate that Rattle can check. Rox also follows `#[path]`, skips files for other targets, and leaves out what needs `core::arch`. The editors are in TypeScript. Next: the commonest stops among the 100 most downloaded crates (`rox-dev copies`), which are macros that write items with a missing crate, and procedural macros. The source is public, under Apache 2.0.
 
@@ -69,7 +71,7 @@ The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` h
 
 1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
 2. **Two crates still give nothing.** `either` has impls on `Either` itself that a macro writes. Leaving them out would take the type along, and so the whole crate. `unicode-ident` needs a proof for `get_unchecked`.
-3. **Leave out less.** `rox/src/without.rs` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate.
+3. **Leave out less.** `rox/src/without.rs` mostly compares words. It stops at a macro that writes items in a way that it can't follow, and at `use other::*` if it can't list what that could bring.
 4. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
 5. **Speed.** The same text is answered from `~/.cache/rox` in under 0.1 seconds. A change to `rattle.rs` drops those answers. New text takes one build of 4 to 6 seconds a round. `foresight.rs` keeps what each round took back, and builds the copies that would follow beside the first, so most edits need one or two builds. On a first check, it reads from the code who calls a function that has just lost its promise. It doesn't guess which functions lose theirs in the first round: a guess has to match that whole set exactly, and that turns on details such as `a / 2` and `a / b`. Functions that a macro writes aren't foreseen, because a check only learns of them on the way, and neither are the rounds of `--ends`.
 6. **Setup.** `rox setup` downloads the prover's file, 158 MB, from `querygraph.github.io/rox`. That works on this Mac. Nobody has tried it on another machine, or on an Apple chip. Other projects download those two files too, so keep them there unchanged; put a new prover beside them.
@@ -90,6 +92,8 @@ rox/src/  cli.rs → krate.rs    find the crate's files
                        foresight.rs  guess the next rounds from the last check or the callers, to build them at once
                        rounds.rs     run many crates in shared builds
                        roxify.rs     make a copy of a crate that Rattle can check more of
+                       without.rs    work out what to leave out along with something that Rattle can't read
+                       written.rs    find what a macro's call writes, with expand.rs to fill in its rules
 editors/core           the editor, with nothing about a language
 editors/vscode         the Rust adapter, the VSIX and its tests
 ```

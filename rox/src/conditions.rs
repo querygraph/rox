@@ -5,6 +5,7 @@
 //! Rattle refuses the copy. The author's own files, which decide what is safe, keep every `cfg`.
 
 use crate::source::{Kind, Text, Token, before, blank, body_or_end, closing, says, tokens};
+use std::collections::BTreeSet;
 
 fn values(name: &str) -> &'static [&'static str] {
     match name {
@@ -20,6 +21,9 @@ fn values(name: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+
+/// The system that these values are for. It isn't the one that Rox runs on.
+pub const TARGET: &str = "x86_64-unknown-linux";
 
 const ITEMS: [&str; 16] =
     ["fn", "mod", "struct", "enum", "union", "use", "impl", "static", "const", "unsafe", "extern", "trait", "type", "macro_rules", "let", "async"];
@@ -57,16 +61,100 @@ fn holds(words: &mut &[Token], features: &[String]) -> Option<bool> {
     Some(["true", "unix", "debug_assertions"].contains(&name))
 }
 
+/// The `>` for the `<` at `at`.
+fn angles(items: &[Token], at: usize) -> Option<usize> {
+    let mut open = 0;
+    for (i, token) in items.iter().enumerate().skip(at) {
+        open += i32::from(token.is("<")) - i32::from(token.is(">"));
+        if open == 0 {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The end of a call of a macro such as `a::b! { .. }`, if there is one at `at`.
+fn call(items: &[Token], mut at: usize) -> Option<usize> {
+    while says(items, at + 1, &["::"]) {
+        at += 2;
+    }
+    if !items.get(at)?.is_word() || !says(items, at + 1, &["!"]) || !items.get(at + 2)?.is_in(&["(", "[", "{"]) {
+        return None;
+    }
+    let end = closing(items, at + 2);
+    match items.get(end + 1).map_or("", |t| t.text.as_str()) {
+        ";" | "," => Some(end + 1),
+        "." | "?" => statement(items, end + 1).or_else(|| element(items, end + 1)),
+        "" | ")" | "]" | "}" => Some(end),
+        _ if items[at + 2].is("{") => Some(end),
+        _ => element(items, end + 1),
+    }
+}
+
 /// The end of a statement such as `f(x);`. None for what a comma or a bracket ends, such as a field, an argument or an arm of a `match`.
 fn statement(items: &[Token], mut at: usize) -> Option<usize> {
-    if !items[at].is_word() || items[at].is_in(&["if", "match", "while", "for", "loop", "unsafe", "return", "break", "continue"]) {
+    if !items[at].is_word() && !items[at].is_in(&[".", "?"])
+        || items[at].is_in(&["if", "match", "while", "for", "loop", "unsafe", "return", "break", "continue"])
+    {
         return None;
     }
     loop {
         match items.get(at)?.text.as_str() {
             ";" => return Some(at),
             "(" | "[" | "{" => at = closing(items, at),
+            "<" if items[at - 1].is("::") => at = angles(items, at)?,
             "," | ")" | "]" | "}" | "=>" | ":" => return None,
+            _ => {}
+        }
+        at += 1;
+    }
+}
+
+/// The end of an `if`, a `match` or a loop, with each `else`.
+fn control(items: &[Token], mut at: usize) -> Option<usize> {
+    loop {
+        while !items.get(at)?.is("{") {
+            if items[at].is_in(&[";", ",", ")", "]", "}", "$"]) {
+                return None;
+            }
+            at = if items[at].is_in(&["(", "["]) { closing(items, at) } else { at } + 1;
+        }
+        let end = closing(items, at);
+        match items.get(end + 1) {
+            Some(next) if next.is("else") => at = end + 2,
+            Some(next) if next.is("=") => at = end + 1, // `if let S { a } = b`
+            Some(next) if next.is_in(&[".", "?", "=>"]) => return None,
+            Some(next) if next.is(",") => return Some(end + 1),
+            _ => return Some(end),
+        }
+    }
+}
+
+/// The end of an argument, a field, a variant or an arm of a `match`, with its comma if it has one.
+fn element(items: &[Token], mut at: usize) -> Option<usize> {
+    if items[at].is_in(&["if", "match", "while", "for", "loop"]) {
+        return control(items, at);
+    }
+    // All that a macro gets, as in `$( #[cfg(unix)] $item )*`.
+    if items[at].is("$") && items.get(at + 1)?.is_word() && items.get(at + 2)?.is_in(&[")", "}"]) {
+        return Some(at + 1);
+    }
+
+    let (mut is_type, mut angles) = (false, 0);
+    loop {
+        match items.get(at)?.text.as_str() {
+            "," if angles == 0 => return Some(at),
+            ")" | "]" | "}" if angles == 0 => return Some(at - 1),
+            ";" | ")" | "]" | "}" | "$" => return None,
+            "=>" if says(items, at + 1, &["{"]) => {
+                let end = closing(items, at + 1);
+                return Some(if says(items, end + 1, &[","]) { end + 1 } else { end });
+            }
+            "(" | "[" | "{" => at = closing(items, at),
+            "<" if at > 0 && items[at - 1].is("::") => at = self::angles(items, at)?,
+            ":" => is_type = true,
+            "<" if is_type => angles += 1,
+            ">" if is_type && angles > 0 => angles -= 1,
             _ => {}
         }
         at += 1;
@@ -80,13 +168,27 @@ fn reach(items: &[Token], mut at: usize) -> Option<usize> {
         at = if items.get(at + 1)?.is("(") { closing(items, at + 1) + 1 } else { at + 1 };
     }
     let (first, second) = (items.get(at)?, items.get(at + 1)?);
-    let call = first.is_word() && second.is("!");
+    if at == start
+        && !first.is("macro_rules")
+        && let Some(end) = call(items, at)
+    {
+        return Some(end);
+    }
     if first.is("{") {
         return Some(closing(items, at));
     }
-    if !first.is_in(&ITEMS) && !(call && at == start) {
-        return statement(items, at);
+    if first.is("unsafe") && second.is("{") {
+        let end = closing(items, at + 1);
+        return match items.get(end + 1)?.text.as_str() {
+            "," | ")" | "]" => element(items, at),
+            "." | "?" => statement(items, end + 1).or_else(|| element(items, at)),
+            _ => Some(end),
+        };
     }
+    if !first.is_in(&ITEMS) {
+        return statement(items, at).or_else(|| element(items, start));
+    }
+
     if first.is_in(&["let", "use", "static", "const", "type"]) && !second.is_in(&["fn", "unsafe", "extern", "async"]) {
         let mut end = at;
         while !items.get(end)?.is(";") {
@@ -129,8 +231,28 @@ fn chosen(items: &[Token], at: usize, features: &[String]) -> Option<(usize, usi
     }
 }
 
+/// Blank out each item under `#[cfg(test)]` or `#[test]`, and keep every line where it was.
+pub fn without_tests(text: &[char]) -> Text {
+    let items = tokens(text);
+    let (mut cut, mut i) = (text.to_vec(), 0);
+    while i < items.len() {
+        if says(&items, i, &["#", "[", "cfg", "(", "test", ")", "]"]) || says(&items, i, &["#", "[", "test", "]"]) {
+            let mut at = closing(&items, i + 1) + 1;
+            while at + 1 < items.len() && items[at].is("#") {
+                at = closing(&items, at + 1) + 1;
+            }
+            if let Some(end) = Some(at).filter(|at| at + 1 < items.len()).and_then(|at| reach(&items, at)).filter(|&end| end < items.len()) {
+                blank(&mut cut, before(&items, i)..items[end].end);
+                i = end;
+            }
+        }
+        i += 1;
+    }
+    cut
+}
+
 /// The text without the parts whose `cfg` doesn't hold.
-pub fn settled(text: &[char], features: &[String]) -> Text {
+pub fn settled(text: &[char], features: &[String], wrappers: &BTreeSet<String>) -> Text {
     let items = tokens(text);
     // The macro of that name, unless the file has its own.
     let own = (0..items.len()).any(|i| says(&items, i, &["macro_rules", "!", "cfg_if"]));
@@ -148,8 +270,13 @@ pub fn settled(text: &[char], features: &[String]) -> Text {
             i = if open == close { end } else { open } + 1;
             continue;
         }
-        // A macro may read a `cfg` in what it is given in its own way, so that stays.
-        if items[i].is_word() && !items[i].is("macro_rules") && says(&items, i + 1, &["!"]) && items.get(i + 2).is_some_and(|t| t.is_in(&["(", "[", "{"])) {
+        // A macro may read a `cfg` in what it is given in its own way, so that stays, unless the macro only takes whole items.
+        if items[i].is_word()
+            && !items[i].is("macro_rules")
+            && !wrappers.contains(&items[i].text)
+            && says(&items, i + 1, &["!"])
+            && items.get(i + 2).is_some_and(|t| t.is_in(&["(", "[", "{"]))
+        {
             given = given.max(closing(&items, i + 2));
         }
         let inner = says(&items, i, &["#", "!"]);
@@ -206,12 +333,36 @@ pub fn settled(text: &[char], features: &[String]) -> Text {
             at = closing(&items, at + 1) + 1;
         }
         if let Some(last) = Some(at).filter(|at| at + 1 < items.len()).and_then(|at| reach(&items, at)).filter(|&last| last < items.len()) {
+            // A macro that writes nothing isn't a value, so its body stays a block.
+            let is_all = i > 1 && says(&items, i - 2, &["=>", "{"]) && items[at].is("{") && says(&items, last + 1, &["}"]);
             blank(&mut made, before(&items, i)..items[last].end);
+            if is_all {
+                (made[items[at].start], made[items[last].start]) = ('{', '}');
+            }
             i = last;
         }
         i += 1;
     }
+    without_empty_repetitions(&mut made);
     made
+}
+
+/// In a macro, `$( #[cfg(off)] $item )*` leaves `$( )*`, which Rust doesn't take.
+fn without_empty_repetitions(made: &mut [char]) {
+    loop {
+        let items = tokens(made);
+        let mut any = false;
+        for i in (0..items.len()).filter(|&i| says(&items, i, &["$", "(", ")"])) {
+            let sign = if items.get(i + 3).is_some_and(|t| t.is_in(&["*", "+", "?"])) { i + 3 } else { i + 4 };
+            if items.get(sign).is_some_and(|t| t.is_in(&["*", "+", "?"])) {
+                blank(made, items[i].start..items[sign].end);
+                any = true;
+            }
+        }
+        if !any {
+            return;
+        }
+    }
 }
 
 fn outside(items: &[Token], at: usize) -> bool {

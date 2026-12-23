@@ -276,25 +276,6 @@ pub fn before(items: &[Token], mut at: usize) -> usize {
     at.checked_sub(1).map_or(0, |last| items[last].end)
 }
 
-/// Blank out each item under `#[cfg(test)]` or `#[test]`, and keep every line where it was.
-pub fn without_tests(text: &[char]) -> Text {
-    let items = tokens(text);
-    let (mut cut, mut i) = (text.to_vec(), 0);
-    while i < items.len() {
-        if (says(&items, i, &["#", "[", "cfg", "(", "test", ")", "]"]) || says(&items, i, &["#", "[", "test", "]"]))
-            && let Some(mut end) = body_or_end(&items, closing(&items, i + 1) + 1)
-        {
-            if items[end].is("{") {
-                end = closing(&items, end);
-            }
-            blank(&mut cut, before(&items, i)..items[end].end);
-            i = end;
-        }
-        i += 1;
-    }
-    cut
-}
-
 pub fn functions(text: &[char]) -> Vec<Function> {
     let items = tokens(text);
     let mut found = vec![];
@@ -430,8 +411,8 @@ pub fn thread_impls(text: &[char]) -> Vec<(usize, usize, String)> {
     found
 }
 
-/// The index where the item whose `fn` is at `at` begins, after its attributes.
-fn first_word(items: &[Token], mut at: usize) -> usize {
+/// The index where the item whose `fn`, `struct` or such is at `at` begins, after its attributes.
+pub fn first_word(items: &[Token], mut at: usize) -> usize {
     while at > 0 && (items[at - 1].is_in(&["pub", "const", "async", "unsafe", "extern", "default"]) || items[at - 1].kind == Kind::Text) {
         at -= 1;
     }

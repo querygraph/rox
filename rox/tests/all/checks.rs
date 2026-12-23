@@ -115,7 +115,9 @@ fn the_rest_is_checked_and_says_what_it_assumes() {
     let report = report("fn odd() -> u8 { strange!() }\nfn raw() -> u8 { unsafe { x } }\nfn fine() {}\n", false, plain, marked);
     assert_eq!((safe(&report), panics(&report)), (vec!["unknown", "no", "yes, if"], vec!["unknown", "unknown", "never"]));
     assert_eq!(report.aside.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["odd", "raw"]);
-    assert!(report.notes.last().unwrap().contains("assumes that `odd` and `raw` are safe"));
+    let [.., assumes, limit] = &report.notes[..] else { panic!("{:?}", report.notes) };
+    assert!(assumes.contains("assumes that `odd` and `raw` are safe"));
+    assert!(limit.starts_with("There is unsafe code in this crate.") && limit.contains("`panic = \"abort\"`"), "{limit}");
     let seen = seen.into_inner().unwrap();
     let lines: Vec<&str> = seen.split('\n').collect();
     assert_eq!(lines[2], "#[never_panics] fn fine() {}");

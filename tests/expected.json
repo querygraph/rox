@@ -17,7 +17,8 @@
   "set aside: aside.rs joined",
   "set aside: aside.rs first",
   "set aside: aside.rs unsafe_after",
-  "This assumes that `joined`, `first` and `unsafe_after` are safe, which Rox couldn't confirm."
+  "This assumes that `joined`, `first` and `unsafe_after` are safe, which Rox couldn't confirm.",
+  "There is unsafe code in this crate. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "each.rs": [
   "each.rs all_small: safe yes, if, panics never",
@@ -55,7 +56,8 @@
   "  line 82: Rox can't prove that the invariant holds after each turn of the loop",
   "  line 83: Rox can't prove that the invariant holds after each turn of the loop",
   "set aside: each.rs bad",
-  "This assumes that `bad` is safe, which Rox couldn't confirm."
+  "This assumes that `bad` is safe, which Rox couldn't confirm.",
+  "There is unsafe code in this crate. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "ends.rs": [
   "ends.rs gcd: safe yes, panics never, ends yes",
@@ -106,7 +108,8 @@
   "set aside: made.rs also_bad",
   "set aside: made.rs first_of!::first",
   "set aside: made.rs unsafe impl Sync for Kept",
-  "This assumes that `also_bad`, `first_of!::first` and `unsafe impl Sync for Kept` are safe, which Rox couldn't confirm."
+  "This assumes that `also_bad`, `first_of!::first` and `unsafe impl Sync for Kept` are safe, which Rox couldn't confirm.",
+  "There is unsafe code in this crate. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "one_wrong.rs": [
   "one_wrong.rs climb: safe yes, panics never",
@@ -123,10 +126,12 @@
  ],
  "package/Cargo.toml": [
   "lib.rs twice: safe yes, panics may",
-  "  line 4: the addition may overflow",
+  "  line 8: the addition may overflow",
+  "lib.rs far: safe yes, panics never",
   "parts.rs half: safe yes, panics never",
   "parts.rs next: safe yes, panics may",
-  "  line 6: the addition may overflow, when `x + 1` doesn't fit in `u32`"
+  "  line 6: the addition may overflow, when `x + 1` doesn't fit in `u32`",
+  "within/deep.rs quarter: safe yes, panics never"
  ],
  "panics.rs": [
   "panics.rs midpoint: safe yes, panics may",
@@ -207,7 +212,9 @@
   "set aside: requires.rs Ring::second",
   "stopped at requires.rs 60: `requires` is for an `unsafe fn`. Safe code may call any other function with any value, so say when it panics, with `panics only when`",
   "stopped at requires.rs 65: `new` belongs in `ensures`. Here, `item` is its value at the call",
-  "This assumes that `first_unchecked`, `at_or_end`, `past_end` and `Ring::second` are safe, which Rox couldn't confirm."
+  "This assumes that `first_unchecked`, `at_or_end`, `past_end` and `Ring::second` are safe, which Rox couldn't confirm.",
+  "There is unsafe code in this crate. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves.",
+  "An `ensures` of a function that may panic holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "rules.rs": [
   "rules.rs midpoint: safe yes, panics only when its rule says",
@@ -220,7 +227,8 @@
   "  rule 25 yes: invariant low <= high && high <= items.len()",
   "rules.rs percent: safe yes, panics never",
   "  rule 39 no: ensures result <= 99",
-  "  line 39: Rox can't prove this rule"
+  "  line 39: Rox can't prove this rule",
+  "An `ensures` of a function that may panic holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "rules/false_invariant.rs": [
   "false_invariant.rs at_start: safe yes, panics never",
@@ -242,7 +250,8 @@
   "  rule 22 yes: panics only when self.level + amount > u32::MAX",
   "  rule 23 yes: ensures new(self).level == old(self).level + amount && new(self).limit == old(self).limit",
   "methods.rs Tank::empty: safe yes, panics never",
-  "  rule 28 yes: ensures result == self.level"
+  "  rule 28 yes: ensures result == self.level",
+  "An `ensures` of a function that may panic holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "rules/modules.rs": [
   "modules.rs meter::share: safe yes, panics only when its rule says",
@@ -270,7 +279,8 @@
   "  rule 3 yes: panics only when a == 0",
   "  rule 4 yes: panics only when b == 0",
   "  rule 5 yes: ensures a == 1 ==> result == 100 / 1 / 1 || b != 1",
-  "  rule 6 yes: ensures result <= 100"
+  "  rule 6 yes: ensures result <= 100",
+  "An `ensures` of a function that may panic holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "rules/signed.rs": [
   "signed.rs add: safe yes, panics only when its rule says",
@@ -280,7 +290,8 @@
   "  rule 9 yes: panics only when value == i32::MIN",
   "  rule 10 yes: ensures result == -value",
   "signed.rs floor: safe yes, panics never",
-  "  rule 15 yes: ensures result >= 0"
+  "  rule 15 yes: ensures result >= 0",
+  "An `ensures` of a function that may panic holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "rules/two_loops.rs": [
   "two_loops.rs second_only: safe yes, panics never",
@@ -294,7 +305,8 @@
   "  line 2: `get_unchecked` has a condition for safe use that isn't proved",
   "unsound.rs fine: safe yes, if, panics never",
   "set aside: unsound.rs first",
-  "This assumes that `first` is safe, which Rox couldn't confirm."
+  "This assumes that `first` is safe, which Rox couldn't confirm.",
+  "There is unsafe code in this crate. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "uses/app/Cargo.toml": [
   "lib.rs calm: safe yes, if, panics never",
@@ -314,7 +326,8 @@
   "set aside: lib.rs not_asked",
   "set aside:  my-util::unread",
   "Checked together with equivalent 1.0.3, my-util 0.1.0.",
-  "This assumes that `bad`, `not_asked` and `my-util::unread` are safe, which Rox couldn't confirm."
+  "This assumes that `bad`, `not_asked` and `my-util::unread` are safe, which Rox couldn't confirm.",
+  "There is unsafe code in this crate, `my-util 0.1.0`. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "uses/odd/Cargo.toml": [
   "lib.rs str::loud: safe unknown, panics unknown",
@@ -346,7 +359,19 @@
   "set aside: lib.rs bad",
   "Rattle gives no verdict on odd 0.1.0. lib.rs line 10: this has no size, so it has to be behind a reference, or in a type such as `Box`.",
   "Rox left out what needs `odd`, and checked the rest.",
-  "This assumes that `holds`, `shout`, `length` and `bad` are safe, which Rox couldn't confirm."
+  "This assumes that `holds`, `shout`, `length` and `bad` are safe, which Rox couldn't confirm.",
+  "There is unsafe code in this crate. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
+ ],
+ "uses/twice/Cargo.toml": [
+  "lib.rs calm: safe yes, if, panics never",
+  "lib.rs wary: safe yes, if, panics may",
+  "  line 3: `half` may panic, as far as Rox can tell",
+  "lib.rs both: safe yes, if, panics may",
+  "  line 4: calls `room`, which panics only when tank.limit < tank.level",
+  "set aside:  my-util::unread",
+  "Checked together with my-util 0.1.0, my-util 2.0.0.",
+  "This assumes that `my-util::unread` is safe, which Rox couldn't confirm.",
+  "There is unsafe code in `my-util 0.1.0`. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
  "uses/util/Cargo.toml": [
   "lib.rs room: safe yes, if, panics only when its rule says",
@@ -357,6 +382,11 @@
   "lib.rs at: safe yes, if, panics never",
   "  rule 9 callers: requires index < items.len()",
   "set aside: lib.rs unread",
-  "This assumes that `unread` is safe, which Rox couldn't confirm."
+  "This assumes that `unread` is safe, which Rox couldn't confirm.",
+  "There is unsafe code in this crate. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
+ ],
+ "uses/util2/Cargo.toml": [
+  "lib.rs half: safe yes, panics may",
+  "  line 3: the addition may overflow, when `a + 1` doesn't fit in `u32`"
  ]
 }

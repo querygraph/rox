@@ -13,7 +13,6 @@ use crate::{Unavailable, at, cargo, check, rounds};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 
 pub const FOLDER: &str = "roxified";
 /// The file in a copy that says what changed.
@@ -388,7 +387,8 @@ pub fn answers(report: &Report) -> (usize, usize, usize) {
 }
 
 /// Copy a crate that the project at `path` uses into its folder `roxified`, change it, and check both.
-pub fn roxify(name: &str, path: &Path, build: &Build) -> Result<Made, Unavailable> {
+/// `smaller` also takes out what a check can do without, if that wins more functions than it takes.
+pub fn roxify(name: &str, path: &Path, build: &Build, smaller: bool) -> Result<Made, Unavailable> {
     let no = |why: String| Unavailable(why);
     let project = krate::resolve(path);
     let project = if project.ends_with("Cargo.toml") { project.parent().unwrap_or(&project).to_path_buf() } else { project };
@@ -437,7 +437,7 @@ pub fn roxify(name: &str, path: &Path, build: &Build) -> Result<Made, Unavailabl
     };
     let (first, second) = (draft(first), draft(second));
     let job = |files: &[(String, Text)]| {
-        let of = Arc::new(Crate { files: files.to_vec(), ..(*original).clone() });
+        let of = original.with_files(files);
         move |ask: &Build| check::check(of, ask, false, false)
     };
     let mut reports = rounds::run(vec![job(&original.files), job(&second.files)], build).into_iter();
@@ -448,12 +448,12 @@ pub fn roxify(name: &str, path: &Path, build: &Build) -> Result<Made, Unavailabl
     let mut next = (second, after);
     let mut best = if answers(&next.1) > answers(&before) { next.clone() } else { (first.clone(), before.clone()) };
     for _ in 0..ROUNDS {
-        // What stops the whole check goes first. A check can do without the rest, so that goes only if it wins something.
+        // What stops the whole check goes first. A check can do without the rest, and whoever uses the crate may need it.
         let (refused, left_out) = (next.1.refused.clone(), next.1.left_out.clone());
-        if !next.0.remove(&refused) && !next.0.remove(&left_out) {
+        if !next.0.remove(&refused) && !(smaller && next.0.remove(&left_out)) {
             break;
         }
-        next.1 = check::check(Arc::new(Crate { files: next.0.files.clone(), ..(*original).clone() }), build, false, false)?;
+        next.1 = check::check(original.with_files(&next.0.files), build, false, false)?;
         let lost = best.1.functions.len().saturating_sub(next.1.functions.len());
         let (then, now) = (answers(&best.1), answers(&next.1));
         // What goes is of use to someone, so it has to win more functions than it takes.
@@ -479,7 +479,7 @@ pub fn roxify(name: &str, path: &Path, build: &Build) -> Result<Made, Unavailabl
             }
         }
         if is_changed && best.0.changes.iter().any(Change::is_real) {
-            best.1 = check::check(Arc::new(Crate { files: best.0.files.clone(), ..(*original).clone() }), build, false, false)?;
+            best.1 = check::check(original.with_files(&best.0.files), build, false, false)?;
             if answers(&best.1) <= answers(&before) {
                 best = (first, before.clone());
             }

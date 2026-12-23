@@ -26,7 +26,7 @@ You don't change the file or write a proof. The first check of a small file take
 
 A generic function's "never panics" assumes the same of its type parameters' methods. None of this covers running out of stack or memory. Functions that never return are covered only by `--ends`. The proof is about Rattle's build of the code, not `rustc`'s, and Rattle is a research preview with known holes.
 
-The proof is about a build where an overflow panics, `debug_assert!` runs and a panic ends the program. **Cargo's `dev` and `release` profiles aren't such builds.** `release` lets overflows wrap and leaves out `debug_assert!`, and both unwind after a panic. Safe Rust has no undefined behavior in any build. But unsafe code that counts on one of the three can be proved safe and still go wrong in yours, and so can an `ensures` when an overflow wraps. To run what was proved, put this in the `Cargo.toml` of your program:
+The proof is about a build where an overflow panics, `debug_assert!` runs and a panic ends the program. **Cargo's `dev` and `release` profiles aren't such builds.** `release` lets overflows wrap and leaves out `debug_assert!`, and both unwind after a panic. Safe Rust has no undefined behavior in any build. But unsafe code that counts on one of the three can be proved safe and still go wrong in yours, and so can an `ensures` when an overflow wraps. The report says when that matters. To run what was proved, put this in the `Cargo.toml` of your program:
 
 ```toml
 [profile.release]
@@ -95,10 +95,10 @@ A crate can have several files, and it can use other crates. Rox asks Cargo for 
 
 - Rattle can't read many published crates, such as `serde`, `serde_json` and `anyhow`, and it has no procedural macros. Rox leaves out what needs such a crate, and checks the rest. A function that only uses one in its body is set aside. A type or a function that has one in its header is left out, with all that needs it in turn.
 - An item of your own crate that Rattle can't read, outside a function's body, is left out in the same way, with all that needs it.
-- Rox leaves out too much rather than too little, so that the rest can't quietly mean something else. Where it can't tell, as with `use other::*`, it stops and says so. Importing each name helps.
-- A crate that you rename, and a second version of a crate, are left out in the same way.
+- Rox leaves out too much rather than too little, so that the rest can't quietly mean something else. Where it can't tell, as with a macro that writes items in a way it can't follow, it stops and says so.
+- Two versions of one crate are checked side by side, and a crate that you rename goes by your name for it.
 - Build scripts aren't run, and Rox says so when there is one.
-- Features are those of `cargo metadata`, which can include ones that only your tests turn on.
+- Features are those of `cargo metadata`, which can include ones that only your tests turn on. The report from `--json` lists them, and the target that it is about.
 - `--examples` doesn't run a crate that uses others yet, and `--ends` counts a call to another crate as one that may not end.
 
 Test code is left out.
@@ -114,8 +114,8 @@ rox roxify slab
 The copy is of the exact version that your project uses, in `roxified/slab`. Rox then shows the lines for your `Cargo.toml`, which make Cargo use the copy. So `rustc` builds the same code that was proved. Rox doesn't edit your `Cargo.toml` itself, and you can leave the lines out again at any time.
 
 - An unchecked operation, such as `get_unchecked`, becomes a checked one. Where the original has undefined behavior, the copy panics.
-- A method that Rattle doesn't let a type have its own version of, such as `clone_from`, goes, and its trait's default does the work.
-- If nothing else helps, Rox removes a method, a function, an `impl` or a macro's call that Rattle can't read. It does that only if more functions get an answer than are lost. Code that needs what was removed doesn't build, or could in rare cases find another method, so run your tests. An `impl Drop` or `!Send` never goes, and nor does a macro call that may write anything but an `impl`.
+- Whatever else Rattle can't read stays, if Rox can set it aside and check the rest.
+- If it can't, Rox removes the method, function, `impl` or macro's call that stops it. A method goes first if its trait has a default for it, as with `clone_from`. With `--smaller`, Rox also removes what it could set aside. It does either only if more functions get an answer than are lost. Code that needs what was removed doesn't build, or could in rare cases find another method, so run your tests. An `impl Drop` or `!Send` never goes, and nor does a macro call that may write anything but an `impl`.
 - `rustc` has to be able to build the copy. Checking that runs the build scripts of the crate and of what it uses.
 - `ROXIFIED.md` in the copy lists each change. `roxified.json` has the same for programs. Rox only copies a crate with a licence that it knows to allow changes, and the licence files stay.
 
@@ -137,6 +137,8 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 | `rox/src/foresight.rs` | Guesses the next rounds from the last check, or from who calls what, so that one build can answer several |
 | `rox/src/rounds.rs` | Runs many checks in shared builds |
 | `rox/src/roxify.rs` | Makes a copy of a crate that Rattle can check more of |
+| `rox/src/without.rs` | Works out what to leave out along with something that Rattle can't read |
+| `rox/src/written.rs`, `rox/src/expand.rs` | Work out what a macro's call writes |
 | `editors/core` | The editor, without anything about Rust |
 | `editors/vscode` | The Rust adapter and the VSIX |
 | `rox/src/explain.rs` | Turns an open goal into a sentence |

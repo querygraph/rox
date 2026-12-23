@@ -1,10 +1,11 @@
 //! Find the files that a crate is made of.
 
-use crate::source::{Text, before, blank, get, put, says, string, text, tokens};
+use crate::source::{Text, before, blank, first_word, get, put, says, string, text, tokens};
+use crate::written::wrappers;
 use crate::{Unavailable, at, cargo, conditions};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The text of files that an editor shows, by full path.
 pub type Visible = HashMap<String, String>;
@@ -32,9 +33,21 @@ pub struct Crate {
     pub unread: String,
     /// Whether Cargo would run a build script for it.
     pub script: bool,
+    /// See `wrappers`, which fills it.
+    pub wraps: OnceLock<BTreeSet<String>>,
 }
 
 impl Crate {
+    /// The same crate with other text.
+    pub fn with_files(&self, files: &[(String, Text)]) -> Arc<Crate> {
+        Arc::new(Crate { files: files.to_vec(), wraps: OnceLock::new(), ..self.clone() })
+    }
+
+    /// Its macros that only take whole items and hand them on. A `cfg` that is given to one means what it does elsewhere.
+    pub fn wrappers(&self) -> &BTreeSet<String> {
+        self.wraps.get_or_init(|| wrappers(&self.files.iter().map(|(name, text)| (name.as_str(), tokens(text))).collect::<Vec<_>>()))
+    }
+
     /// Where a file goes in a marked copy. There, Rattle looks for `a.rt` and not for `a/mod.rt`.
     pub fn marked_name(&self, name: &str) -> String {
         if name == self.root {
@@ -169,7 +182,7 @@ fn read(root: &Path, package: Option<&Path>, visible: &Visible) -> Result<Crate,
 pub fn without_paths(text: &[char]) -> Text {
     let mut made = text.to_vec();
     let items = tokens(text);
-    for at in modules(text).into_iter().filter_map(|(_, given)| given).map(|(_, at)| at) {
+    for (_, at) in modules(text).into_iter().filter_map(|module| module.given) {
         blank(&mut made, items[at].start..items[at + 5].end);
     }
     made
@@ -179,13 +192,9 @@ pub fn without_paths(text: &[char]) -> Text {
 /// Rattle would look for it all the same.
 pub fn without_off_modules(text: &[char], features: &[String]) -> Text {
     let (items, mut made) = (tokens(text), text.to_vec());
-    let settled = conditions::settled(text, features);
+    let settled = conditions::settled(text, features, &BTreeSet::new());
     for i in (0..items.len()).filter(|&i| items[i].is("mod") && says(&items, i + 2, &[";"]) && settled[items[i].start] != text[items[i].start]) {
-        let mut first = i;
-        while first > 0 && items[first - 1].is_in(&["pub", "(", ")", "crate", "super", "self", "in"]) {
-            first -= 1;
-        }
-        blank(&mut made, before(&items, first)..items[i + 2].end);
+        blank(&mut made, before(&items, first_word(&items, i))..items[i + 2].end);
     }
     made
 }
@@ -269,13 +278,14 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
             None => text(&read_text(path)?),
         };
         // A module whose `cfg` is off has a file that isn't built, such as one for Windows.
-        let inside = modules(&conditions::settled(&found, &made.features));
+        let inside = modules(&conditions::settled(&found, &made.features, &BTreeSet::new()));
         made.files.push((name, found));
-        for (module, given) in inside {
+        for Module { within, name: module, given } in inside {
+            let children = &if within.is_empty() { children.to_path_buf() } else { children.join(&within) };
             let folder = children.join(&module);
-            let names = format!("{names}{module}");
+            let names = format!("{names}{within}{module}");
             if let Some((given, _)) = given {
-                let child = clean(&path.with_file_name(given));
+                let child = clean(&if within.is_empty() { path.with_file_name(given) } else { children.join(given) });
                 if child.exists() {
                     put_at(made, &child, &names);
                     add(made, &child, child.parent().unwrap_or(children), &(names + "/"), visible)?;
@@ -312,15 +322,31 @@ fn defaults(manifest: &toml::Table) -> Vec<String> {
     chosen
 }
 
-/// The names in `mod name;`, and the file that `#[path]` gives, with its place among the words. A module inside another's braces is left to Rattle to look for.
-fn modules(text: &[char]) -> Vec<(String, Option<(String, usize)>)> {
+/// A `mod name;`.
+struct Module {
+    /// The modules in the same file whose braces it is in, as `a/b/`.
+    within: String,
+    name: String,
+    /// The file that `#[path]` gives, with the place of that among the words.
+    given: Option<(String, usize)>,
+}
+
+fn modules(text: &[char]) -> Vec<Module> {
     let items = tokens(text);
     let (mut found, mut given) = (vec![], None);
+    // For each open brace, the name of the module that it is of.
+    let mut open: Vec<Option<&str>> = vec![];
     for i in 0..items.len() {
+        if items[i].is("{") {
+            open.push((i > 1 && items[i - 2].is("mod")).then(|| items[i - 1].text.trim_start_matches("r#")));
+        } else if items[i].is("}") {
+            open.pop();
+        }
         if says(&items, i, &["#", "[", "path", "="]) && says(&items, i + 5, &["]"]) {
             given = Some((items[i + 4].text.trim_matches('"').to_string(), i));
         } else if items[i].is("mod") && says(&items, i + 2, &[";"]) {
-            found.push((items[i + 1].text.trim_start_matches("r#").to_string(), given.take()));
+            let within = open.iter().flatten().map(|name| format!("{name}/")).collect();
+            found.push(Module { within, name: items[i + 1].text.trim_start_matches("r#").to_string(), given: given.take() });
         } else if items[i].is_in(&[";", "{", "}"]) {
             given = None;
         }

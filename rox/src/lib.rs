@@ -14,6 +14,7 @@ pub mod check;
 pub mod cli;
 pub mod conditions;
 pub mod examples;
+pub mod expand;
 pub mod explain;
 pub mod file;
 pub mod foresight;
@@ -27,6 +28,7 @@ pub mod rules;
 pub mod source;
 pub mod trial;
 pub mod without;
+pub mod written;
 
 /// Why a check couldn't run, so that nothing is known.
 #[derive(Clone, Debug, PartialEq)]

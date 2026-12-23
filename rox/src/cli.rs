@@ -30,6 +30,9 @@ Options of `rox check`:
   --json            print a report for other tools
   --progress        print a JSON line on standard error before each build
 
+Option of `rox roxify`:
+  --smaller         also take out what a check can do without, if more functions then get an answer than are lost
+
 Option of both:
   --visible         read a JSON object from standard input, with the text of files by full path, and use it in place of what is saved
 
@@ -55,7 +58,7 @@ impl Options {
             "check" => &["--ends", "--examples", "--fresh", "--json", "--progress", "--visible"],
             "functions" => &["--visible"],
             "setup" => &[],
-            "roxify" => &["--fresh"],
+            "roxify" => &["--fresh", "--smaller"],
             "" => return Err("Say `setup`, `check`, `functions` or `roxify`.".to_string()),
             other => return Err(format!("Rox has no command `{other}`.")),
         };
@@ -191,7 +194,7 @@ fn copied(options: &Options) -> Result<u8, Unavailable> {
     rattle::start()?;
     let build = |crates: &rattle::Crates| if options.has("--fresh") { rattle::build(crates) } else { memory::build(crates) };
     let path = options.path.clone().unwrap_or_else(|| ".".into());
-    let made = roxify::roxify(&options.name, &path, &build)?;
+    let made = roxify::roxify(&options.name, &path, &build, options.has("--smaller"))?;
     let short = made.name.split(' ').next().unwrap_or_default();
     let counts = |report: &Report| {
         let (answered, safe, panics) = roxify::answers(report);

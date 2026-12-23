@@ -1,6 +1,7 @@
 //! What Rox says about a crate.
 
 use crate::approvals::Approval;
+use crate::conditions::TARGET;
 use crate::examples::Example;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -72,6 +73,10 @@ pub struct Aside {
 pub struct Report {
     format: &'static str,
     pub folder: String,
+    /// The features that were on. Code for others wasn't checked.
+    pub features: Vec<String>,
+    /// The system that the code was checked for.
+    pub target: &'static str,
     /// The SHA-256 of each file that was checked.
     pub sources: Map<String, Value>,
     pub functions: Vec<Verdict>,
@@ -88,10 +93,13 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn new(folder: String, sources: Map<String, Value>) -> Report {
+    pub fn new(folder: String, features: Vec<String>, sources: Map<String, Value>) -> Report {
         Report {
             format: "rox-check-1",
             folder,
+            features,
+            target: TARGET,
+
             sources,
             functions: vec![],
             refused: vec![],

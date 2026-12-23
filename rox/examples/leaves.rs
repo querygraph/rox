@@ -1,0 +1,210 @@
+//! For work on Rox: whether `rustc` takes what is left of a crate when one that it uses has no verdict. No prover is needed.
+//!
+//!     leaves PROJECT LOG [CRATE] > leaves.jsonl
+//!
+//! LOG holds each `rustc` command of a build of the project for Linux, as `log-rustc.sh` notes them.
+use rox::conditions::settled;
+use rox::krate::Crate;
+use rox::source::{Function, Text, functions, string};
+use rox::without::{Lost, without_from};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+struct Built {
+    env: Vec<(String, String)>,
+    args: Vec<String>,
+}
+
+fn read(log: &Path) -> BTreeMap<PathBuf, Built> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(log).unwrap() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let Some((env, args)) = text.split_once("\n--\n") else { continue };
+        let args: Vec<String> = args.lines().map(String::from).collect();
+        let env: Vec<(String, String)> = env.lines().filter_map(|l| l.split_once('=')).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let is_library = args.windows(2).any(|w| w[0] == "--crate-type" && w[1].contains("lib")) && args.iter().any(|a| a.contains("linux-gnu"));
+        let folder = env.iter().find(|(name, _)| name == "CARGO_MANIFEST_DIR").map(|(_, at)| PathBuf::from(at));
+        if let Some(folder) = folder.filter(|_| is_library) {
+            found.insert(folder, Built { env, args });
+        }
+    }
+    found
+}
+
+/// The first error of `rustc`, if it doesn't take these files.
+fn refused(package: &Path, built: &Built, files: &[(String, String)], gone: &str, work: &Path) -> Option<String> {
+    let _ = std::fs::remove_dir_all(work);
+    let root = built.args.iter().find(|a| a.ends_with(".rs"))?;
+    let place = Path::new(root).parent().unwrap().strip_prefix(package).unwrap_or(Path::new("src"));
+    std::fs::create_dir_all(work.join(place)).unwrap();
+    if place != Path::new("") {
+        for entry in std::fs::read_dir(package).unwrap().map(Result::unwrap).filter(|e| Some(e.file_name().as_os_str()) != place.iter().next()) {
+            let _ = std::os::unix::fs::symlink(entry.path(), work.join(entry.file_name()));
+        }
+    }
+    std::fs::create_dir_all(work.join("out")).unwrap();
+    for (name, text) in files {
+        let to = work.join(place).join(name);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, text).unwrap();
+    }
+    let (mut args, mut skip) = (vec![], false);
+    for (i, arg) in built.args.iter().enumerate() {
+        let next = built.args.get(i + 1);
+        if std::mem::take(&mut skip) || arg.starts_with("--json") || arg.starts_with("--error-format") {
+            continue;
+        }
+        if arg == "--extern" && next.is_some_and(|n| n.split('=').next().unwrap().rsplit(':').next() == Some(gone)) || arg == "--out-dir" {
+            skip = true;
+            continue;
+        }
+        args.push(if arg == root { work.join(place).join(Path::new(root).file_name().unwrap()).to_string_lossy().into_owned() } else { arg.clone() });
+    }
+    args.extend(["--out-dir".into(), work.join("out").to_string_lossy().into_owned(), "--error-format=short".into(), "--cap-lints=allow".into()]);
+    let run = Command::new("perl")
+        .args(["-e", "alarm 60; exec @ARGV", "rustc"])
+        .args(args)
+        .envs(built.env.clone())
+        .env_remove("CARGO_MAKEFLAGS")
+        .current_dir(package)
+        .output()
+        .unwrap();
+    if run.status.success() {
+        return None;
+    }
+    let said = String::from_utf8_lossy(&run.stderr);
+    let first: Vec<&str> = said.lines().filter(|l| l.contains("error")).collect();
+    Some(first.join("\n").replace(&*work.to_string_lossy(), ""))
+}
+
+type Spot = (String, usize);
+
+/// The text without the cuts, and with `loop {}` for each body that is set aside. Every line stays where it was.
+fn left(text: &Text, functions: &[Function], asides: &BTreeSet<usize>, cuts: &[(usize, usize)]) -> String {
+    let mut made = text.clone();
+    let hide = |made: &mut Text, start: usize, end: usize| made[start..end].iter_mut().filter(|c| **c != '\n').for_each(|c| *c = ' ');
+    for &(start, end) in cuts {
+        hide(&mut made, start, end);
+    }
+    let mut bodies: Vec<(usize, usize)> = vec![];
+    for each in functions.iter().filter(|f| asides.contains(&f.name_at) && made[f.body] == '{') {
+        if !bodies.iter().any(|(start, end)| *start <= each.body && each.body < *end) {
+            bodies.push((each.body + 1, each.end - 1));
+        }
+    }
+    bodies.sort_unstable();
+    for (start, end) in bodies.into_iter().rev() {
+        hide(&mut made, start, end);
+        made.splice(start..start, " loop {} ".chars());
+    }
+    string(&made)
+}
+
+/// The places in what `rustc` says, each as a file and an offset.
+fn spots(said: &str, files: &[(String, Text)]) -> Vec<Spot> {
+    let one = |line: &str| {
+        let mut parts = line.trim_start_matches('/').splitn(4, ':');
+        let (path, line, column) = (parts.next()?, parts.next()?.parse::<usize>().ok()?, parts.next()?.parse::<usize>().ok()?);
+        let (name, text) = files.iter().find(|(name, _)| path.ends_with(name.as_str()))?;
+        let start = text.iter().enumerate().filter(|(_, c)| **c == '\n').nth(line.checked_sub(2)?).map(|(i, _)| i + 1)?;
+        Some((name.clone(), (start + column - 1).min(text.len() - 1)))
+    };
+    said.lines().filter(|l| l.contains(": error")).filter_map(one).collect()
+}
+
+/// The command that built a crate. The folder of a crate is that of its root file.
+fn of<'a>(built: &'a BTreeMap<PathBuf, Built>, each: &Crate) -> Option<(&'a Path, &'a Built)> {
+    let at = each.folder.ancestors().find_map(|at| built.get_key_value(at))?;
+    Some((at.0, at.1))
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let top = rox::krate::find(Path::new(&args[0]), &Default::default()).unwrap_or_else(|e| panic!("{}", e.0));
+    let built = read(Path::new(&args[1]));
+    let all: Vec<Arc<Crate>> = top.closure().into_iter().filter(|c| of(&built, c).is_some() && !c.root.is_empty()).collect();
+    let all: Vec<_> = all.into_iter().filter(|c| args.get(2).is_none_or(|only| c.name.split(' ').next() == Some(only))).collect();
+    eprintln!("{} crates, {} built, {} used, such as {:?}", all.len(), built.len(), top.closure().len(), top.closure().first().map(|c| (&c.name, &c.folder)));
+    let (next, lines) = (AtomicUsize::new(0), Mutex::new(()));
+    std::thread::scope(|scope| {
+        for worker in 0..12 {
+            let (next, lines, all, built) = (&next, &lines, &all, &built);
+            scope.spawn(move || {
+                let work = std::env::temp_dir().join(format!("leaves-{}-{worker}", std::process::id()));
+                while let Some(of) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let Some((package, built)) = self::of(built, of) else { continue };
+                    let say = |gone: &str, what: &str, why: String, cut: usize| {
+                        let _one = lines.lock().unwrap();
+                        println!("{}", serde_json::json!({"crate": of.name, "gone": gone, "is": what, "why": why, "left": 100 - cut}));
+                    };
+                    let on: Vec<(String, Text)> = of.files.iter().map(|(n, t)| (n.clone(), settled(t, &of.features, of.wrappers()))).collect();
+                    let plain = |files: &[(String, Text)]| files.iter().map(|(n, t)| (n.clone(), string(t))).collect::<Vec<_>>();
+                    if let Some(why) = refused(package, built, &plain(&on), "", &work) {
+                        say("", "not ours", why, 0);
+                        continue;
+                    }
+                    let functions_of: Vec<Vec<Function>> = on.iter().map(|(_, t)| functions(t)).collect();
+                    let others = |name: &str| rox::source::get(&of.uses, name).map(rox::check::sources).unwrap_or_default();
+                    for (name, gone) in &of.uses {
+                        let sources = rox::check::sources(gone);
+                        let files: Vec<(&str, &[char])> = on.iter().map(|(n, t)| (n.as_str(), t.as_slice())).collect();
+                        let missing = [(name.clone(), sources)];
+                        let (mut refusals, mut more): (Vec<Spot>, BTreeSet<Spot>) = (vec![], BTreeSet::new());
+                        // As with the prover, a place that is refused goes, or its body does, and the rest gets another try.
+                        for round in 0..12 {
+                            let found = match without_from(&files, &missing, &refusals, Lost::default(), &others) {
+                                Ok(found) => found,
+                                Err(stop) => {
+                                    let text = on.iter().find(|(n, _)| *n == stop.file).map(|(_, t)| t.as_slice()).unwrap_or_default();
+                                    let line = text[..stop.offset].iter().filter(|c| **c == '\n').count() + 1;
+                                    let words: String = text[stop.offset..(stop.offset + 100).min(text.len())].iter().collect();
+                                    say(name, "stop", format!("{} [{} line {line}] {words}", stop.why, stop.file), 0);
+                                    break;
+                                }
+                            };
+                            let asides: BTreeSet<&Spot> = found.asides.iter().chain(&more).collect();
+                            let part = |file: &String| -> (BTreeSet<usize>, Vec<(usize, usize)>) {
+                                let cuts = found.cuts.iter().filter(|(f, _)| f == file).flat_map(|(_, cuts)| cuts.iter().copied()).collect();
+                                (asides.iter().filter(|(f, _)| f == file).map(|(_, at)| *at).collect(), cuts)
+                            };
+                            let made: Vec<(String, String)> = on
+                                .iter()
+                                .zip(&functions_of)
+                                .map(|((file, text), functions)| {
+                                    let (asides, cuts) = part(file);
+                                    (file.clone(), left(text, functions, &asides, &cuts))
+                                })
+                                .collect();
+                            let count = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
+                            let size: usize = on.iter().map(|(_, t)| count(&string(t))).sum();
+                            let share = 100 - (100 * made.iter().map(|(_, t)| count(t)).sum::<usize>() / size.max(1)).min(100);
+                            let Some(why) = refused(package, built, &made, name, &work) else {
+                                say(name, "ok", format!("{round}"), share);
+                                break;
+                            };
+                            let before = refusals.len() + more.len();
+                            for (file, at) in spots(&why, &on) {
+                                let which = on.iter().position(|(n, _)| *n == file).unwrap_or_default();
+                                match functions_of[which].iter().filter(|f| f.body < at && at < f.end).min_by_key(|f| f.end - f.body) {
+                                    Some(within) => {
+                                        more.insert((file, within.name_at));
+                                    }
+                                    None if !refusals.contains(&(file.clone(), at)) => refusals.push((file, at)),
+                                    None => {}
+                                }
+                            }
+                            if before == refusals.len() + more.len() || round == 11 {
+                                say(name, "broken", why.lines().take(3).collect::<Vec<_>>().join("\n"), share);
+                                break;
+                            }
+                        }
+                    }
+                }
+                let _ = std::fs::remove_dir_all(&work);
+            });
+        }
+    });
+}

@@ -1,10 +1,10 @@
 //! One file of a crate, with its functions and what Rox marks in it.
 
 use crate::Unavailable;
-use crate::conditions::{as_module, libraries, settled};
+use crate::conditions::{as_module, libraries, settled, without_tests};
 use crate::krate::Crate;
 use crate::rules::sha256;
-use crate::source::{Function, Text, closing, functions, get, string, tokens, without_tests};
+use crate::source::{Function, Text, closing, first_word, functions, get, string, tokens};
 use serde_json::{Value, json};
 
 pub struct File {
@@ -22,7 +22,7 @@ impl File {
     pub fn new(name: &str, whole: &[char], of: &Crate) -> File {
         let plain = without_tests(whole);
         let brought = get(&of.files, &of.root).map(|root| libraries(root)).unwrap_or_default();
-        let text = as_module(&settled(&plain, &of.features), name == of.root, &brought);
+        let text = as_module(&settled(&plain, &of.features, of.wrappers()), name == of.root, &brought);
         let after_lines = text.iter().enumerate().filter(|(_, c)| **c == '\n').map(|(i, _)| i + 1);
         File { name: name.to_string(), starts: std::iter::once(0).chain(after_lines).collect(), functions: functions(&text), types: types(&text), plain, text }
     }
@@ -44,10 +44,7 @@ fn types(text: &[char]) -> Vec<(usize, usize)> {
         if !(items[i].is_word() && items[i].is_in(&["struct", "enum"]) && items.get(i + 1).is_some_and(|t| t.is_word())) {
             continue;
         }
-        let mut at = i;
-        while at > 0 && items[at - 1].is_in(&["pub", ")", "(", "crate", "super", "in"]) {
-            at -= 1;
-        }
+        let mut at = first_word(&items, i);
         let start = at;
         while at > 0 && items[at - 1].is("]") {
             let mut depth = 1;

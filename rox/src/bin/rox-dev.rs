@@ -4,7 +4,7 @@
 //!     rox-dev confirm --accept    save what Rattle says now, and print what that changes, to be read before a commit
 //!     rox-dev trial PATH..        run many crates or files at once, and summarize what Rox says
 //!     rox-dev samples FOLDER      the same with Rattle's sample programs, copied to FOLDER as ordinary Rust
-//!     rox-dev copies LIST FOLDER  run `rox roxify` for each NAME VERSION [FEATURE,..] in a file, and keep the copies and their reports in FOLDER. With `-` for the features, it has none. Without them, it has its default ones. It goes on where it stopped.
+//!     rox-dev copies LIST FOLDER  run `rox roxify` for each NAME VERSION [FEATURE,..] in a file, and keep the copies and their reports in FOLDER. With `-` for the features, it has none. Without them, it has its default ones. It goes on where it stopped. With `--smaller`, a copy can lose more, as `rox roxify` says.
 
 //!     rox-dev pack                make the file that has Rattle in it, with the container of tools/lab.sh
 //!
@@ -38,7 +38,7 @@ fn main() -> std::process::ExitCode {
         Some("confirm") => confirm(has("--accept"), has("--fresh")),
         Some("trial") => trial(&paths, "crates", has("--fresh")),
         Some("samples") if paths.len() == 1 => trial(&samples(&paths[0])?, "programs", has("--fresh")),
-        Some("copies") if paths.len() == 2 => copies(&paths[0], &paths[1], has("--fresh")),
+        Some("copies") if paths.len() == 2 => copies(&paths[0], &paths[1], has("--fresh"), has("--smaller")),
         Some("pack") => pack(),
         _ => Err(stuck("say confirm, trial PATH.., samples FOLDER, copies LIST FOLDER or pack")),
     });
@@ -241,7 +241,7 @@ fn project_with(name: &str, version: &str, features: Option<&str>, folder: &Path
 }
 
 /// Copy many crates, and keep a line of JSON about each in results.jsonl. A crate that is in there isn't tried again.
-fn copies(list: &Path, folder: &Path, fresh: bool) -> Done<bool> {
+fn copies(list: &Path, folder: &Path, fresh: bool, smaller: bool) -> Done<bool> {
     rattle::start()?;
     std::fs::create_dir_all(folder.join("reports")).map_err(at(folder))?;
     let place = folder.join("results.jsonl");
@@ -255,7 +255,7 @@ fn copies(list: &Path, folder: &Path, fresh: bool) -> Done<bool> {
     let build = |crates: &Crates| if fresh { rattle::build(crates) } else { memory::build(crates) };
     let one = |name: &str, version: &str, features: Option<&str>, ask: &rattle::Build| -> Done<Value> {
         let project = project_with(name, version, features, folder)?;
-        let made = roxify::roxify(name, &project, ask)?;
+        let made = roxify::roxify(name, &project, ask, smaller)?;
         let kept = format!("reports/{name}-{version}.json");
         std::fs::write(folder.join(&kept), pretty(&made.now)?).map_err(at(folder))?;
         let counts = |report: &Report| {

@@ -1,10 +1,10 @@
 //! What Rox reads in a file: functions, conditions and rules.
 
-use rox::conditions::{as_module, libraries, settled};
+use rox::conditions::{as_module, libraries, settled, without_tests};
 use rox::file::outline;
 use rox::krate::{Visible, find};
 use rox::rules::{likely_measure, promise, read, structs};
-use rox::source::{Copy, functions, loops, string, text, without_tests};
+use rox::source::{Copy, functions, loops, string, text};
 use serde_json::Value;
 use std::path::Path;
 
@@ -89,7 +89,7 @@ fn positions_in_a_copy() {
 
 fn settle(code: &str, features: &[&str]) -> String {
     let features: Vec<String> = features.iter().map(|f| f.to_string()).collect();
-    let found = settled(&text(code), &features);
+    let found = settled(&text(code), &features, &["keeps".to_string()].into());
     assert_eq!(lines(&string(&found)), lines(code));
     squeezed(&found)
 }
@@ -136,9 +136,33 @@ fn conditions_in_code() {
 fn conditions_on_statements() {
     let code = "fn f() { a(1); #[cfg(windows)] self.b(x, (y >> 3) as u8); #[cfg(windows)] z = S { a: 1 }; #[cfg(unix)] c(); d() }";
     assert_eq!(settle(code, &[]), "fn f() { a(1); c(); d() }");
-    for code in
-        ["f(#[cfg(windows)] a, b);", "match x { #[cfg(windows)] A => b, _ => c }", "S { #[cfg(windows)] a: 1 };", "fn f() { #[cfg(windows)] if a {} b(); }"]
-    {
+    for (code, left) in [
+        ("f(#[cfg(windows)] a, b);", "f( b);"),
+        ("f(#[cfg(windows)] g(1).h, b);", "f( b);"),
+        ("f(a, #[cfg(windows)] unsafe { b.c });", "f(a, );"),
+        ("f(a, #[cfg(windows)] unsafe { b.c }, d);", "f(a, d);"),
+        ("#[cfg(windows)] unsafe { a.b() }.c(d); e()", "e()"),
+        ("#[cfg(windows)] unsafe { a } b", "b"),
+        ("match x { #[cfg(windows)] A(..) if a => b(1, 2), _ => c }", "match x { _ => c }"),
+        ("match x { #[cfg(windows)] A => { b } _ => c }", "match x { _ => c }"),
+        ("S { #[cfg(windows)] a: 1 };", "S { };"),
+        ("struct A { #[cfg(windows)] x: Map<u8, Fn(u8) -> u8>, y: u8 }", "struct A { y: u8 }"),
+        ("enum A { #[cfg(windows)] X(u8), Y }", "enum A { Y }"),
+        ("fn f() { #[cfg(windows)] if a(|| {}) {} else if let B { c } = d {} else { e } b(); }", "fn f() { b(); }"),
+        ("fn f() { #[cfg(windows)] if a { return b; } c }", "fn f() { c }"),
+        ("fn f() { #[cfg(windows)] match a { _ => b } #[cfg(unix)] match a { _ => c } }", "fn f() { match a { _ => c } }"),
+        ("fn f() { #[cfg(windows)] a(b) }", "fn f() { }"),
+        ("#[cfg(windows)] std::thread_local! { a } struct B;", "struct B;"),
+        ("#[cfg(windows)] m!(a, b); struct B;", "struct B;"),
+        ("[#[cfg(windows)] m!(a, b), m!(c)]", "[ m!(c)]"),
+        ("#[cfg(windows)] a::b::<C, D<E>>(f); g()", "g()"),
+        ("macro_rules! m { () => { #[cfg(windows)] { a } } }", "macro_rules! m { () => { { } } }"),
+        ("macro_rules! m { ($($i:item)*) => { $( #[cfg(windows)] #[b] $i )* a } }", "macro_rules! m { ($($i:item)*) => { a } }"),
+        ("macro_rules! m { ($($i:ident),+) => { $( #[cfg(windows)] pub use a::$i; )+ } }", "macro_rules! m { ($($i:ident),+) => { } }"),
+    ] {
+        assert_eq!(settle(code, &[]), left);
+    }
+    for code in ["#[cfg(windows)] $item", "#[cfg(windows)] $(#[$a])* pub struct A;"] {
         assert_eq!(settle(code, &[]), code);
     }
 }
@@ -166,7 +190,6 @@ fn the_macro_cfg_if() {
 #[test]
 fn conditions_that_stay() {
     for code in [
-        "struct A { #[cfg(windows)] x: u8, y: u8 }",
         "macro_rules! m { ($w:literal) => { #[cfg(target_os = $w)] fn a() {} } }",
         "m!(u8 #[cfg(unix)]);",
         "m! { #[cfg(windows)] fn a() {} #[cfg(windows)] b c; }",
@@ -406,4 +429,44 @@ fn a_module_that_is_off_is_not_looked_for() {
     let made = shown(code);
     assert_eq!(made.split_whitespace().collect::<Vec<_>>().join(" "), "#[cfg(feature = \"b\")] mod b; mod c { fn f() {} } fn d() {}");
     assert_eq!((made.len(), made.lines().count()), (code.len(), code.lines().count()));
+}
+
+/// `mod inside { mod a; }` has its file in `inside/`, and so has a `#[path]` there.
+#[test]
+fn modules_inside_the_braces_of_another() {
+    let folder = crate::Folder::default();
+    folder.write("Cargo.toml", "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+    let root = folder.write("src/lib.rs", "mod one { mod two { pub mod a; } #[path = \"mod.rs\"] mod b; } mod c;");
+    folder.write("src/one/two/a.rs", "");
+    folder.write("src/one/mod.rs", "mod d;");
+    folder.write("src/c.rs", "mod in_c { mod e; }");
+    folder.write("src/one/d.rs", "");
+    folder.write("src/c/in_c/e.rs", "");
+    let found = rox::krate::find(&root, &Default::default()).unwrap();
+    let names: Vec<&str> = found.files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["lib.rs", "one/two/a.rs", "one/mod.rs", "one/d.rs", "c.rs", "c/in_c/e.rs"]);
+    assert_eq!(found.marked_name("one/mod.rs"), "one/b.rt");
+}
+
+/// Only `;` ends some items, and a `{` before it doesn't.
+#[test]
+fn a_test_only_import_goes_whole() {
+    let cut = |code: &str| squeezed(&without_tests(&text(code)));
+    assert_eq!(cut("#[cfg(test)] use a::{b, c}; fn f() {}"), "fn f() {}");
+    assert_eq!(cut("#[cfg(test)] #[allow(x)] const A: T = T { a: 1 }; fn f() {}"), "fn f() {}");
+    assert_eq!(cut("struct S { #[cfg(test)] a: u8, b: u8 } fn f() {}"), "struct S { b: u8 } fn f() {}");
+}
+
+/// `keeps` takes only whole items, and any other macro could read the `cfg` itself.
+#[test]
+fn a_condition_in_what_a_macro_gets() {
+    assert_eq!(settle("keeps! { #[cfg(unix)] use a::b; #[cfg(windows)] use a::{c, d}; } fn f() {}", &[]), "keeps! { use a::b; } fn f() {}");
+    let code = "reads! { #[cfg(windows)] use a::b; } fn f() {}";
+    assert_eq!(settle(code, &[]), code);
+}
+
+#[test]
+fn an_off_module_goes_with_all_before_it() {
+    let code = "fn a() {}\n/// B\n#[cfg(windows)]\n#[allow(x)]\npub(in crate::a) mod b;\n#[cfg(windows)] pub(crate) mod c; pub mod d;";
+    assert_eq!(squeezed(&rox::krate::without_off_modules(&text(code), &[])), "fn a() {} pub mod d;");
 }

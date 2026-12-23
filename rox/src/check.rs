@@ -12,9 +12,9 @@ use crate::krate::{Crate, without_off_modules, without_paths};
 use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
-use crate::source::{Copy, Function, Text, blank, called, calls, get, last, loops, macro_around, macros, put, string, text, thread_impls};
+use crate::source::{Copy, Function, Text, blank, called, calls, get, last, loops, macro_around, macros, put, string, text, thread_impls, tokens};
 use crate::trial::Trial;
-use crate::without::{self, Cuts, Lost};
+use crate::without::{self, Cuts, Lost, Source};
 use crate::{Unavailable, examples, rounds};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -169,7 +169,7 @@ impl Check {
         for (name, text) in of.texts() {
             sources.insert(name.clone(), json!(sha256(string(text).as_bytes())));
         }
-        let mut report = Report::new(of.folder.to_string_lossy().into_owned(), sources);
+        let mut report = Report::new(of.folder.to_string_lossy().into_owned(), of.features.clone(), sources);
         let (mut entries, mut firsts) = (vec![], vec![]);
         for (i, file) in files.iter().enumerate() {
             firsts.push(entries.len());
@@ -226,7 +226,34 @@ impl Check {
         }
     }
 
+    /// Rattle proves things about a build where an overflow panics, `debug_assert!` runs and a panic ends the program. Cargo's own profiles aren't such builds.
+    /// Safe Rust stays safe in any build. But unsafe code may count on one of these, and an overflow that wraps gives a value that no `ensures` is about.
+    fn limits(&self) -> Vec<String> {
+        const BUILD: &str =
+            "only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves";
+        let has_unsafe = |of: &Crate| of.files.iter().any(|(_, text)| tokens(text).iter().any(|t| t.is("unsafe")));
+        let mut found = vec![];
+        if self.entries.iter().any(|e| e.verdict.safe.starts_with("yes")) {
+            let mut names: Vec<String> = self.uses().iter().filter(|c| has_unsafe(&c.of)).map(|c| format!("`{}`", c.of.name)).collect();
+            names.sort();
+            if has_unsafe(&self.of) {
+                names.insert(0, "this crate".to_string());
+            }
+            if !names.is_empty() {
+                found.push(format!("There is unsafe code in {}. \"Safe\" holds {BUILD}.", names.join(", ")));
+            }
+        }
+        let keeps =
+            |e: &Entry| e.verdict.panics != "never" && e.rules.iter().zip(&e.verdict.rules).any(|(rule, is)| rule.kind == Kind::Ensures && is.proved == "yes");
+        if self.entries.iter().any(keeps) {
+            found.push(format!("An `ensures` of a function that may panic holds {BUILD}."));
+        }
+        found
+    }
+
     pub fn finished(mut self) -> Report {
+        let limits = self.limits();
+        self.report.notes.extend(limits);
         self.report.functions = self.entries.into_iter().map(|e| e.verdict).collect();
         self.report
     }
@@ -396,6 +423,9 @@ impl Check {
         let mut before = Lost::default();
         for lost in self.uses().iter().filter_map(|c| c.lost.as_ref()).map(Lost::passed_on) {
             before.methods.extend(lost.methods);
+            for (name, methods) in lost.traits {
+                before.traits.entry(name).or_default().extend(methods);
+            }
             before.own_methods.extend(lost.own_methods);
         }
         for (name, each) in &self.present {
@@ -406,16 +436,10 @@ impl Check {
         }
 
         // A macro can name a module, so we look in every file that is there, and not only in those we know of.
-        let sources = |each: &Arc<Crate>| {
-            let mut found = vec![];
-            for one in [each.clone()].into_iter().chain(each.closure()).filter(|c| !c.root.is_empty()) {
-                add_sources(&one.folder, &mut found);
-            }
-            found
-        };
-        let missing: Vec<(String, Vec<Text>)> = self.absent.iter().map(|(name, each)| (name.clone(), sources(each))).collect();
+        let missing: Vec<(String, Vec<Source>)> = self.absent.iter().map(|(name, each)| (name.clone(), sources(each))).collect();
         let files: Vec<(&str, &[char])> = self.files.iter().map(|f| (f.name.as_str(), f.text.as_slice())).collect();
-        let found = without::without(&files, &missing, &self.unread, before).map_err(|stop| {
+        let others = |name: &str| get(&self.of.uses, name).map(sources).unwrap_or_default();
+        let found = without::without_from(&files, &missing, &self.unread, before, &others).map_err(|stop| {
             let line = self.files.iter().find(|f| f.name == stop.file).map_or(0, |f| f.line(stop.offset));
             (Place { file: stop.file, line, message: String::new() }, stop.why)
         })?;
@@ -654,6 +678,11 @@ impl Check {
             package.uses.extend(proved.map(|p| (name.clone(), p)));
         }
         package.called = self.of.library.clone();
+        for (name, each) in &self.present {
+            if *name != each.library && !each.library.is_empty() {
+                call_it(name, &each.library, &mut package);
+            }
+        }
         Arc::new(package)
     }
 
@@ -813,7 +842,10 @@ impl Check {
     fn plain_copy(&self, file: usize) -> Copy {
         let (made, marks) = {
             let (plain, features) = (&self.files[file].plain, &self.of.features);
-            self.without_aside(file, &if self.settled.contains(&file) { settled(plain, features) } else { without_off_modules(plain, features) })
+            self.without_aside(
+                file,
+                &if self.settled.contains(&file) { settled(plain, features, self.of.wrappers()) } else { without_off_modules(plain, features) },
+            )
         };
         Copy::new(&made, marks)
     }
@@ -1392,14 +1424,45 @@ fn unknown(file: &File, function: &Function, name: String, id: String) -> Verdic
     }
 }
 
+/// Let a crate's code use its own name for a library that is built under another one. No line moves.
+fn call_it(name: &str, library: &str, package: &mut Package) {
+    let mut is_said = false;
+    for (file, made) in &mut package.files {
+        let whole = text(made);
+        let words = tokens(&whole);
+        for i in (2..words.len()).rev().filter(|&i| words[i].is(name) && words[i - 1].is("crate") && words[i - 2].is("extern")) {
+            let has_name = words.get(i + 1).is_some_and(|t| t.is("as"));
+            is_said |= *file == package.root && !has_name;
+            let said = if has_name { library.to_string() } else { format!("{library} as {name}") };
+            let (before, after) = (string(&whole[..words[i].start]), string(&text(made)[words[i].start + name.chars().count()..]));
+            *made = before + &said + &after;
+        }
+    }
+    if let Some(root) = package.files.get_mut(&package.root).filter(|_| !is_said) {
+        *root += &format!("\n#[allow(unused_extern_crates)]\nextern crate {library} as {name};\n");
+    }
+}
+
 /// The texts of all Rust files below a folder.
-fn add_sources(folder: &std::path::Path, found: &mut Vec<Text>) {
+pub fn sources(of: &Arc<Crate>) -> Vec<Source> {
+    let mut found = vec![];
+    for one in [of.clone()].into_iter().chain(of.closure()).filter(|c| !c.folder.as_os_str().is_empty()) {
+        add_sources(&one.folder, &one.library, true, &mut found);
+    }
+    found
+}
+
+fn add_sources(folder: &std::path::Path, library: &str, is_top: bool, found: &mut Vec<Source>) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
+        let is_other = |name: &str| ["tests", "benches", "examples", "target", "build.rs"].contains(&name);
+        if is_top && entry.file_name().to_str().is_some_and(is_other) {
+            continue;
+        }
         if entry.file_type().is_ok_and(|t| t.is_dir()) {
-            add_sources(&path, found);
+            add_sources(&path, library, false, found);
         } else if path.extension().is_some_and(|e| e == "rs") {
-            found.extend(std::fs::read(&path).map(|bytes| text(&String::from_utf8_lossy(&bytes))));
+            found.extend(std::fs::read(&path).map(|bytes| (library.to_string(), text(&String::from_utf8_lossy(&bytes)))));
         }
     }
 }

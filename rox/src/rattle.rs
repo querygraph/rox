@@ -341,6 +341,17 @@ impl Place {
         found
     }
 
+    /// The crates that its own code names, each once, though it can have two names for one.
+    fn named(&self) -> Vec<&Arc<Place>> {
+        let mut found: Vec<&Arc<Place>> = vec![];
+        for each in self.uses.values() {
+            if !found.iter().any(|f| f.hash == each.hash) {
+                found.push(each);
+            }
+        }
+        found
+    }
+
     fn at(&self, inside: &str) -> String {
         format!("work/{}/{inside}", self.hash)
     }
@@ -401,7 +412,7 @@ impl Place {
             for (option, ending, wanted) in
                 [("--interface", "rti", true), ("--codegen-interface", "rtc", for_constants), ("--contracts", "contracts", step != "interface")]
             {
-                for each in self.uses.values().filter(|_| wanted) {
+                for each in self.named().into_iter().filter(|_| wanted) {
                     add(&[option, &each.made(ending)]);
                 }
             }
@@ -430,7 +441,7 @@ impl Place {
             found.push(("proofs/Invariants.antt".to_string(), self.package.invariants.replace("THIS_CRATE", &self.name)));
         }
         found.push(("steps".to_string(), format!("cd /rattle\n{}", self.steps()?)));
-        found.push(("needs".to_string(), self.uses.values().map(|u| u.hash.as_str()).collect::<Vec<_>>().join("\n")));
+        found.push(("needs".to_string(), self.named().iter().map(|u| u.hash.as_str()).collect::<Vec<_>>().join("\n")));
         Ok(found)
     }
 }

@@ -4,11 +4,13 @@ mod answers;
 mod cargo;
 mod checks;
 mod examples;
+mod expand;
 mod foresight;
 mod reading;
 mod roxify;
 mod trial;
 mod without;
+mod written;
 
 use rox::check::check;
 use rox::krate::Crate;
