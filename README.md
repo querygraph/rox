@@ -92,6 +92,7 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 | `rox/src/conditions.rs` | Settles each `cfg` for the marked copy |
 | `rox/src/check.rs` | Repeats the check until a build passes |
 | `rox/src/memory.rs` | Remembers answers by content |
+| `rox/src/foresight.rs` | Guesses the next rounds from the last check, so that one build can answer several |
 | `rox/src/rounds.rs` | Runs many checks in shared builds |
 | `editors/core` | The editor, without anything about Rust |
 | `editors/vscode` | The Rust adapter and the VSIX |

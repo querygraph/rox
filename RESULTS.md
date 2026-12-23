@@ -74,3 +74,16 @@ On 2026-12-22, Rox moved from Python to Rust. The two versions gave the same rep
 - With real Rattle: the 19 saved verdicts, the 11 crates, the 26 sample programs, two projects that use other crates, and the examples.
 
 The time of a check is Rattle's, so that stayed the same.
+
+## Guessing the next rounds
+
+After an edit, Rox builds the copies that the last check's rounds lead to, together with the one that it needs. Measured on 2026-12-22 with real Rattle, once with that and once without. The reports were the same each time.
+
+| Edit to a file that was checked before | Without | With |
+|---|---|---|
+| A comment at the end of `tests/files/panics.rs` | 14.9 s, 3 builds | 6.6 s, 1 build |
+| A new function there that may overflow | 14.6 s, 3 | 12.0 s, 2 |
+| A comment in `percent-encoding` | 28.2 s, 7 | 15.3 s, 2 |
+| A new function in `tests/files/rules.rs` that may overflow | 8.7 s, 2 | 9.1 s, 2 |
+
+When the guess is wrong, a check can take up to about 1.5 seconds longer. Eight copies at once take about twice as long as one, and the number of threads that each step may use makes no difference.

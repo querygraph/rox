@@ -4,6 +4,7 @@ mod answers;
 mod cargo;
 mod checks;
 mod examples;
+mod foresight;
 mod reading;
 mod without;
 

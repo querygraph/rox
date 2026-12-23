@@ -100,6 +100,9 @@ pub struct Verdict {
     pub problems: Vec<Problem>,
 }
 
+/// What the name of a copy has in it if nobody needs its answer yet. Rattle sees the name without that and what follows.
+pub const GUESS: &str = "_guess";
+
 pub type Crates = BTreeMap<String, Arc<Package>>;
 pub type Verdicts = BTreeMap<String, Verdict>;
 /// Something that proves several crates at once, each under a name.
@@ -217,7 +220,7 @@ pub fn place(name: &str, package: &Arc<Package>, made: &mut Made) -> Result<Arc<
     for (name, used) in &package.uses {
         uses.insert(name.clone(), place(name, used, made)?);
     }
-    let name = if package.called.is_empty() { name } else { &package.called };
+    let name = if package.called.is_empty() { name.split(GUESS).next().unwrap_or(name) } else { &package.called };
     // While its hash is being made, a fixed word stands for it.
     let mut one = Place {
         name: name.to_string(),

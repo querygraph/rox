@@ -16,6 +16,7 @@ pub mod conditions;
 pub mod examples;
 pub mod explain;
 pub mod file;
+pub mod foresight;
 pub mod krate;
 pub mod memory;
 pub mod rattle;

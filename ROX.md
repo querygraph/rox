@@ -60,7 +60,7 @@ The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` h
 2. **Five crates still give nothing.** RESULTS.md says why. Don't leave out other impls to get past them: a method call could then mean another method. For `heck`, writing `String` for `Self::Owned` in an `impl` for `str` works in a small file. `semver` needs Rattle to prove a cast from a number to a pointer.
 3. **Leave out less.** `rox/src/without.rs` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate. The same rules could get past a refused item in the crate itself, as in `glob` and `either`.
 4. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
-5. **Speed.** The same text is answered from `~/.cache/rox` in under 0.1 seconds. A change to `rattle.rs` drops those answers. New text still takes one build of 5 to 15 seconds a round. Predict the functions that lose their promise from the last check, and build that copy beside the fresh one.
+5. **Speed.** The same text is answered from `~/.cache/rox` in under 0.1 seconds. A change to `rattle.rs` drops those answers. New text takes one build of 4 to 6 seconds a round. `foresight.rs` keeps what each round took back, and builds the copies that would follow beside the first, so most edits need one or two builds. The first check of a file has nothing to go by yet: guess from its code which functions may panic. Functions that a macro writes aren't foreseen, because a check only learns of them on the way, and neither are the rounds of `--ends`.
 6. **Setup.** `rox-dev pack` makes one 160 MB file with all of Rattle that a check needs. It isn't published, which needs the user's yes. Nobody has tried it on another machine, or on an Apple chip. Rox doesn't fetch it by itself.
 7. **Sizes for recursion.** `--ends` can't take a measure for a function that calls itself.
 8. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix.
@@ -76,6 +76,7 @@ rox/src/  cli.rs → krate.rs    find the crate's files
                        explain.rs    turn a goal into a sentence
                        conditions.rs settle each cfg for the marked copy
                        memory.rs     remember answers by content
+                       foresight.rs  guess the next rounds from the last check, to build them at once
                        rounds.rs     run many crates in shared builds
 editors/core           the editor, with nothing about a language
 editors/vscode         the Rust adapter, the VSIX and its tests

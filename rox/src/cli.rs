@@ -137,7 +137,8 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         }
         if options.has("--fresh") { rattle::build(crates) } else { memory::build(crates) }
     };
-    let mut report = check::check(of.clone(), &build, options.has("--ends"), options.has("--examples"))?;
+    let past = (!options.has("--fresh")).then(rattle::cache);
+    let mut report = check::check_again(of.clone(), &build, options.has("--ends"), options.has("--examples"), past.as_deref())?;
     if let Some(approved) = &options.approved {
         let digest = |file: &str, id: &str| {
             let verdict = report.functions.iter().find(|v| v.file == file && v.id == id)?;

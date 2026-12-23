@@ -5,7 +5,7 @@
 //! Only a proof, or a failure at a named place in the crate, is kept. A crash or a timeout is always tried again.
 
 use crate::Unavailable;
-use crate::rattle::{Build, Crates, PROVER, Package, Verdict, Verdicts, cache};
+use crate::rattle::{Build, Crates, GUESS, PROVER, Package, Verdict, Verdicts, cache};
 use crate::rules::sha256;
 use std::path::{Path, PathBuf};
 
@@ -26,8 +26,11 @@ pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) 
             None => drop(fresh.insert(name.clone(), package.clone())),
         }
     }
-    if !fresh.is_empty() {
-        for (name, verdict) in build(&fresh)? {
+    let needed: Crates = fresh.iter().filter(|(name, _)| !name.contains(GUESS)).map(|(name, package)| (name.clone(), package.clone())).collect();
+    // Nobody waits for a guess alone, and one that goes wrong takes nothing else with it.
+    if !needed.is_empty() {
+        let answers = build(&fresh).or_else(|why| if needed.len() < fresh.len() { build(&needed) } else { Err(why) })?;
+        for (name, verdict) in answers {
             if verdict.proved || !verdict.problems.is_empty() && verdict.problems.iter().all(|p| !p.file.is_empty() && p.line > 0) {
                 save(&place(&fresh[&name]), &verdict);
             }

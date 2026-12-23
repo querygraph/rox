@@ -6,8 +6,9 @@
 
 use crate::explain;
 use crate::file::{File, ids};
+use crate::foresight::{self, AHEAD, Id, Taken};
 use crate::krate::{Crate, marked_name};
-use crate::rattle::{Build, Goal, Package, Problem, Verdicts};
+use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
 use crate::source::{Copy, Function, Text, blank, called, get, last, loops, macros, put, string, text, thread_impls};
@@ -15,6 +16,7 @@ use crate::without::{self, Cuts, Lost};
 use crate::{Unavailable, examples, rounds};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const DIALECT: &str = "#![dialect(Rust)] ";
@@ -52,7 +54,12 @@ fn list<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> String {
 ///
 /// With `tried`, also run the functions that may panic, to find an input that shows it.
 pub fn check(of: Arc<Crate>, build: &Build, ends: bool, tried: bool) -> Result<Report, Unavailable> {
-    let mut checking = Check::new(of);
+    check_again(of, build, ends, tried, None)
+}
+
+/// The same, guided by the last check of this crate, which left its rounds in the folder `past`. That saves time and changes no answer.
+pub fn check_again(of: Arc<Crate>, build: &Build, ends: bool, tried: bool, past: Option<&Path>) -> Result<Report, Unavailable> {
+    let mut checking = Check::new(of, past);
     checking.run(build, ends)?;
     if tried {
         checking.find_examples();
@@ -120,6 +127,12 @@ pub struct Check {
     copies: Vec<(String, (usize, Copy))>,
     /// The function that each line of the proof file is for.
     invariant_lines: BTreeMap<usize, usize>,
+    past: Option<PathBuf>,
+    /// What each round of the last check took back, and all that had been taken back at each round of this one.
+    expected: Vec<Taken>,
+    rounds: Vec<Taken>,
+    /// Answers about copies that we may come to ask about.
+    guessed: Vec<(Arc<Package>, crate::rattle::Verdict)>,
     report: Report,
 }
 
@@ -128,7 +141,7 @@ const PLAIN: usize = 0;
 const MARKED: usize = 1;
 
 impl Check {
-    pub fn new(of: Arc<Crate>) -> Check {
+    pub fn new(of: Arc<Crate>, past: Option<&Path>) -> Check {
         let files: Vec<File> = of.files.iter().map(|(name, text)| File::new(name, text, &of.features, *name == of.root)).collect();
         let fields = rules::structs(files.iter().map(|f| f.text.as_slice()));
         let mut sources = serde_json::Map::new();
@@ -151,6 +164,10 @@ impl Check {
         }
         let key = format!("c{}", &sha256(format!("{}/{}", of.folder.display(), of.root).as_bytes())[..12]);
         Check {
+            expected: past.map(|folder| foresight::load(&folder.join(format!("rounds-{key}.json")))).unwrap_or_default(),
+            past: past.map(Path::to_path_buf),
+            rounds: vec![],
+            guessed: vec![],
             names: [format!("{key}_safe"), format!("{key}_calm")],
             of,
             files,
@@ -229,6 +246,7 @@ impl Check {
         let built = |which: usize| self.built[&self.names[which]].clone();
         self.proved = Some([built(PLAIN), built(if result.proved { MARKED } else { PLAIN })]);
         self.conclude(result.proved);
+        self.keep_rounds();
         if ends && result.proved {
             self.find_ending(build)?;
         }
@@ -269,9 +287,9 @@ impl Check {
                 return Err(Unavailable("Two crates use each other.".to_string()));
             }
             let job = |each: Arc<Crate>| {
-                let others = self.others.clone();
+                let (others, past) = (self.others.clone(), self.past.clone());
                 move |ask: &Build| {
-                    let mut checking = Check::new(each);
+                    let mut checking = Check::new(each, past.as_deref());
                     checking.others = others;
                     if checking.of.unread.is_empty() {
                         checking.run(ask, false)?;
@@ -505,19 +523,126 @@ impl Check {
 
     fn build(&mut self, build: &Build, which: &[usize]) -> Result<Verdicts, Unavailable> {
         self.report.builds += 1;
+        // The copies that we need come last, since we keep where their lines are from.
+        let guesses = self.guesses();
         let mut asked = BTreeMap::new();
         for &which in which {
-            let mut package = if which == MARKED { self.marked_package() } else { self.plain_package() };
-            for (name, each) in &self.present {
-                let proved = self.others[&each.name].proved.as_ref().map(|p| p[which].clone());
-                package.uses.extend(proved.map(|p| (name.clone(), p)));
-            }
-            package.called = self.of.library.clone();
-            let package = Arc::new(package);
+            let package = self.whole_package(which);
             self.built.insert(self.names[which].clone(), package.clone());
             asked.insert(self.names[which].clone(), package);
         }
-        build(&asked)
+        let mut found = Verdicts::new();
+        for (name, package) in &asked {
+            found.extend(self.guessed.iter().find(|(guess, _)| guess == package).map(|(_, verdict)| (name.clone(), verdict.clone())));
+        }
+        asked.retain(|name, _| !found.contains_key(name));
+        // While the plain copy fails, nobody reads the answer about the marked one.
+        if asked.is_empty() || found.get(&self.names[PLAIN]).is_some_and(|plain| !plain.proved) {
+            return Ok(found);
+        }
+        let mut extra: Vec<Arc<Package>> = vec![];
+        for guess in guesses {
+            if !asked.values().chain(&extra).chain(self.guessed.iter().map(|(known, _)| known)).any(|known| *known == guess) {
+                asked.insert(format!("{}{GUESS}{}", self.names[MARKED], extra.len()), guess.clone());
+                extra.push(guess);
+            }
+        }
+        for (name, verdict) in build(&asked)? {
+            if name.contains(GUESS) {
+                self.guessed.push((asked[&name].clone(), verdict));
+            } else {
+                found.insert(name, verdict);
+            }
+        }
+        Ok(found)
+    }
+
+    fn whole_package(&mut self, which: usize) -> Arc<Package> {
+        let mut package = if which == MARKED { self.marked_package() } else { self.plain_package() };
+        for (name, each) in &self.present {
+            let proved = self.others[&each.name].proved.as_ref().map(|p| p[which].clone());
+            package.uses.extend(proved.map(|p| (name.clone(), p)));
+        }
+        package.called = self.of.library.clone();
+        Arc::new(package)
+    }
+
+    /// The copies that the next rounds would ask about, if they take back what those of the last check did.
+    fn guesses(&mut self) -> Vec<Arc<Package>> {
+        if self.past.is_none() || !self.ending.is_empty() {
+            return vec![];
+        }
+        let (mut taken, mut found) = (self.taken(), vec![]);
+        let next: Vec<Taken> = self.expected.iter().skip(self.rounds.len()).cloned().collect();
+        self.rounds.push(taken.clone());
+        if next.is_empty() {
+            return found;
+        }
+        let now = (self.open.clone(), self.dropped.clone(), self.aside.clone(), self.unmarked.clone(), self.unshared.clone());
+        let of_types = (self.partial.clone(), self.plain.clone(), self.each_type, self.const_eval);
+        let of_plain = |more: &Taken| !(more.aside.is_empty() && more.unshared.is_empty()) || more.const_eval;
+        for (i, more) in next.iter().enumerate() {
+            if found.len() >= AHEAD {
+                break;
+            }
+            taken.add(more);
+            self.suppose(&taken);
+            if of_plain(more) {
+                found.push(self.whole_package(PLAIN));
+            }
+            if !next.get(i + 1).is_some_and(of_plain) {
+                found.push(self.whole_package(MARKED));
+            }
+        }
+        (self.open, self.dropped, self.aside, self.unmarked, self.unshared) = now;
+        (self.partial, self.plain, self.each_type, self.const_eval) = of_types;
+        found
+    }
+
+    /// What we have taken back so far, in words that outlast an edit.
+    fn taken(&self) -> Taken {
+        let id = |key: &usize| -> Id { (self.entries[*key].verdict.file.clone(), self.entries[*key].verdict.id.clone()) };
+        let name = |file: usize| self.files[file].name.clone();
+        let nth = |(file, at): &(usize, usize)| self.files[*file].types.iter().position(|(start, _)| start == at).map(|i| (name(*file), i));
+        Taken {
+            open: self.open.iter().map(id).collect(),
+            dropped: self.dropped.iter().map(|(key, i)| (id(key), *i)).collect(),
+            aside: self.aside.iter().map(id).collect(),
+            unmarked: self.unmarked.iter().map(id).collect(),
+            unshared: self.unshared.iter().map(|((file, ..), words)| (name(*file), words.clone())).collect(),
+            partial: self.partial.iter().filter_map(nth).collect(),
+            plain: self.plain.iter().map(|&file| name(file)).collect(),
+            each_type: self.each_type,
+            const_eval: self.const_eval,
+        }
+    }
+
+    /// Take back exactly that, as far as this text still has it.
+    fn suppose(&mut self, taken: &Taken) {
+        let keys: BTreeMap<Id, usize> = self.entries.iter().enumerate().map(|(key, e)| ((e.verdict.file.clone(), e.verdict.id.clone()), key)).collect();
+        let files: BTreeMap<&str, usize> = self.files.iter().enumerate().map(|(i, file)| (file.name.as_str(), i)).collect();
+        let known = |ids: &BTreeSet<Id>| ids.iter().filter_map(|id| keys.get(id).copied()).collect::<BTreeSet<usize>>();
+        let type_at = |(name, i): &(String, usize)| files.get(name.as_str()).and_then(|&file| Some((file, self.files[file].types.get(*i)?.0)));
+        let of_threads = |(name, words): &(String, String)| {
+            let &file = files.get(name.as_str())?;
+            let (start, end, words) = thread_impls(&self.files[file].plain).into_iter().find(|(_, _, there)| there == words)?;
+            Some(((file, start, end), words))
+        };
+        let dropped = taken.dropped.iter().filter_map(|(id, i)| keys.get(id).filter(|&&key| *i < self.entries[key].rules.len()).map(|&key| (key, *i)));
+        let sets = (known(&taken.open), dropped.collect(), known(&taken.aside), known(&taken.unmarked), taken.unshared.iter().filter_map(of_threads).collect());
+        let of_types = (taken.partial.iter().filter_map(type_at).collect(), taken.plain.iter().filter_map(|name| files.get(name.as_str()).copied()).collect());
+        (self.open, self.dropped, self.aside, self.unmarked, self.unshared) = sets;
+        (self.partial, self.plain) = of_types;
+        (self.each_type, self.const_eval) = (taken.each_type, taken.const_eval);
+    }
+
+    fn keep_rounds(&self) {
+        let Some(folder) = &self.past else { return };
+        let steps: Vec<Taken> = self.rounds.windows(2).map(|pair| pair[1].since(&pair[0])).collect();
+        if steps != self.expected {
+            let key = self.names[PLAIN].trim_end_matches("_safe");
+            foresight::save(&folder.join(format!("rounds-{key}.json")), &steps);
+        }
     }
 
     fn build_marked(&mut self, build: &Build) -> Result<crate::rattle::Verdict, Unavailable> {
