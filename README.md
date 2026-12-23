@@ -26,6 +26,15 @@ You don't change the file or write a proof. The first check of a small file take
 
 A generic function's "never panics" assumes the same of its type parameters' methods. None of this covers running out of stack or memory. Functions that never return are covered only by `--ends`. The proof is about Rattle's build of the code, not `rustc`'s, and Rattle is a research preview with known holes.
 
+The proof is about a build where an overflow panics, `debug_assert!` runs and a panic ends the program. **Cargo's `dev` and `release` profiles aren't such builds.** `release` lets overflows wrap and leaves out `debug_assert!`, and both unwind after a panic. Safe Rust has no undefined behavior in any build. But unsafe code that counts on one of the three can be proved safe and still go wrong in yours, and so can an `ensures` when an overflow wraps. To run what was proved, put this in the `Cargo.toml` of your program:
+
+```toml
+[profile.release]
+overflow-checks = true
+debug-assertions = true
+panic = "abort"
+```
+
 ## Rules
 
 Write a rule in a comment right above a function or a loop. `rustc` ignores it.
