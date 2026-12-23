@@ -448,8 +448,9 @@ pub fn roxify(name: &str, path: &Path, build: &Build) -> Result<Made, Unavailabl
     let mut next = (second, after);
     let mut best = if answers(&next.1) > answers(&before) { next.clone() } else { (first.clone(), before.clone()) };
     for _ in 0..ROUNDS {
-        let places: Vec<Place> = next.1.refused.iter().chain(&next.1.left_out).cloned().collect();
-        if !next.0.remove(&places) {
+        // What stops the whole check goes first. A check can do without the rest, so that goes only if it wins something.
+        let (refused, left_out) = (next.1.refused.clone(), next.1.left_out.clone());
+        if !next.0.remove(&refused) && !next.0.remove(&left_out) {
             break;
         }
         next.1 = check::check(Arc::new(Crate { files: next.0.files.clone(), ..(*original).clone() }), build, false, false)?;

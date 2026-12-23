@@ -219,6 +219,28 @@ fn outside(items: &[Token], at: usize) -> bool {
     items[..at].iter().filter(|t| t.kind == Kind::Mark).map(depth).sum::<i32>() == 0
 }
 
+/// Whether a name is in a group of a `use` that starts somewhere, as `alloc` is in `use other::{alloc::Layout}`.
+fn in_group(items: &[Token], at: usize) -> bool {
+    let mut i = at;
+    while i > 0 {
+        i -= 1;
+        if items[i].is("}") {
+            let mut depth = 1;
+            while i > 0 && depth > 0 {
+                i -= 1;
+                depth += i32::from(items[i].is("}")) - i32::from(items[i].is("{"));
+            }
+        } else if items[i].is("{") {
+            if i >= 2 && items[i - 1].is("::") && items[i - 2].is_word() {
+                return true;
+            }
+        } else if !(items[i].is_word() || items[i].is_in(&["::", ",", "*"])) || items[i].is("use") {
+            return false;
+        }
+    }
+    false
+}
+
 /// The libraries that a crate's root brings in with `extern crate alloc;`. In every file, `crate::alloc` is then that one.
 pub fn libraries(root: &[char]) -> Vec<String> {
     let items = tokens(root);
@@ -247,7 +269,7 @@ pub fn as_module(text: &[char], is_root: bool, libraries: &[String]) -> Text {
             if of_crate {
                 blank(&mut made, items[i - 2].start..token.start);
             }
-            let follows = i >= 2 && items[i - 1].is("::") && items[i - 2].is_word();
+            let follows = i >= 2 && items[i - 1].is("::") && items[i - 2].is_word() || in_group(&items, i);
             if of_crate || !follows || items[i - 2].is_in(&["use", "in", "as", "return", "impl", "for", "dyn", "mut"]) {
                 blank(&mut made, token.start..token.end);
                 made[token.start..token.start + 3].copy_from_slice(&['s', 't', 'd']);

@@ -183,6 +183,10 @@ fn names_of_the_standard_library() {
     let module = |code: &str, is_root| squeezed(&as_module(&text(code), is_root, &libraries(&text("extern crate alloc; extern crate core as other;"))));
     let code = "#![no_std] extern crate alloc; use core::fmt; fn f(x: ::core::u8) { a::core::b(); alloc::vec![] }";
     assert_eq!(module(code, true), "use std ::fmt; fn f(x: ::std ::u8) { a::core::b(); std ::vec![] }");
+    // Inside a group, it is a module of what comes before.
+    let code = "use alloc::{fmt::{self, Write}, alloc::{dealloc, Layout}, vec::Vec}; use {core::fmt, a::core::b}; fn f() { alloc::f(); }";
+    let made = "use std ::{fmt::{self, Write}, alloc::{dealloc, Layout}, vec::Vec}; use {std ::fmt, a::core::b}; fn f() { std ::f(); }";
+    assert_eq!(module(code, false), made);
     assert_eq!(module("#[rustfmt::skip] mod a;", false), "mod a;");
     assert_eq!(module("mod core; use core::x;", false), "mod core; use core::x;");
     assert_eq!(module("use crate::alloc::a; use crate::core::b; f(x::crate::alloc::c);", false), "use std ::a; use crate::core::b; f(x::crate::alloc::c);");
