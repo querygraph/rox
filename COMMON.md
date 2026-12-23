@@ -103,6 +103,10 @@ Vox's checks of its own report, such as both kernels and no axioms, stay in Vox'
 - **Rox from Vox:** an input that breaks a rule, `--only`, a worker that stays up between checks, and an offline image in the VSIX.
 - **Vox from Rox:** what a function does without any rule, the verdict on every function at once, and a cache that also keeps failures, so that asking again about code that fails is quick.
 
+## When a verdict goes stale
+
+A verdict goes when any file that it depends on has other bytes. VS Code's file watchers can miss a change, so the core also compares the files every few seconds while it shows a verdict. This came up when Rox began to answer from memory in 0.05 seconds, before a new watcher was up.
+
 ## Exit status
 
 Both tools give 0 if everything is proved. They give 1 if there is an answer and it is anything else, which includes code that the tool can't read. They give 2 if there is no answer, because a tool is missing, failed or ran out of time. A run that someone stops gives neither 0 nor 1.

@@ -91,6 +91,15 @@ async function run() {
   await execute('toy.forgetRule')
   assert.deepEqual(problems(), [])
 
+  // A change right after the verdict, before the system watches the files, makes it stale too.
+  for (const text of ['one', 'two', 'three', 'four']) {
+    assert.equal((await until(async () => { const r = await check('first'); return r?.verdict === 'proved' && r }, 'no verdict')).rule, 'approved')
+    require('node:fs').writeFileSync(path.join(folder, 'toy.project'), text)
+    await until(async () => /Verify first/.test(await title('first')), 'a stale verdict stayed after a quick change')
+  }
+  await fs.rm(path.join(folder, 'toy.project'))
+  await until(async () => (await check('first'))?.verdict === 'proved', 'no verdict without the project file')
+
   await execute('toy.drop')
   assert.match(await title('first'), /Verify first/)
 

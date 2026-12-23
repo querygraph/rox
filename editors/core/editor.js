@@ -21,6 +21,10 @@ function visible(file) {
   if (open) return {text: open.getText(), dirty: open.isDirty}
 }
 
+// VS Code's watchers can miss a change, above all when they are new. So we also compare the files for as long as a result is shown:
+// first after this many milliseconds, then at this interval, or more seldom if reading the files is slow.
+const FIRST = 500, OFTEN = 3000
+
 const toRange = (content, place) => {
   const [from, to] = text.range(content, place)
   return new vscode.Range(...from, ...to)
@@ -76,6 +80,7 @@ async function install(context, adapter) {
     state = undefined
     previous?.abort.abort()
     previous?.watches?.forEach(watch => watch.dispose())
+    clearTimeout(previous?.timer)
     diagnostics.clear()
     results.reset(reason)
     update()
@@ -89,12 +94,20 @@ async function install(context, adapter) {
   }
 
   // The system can report a write late, or a write of the same text. Only other bytes make a result stale.
-  async function written(uri) {
-    const now = state
-    if (!now?.snapshot?.watched.has(uri.fsPath)) return invalidate(uri)
+  async function compare(now) {
     const same = await now.capture().then(taken => snapshots.same(now.snapshot, taken), () => false)
-    if (!same && state === now) invalidate(uri)
+    if (!same && state === now) now.snapshot.watched.forEach(file => invalidate(vscode.Uri.file(file)))
   }
+
+  function keepComparing(now, wait) {
+    now.timer = setTimeout(async () => {
+      const start = performance.now()
+      await compare(now)
+      if (state === now) keepComparing(now, Math.max(OFTEN, 20 * (performance.now() - start)))
+    }, wait)
+  }
+
+  const written = uri => state?.snapshot?.watched.has(uri.fsPath) ? compare(state) : invalidate(uri)
 
   function report(problems, snapshot) {
     const grouped = new Map()
@@ -214,6 +227,7 @@ async function install(context, adapter) {
       const found = result.functions[item.id]
       Object.assign(attempt, {result, running: false, seconds: (performance.now() - started) / 1000})
       log.appendLine('  ' + found.sentence + ' · ' + attempt.seconds.toFixed(1) + ' s')
+      keepComparing(attempt, FIRST)
       show(attempt)
       return {id: item.id, verdict: found.verdict, sentence: found.sentence, rule: standing(rule(), approved()),
         title: attempt.title, digest: rule()?.digest, problems: problems(attempt), facts: found.facts, seconds: attempt.seconds}
@@ -239,6 +253,7 @@ async function install(context, adapter) {
   subscribe(status, diagnostics, log, outline,
     vscode.languages.registerCodeLensProvider({scheme: 'file', pattern: '**/*' + adapter.extension}, outline),
     window.onDidChangeActiveTextEditor(update),
+    window.onDidChangeWindowState(now => { if (now.focused && state?.result) compare(state) }),
     workspace.onDidChangeTextDocument(e => { if (e.contentChanges.length) invalidate(e.document.uri) }),
     workspace.onDidCloseTextDocument(doc => invalidate(doc.uri)),
     workspace.onDidChangeConfiguration(e => {
@@ -247,7 +262,7 @@ async function install(context, adapter) {
       outline.clear()
       reset('Settings changed · verify again')
     }),
-    {dispose: () => { state?.watches?.forEach(watch => watch.dispose()); state?.abort.abort(); adapter.dispose?.() }})
+    {dispose: () => { state?.watches?.forEach(watch => watch.dispose()); clearTimeout(state?.timer); state?.abort.abort(); adapter.dispose?.() }})
   register('verifyFunction', (...args) => verify(false, ...args))
   register('selectFunction', () => verify(true))
   register('approveRule', async () => {

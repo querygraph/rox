@@ -47,7 +47,7 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
 | Real crates | `rox-dev trial`. RESULTS.md has the table. |
 | The packaged extension, and the core with a toy language, in a real VS Code | `editors/vscode/test/try.js`, about 20 seconds once the proofs are remembered |
-| A verdict stays when a file is written again with the same text, and goes when it changes | `editors/core/test/toy/host.js` |
+| A verdict stays when a file is written again with the same text, and goes when it changes, even if VS Code's watcher misses that | `editors/core/test/toy/host.js` |
 | Approvals that a build can check | `rox check --approved`, `rox/tests/all/answers.rs` |
 
 `cargo test` in `rox/` and `node editors/vscode/build.js` run the tests that need no container.
@@ -102,6 +102,10 @@ Two crates are built each time. One is the author's files as they are, which dec
 - The default tactic needs `proofs/Lib.antt`. Invariants go in `proofs/Invariants.antt`, and a loop is named after its label, its `for` variable or the first variable of its condition.
 - `#![targets("x86_64-linux")]` makes `usize` 64 bits. Without it, each goal must also hold for 32.
 - In AnTT, unsigned subtraction stops at 0, so `rules.rs` refuses it.
+
+### About this machine
+
+- The shell here is zsh, and `set -e` didn't stop a script there. Chain a commit to its checks with `&&`.
 
 ### Known gaps
 
