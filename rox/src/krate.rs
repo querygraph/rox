@@ -1,6 +1,6 @@
 //! Find the files that a crate is made of.
 
-use crate::source::{Text, get, put, says, string, text, tokens};
+use crate::source::{Text, blank, get, put, says, string, text, tokens};
 use crate::{Unavailable, at, cargo, conditions};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -16,6 +16,8 @@ pub struct Crate {
     pub root: String,
     /// Each file's path below the folder, and its text.
     pub files: Vec<(String, Text)>,
+    /// Where the marked copy of a file goes, if `#[path]` gave its module a file of another name. Rattle looks there.
+    pub places: Vec<(String, String)>,
     pub edition: String,
     pub features: Vec<String>,
     /// With its version, if it is a dependency.
@@ -33,6 +35,18 @@ pub struct Crate {
 }
 
 impl Crate {
+    /// Where a file goes in a marked copy. There, Rattle looks for `a.rt` and not for `a/mod.rt`.
+    pub fn marked_name(&self, name: &str) -> String {
+        if name == self.root {
+            return "lib.rt".to_string();
+        }
+        match (self.places.iter().find(|(file, _)| file == name), name.strip_suffix(".rs")) {
+            (Some((_, place)), _) => place.clone(),
+            (None, Some(stem)) => format!("{}.rt", stem.strip_suffix("/mod").unwrap_or(stem)),
+            _ => name.to_string(),
+        }
+    }
+
     /// All the crates that it uses, itself or through others.
     pub fn closure(&self) -> Vec<Arc<Crate>> {
         let (mut found, mut waiting): (Vec<Arc<Crate>>, Vec<_>) = (vec![], self.uses.iter().map(|(_, c)| c.clone()).collect());
@@ -151,6 +165,16 @@ fn read(root: &Path, package: Option<&Path>, visible: &Visible) -> Result<Crate,
     Ok(made)
 }
 
+/// The text without each `#[path]` of a module in a file. In a marked copy, a file goes where Rattle looks without one.
+pub fn without_paths(text: &[char]) -> Text {
+    let mut made = text.to_vec();
+    let items = tokens(text);
+    for at in modules(text).into_iter().filter_map(|(_, given)| given).map(|(_, at)| at) {
+        blank(&mut made, items[at].start..items[at + 5].end);
+    }
+    made
+}
+
 /// A path without `..`.
 fn clean(path: &Path) -> PathBuf {
     let mut made = PathBuf::new();
@@ -216,7 +240,7 @@ fn used(i: usize, all: &[cargo::Found], visible: &Visible, made: &mut Vec<(usize
 }
 
 fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Unavailable> {
-    fn add(made: &mut Crate, path: &Path, children: &Path, visible: &Visible) -> Result<(), Unavailable> {
+    fn add(made: &mut Crate, path: &Path, children: &Path, names: &str, visible: &Visible) -> Result<(), Unavailable> {
         let name = relative(path, &made.folder);
         if get(&made.files, &name).is_some() {
             return Ok(());
@@ -228,16 +252,32 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
         // A module whose `cfg` is off has a file that isn't built, such as one for Windows.
         let inside = modules(&conditions::settled(&found, &made.features));
         made.files.push((name, found));
-        for module in inside {
+        for (module, given) in inside {
             let folder = children.join(&module);
-            if let Some(child) = [children.join(format!("{module}.rs")), folder.join("mod.rs")].into_iter().find(|p| p.exists()) {
-                add(made, &child, &folder, visible)?;
+            let names = format!("{names}{module}");
+            if let Some((given, _)) = given {
+                let child = clean(&path.with_file_name(given));
+                if child.exists() {
+                    put_at(made, &child, &names);
+                    add(made, &child, child.parent().unwrap_or(children), &(names + "/"), visible)?;
+                }
+            } else if let Some(child) = [children.join(format!("{module}.rs")), folder.join("mod.rs")].into_iter().find(|p| p.exists()) {
+                put_at(made, &child, &names);
+                add(made, &child, &folder, &(names + "/"), visible)?;
             }
         }
         Ok(())
     }
     let folder = made.folder.clone();
-    add(made, root, &folder, visible)
+    add(made, root, &folder, "", visible)
+}
+
+/// Note where the marked copy of a module's file goes, if the file's own name doesn't say.
+fn put_at(made: &mut Crate, file: &Path, names: &str) {
+    let (name, place) = (relative(file, &made.folder), format!("{names}.rt"));
+    if made.marked_name(&name) != place && get(&made.files, &name).is_none() {
+        made.places.push((name, place));
+    }
 }
 
 fn defaults(manifest: &toml::Table) -> Vec<String> {
@@ -253,21 +293,20 @@ fn defaults(manifest: &toml::Table) -> Vec<String> {
     chosen
 }
 
-/// The names in `mod name;`, as their files have them. A module inside another's braces is left to Rattle to look for.
-fn modules(text: &[char]) -> Vec<String> {
+/// The names in `mod name;`, and the file that `#[path]` gives, with its place among the words. A module inside another's braces is left to Rattle to look for.
+fn modules(text: &[char]) -> Vec<(String, Option<(String, usize)>)> {
     let items = tokens(text);
-    (0..items.len()).filter(|&i| items[i].is("mod") && says(&items, i + 2, &[";"])).map(|i| items[i + 1].text.trim_start_matches("r#").to_string()).collect()
-}
-
-/// Where a file goes in a marked copy. There, Rattle looks for `a.rt` and not for `a/mod.rt`.
-pub fn marked_name(name: &str, root: &str) -> String {
-    if name == root {
-        return "lib.rt".to_string();
+    let (mut found, mut given) = (vec![], None);
+    for i in 0..items.len() {
+        if says(&items, i, &["#", "[", "path", "="]) && says(&items, i + 5, &["]"]) {
+            given = Some((items[i + 4].text.trim_matches('"').to_string(), i));
+        } else if items[i].is("mod") && says(&items, i + 2, &[";"]) {
+            found.push((items[i + 1].text.trim_start_matches("r#").to_string(), given.take()));
+        } else if items[i].is_in(&[";", "{", "}"]) {
+            given = None;
+        }
     }
-    match name.strip_suffix(".rs") {
-        Some(stem) => format!("{}.rt", stem.strip_suffix("/mod").unwrap_or(stem)),
-        None => name.to_string(),
-    }
+    found
 }
 
 /// A crate's files as an editor would have them, for a test.

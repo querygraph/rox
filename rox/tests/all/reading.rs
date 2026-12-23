@@ -322,3 +322,21 @@ fn modules_for_other_targets() {
     let names: Vec<String> = rox::krate::find(&root, &Default::default()).unwrap().files.into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["lib.rs", "ours.rs", "plain.rs"]);
 }
+
+/// `#[path]` gives a module a file of another name. Its marked copy goes where Rattle looks for the module.
+#[test]
+fn modules_with_a_path() {
+    let folder = crate::Folder::default();
+    let root = folder.write("src/lib.rs", "#[path = \"runtime.rs\"]\npub mod private;\nmod a;\n");
+    folder.write("src/runtime.rs", "mod inner;\n");
+    folder.write("src/inner.rs", "");
+    folder.write("src/a/mod.rs", "#[cfg(unix)]\n#[path = \"../shared/b.rs\"]\nmod b;\n");
+    folder.write("src/shared/b.rs", "");
+    folder.write("Cargo.toml", "[package]\nname = \"a\"\nedition = \"2024\"\n");
+    let found = rox::krate::find(&root, &Default::default()).unwrap();
+    let names: Vec<(&str, String)> = found.files.iter().map(|(n, _)| (n.as_str(), found.marked_name(n))).collect();
+    let expected = [("lib.rs", "lib.rt"), ("runtime.rs", "private.rt"), ("inner.rs", "private/inner.rt"), ("a/mod.rs", "a.rt"), ("shared/b.rs", "a/b.rt")];
+    assert_eq!(names, expected.map(|(n, m)| (n, m.to_string())));
+    let shown: String = rox::krate::without_paths(&found.files[0].1).iter().collect();
+    assert_eq!(shown.split_whitespace().collect::<Vec<_>>().join(" "), "pub mod private; mod a;");
+}

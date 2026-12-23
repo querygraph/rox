@@ -7,7 +7,7 @@
 use crate::explain;
 use crate::file::{File, ids};
 use crate::foresight::{self, AHEAD, Call, Id, Taken};
-use crate::krate::{Crate, marked_name};
+use crate::krate::{Crate, without_paths};
 use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
@@ -215,7 +215,7 @@ impl Check {
     /// What Rattle puts before the names of a file's functions.
     fn module(&self, file: usize) -> String {
         let name = &self.files[file].name;
-        if *name == self.of.root { String::new() } else { marked_name(name, "").trim_end_matches(".rt").replace('/', "-") + "-" }
+        if *name == self.of.root { String::new() } else { self.of.marked_name(name).trim_end_matches(".rt").replace('/', "-") + "-" }
     }
 
     fn note(&mut self, note: impl Into<String>) {
@@ -863,7 +863,11 @@ impl Check {
         for file in 0..self.files.len() {
             let name = self.files[file].name.clone();
             if self.plain.contains(&file) {
-                files.insert(name, string(&self.plain_copy(file).text));
+                let place = match self.of.places.iter().find(|(of, _)| *of == name) {
+                    Some((_, place)) => place.replace(".rt", ".rs"),
+                    None => name,
+                };
+                files.insert(place, string(&without_paths(&self.plain_copy(file).text)));
                 continue;
             }
             let (made, mut marks) = self.without_aside(file, &self.files[file].text);
@@ -882,7 +886,7 @@ impl Check {
                     self.mark(key, &mut marks, &mut given);
                 }
             }
-            let (target, copy) = (marked_name(&name, &self.of.root), Copy::new(&made, marks));
+            let (target, copy) = (self.of.marked_name(&name), Copy::new(&without_paths(&made), marks));
             files.insert(target.clone(), string(&copy.text));
             copies.push((format!("src/{target}"), (file, copy)));
         }
