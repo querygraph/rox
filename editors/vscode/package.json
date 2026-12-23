@@ -3,6 +3,11 @@
   "displayName": "Rox for Rust",
   "description": "Ask whether a Rust function is safe, whether it can panic, and whether it keeps its rules.",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/querygraph/rox.git"
+  },
   "private": true,
   "name": "rox",
   "engines": {

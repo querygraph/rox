@@ -30,7 +30,7 @@ The core and COMMON.md live here. The Vox session owns Vox's adapter and a hashe
 
 ## Where it stands
 
-All five milestones work on the cases below. `rox/` is a Rust crate with two programs: `rox`, and `rox-dev` for those who work on it. The source is local: **this repository has no remote and isn't published**, and nobody has asked for that yet. The prover's file is public, as the section on publishing says.
+All five milestones work on the cases below. `rox/` is a Rust crate with two programs: `rox`, and `rox-dev` for those who work on it. The source is public at [querygraph/rox](https://github.com/querygraph/rox), under the MIT licence, and so is the prover's file. The section on publishing says what isn't.
 
 | Works, seen against real Rattle | Evidence |
 |---|---|
@@ -126,7 +126,9 @@ Colima shares only some folders of this Mac, and `~/src/rox` isn't one, so files
 
 ## Publishing
 
-On 2026-12-22 the user was asked whether and where to publish the prover's file, and answered "querygraph.github.io/rox" and "to publish files". So the public repository `querygraph/rox` has one branch, `gh-pages`, with the file in two parts, a page, the licences, and the sources of BusyBox and musl. It has none of Rox's source, and neither the program nor the VSIX. Those still need the user's yes.
+On 2026-12-22 the user was asked whether and where to publish the prover's file, and answered "querygraph.github.io/rox" and "to publish files". So the public repository `querygraph/rox` has a branch `gh-pages`, with the file in two parts, a page, the licences, and the sources of BusyBox and musl.
+
+Later that day the user said "MIT License, publish to the public rox repo", so `main` is there too, with its history. There is no release, no built program or VSIX, and nothing on crates.io or the Marketplace. Those still need the user's yes.
 
 To publish a new file: run `rox-dev pack`, rebuild Rox, try it with `ROX_SITE=file://FOLDER rox setup`, then add the new parts to that branch and update its page. Keep the old parts, since a Rox that is out there asks for its own. If `BASE` in `rox-dev.rs` changes, the sources there have to change with it. Commit with GitHub's no-reply address.
 
@@ -138,5 +140,5 @@ To publish a new file: run `rox-dev pack`, rebuild Rox, try it with `ROX_SITE=fi
 - Never edit the author's Rust file. Marks go in the private copy.
 - Say what a proof covers: Rattle's build and not `rustc`'s, no stack or memory limits, and a research preview with known holes.
 - Plain words, small modules, one implementation of each idea.
-- Pushing, a public repository, a release or a Marketplace listing need the user's yes.
+- A release, crates.io or a Marketplace listing needs the user's yes. This repository is public, so put nothing private in it.
 - Commits end with a `Co-Authored-By` line for the model that wrote them.

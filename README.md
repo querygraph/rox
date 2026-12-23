@@ -62,7 +62,14 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 
 ## Setup
 
-You need Docker, and a Rust toolchain to build Rox with `cargo install --path rox`. Then run `rox setup` once. It downloads one file of 158 MB from [querygraph.github.io/rox](https://querygraph.github.io/rox/), checks it, and has Docker unpack it, which takes 1.4 GB. The file has [Rattle](https://github.com/anthropics/rattle), its proved library and its logic. After that, a check needs no network, and the prover has none. To use a copy that you have, put it in `~/.cache/rox`, or set `ROX_RATTLE` to its path. `ROX_SITE` names another place to download from.
+You need Docker and a Rust toolchain. Install Rox, and then run `rox setup` once:
+
+```
+cargo install --git https://github.com/querygraph/rox rox
+rox setup
+```
+
+It downloads one file of 158 MB from [querygraph.github.io/rox](https://querygraph.github.io/rox/), checks it, and has Docker unpack it, which takes 1.4 GB. The file has [Rattle](https://github.com/anthropics/rattle), its proved library and its logic. After that, a check needs no network, and the prover has none. To use a copy that you have, put it in `~/.cache/rox`, or set `ROX_RATTLE` to its path. `ROX_SITE` names another place to download from.
 
 To make the file yourself, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `cargo run --release --bin rox-dev pack` in `rox/`, which also needs `zstd`. The prover is for x86-64. On an Apple chip, Docker would have to emulate that, which hasn't been tried.
 
@@ -100,3 +107,7 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 | `rox/src/explain.rs` | Turns an open goal into a sentence |
 
 `cargo test` in `rox/` runs the tests that need no container, `rox-dev confirm` compares `tests/files` with saved verdicts from real Rattle, and `editors/vscode/test/try.js` tries the VSIX in VS Code. [RESULTS.md](RESULTS.md) has the first experiment.
+
+## Licence
+
+Rox has the [MIT licence](LICENSE). The prover's file is a separate work: it has Rattle and AnTT under Apache 2.0, BusyBox under GPL 2 and musl under MIT. Their licences are in it, and on [its page](https://querygraph.github.io/rox/) with the sources of the last two.
