@@ -341,6 +341,20 @@ fn modules_with_a_path() {
     assert_eq!(shown.split_whitespace().collect::<Vec<_>>().join(" "), "pub mod private; mod a;");
 }
 
+/// `#[path]` can lead out of `src`, but not out of the crate.
+#[test]
+fn a_module_beside_src() {
+    let folder = crate::Folder::default();
+    folder.write("Cargo.toml", "[package]\nname = \"a\"\nedition = \"2024\"\n");
+    let root = folder.write("src/lib.rs", "#[path = \"../more/b.rs\"]\nmod b;\n");
+    folder.write("more/b.rs", "");
+    let names: Vec<String> = rox::krate::find(&root, &Default::default()).unwrap().files.into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["lib.rs", "../more/b.rs"]);
+    folder.write("src/lib.rs", "#[path = \"../steps\"]\nmod b;\n");
+    folder.write("steps", "");
+    assert!(rox::krate::find(&root, &Default::default()).is_err());
+}
+
 /// Rattle would look for the file of a module that is off. The attribute mustn't fall to the next item.
 #[test]
 fn a_module_that_is_off_is_not_looked_for() {

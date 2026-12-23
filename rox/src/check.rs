@@ -4,6 +4,7 @@
 //! never to panic, or to panic only when its rule says so. A function that breaks its promise loses it, and we
 //! check again, now with its callers warned. We stop at the first build that proves all that is still promised.
 
+use crate::conditions::settled;
 use crate::explain;
 use crate::file::{File, ids};
 use crate::foresight::{self, AHEAD, Call, Id, Taken};
@@ -94,6 +95,8 @@ pub struct Check {
     cuts: Cuts,
     /// The crates that Rattle couldn't read, and what the others lost.
     absent: Vec<(String, Arc<Crate>)>,
+    /// Files where Rattle stopped at something that a `cfg` turns off. Their copies go without what is off.
+    settled: BTreeSet<usize>,
     /// Each place outside a body that Rattle can't read, by its file and offset.
     unread: Vec<(String, usize)>,
     /// The plain copy that Rattle took, and the marked one if it did.
@@ -186,6 +189,7 @@ impl Check {
             lost: None,
             cuts: vec![],
             absent: vec![],
+            settled: BTreeSet::new(),
             unread: vec![],
             proved: None,
             open: BTreeSet::new(),
@@ -762,7 +766,10 @@ impl Check {
     }
 
     fn plain_copy(&self, file: usize) -> Copy {
-        let (made, marks) = self.without_aside(file, &without_off_modules(&self.files[file].plain, &self.of.features));
+        let (made, marks) = {
+            let (plain, features) = (&self.files[file].plain, &self.of.features);
+            self.without_aside(file, &if self.settled.contains(&file) { settled(plain, features) } else { without_off_modules(plain, features) })
+        };
         Copy::new(&made, marks)
     }
 
@@ -779,11 +786,17 @@ impl Check {
 
     /// Set aside each function with a problem in its body. If there is none, say what stopped us, and return false.
     fn set_aside(&mut self, problems: &[Problem]) -> bool {
-        let (before, mut stops, mut places) = (self.aside.len() + self.unshared.len(), vec![], vec![]);
+        let (before, mut stops, mut places) = (self.aside.len() + self.unshared.len() + self.settled.len(), vec![], vec![]);
         for problem in problems {
             let name = problem.file.strip_prefix("src/").unwrap_or(&problem.file);
-            let file = self.files.iter().position(|f| f.name == name);
+            let file = self.files.iter().position(|f| f.name == name || f.name.strip_prefix("../") == Some(name));
             let offset = file.map_or(0, |file| self.plain_copies[file].original(problem.line, problem.column));
+            if let Some(file) = file.filter(|&file| self.is_off(file, offset)) {
+                if self.settled.insert(file) {
+                    self.note(format!("A `cfg` turns off {name} line {}, which Rattle can't read. Rox left out what is off in that file.", problem.line));
+                }
+                continue;
+            }
             let owner = file.and_then(|file| self.owner(file, offset));
             if let Some(key) = owner.filter(|&key| !problem.goals.is_empty() || offset > self.entries[key].function.body) {
                 self.aside.insert(key);
@@ -803,12 +816,20 @@ impl Check {
                 }
             }
         }
-        if self.aside.len() + self.unshared.len() > before || places.len() >= stops.len() && !places.is_empty() && self.leave_out_items(places, &stops) {
+        if self.aside.len() + self.unshared.len() + self.settled.len() > before
+            || places.len() >= stops.len() && !places.is_empty() && self.leave_out_items(places, &stops)
+        {
             return true;
         }
         self.report.refused.extend(stops);
         self.note("Rattle gives no verdict on this crate, so nothing else in it is confirmed.");
         false
+    }
+
+    /// Whether a `cfg` turns off what is at this place, and the copy still had it.
+    fn is_off(&self, file: usize, offset: usize) -> bool {
+        let File { plain, text, .. } = &self.files[file];
+        !self.settled.contains(&file) && offset < text.len() && text[offset].is_whitespace() && !plain[offset].is_whitespace()
     }
 
     /// Set aside the functions that a macro of this crate wrote where the problem is. False if that sets nothing new aside.

@@ -263,3 +263,16 @@ fn a_field_whose_drop_may_panic() {
     let never = report("\nstruct T { a: A }\nfn f() {}\n", false, |_| yes(), |_| no(vec![goal.clone()]));
     assert_eq!((panics(&never), never.builds), (vec!["unknown"], 2));
 }
+
+/// Rattle reads what a `cfg` turns off, and can stop there. Nothing of it is built, so Rox leaves it out and goes on.
+#[test]
+fn what_is_off_and_refused() {
+    let code = "#[cfg(windows)]\nunion U { a: u8 }\nfn f() {}\n";
+    let answer = |text: &str| if text.contains("union") { no(vec![problem("unions aren't supported yet", "src/file.rs", 2, 1)]) } else { yes() };
+    let one = report(code, false, answer, |_| yes());
+    assert_eq!((panics(&one), one.builds, one.refused.len()), (vec!["never"], 2, 0));
+    assert!(one.notes.iter().any(|note| note.contains("turns off file.rs line 2")), "{:?}", one.notes);
+    // What is on goes only as an item that Rattle can't read, and Rox says that.
+    let on = report(&code.replace("windows", "unix"), false, answer, |_| yes());
+    assert!(on.notes.iter().any(|note| note.contains("left that out")) && !on.notes.iter().any(|note| note.contains("turns off")), "{:?}", on.notes);
+}

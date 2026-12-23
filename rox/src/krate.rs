@@ -260,6 +260,10 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
         if get(&made.files, &name).is_some() {
             return Ok(());
         }
+        // Rattle gets the crate in a folder of its own, where no other file ends in `.rs`.
+        if name.starts_with("../../") || !name.ends_with(".rs") {
+            return Err(Unavailable(format!("{} is a module of this crate, and Rox can't hand it to Rattle from there.", path.display())));
+        }
         let found = match visible.get(&*path.to_string_lossy()) {
             Some(shown) => text(shown),
             None => text(&read_text(path)?),

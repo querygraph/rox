@@ -392,7 +392,7 @@ impl Place {
     }
 
     fn files(&self) -> Result<Vec<(String, String)>, Unavailable> {
-        let mut found: Vec<(String, String)> = self.package.files.iter().map(|(path, text)| (format!("src/{path}"), text.clone())).collect();
+        let mut found: Vec<(String, String)> = self.package.files.iter().map(|(path, text)| (beside_src(path), text.clone())).collect();
         found.push(("proofs/Lib.antt".to_string(), TACTIC.to_string()));
         if !self.package.invariants.is_empty() {
             found.push(("proofs/Invariants.antt".to_string(), self.package.invariants.replace("THIS_CRATE", &self.name)));
@@ -401,6 +401,11 @@ impl Place {
         found.push(("needs".to_string(), self.uses.values().map(|u| u.hash.as_str()).collect::<Vec<_>>().join("\n")));
         Ok(found)
     }
+}
+
+/// A file of the crate goes below `src`, or beside it if `#[path]` leads out of there. `krate.rs` lets none go further.
+fn beside_src(path: &str) -> String {
+    path.strip_prefix("../").map_or_else(|| format!("src/{path}"), str::to_string)
 }
 
 /// A word that nothing else has.
