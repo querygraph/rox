@@ -81,11 +81,25 @@ pub struct Report {
     pub aside: Vec<Aside>,
     /// How each rule in an exported file stands.
     pub approvals: Vec<Approval>,
+    /// Places outside a body that Rattle can't read, which Rox left out with what needs them.
+    #[serde(skip)]
+    pub left_out: Vec<Place>,
     pub builds: usize,
 }
 
 impl Report {
     pub fn new(folder: String, sources: Map<String, Value>) -> Report {
-        Report { format: "rox-check-1", folder, sources, functions: vec![], refused: vec![], notes: vec![], aside: vec![], approvals: vec![], builds: 0 }
+        Report {
+            format: "rox-check-1",
+            folder,
+            sources,
+            functions: vec![],
+            refused: vec![],
+            notes: vec![],
+            aside: vec![],
+            approvals: vec![],
+            left_out: vec![],
+            builds: 0,
+        }
     }
 }

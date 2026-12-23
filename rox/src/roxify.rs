@@ -1,0 +1,537 @@
+//! Make a copy of a crate that Rattle can check, for a project to use in its place.
+//!
+//! The project's own Cargo.toml chooses the copy, with `[patch]`. Then `rustc` builds what was proved, and not something else.
+//! Two things change. An unchecked operation becomes a checked one: where the original has undefined behavior, the copy panics.
+//! And an `impl` that Rattle can't read goes, or a macro's call that writes one. Without this module, Rox may not do that alone, since
+//! what stays could mean something else to `rustc`. Here `rustc` builds the same reduced code, so the proof is about what runs.
+
+use crate::krate::{self, Crate, Visible};
+use crate::rattle::{self, Build};
+use crate::report::{Place, Report};
+use crate::source::{Text, Token, before, blank, body_or_end, closing, functions, says, string, tokens};
+use crate::{Unavailable, at, cargo, check, rounds};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+pub const FOLDER: &str = "roxified";
+/// The file in a copy that says what changed.
+pub const RECORD: &str = "ROXIFIED.md";
+/// The same for programs, such as a registry.
+pub const ABOUT: &str = "roxified.json";
+/// How often to remove what Rattle can't read and check again.
+const ROUNDS: usize = 20;
+/// Cargo's own records of the original, which aren't true of the copy.
+const RECORDS: [&str; 7] = ["target", ".cargo-ok", ".cargo_vcs_info.json", ".cargo-checksum.json", "Cargo.toml.orig", "Cargo.lock", ".git"];
+/// Each unchecked method, its checked twin, and what follows the twin's arguments.
+const METHODS: [(&str, &str, &str); 6] = [
+    ("get_unchecked", "get", ".unwrap()"),
+    ("get_unchecked_mut", "get_mut", ".unwrap()"),
+    ("unwrap_unchecked", "unwrap", ""),
+    ("unchecked_add", "checked_add", ".unwrap()"),
+    ("unchecked_sub", "checked_sub", ".unwrap()"),
+    ("unchecked_mul", "checked_mul", ".unwrap()"),
+];
+/// The same for functions that are called by a path, with the types that the path may end in.
+const FUNCTIONS: [(&str, &str, &[&str]); 3] = [
+    ("from_utf8_unchecked", "from_utf8", &["str", "String"]),
+    ("from_u32_unchecked", "from_u32", &["char"]),
+    ("new_unchecked", "new", &["NonNull", "NonZero", "NonZeroU8", "NonZeroU16", "NonZeroU32", "NonZeroU64", "NonZeroU128", "NonZeroUsize"]),
+];
+const OPEN: [&str; 14] = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Zlib",
+    "Unlicense",
+    "CC0-1.0",
+    "MPL-2.0",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+];
+
+/// Whether a licence is one that lets us change the code. `/` is an old way to say `OR`.
+pub fn is_open(licence: &str) -> bool {
+    let plain = licence.replace('/', " OR ").replace(['(', ')'], " ").replace(" WITH LLVM-exception", "");
+    // Each part that `AND` joins has to be open, and one choice of an `OR` is enough. With both, this asks for more than it must.
+    !plain.trim().is_empty() && plain.split(" AND ").all(|part| part.split(" OR ").any(|one| OPEN.contains(&one.trim())))
+}
+
+/// The text with checked operations, and the line of each change. `own` are the functions that the crate has itself.
+pub fn checked(from: &[char], own: &[String]) -> (Text, Vec<usize>) {
+    let items = tokens(from);
+    let mut edits: Vec<(usize, usize, &str)> = vec![];
+    let mut lines = vec![];
+    let line = |item: &Token| from[..item.start].iter().filter(|c| **c == '\n').count() + 1;
+    for (i, item) in items.iter().enumerate() {
+        if !item.is_word() || !says(&items, i + 1, &["("]) || i == 0 || own.contains(&item.text) {
+            continue;
+        }
+        let after = items[closing(&items, i + 1)].end;
+        let twin = if items[i - 1].is(".") {
+            METHODS.iter().find(|m| item.is(m.0)).map(|m| (m.1, m.2))
+        } else if says(&items, i - 1, &["::"]) && i > 1 {
+            FUNCTIONS.iter().find(|f| item.is(f.0) && items[i - 2].is_in(f.2)).map(|f| (f.1, ".unwrap()"))
+        } else {
+            None
+        };
+        if let Some((name, end)) = twin {
+            edits.push((item.start, item.end, name));
+            edits.push((after, after, end));
+            lines.push(line(item));
+        } else if item.is("unreachable_unchecked") && !items[i - 1].is("fn") {
+            let mut first = i;
+            while first > 1 && items[first - 1].is("::") && items[first - 2].is_word() {
+                first -= 2;
+            }
+            edits.push((items[first].start, after, "unreachable!()"));
+            lines.push(line(item));
+        }
+    }
+    // One call may be inside another, so the ends may come in any order.
+    edits.sort_by_key(|e| (e.0, e.1));
+    let (mut made, mut done) = (Text::new(), 0);
+    for (start, end, new) in edits {
+        if start < done {
+            continue;
+        }
+        made.extend_from_slice(&from[done..start]);
+        made.extend(new.chars());
+        done = end;
+    }
+    made.extend_from_slice(&from[done..]);
+    (made, lines)
+}
+
+/// Cargo hides the warnings of a crate from a registry, but not those of a copy. So the copy's root hides them, and no file refuses them.
+pub fn lenient(from: &[char], is_root: bool) -> Text {
+    let (items, mut made) = (tokens(from), from.to_vec());
+    for i in 0..items.len() {
+        if says(&items, i, &["#", "!", "[", "deny", "("]) {
+            blank(&mut made, items[i].start..items[closing(&items, i + 2)].end);
+        }
+    }
+    if is_root { "#![allow(warnings)] ".chars().chain(made).collect() } else { made }
+}
+
+pub struct Made {
+    pub folder: PathBuf,
+    pub changes: Vec<Change>,
+    pub before: Report,
+    pub now: Report,
+    /// Where `rustc` stopped, if a copy that Rattle could check more of didn't build.
+    pub unbuilt: Option<Place>,
+    /// The crate that was copied, with its version.
+    pub name: String,
+}
+
+/// Where a copy is made and tried.
+struct Workshop<'a> {
+    project: &'a Path,
+    partial: &'a Path,
+    each: &'a cargo::Found,
+    original: &'a Crate,
+}
+
+impl Workshop<'_> {
+    fn write(&self, draft: &Draft) -> Result<(), Unavailable> {
+        let to = self.partial.join("copy");
+        let _ = std::fs::remove_dir_all(&to);
+        write(&self.each.folder, &to, &draft.files, &self.original.folder, &draft.changes)
+    }
+
+    /// The folder of the crate's root, from the crate's own.
+    fn source(&self) -> PathBuf {
+        let source = krate::resolve(&self.original.folder);
+        source.strip_prefix(krate::resolve(&self.each.folder)).unwrap_or(Path::new("src")).to_path_buf()
+    }
+
+    /// What the copy is of, what made it, and each change. It says nothing about proofs, since `rox check --json` does.
+    fn about(&self, draft: &Draft) -> Value {
+        let (name, version) = self.each.name.split_once(' ').unwrap_or((&self.each.name, ""));
+        let lock = std::fs::read_to_string(self.project.join("Cargo.lock")).unwrap_or_default().parse::<toml::Table>().unwrap_or_default();
+        let is_it = |p: &&toml::Value| p.get("name").and_then(|n| n.as_str()) == Some(name) && p.get("version").and_then(|v| v.as_str()) == Some(version);
+        let locked = lock.get("package").and_then(|p| p.as_array()).into_iter().flatten().find(is_it);
+        let of_lock = |key: &str| locked.and_then(|p| p.get(key)).and_then(|v| v.as_str());
+        let changes = draft.changes.iter().flat_map(|c| {
+            let file = krate::relative(&self.source().join(&c.file), Path::new(""));
+            let checked =
+                c.checked.iter().map(|line| json!({"file": file, "line": line, "kind": "checked", "item": null, "why": "it had an unchecked operation"}));
+            let removed = c.removed.iter().map(|r| {
+                let kind = if r.has_default { "default" } else { "removed" };
+                json!({"file": file, "line": r.line, "kind": kind, "item": r.words.trim_matches('`'), "why": r.why})
+            });
+            checked.chain(removed).collect::<Vec<_>>()
+        });
+        json!({
+            "format": "roxified-1",
+            "original": {"name": name, "version": version, "source": of_lock("source"), "checksum": of_lock("checksum")},
+            "rox": env!("CARGO_PKG_VERSION"), "rattle": rattle::PROVER["rattle"], "prover": rattle::PROVER["id"],
+            "features": self.each.features, "target": cargo::TARGET, "changes": changes.collect::<Vec<_>>(),
+        })
+    }
+
+    /// Where `rustc` stops, when a small project uses the copy with the same features. This runs build scripts, as any build does.
+    fn errors(&self, draft: &Draft) -> Result<Vec<Place>, Unavailable> {
+        self.write(draft)?;
+        let (name, version) = self.each.name.split_once(' ').unwrap_or((&self.each.name, "*"));
+        let about = format!(
+            "[package]\nname = \"try-a-copy\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n[lib]\npath = \"try.rs\"\n[dependencies.{name}]\nversion = \"={version}\"\ndefault-features = false\nfeatures = {:?}\n[patch.crates-io.{name}]\npath = \"copy\"\n",
+            self.each.features
+        );
+        save(&self.partial.join("Cargo.toml"), &about)?;
+        save(&self.partial.join("try.rs"), "")?;
+        let lock = self.project.join("Cargo.lock");
+        if lock.exists() {
+            std::fs::copy(&lock, self.partial.join("Cargo.lock")).map_err(at(&lock))?;
+        }
+        let done = Command::new("cargo")
+            .args(["check", "--offline", "--quiet", "--message-format=json", "--manifest-path"])
+            .arg(self.partial.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(self.partial.join("target"))
+            .current_dir(self.project)
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .output()
+            .map_err(|_| Unavailable("`rox roxify` needs Cargo.".to_string()))?;
+        if done.status.success() {
+            return Ok(vec![]);
+        }
+        let mut found = vec![];
+        for line in String::from_utf8_lossy(&done.stdout).lines() {
+            let said: Value = serde_json::from_str(line).unwrap_or_default();
+            let message = &said["message"];
+            for span in message["spans"].as_array().into_iter().flatten().filter(|s| message["level"] == "error" && s["is_primary"] == true) {
+                // An error inside a macro counts where the macro is called.
+                let mut span = span;
+                while span["expansion"].is_object() {
+                    span = &span["expansion"]["span"];
+                }
+                let path = krate::resolve(&self.partial.join(span["file_name"].as_str().unwrap_or_default()));
+                let file = krate::relative(&path, &krate::resolve(&self.partial.join("copy").join(self.source())));
+                let line = span["line_start"].as_u64().unwrap_or_default() as usize;
+                found.push(Place { file, line, message: message["message"].as_str().unwrap_or_default().to_string() });
+            }
+        }
+        if found.is_empty() {
+            return Err(Unavailable(format!("Cargo can't build the copy.\n{}", String::from_utf8_lossy(&done.stderr).trim())));
+        }
+        Ok(found)
+    }
+}
+
+/// What changed in one file, by line. Every line stays where it was.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Change {
+    pub file: String,
+    pub checked: Vec<usize>,
+    pub removed: Vec<Removed>,
+}
+
+impl Change {
+    fn is_real(&self) -> bool {
+        !(self.checked.is_empty() && self.removed.is_empty())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Removed {
+    pub line: usize,
+    /// A method's name, or how an item began.
+    pub words: String,
+    /// Whether its trait has a default that does the same work, so that nobody loses anything.
+    pub has_default: bool,
+    /// What Rattle or `rustc` said about it.
+    pub why: String,
+}
+
+/// Where something that may go is, with the comments and attributes before it.
+type Part = (std::ops::Range<usize>, Removed);
+
+/// A crate's files on the way to a copy.
+#[derive(Clone)]
+struct Draft {
+    files: Vec<(String, Text)>,
+    changes: Vec<Change>,
+}
+
+impl Draft {
+    /// How many methods went for the default of their trait. Nobody loses those.
+    fn overrides(&self) -> usize {
+        self.changes.iter().flat_map(|c| &c.removed).filter(|r| r.has_default).count()
+    }
+
+    /// Remove the items at these places. False if there is none that may go.
+    fn remove(&mut self, places: &[Place]) -> bool {
+        let mut any = false;
+        let words: Vec<Vec<Token>> = self.files.iter().map(|(_, t)| tokens(t)).collect();
+        let drops: Vec<String> = words.iter().flat_map(|w| macros_that_drop(w)).collect();
+        for place in places {
+            let Some(at) = self.files.iter().position(|(n, _)| *n == place.file) else { continue };
+            let (file, change) = (&mut self.files[at].1, &mut self.changes[at]);
+            if let Some((part, mut removed)) = removable(file, place, &drops) {
+                blank(file, part);
+                removed.why = place.message.clone();
+                change.removed.push(removed);
+                any = true;
+            }
+        }
+        any
+    }
+}
+
+/// The macros that may write an `impl Drop`. Without one, a value would quietly stop doing what it does at its end.
+fn macros_that_drop(items: &[Token]) -> Vec<String> {
+    let rules = (0..items.len()).filter(|&i| says(items, i, &["macro_rules", "!"]) && i + 3 < items.len());
+    rules.filter(|&i| items[i + 3..closing(items, i + 3)].iter().any(|t| t.is("Drop"))).map(|i| items[i + 2].text.clone()).collect()
+}
+
+/// The method that a line is in.
+fn method(from: &[char], line: usize, has_default: bool) -> Option<Part> {
+    let (items, line_of) = (tokens(from), |offset: usize| from[..offset].iter().filter(|c| **c == '\n').count() + 1);
+    let all: Vec<_> = functions(from).into_iter().filter_map(|f| Some((before(&items, items.iter().position(|t| t.start == f.start)?), f))).collect();
+    // Rattle may name the line of an attribute, which comes before the method.
+    let holds = |from: usize, to: usize| line_of(from) <= line && line <= line_of(to);
+    let (start, one) = all.iter().rfind(|(_, f)| holds(f.start, f.end)).or_else(|| all.iter().find(|(start, f)| holds(*start, f.end)))?;
+    Some((*start..one.end, Removed { line: line_of(one.start), words: one.name.clone(), has_default, why: String::new() }))
+}
+
+/// The least that can go for a place that Rattle can't read: a method, if its trait has a default for it or it has no trait, or the
+/// `impl`, or a macro's call in place of an item.
+pub fn removable(from: &[char], place: &Place, drops: &[String]) -> Option<Part> {
+    if place.message.starts_with("delete this override") {
+        return method(from, place.line, true);
+    }
+    let (items, line) = (tokens(from), place.line);
+    let line_of = |offset: usize| from[..offset].iter().filter(|c| **c == '\n').count() + 1;
+    let mut i = 0;
+    while i < items.len() {
+        if items[i].is("#") {
+            i = closing(&items, i) + 1; // an attribute, which goes with its item
+            continue;
+        }
+        let end = body_or_end(&items, i)?;
+        // A module's items are looked at one by one.
+        if items[i..end].iter().any(|t| t.is("mod")) && items[end].is("{") || items[end].is("}") {
+            i = end + 1;
+            continue;
+        }
+        let mut last = if items[end].is("{") { closing(&items, end) } else { end };
+        let is_function = items[i..end].iter().any(|t| t.is("fn")) && !items[i].is("macro_rules");
+        let is_impl = items[i].is("impl") || says(&items, i, &["unsafe", "impl"]);
+        let is_call = items[i..end].iter().position(|t| t.is("!")).filter(|_| !items[i].is("macro_rules") && !is_impl);
+        let is_call = is_call.filter(|&n| items[i..i + n].iter().all(|t| t.is_word() || t.is("::")));
+        if !is_impl
+            && is_call.is_none()
+            && items[end].is("{")
+            && items[i..end].iter().any(|t| t.is_in(&["use", "const", "static"]))
+            && !items[i..end].iter().any(|t| t.is_in(&["fn", "struct", "enum", "trait", "union"]))
+        {
+            while last < items.len() && !items[last].is(";") {
+                last = if items[last].is("{") { closing(&items, last) } else { last } + 1;
+            }
+            last = last.min(items.len() - 1);
+        }
+        if line_of(items[last].end) >= line {
+            let head = &items[i..end];
+            let is_kept = head.iter().any(|t| t.is("Drop")) || is_impl && says(head, if items[i].is("unsafe") { 2 } else { 1 }, &["!"]);
+            let is_kept = is_kept || is_call.is_some_and(|n| drops.contains(&items[i + n - 1].text));
+            let words = string(&from[items[i].start..items[end].start]).split_whitespace().collect::<Vec<_>>().join(" ");
+            // `for` names a type after a trait. In `for<'a>` it doesn't.
+            let has_trait = head.windows(2).any(|t| t[0].is("for") && !t[1].is("<"));
+            if (is_impl && !has_trait || is_function && !is_impl && !head.iter().any(|t| t.is("trait")))
+                && let Some(found) = method(from, line, false)
+            {
+                return Some(found);
+            }
+            let removed = Removed { line: line_of(items[i].start), words: format!("`{words}`"), has_default: false, why: String::new() };
+            return ((is_impl || is_call.is_some()) && !is_kept).then(|| (before(&items, i)..items[last].end, removed));
+        }
+        i = last + 1;
+    }
+    None
+}
+
+/// How many functions have an answer about safety, how many of those are safe whatever else is, and how many have an answer about panics.
+pub fn answers(report: &Report) -> (usize, usize, usize) {
+    let count = |is: &dyn Fn(&str, &str) -> bool| report.functions.iter().filter(|v| is(v.safe, v.panics)).count();
+    (count(&|safe, _| safe.starts_with("yes")), count(&|safe, _| safe == "yes"), count(&|safe, panics| safe != "unknown" && panics != "unknown"))
+}
+
+/// Copy a crate that the project at `path` uses into its folder `roxified`, change it, and check both.
+pub fn roxify(name: &str, path: &Path, build: &Build) -> Result<Made, Unavailable> {
+    let no = |why: String| Unavailable(why);
+    let project = krate::resolve(path);
+    let project = if project.ends_with("Cargo.toml") { project.parent().unwrap_or(&project).to_path_buf() } else { project };
+    let (found, _) = cargo::packages(&project.join("Cargo.toml"))?;
+    let of_name = |full: &str| full == name || full.replacen(' ', "@", 1) == name || full.split(' ').next() == Some(name);
+    let those: Vec<_> = found.iter().skip(1).filter(|f| of_name(&f.name)).collect();
+    let each = match those.as_slice() {
+        [] => return Err(no(format!("This project doesn't use a crate `{name}`."))),
+        [one] => *one,
+        many => return Err(no(format!("Say which one: {}.", many.iter().map(|f| f.name.replacen(' ', "@", 1)).collect::<Vec<_>>().join(", ")))),
+    };
+    if each.near {
+        return Err(no(format!("{} is in a folder of yours already, so you can change it there.", each.name)));
+    }
+    if each.unread.contains("it is a procedural macro") {
+        return Err(no(format!(
+            "{} is a procedural macro. It runs in the compiler, so a copy of it wouldn't help. Rox can copy a crate that uses it.",
+            each.name
+        )));
+    }
+    let about = std::fs::read_to_string(each.folder.join("Cargo.toml")).map_err(at(&each.folder))?;
+    let read: toml::Table = about.parse().map_err(|error| no(format!("{}: {error}", each.name)))?;
+    let licence = read.get("package").and_then(|p| p.get("license")).and_then(|l| l.as_str()).unwrap_or_default();
+    if !is_open(licence) {
+        let said = if licence.is_empty() { "names no licence".to_string() } else { format!("has the licence `{licence}`") };
+        return Err(no(format!("{} {said}, so Rox can't tell that you may change it.", each.name)));
+    }
+    let short = each.name.split(' ').next().unwrap_or(name).to_string();
+    let folder = project.join(FOLDER).join(&short);
+    if folder.exists() {
+        return Err(no(format!("{} is there already. Rox doesn't write over it, since you may have changed it.", folder.display())));
+    }
+
+    let of = krate::find(&project, &Visible::new())?;
+    let original = of.closure().into_iter().find(|c| c.name == each.name).ok_or_else(|| no(format!("Rox can't find the code of {}.", each.name)))?;
+    let words: Vec<Vec<Token>> = original.files.iter().map(|(_, t)| tokens(t)).collect();
+    let own: Vec<String> = words.iter().flat_map(|w| w.windows(2)).filter(|w| w[0].is("fn")).map(|w| w[1].text.clone()).collect();
+    let first: Vec<(Text, Vec<usize>)> = original.files.iter().map(|(n, t)| (lenient(t, *n == original.root), vec![])).collect();
+    let second = first.iter().map(|(t, _)| checked(t, &own)).collect();
+    let draft = |texts: Vec<(Text, Vec<usize>)>| {
+        let (files, changes) =
+            original.files.iter().zip(texts).map(|((n, _), (t, lines))| ((n.clone(), t), Change { file: n.clone(), checked: lines, removed: vec![] })).unzip();
+        Draft { files, changes }
+    };
+    let (first, second) = (draft(first), draft(second));
+    let job = |files: &[(String, Text)]| {
+        let of = Arc::new(Crate { files: files.to_vec(), ..(*original).clone() });
+        move |ask: &Build| check::check(of, ask, false, false)
+    };
+    let mut reports = rounds::run(vec![job(&original.files), job(&second.files)], build).into_iter();
+    let (Some(before), Some(after)) = (reports.next(), reports.next()) else { return Err(no("Rox lost a report.".to_string())) };
+    let (before, after) = (before?, after?);
+    // Change only what gains something.
+    let mut best = if answers(&after) > answers(&before) { (second, after) } else { (first.clone(), before.clone()) };
+    let mut next = best.clone();
+    for _ in 0..ROUNDS {
+        let places: Vec<Place> = next.1.refused.iter().chain(&next.1.left_out).cloned().collect();
+        if !next.0.remove(&places) {
+            break;
+        }
+        next.1 = check::check(Arc::new(Crate { files: next.0.files.clone(), ..(*original).clone() }), build, false, false)?;
+        let lost = best.1.functions.len().saturating_sub(next.1.functions.len());
+        let (then, now) = (answers(&best.1), answers(&next.1));
+        // What goes is of use to someone, so it has to win more functions than it takes.
+        if now.0 > then.0 + lost.saturating_sub(next.0.overrides() - best.0.overrides()) {
+            best = next.clone();
+        }
+    }
+    let partial = project.join(FOLDER).join(format!(".{short}.{}", std::process::id()));
+    let mut unbuilt = None;
+    let place = Workshop { project: &project, partial: &partial, each, original: &original };
+    let done = (|| {
+        // What `rustc` can't build is of no use, so what depends on something that went goes too.
+        let mut is_changed = false;
+        while best.0.changes.iter().any(Change::is_real) {
+            let errors = place.errors(&best.0)?;
+            if errors.is_empty() {
+                break;
+            }
+            is_changed = true;
+            if !best.0.remove(&errors) {
+                unbuilt = errors.into_iter().next();
+                best = (first.clone(), before.clone());
+            }
+        }
+        if is_changed && best.0.changes.iter().any(Change::is_real) {
+            best.1 = check::check(Arc::new(Crate { files: best.0.files.clone(), ..(*original).clone() }), build, false, false)?;
+            if answers(&best.1) <= answers(&before) {
+                best = (first, before.clone());
+            }
+        }
+        place.write(&best.0)?;
+        let said = serde_json::to_string_pretty(&place.about(&best.0)).map_err(|error| no(error.to_string()))?;
+        save(&partial.join("copy").join(ABOUT), &(said + "\n"))?;
+        std::fs::rename(partial.join("copy"), &folder).map_err(at(&folder))
+    })();
+    let _ = std::fs::remove_dir_all(&partial);
+    done?;
+    let (Draft { changes, .. }, now) = best;
+    let changes: Vec<Change> = changes.into_iter().filter(Change::is_real).collect();
+    Ok(Made { folder, changes, before, now, unbuilt, name: each.name.clone() })
+}
+
+fn write(from: &Path, to: &Path, files: &[(String, Text)], source: &Path, changes: &[Change]) -> Result<(), Unavailable> {
+    let mut waiting = vec![PathBuf::new()];
+    while let Some(below) = waiting.pop() {
+        std::fs::create_dir_all(to.join(&below)).map_err(at(to))?;
+        for entry in std::fs::read_dir(from.join(&below)).map_err(at(from))? {
+            let entry = entry.map_err(at(from))?;
+            let (path, kind) = (below.join(entry.file_name()), entry.file_type().map_err(at(from))?);
+            if below.as_os_str().is_empty() && RECORDS.iter().any(|name| entry.file_name() == *name) {
+                continue;
+            }
+            if kind.is_dir() {
+                waiting.push(path);
+            } else {
+                std::fs::copy(from.join(&path), to.join(&path)).map(|_| ()).map_err(at(&path))?;
+            }
+        }
+    }
+    let from = krate::resolve(from);
+    for (name, made) in files {
+        let place = krate::resolve(&source.join(name));
+        let place = place.strip_prefix(&from).map_err(|_| Unavailable(format!("{name} is outside its crate's folder.")))?;
+        let mut made = string(made);
+        if changes.iter().any(|c| c.file == *name && c.is_real()) {
+            made.push_str("\n// `rox roxify` changed this file. ROXIFIED.md says where.\n");
+        }
+        save(&to.join(place), &made)?;
+    }
+    save(&to.join(RECORD), &record(changes))
+}
+
+/// Write a text. The original may be one that can't be written to.
+fn save(place: &Path, made: &str) -> Result<(), Unavailable> {
+    let _ = std::fs::remove_file(place);
+    std::fs::write(place, made).map_err(at(place))
+}
+
+fn record(changes: &[Change]) -> String {
+    let mut made =
+        "# A changed copy\n\n`rox roxify` made this from the published crate, so that Rattle can check more of it. Its licence is that of the original.\n"
+            .to_string();
+    let checked: Vec<_> = changes.iter().filter(|c| !c.checked.is_empty()).map(|c| format!("- `{}` line {}\n", c.file, numbers(&c.checked))).collect();
+    if !checked.is_empty() {
+        made.push_str("\nThese lines had an unchecked operation, and now have a checked one. Where the original has undefined behavior, this panics.\n\n");
+        made.push_str(&checked.concat());
+    }
+    let gone = |has_default: bool| -> String {
+        let each = |c: &Change| {
+            c.removed.iter().filter(|r| r.has_default == has_default).map(|r| format!("- `{}` line {}: {}\n", c.file, r.line, r.words)).collect::<String>()
+        };
+        changes.iter().map(each).collect()
+    };
+    let (methods, removed) = (gone(true), gone(false));
+    if !methods.is_empty() {
+        made.push_str("\nThese methods are gone. Their traits have defaults for them, which can be slower.\n\n");
+        made.push_str(&methods);
+    }
+    if !removed.is_empty() {
+        made.push_str("\nThese are gone, because Rattle can't read them. A crate that needs one of them doesn't build with this copy.\n\n");
+        made.push_str(&removed);
+    }
+    made + "\n`#![deny(..)]` is gone too, since Cargo doesn't hide the warnings of a copy. Add here what you change yourself.\n"
+}
+
+pub fn numbers(lines: &[usize]) -> String {
+    lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(", ")
+}

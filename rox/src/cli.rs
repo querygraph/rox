@@ -3,7 +3,7 @@
 use crate::krate::{self, Visible, relative, resolve};
 use crate::report::{Report, Verdict};
 use crate::source::{get, string};
-use crate::{Unavailable, approvals, check, examples, file, memory, rattle};
+use crate::{Unavailable, approvals, check, examples, file, memory, rattle, roxify};
 use serde_json::json;
 use std::io::Write;
 use std::path::PathBuf;
@@ -16,8 +16,11 @@ const HELP: &str = "Prove things about ordinary Rust, using Rattle and AnTT.
 rox setup            download Rattle, once, and have Docker unpack it
 rox check PATH       say which functions are safe, and which can panic
 rox functions PATH   list the functions of a file, for an editor
+rox roxify NAME      copy a crate that your project uses into its folder `roxified`, changed so that Rattle can check more of it.
+                     It builds the copy with Cargo, which runs build scripts
 
 PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
+`rox roxify NAME PATH` takes another project than the one in this folder. NAME can have a version, as in `slab@0.4.12`.
 
 Options of `rox check`:
   --ends            also say which functions always end, which takes longer
@@ -37,6 +40,8 @@ Rattle or Rox can't read, and 2 if the check couldn't run.
 #[derive(Default)]
 struct Options {
     command: String,
+    /// The crate to copy.
+    name: String,
     path: Option<PathBuf>,
     approved: Option<PathBuf>,
     switches: Vec<String>,
@@ -50,7 +55,8 @@ impl Options {
             "check" => &["--ends", "--examples", "--fresh", "--json", "--progress", "--visible"],
             "functions" => &["--visible"],
             "setup" => &[],
-            "" => return Err("Say `setup`, `check` or `functions`.".to_string()),
+            "roxify" => &["--fresh"],
+            "" => return Err("Say `setup`, `check`, `functions` or `roxify`.".to_string()),
             other => return Err(format!("Rox has no command `{other}`.")),
         };
         while let Some(word) = words.next() {
@@ -62,11 +68,17 @@ impl Options {
                 options.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
             } else if word.starts_with('-') || options.path.is_some() || options.command == "setup" {
                 return Err(format!("Rox doesn't expect `{word}` there."));
+            } else if options.command == "roxify" && options.name.is_empty() {
+                options.name = word;
             } else {
                 options.path = Some(word.into());
             }
         }
-        if options.path.is_none() && options.command != "setup" { Err("Say which file or folder.".to_string()) } else { Ok(options) }
+        match options.command.as_str() {
+            "roxify" if options.name.is_empty() => Err("Say which crate.".to_string()),
+            "check" | "functions" if options.path.is_none() => Err("Say which file or folder.".to_string()),
+            _ => Ok(options),
+        }
     }
 
     fn has(&self, switch: &str) -> bool {
@@ -124,6 +136,9 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         say("Rox is ready.");
         return Ok(0);
     }
+    if options.command == "roxify" {
+        return copied(options);
+    }
     let visible: Visible = if options.has("--visible") {
         serde_json::from_reader(std::io::stdin()).map_err(|error| Unavailable(format!("--visible: {error}")))?
     } else {
@@ -163,6 +178,55 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     }
     let held = report.approvals.iter().all(|each| ["approved", "not checked"].contains(&each.standing));
     Ok(u8::from(!(held && report.refused.is_empty() && shown.iter().all(|v| settled(v)))))
+}
+
+/// Make a copy of a crate, and say what that gained and how to use it.
+fn copied(options: &Options) -> Result<u8, Unavailable> {
+    stop_with_us()?;
+    rattle::start()?;
+    let build = |crates: &rattle::Crates| if options.has("--fresh") { rattle::build(crates) } else { memory::build(crates) };
+    let path = options.path.clone().unwrap_or_else(|| ".".into());
+    let made = roxify::roxify(&options.name, &path, &build)?;
+    let short = made.name.split(' ').next().unwrap_or_default();
+    let counts = |report: &Report| {
+        let (answered, safe, panics) = roxify::answers(report);
+        format!("{} functions: {safe} safe, {} safe if those set aside are, {panics} with an answer about panics", report.functions.len(), answered - safe)
+    };
+    say(format!("{} is a copy of {}.", made.folder.display(), made.name));
+    say(format!("  before  {}", counts(&made.before)));
+    say(format!("  now     {}", counts(&made.now)));
+    if let Some(place) = &made.unbuilt {
+        say(format!("Rattle could check more of another copy, but `rustc` can't build that: {} line {}: {}", place.file, place.line, place.message));
+    }
+    for change in &made.changes {
+        if !change.checked.is_empty() {
+            say(format!("  {} line {}: checks what the original doesn't", change.file, roxify::numbers(&change.checked)));
+        }
+        let (methods, others): (Vec<_>, Vec<_>) = change.removed.iter().partition(|r| r.has_default);
+        if !methods.is_empty() {
+            let names: Vec<&str> = methods.iter().map(|r| r.words.as_str()).collect();
+            say(format!("  {}: uses the default of the trait for {}", change.file, names.join(", ")));
+        }
+        for each in others {
+            say(format!("  {} line {}: removed {}, so code that needs it doesn't build", change.file, each.line, each.words));
+        }
+    }
+    let open: Vec<&Verdict> = made.now.functions.iter().filter(|v| !v.safe.starts_with("yes")).collect();
+    if !open.is_empty() {
+        say("There is still no proof for these. You can change them in the copy, and run `rox check` on it.");
+        made.now.refused.iter().for_each(|place| say(format!("  {} line {}: {}", place.file, place.line, place.message)));
+        let (why, silent): (Vec<_>, Vec<_>) = open.into_iter().partition(|v| !v.reasons.is_empty());
+        why.iter().for_each(|v| say(format!("  {} line {}, {}: {}", v.file, v.line, v.name, v.reasons[0].message)));
+        if !silent.is_empty() {
+            say(format!("  {} more that depend on those", silent.len()));
+        }
+    }
+    say("To build with the copy, and have Rox check it, add this to the Cargo.toml of your workspace, and run `cargo test`:");
+    say(format!("\n[patch.crates-io]\n{} = {{ path = \"{}/{}\" }}\n", short, roxify::FOLDER, short));
+    if made.changes.iter().any(|c| !c.checked.is_empty()) {
+        say("Where the original has undefined behavior, the copy panics. It can be slower.");
+    }
+    Ok(0)
 }
 
 fn label(verdict: &Verdict) -> (&'static str, String) {
@@ -243,6 +307,9 @@ fn show(report: &Report, of: &krate::Crate, shown: &[&Verdict], seconds: f64) {
         }
     }
     report.notes.iter().for_each(say);
+    if report.notes.iter().any(|n| n.starts_with("Rattle gives no verdict on ") && !n.contains("procedural macro") && !n.contains("on this crate")) {
+        say("`rox roxify NAME` makes a copy of a crate that you can change, and that your project can use in its place.");
+    }
     for each in &report.approvals {
         let words = match each.standing {
             "approved" => "is the one that was approved",

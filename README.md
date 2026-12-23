@@ -87,6 +87,24 @@ A crate can have several files, and it can use other crates. Rox asks Cargo for 
 
 Test code is left out.
 
+## Crates that Rattle can't read
+
+When a crate that you use stops Rox, make a copy of it that Rattle can check:
+
+```
+rox roxify slab
+```
+
+The copy is of the exact version that your project uses, in `roxified/slab`. Rox then shows the lines for your `Cargo.toml`, which make Cargo use the copy. So `rustc` builds the same code that was proved. Rox doesn't edit your `Cargo.toml` itself, and you can leave the lines out again at any time.
+
+- An unchecked operation, such as `get_unchecked`, becomes a checked one. Where the original has undefined behavior, the copy panics.
+- A method that Rattle doesn't let a type have its own version of, such as `clone_from`, goes, and its trait's default does the work.
+- If nothing else helps, Rox removes a method, a function, an `impl` or a macro's call that Rattle can't read. It does that only if more functions get an answer than are lost. Code that needs what was removed doesn't build, or could in rare cases find another method, so run your tests. An `impl Drop` or `!Send` never goes.
+- `rustc` has to be able to build the copy. Checking that runs the build scripts of the crate and of what it uses.
+- `ROXIFIED.md` in the copy lists each change. `roxified.json` has the same for programs. Rox only copies a crate with a licence that it knows to allow changes, and the licence files stay.
+
+The copy is yours, so you can go on changing it by hand and run `rox check roxified/slab`. Rox never writes over it. A procedural macro can't be copied to any use, since it runs in the compiler.
+
 ## How it works
 
 Rattle checks a function against its callees' promises, so a caller of a function that breaks its promise looks fine at first. Rox takes the promise back from each function that breaks it, in a private copy, and checks again until one build passes.
@@ -102,6 +120,7 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 | `rox/src/memory.rs` | Remembers answers by content |
 | `rox/src/foresight.rs` | Guesses the next rounds from the last check, or from who calls what, so that one build can answer several |
 | `rox/src/rounds.rs` | Runs many checks in shared builds |
+| `rox/src/roxify.rs` | Makes a copy of a crate that Rattle can check more of |
 | `editors/core` | The editor, without anything about Rust |
 | `editors/vscode` | The Rust adapter and the VSIX |
 | `rox/src/explain.rs` | Turns an open goal into a sentence |

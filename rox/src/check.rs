@@ -395,6 +395,7 @@ impl Check {
         self.unread.extend(places);
         let done = self.leave_out("an item that Rattle can't read");
         if done.is_ok() && count(&self.cuts) > before {
+            self.report.left_out.extend(stops.iter().cloned());
             for stop in stops {
                 self.note(format!(
                     "Rattle can't read {} line {}: {}. Rox left that out with what needs it, and checked the rest.",

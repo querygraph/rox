@@ -1,6 +1,6 @@
 # Rox handoff
 
-Updated 2026-12-22. Last done: the prover's file is public and `rox setup` downloads it, and 22 more crates led to five fixes.
+Updated 2026-12-22. Last done: `rox roxify` makes a copy of a crate that Rattle can check. The source is public, under Apache 2.0.
 
 ## The goal, in the user's words
 
@@ -57,6 +57,8 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 
 The aim is now coverage: all of Rust, or its most common subset. GOAL.md has the numbers. First measure the most downloaded crates in order, then fix what stops the most functions. Procedural macros matter most, since `serde` and its like use them, and Rattle has none. Expanding them before Rattle reads the code is the idea to try.
 
+The user then asked, on 2026-12-22, for the option to rebuild a crate for Rox on demand, if it is open source, in place of giving up on it. `rox roxify NAME` in `rox/src/roxify.rs` does it. Next for it: run a crate's own tests on the copy, rewrite more kinds of unsafe code, and expand macros in the copy. The copy keeps the original's version, because Cargo ignores a patch with another version if the lock file names the original.
+
 The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` has been built and tried.
 
 1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
@@ -81,6 +83,7 @@ rox/src/  cli.rs → krate.rs    find the crate's files
                        memory.rs     remember answers by content
                        foresight.rs  guess the next rounds from the last check or the callers, to build them at once
                        rounds.rs     run many crates in shared builds
+                       roxify.rs     make a copy of a crate that Rattle can check more of
 editors/core           the editor, with nothing about a language
 editors/vscode         the Rust adapter, the VSIX and its tests
 ```

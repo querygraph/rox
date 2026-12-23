@@ -22,6 +22,7 @@ pub mod memory;
 pub mod rattle;
 pub mod report;
 pub mod rounds;
+pub mod roxify;
 pub mod rules;
 pub mod source;
 pub mod without;

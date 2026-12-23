@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const TARGET: &str = "x86_64-unknown-linux-gnu"; // what Rattle builds for
+pub const TARGET: &str = "x86_64-unknown-linux-gnu"; // what Rattle builds for
 
 #[derive(Debug)]
 pub struct Found {
@@ -95,7 +95,9 @@ impl<'a> Graph<'a> {
         let node = list(&data["resolve"]["nodes"]).find(|n| n["id"] == id)?;
         // The last target of a kind, as there is only one library.
         let target = |kind: &str| list(&package["targets"]).filter(|t| list(&t["kind"]).any(|k| k == kind)).last();
-        let name = format!("{} {}", text(&package["name"]), text(&package["version"]));
+        let folder = Path::new(text(&package["manifest_path"])).parent()?.to_path_buf();
+        let copy = if folder.join(crate::roxify::RECORD).exists() { " (roxified)" } else { "" };
+        let name = format!("{} {}{copy}", text(&package["name"]), text(&package["version"]));
         let library = target("lib").or(target("rlib"));
         let mut unread = String::new();
         if !is_top {
@@ -122,7 +124,7 @@ impl<'a> Graph<'a> {
             root: library.map(|l| PathBuf::from(text(&l["src_path"]))),
             edition: text(&package["edition"]).to_string(),
             features,
-            folder: Path::new(text(&package["manifest_path"])).parent()?.to_path_buf(),
+            folder,
             near: package["source"].is_null(),
             script: target("custom-build").is_some(),
             uses: vec![],

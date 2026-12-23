@@ -64,6 +64,20 @@ The fixes: `cfg_if!` is settled, and so is a `cfg` on a statement. An attribute 
 
 Four are safe whole: `crc32fast`, `pem`, `rustc-hash` and `oorandom`. All of `want` is safe if two functions of `try-lock` are. Three give nothing: `castaway` needs a procedural macro, `matchers` needs `regex-automata`, and `thread_local` has a constant that depends on a generic parameter. `bit-set`, `block-buffer`, `crypto-common` and `num-iter` give little, because of what they use. The second run took 481 seconds, and the first 351. It made 72 builds, and the first 66. Nobody has looked into the rest of the difference.
 
+## Copies that Rattle can check
+
+`rox roxify` on 2026-12-22, for five crates. `rustc` builds each copy.
+
+| Crate | Functions | With an answer about safety | What changed |
+|---|---|---|---|
+| either 1.19.0 | 141, now 104 | 0, now 94 | 4 `impl`s that a macro writes, 4 methods and 2 private functions are gone, and many overrides |
+| slab 0.4.12 | 72, now 71 | 22, now 67 | 1 override is gone |
+| unicode-ident 1.0.27 | 2 | 0, now 2 | 2 unchecked reads are checked |
+| itoa 1.0.19 | 13, now 10 | 6, now 8 | 38 lines with unchecked operations are checked |
+| heck 0.5.0 | 23 | 18 | Nothing. Leaving out its `impl`s for `str` would win 1 function and lose 4. |
+
+In `either`, `slab` and `itoa`, those answers are "safe if the parts set aside are". The copy of `unicode-ident` gives the same answers as the original for all 1,112,064 characters. A project that uses four of the copies builds and passes its tests, and a function that uses `either` went from "not confirmed" to "never panics". The crates' own tests weren't run, because they need crates that weren't on this machine. How much slower the copies are hasn't been measured.
+
 ## A crate that uses others
 
 A project of four functions that uses `strsim`, `percent-encoding` and `scopeguard` took 158 seconds the first time, and 106 once crates that don't use each other shared builds. All four functions are safe if the parts set aside in those crates are. A smaller one is in `tests/files/uses`.
