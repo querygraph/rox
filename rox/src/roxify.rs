@@ -518,7 +518,18 @@ fn write(from: &Path, to: &Path, files: &[(String, Text)], source: &Path, change
         let place = place.strip_prefix(&from).map_err(|_| Unavailable(format!("{name} is outside its crate's folder.")))?;
         save(&to.join(place), &string(made))?;
     }
+    let about = to.join("Cargo.toml");
+    let text = std::fs::read_to_string(&about).map_err(at(&about))?;
+    save(&about, &with_records(&text))?;
     save(&to.join(RECORD), &record(changes))
+}
+
+/// A Cargo.toml whose `include`, if it has one, names our records too. Otherwise a package made from the copy would lose them.
+pub fn with_records(manifest: &str) -> String {
+    let ours: String = [RECORD, ABOUT].map(|name| format!("\"/{name}\", ")).concat();
+    let is_include = |line: &str| line.strip_prefix("include").is_some_and(|rest| rest.trim_start().starts_with('='));
+    let lines = manifest.split_inclusive('\n');
+    lines.map(|line| if is_include(line) && !line.contains(&ours) { line.replacen('[', &format!("[{ours}"), 1) } else { line.to_string() }).collect()
 }
 
 /// Write a text. The original may be one that can't be written to.

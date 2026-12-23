@@ -7,7 +7,7 @@
 use crate::explain;
 use crate::file::{File, ids};
 use crate::foresight::{self, AHEAD, Call, Id, Taken};
-use crate::krate::{Crate, without_paths};
+use crate::krate::{Crate, without_off_modules, without_paths};
 use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
@@ -762,7 +762,7 @@ impl Check {
     }
 
     fn plain_copy(&self, file: usize) -> Copy {
-        let (made, marks) = self.without_aside(file, &self.files[file].plain);
+        let (made, marks) = self.without_aside(file, &without_off_modules(&self.files[file].plain, &self.of.features));
         Copy::new(&made, marks)
     }
 

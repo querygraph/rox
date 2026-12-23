@@ -340,3 +340,13 @@ fn modules_with_a_path() {
     let shown: String = rox::krate::without_paths(&found.files[0].1).iter().collect();
     assert_eq!(shown.split_whitespace().collect::<Vec<_>>().join(" "), "pub mod private; mod a;");
 }
+
+/// Rattle would look for the file of a module that is off. The attribute mustn't fall to the next item.
+#[test]
+fn a_module_that_is_off_is_not_looked_for() {
+    let shown = |code: &str| rox::krate::without_off_modules(&rox::source::text(code), &["b".to_string()]).iter().collect::<String>();
+    let code = "#[cfg(feature = \"a\")]\npub(crate) mod a;\n#[cfg(feature = \"b\")]\nmod b;\nmod c { fn f() {} }\n#[cfg(windows)] /* w */ mod w;\nfn d() {}\n";
+    let made = shown(code);
+    assert_eq!(made.split_whitespace().collect::<Vec<_>>().join(" "), "#[cfg(feature = \"b\")] mod b; mod c { fn f() {} } fn d() {}");
+    assert_eq!((made.len(), made.lines().count()), (code.len(), code.lines().count()));
+}

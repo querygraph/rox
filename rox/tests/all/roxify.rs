@@ -1,5 +1,5 @@
 use rox::report::Place;
-use rox::roxify::{checked, is_open, lenient, only_impls, removable};
+use rox::roxify::{checked, is_open, lenient, only_impls, removable, with_records};
 use rox::source::{string, text};
 
 fn twin(code: &str) -> String {
@@ -100,4 +100,14 @@ fn a_macro_that_may_go_writes_only_impls() {
         macro_rules! twice { () => { impl T for u8 {} } }";
     let files = [code, "macro_rules! twice { () => { pub struct A; } }"].map(|code| rox::source::tokens(&text(code)));
     assert_eq!(only_impls(&files), ["ours"]);
+}
+
+#[test]
+fn a_package_of_the_copy_keeps_its_records() {
+    let made = with_records("[package]\nname = \"a\"\ninclude = [\n    \"src/**\",\n]\n[features]\nincluded = [\"b\"]\n");
+    let read: toml::Table = made.parse().unwrap();
+    assert_eq!(read["package"]["include"].to_string(), "[\"/ROXIFIED.md\", \"/roxified.json\", \"src/**\"]");
+    assert_eq!(read["features"]["included"].to_string(), "[\"b\"]");
+    assert_eq!(with_records(&made), made);
+    assert_eq!(with_records("[package]\nname = \"a\"\n"), "[package]\nname = \"a\"\n");
 }

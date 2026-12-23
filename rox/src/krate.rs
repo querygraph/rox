@@ -1,6 +1,6 @@
 //! Find the files that a crate is made of.
 
-use crate::source::{Text, blank, get, put, says, string, text, tokens};
+use crate::source::{Text, before, blank, get, put, says, string, text, tokens};
 use crate::{Unavailable, at, cargo, conditions};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -171,6 +171,21 @@ pub fn without_paths(text: &[char]) -> Text {
     let items = tokens(text);
     for at in modules(text).into_iter().filter_map(|(_, given)| given).map(|(_, at)| at) {
         blank(&mut made, items[at].start..items[at + 5].end);
+    }
+    made
+}
+
+/// The text without each `mod name;` that a `cfg` turns off. Nothing is built from its file, so the crate that we hand over doesn't have it, and
+/// Rattle would look for it all the same.
+pub fn without_off_modules(text: &[char], features: &[String]) -> Text {
+    let (items, mut made) = (tokens(text), text.to_vec());
+    let settled = conditions::settled(text, features);
+    for i in (0..items.len()).filter(|&i| items[i].is("mod") && says(&items, i + 2, &[";"]) && settled[items[i].start] != text[items[i].start]) {
+        let mut first = i;
+        while first > 0 && items[first - 1].is_in(&["pub", "(", ")", "crate", "super", "self", "in"]) {
+            first -= 1;
+        }
+        blank(&mut made, before(&items, first)..items[i + 2].end);
     }
     made
 }
