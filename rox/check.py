@@ -11,10 +11,11 @@ import hashlib
 
 from . import explain, rattle, rules as rule_book
 from .crate import marked_name
-from .source import Copy, functions, tokens, without_tests
+from .source import Copy, closing, functions, tokens, without_tests
 
 DIALECT = '#![dialect(Rust)] '
-ROOT = '#![targets("x86_64-linux")] #![total(derives)] ' + DIALECT
+ROOT = '#![targets("x86_64-linux")] '
+DERIVES = '#![total(derives)] '
 INVARIANTS = '''from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
@@ -90,14 +91,24 @@ class File:
 
 
 def _types(text):
-    """Where each `struct` and `enum` begins and ends, so that we can mark one whose derives aren't total."""
-    items, found = tokens(text), []
+    """Where each `struct` and `enum` with a derive begins and ends. A mark there is for the impls that it derives."""
+    items, found = tokens(text), {}
     for i, token in enumerate(items):
         if token.kind == 'word' and token.text in ('struct', 'enum') and i + 1 < len(items) and items[i + 1].kind == 'word':
             at = i
             while at and items[at - 1].text in ('pub', ')', '(', 'crate', 'super', 'in'):
                 at -= 1
-            found.append(items[at].start)
+            start = at
+            while at and items[at - 1].text == ']':
+                depth, at = 1, at - 1
+                while at and depth:
+                    at -= 1
+                    depth += (items[at].text == ']') - (items[at].text == '[')
+                at -= 1  # the `#`
+                if items[at + 2].text == 'derive':
+                    end = next((j for j in range(i, len(items)) if items[j].text in ('{', ';')), len(items) - 1)
+                    found[items[start].start] = items[closing(items, end) if items[end].text == '{' else end].end - 1
+                    break
     return found
 
 
@@ -112,7 +123,9 @@ class _Check:
         self.verdicts, self.rules, self.reasons = {}, {}, {}
         self.open = set()  # functions that may panic
         self.dropped = set()  # rules that aren't proved
+        self.each_type = False  # whether each type is marked for its derives, and not the crate
         self.partial = set()  # types whose derives we ask nothing of
+        self.unmarked = set()  # functions that Rattle takes only without a mark
         self.plain = set()  # files that Rattle takes only without marks
         self.report = Report(str(crate.folder), {name: hashlib.sha256(text.encode()).hexdigest() for name, text in crate.files.items()}, [], [], [])
         fields = rule_book.structs({name: file.text for name, file in self.files.items()})
@@ -147,15 +160,18 @@ class _Check:
             return self.report
         result = results[self.marked]
         while not result.proved:
-            before = len(self.open) + len(self.dropped) + len(self.partial) + len(self.plain)
+            before = self._taken_back(), self.each_type
             stuck = next(filter(None, [self._learn(problem) for problem in result.problems]), None)
-            if stuck or before == len(self.open) + len(self.dropped) + len(self.partial) + len(self.plain):
+            if stuck or before == (self._taken_back(), self.each_type):
                 self.report.notes.append('Rox couldn\'t confirm the rest: ' + (stuck or 'Rattle failed without saying where.'))
                 break
             result = self.build({self.marked: self._marked_package()})[self.marked]
             self.report.builds += 1
         self._conclude(result.proved)
         return self.report
+
+    def _taken_back(self):
+        return sum(map(len, (self.open, self.dropped, self.partial, self.unmarked, self.plain)))
 
     def _safety(self, result):
         """Whether the author's own files are proved to have no undefined behavior."""
@@ -181,6 +197,7 @@ class _Check:
 
     def _marked_package(self):
         self.copies, given = {}, []
+        self.built_each_type = self.each_type
         files = {}
         root_is_plain = self.crate.root in self.plain
         for name, file in self.files.items():
@@ -188,12 +205,15 @@ class _Check:
                 files[name] = file.text
                 continue
             root = name == self.crate.root
-            marks = [(0, ROOT if root else DIALECT)] + [(at, '#[partial] ') for at in file.types if (name, at) in self.partial]
+            marks = [(0, (ROOT + (DERIVES if not self.each_type else '') if root else '') + DIALECT)]
+            # The crate's mark is taken back from a type, and a type's own is left out.
+            word = '#[never_panics] ' if self.each_type else '#[partial] '
+            marks += [(at, word) for at in file.types if ((name, at) in self.partial) != self.each_type]
             for function in file.functions:
                 key = name, function
                 kept = [r for r in self.rules[key] if (key, r) not in self.dropped]
                 clauses = [f'ensures {{ {r.clause} }} ' for r in kept if r.kind == 'ensures']
-                if key not in self.open:
+                if key not in self.open | self.unmarked:
                     limits = [r.clause for r in kept if r.kind == 'panics']
                     if limits:
                         clauses.insert(0, f'panics_only_if {{ {" ⊎ ".join(limits)} }} ')
@@ -254,16 +274,25 @@ class _Check:
         if not problem.goals:
             if function and offset <= function.body and any((key, r) not in self.dropped for r in self.rules[key]):
                 return self._drop(key, ['panics', 'ensures'], problem.message)
+            if function and key not in self.open | self.unmarked and 'cfg' not in problem.message:
+                # Such as a `drop` that calls itself. Its callers are then checked as callers of one that may panic.
+                self.unmarked.add(key)
+                self._drop(key, ['panics', 'ensures', 'invariant'], None)
+                self._explain(key, Reason(problem.line, f'Rattle can\'t say whether this panics: {problem.message}'))
+                return None
+            if function is None and 'cfg' not in problem.message:
+                if self._exempt(file, offset):
+                    return None
+                if not self.built_each_type:
+                    # A type with no derives can't be exempted. One that holds itself has a drop that isn't known to end.
+                    self.each_type, self.partial = True, set()
+                    return None
             # Such as a `cfg`, which only an `.rs` file can use.
             self.plain.add(file.name)
             self.report.notes.append(f'Rattle can\'t say which functions in {file.name} never panic: {problem.message} (line {problem.line}).')
             return None
         if function is None:
-            at = max((t for t in file.types if t <= offset or file.line(t) <= file.line(offset) + 3), default=None)
-            if at is None or (file.name, at) in self.partial:
-                return f'{problem.message} ({file.name}, line {problem.line})'
-            self.partial.add((file.name, at))
-            return None
+            return None if self._exempt(file, offset) else f'{problem.message} ({file.name}, line {problem.line})'
         for goal in problem.goals:
             if goal.name.endswith('-allowed'):
                 self.open.add(key)
@@ -278,6 +307,15 @@ class _Check:
                     return f'{problem.message} ({file.name}, line {problem.line})'
                 self._drop(key, [kind], explain.rule(goal))
         return None
+
+    def _exempt(self, file, offset):
+        """Ask nothing of the derives of the type at an offset, or just below it. False if that isn't new."""
+        line = file.line(offset)
+        at = next((start for start, end in file.types.items() if file.line(start) - 3 <= line <= file.line(end)), None)
+        if at is None or (file.name, at) in self.partial:
+            return False
+        self.partial.add((file.name, at))
+        return True
 
     def _drop(self, key, kinds, message):
         for rule in self.rules[key]:
@@ -296,7 +334,7 @@ class _Check:
             limited = any(r.kind == 'panics' for r in self.rules[key])
             if key in self.open:
                 verdict.panics = 'may'
-            elif proved and key[0] not in self.plain:
+            elif proved and key[0] not in self.plain and key not in self.unmarked:
                 verdict.panics = 'only when its rule says' if limited else 'never'
             for rule, shown in zip(self.rules[key], verdict.rules):
                 if (key, rule) in self.dropped:

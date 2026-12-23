@@ -9,6 +9,7 @@ import tarfile
 CONTAINER = 'rox-lab'
 HOME = '/src/rox'
 LIMIT = 900  # seconds
+JOBS = 8  # other containers share these cores
 
 BUILD = '''load("@rattle//bazel:rules.bzl", "rattle_library")
 
@@ -97,7 +98,7 @@ def build(crates):
     if unpacked.returncode:
         raise Unavailable(unpacked.stdout.decode(errors='replace').strip())
     done = _docker('exec', '-w', HOME, CONTAINER, 'timeout', str(LIMIT), 'bazel', '--max_idle_secs=86400', 'build', '--curses=no',
-                   '--color=no', '--noshow_progress', '--keep_going', '--show_result=20', *[f'//gen/{name}' for name in crates])
+                   '--color=no', '--noshow_progress', '--keep_going', f'--jobs={JOBS}', f'--show_result={len(crates)}', *[f'//gen/{name}' for name in crates])
     log = done.stdout.decode(errors='replace')
     if done.returncode == 124:
         raise Unavailable(f'Rattle didn\'t finish in {LIMIT} seconds.')
@@ -123,4 +124,5 @@ def problems(log, name):
                 found.append(current)
         elif mine and (match := re.match(r' +goal (\S+?)(?:, line (\d+))? : (.*)', line)):
             current.goals.append(Goal(match[1], int(match[2] or current.line), match[3]))
-    return found
+    # Each of Rattle's steps repeats an error that stops it.
+    return [problem for i, problem in enumerate(found) if problem not in found[:i]]

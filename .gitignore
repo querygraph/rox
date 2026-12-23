@@ -1,3 +1,5 @@
 bazel-*
 MODULE.bazel.lock
 gen/
+__pycache__/
+results/crates/

@@ -6,7 +6,7 @@ import pathlib
 import sys
 import time
 
-from . import crate as crates, rattle
+from . import crate as crates, memory, rattle
 from .check import check
 
 
@@ -75,12 +75,13 @@ def main():
                                               'its rules, 1 if not, and 2 if the check couldn\'t run.')
     command.add_argument('path', type=pathlib.Path, help='an .rs file, or a folder with a src/lib.rs or src/main.rs')
     command.add_argument('--json', action='store_true', help='print a report for other tools')
+    command.add_argument('--fresh', action='store_true', help='prove everything again, even what Rox remembers')
     options = parser.parse_args()
     start = time.time()
     try:
         crate = crates.find(options.path)
         rattle.start()
-        report = check(crate)
+        report = check(crate, rattle.build if options.fresh else memory.remembering())
     except (OSError, ValueError, rattle.Unavailable) as error:
         print(f'rox: {error}', file=sys.stderr)
         return 2
