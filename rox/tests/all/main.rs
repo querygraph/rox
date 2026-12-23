@@ -47,11 +47,11 @@ pub fn one_file(folder: &str, text: &str) -> Crate {
 }
 
 pub fn yes() -> Verdict {
-    Verdict { proved: true, problems: vec![] }
+    Verdict { proved: true, problems: vec![], ..Verdict::default() }
 }
 
 pub fn no(problems: Vec<Problem>) -> Verdict {
-    Verdict { proved: false, problems }
+    Verdict { proved: false, problems, ..Verdict::default() }
 }
 
 pub fn problem(message: &str, file: &str, line: usize, column: usize) -> Problem {

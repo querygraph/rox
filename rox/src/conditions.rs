@@ -82,6 +82,18 @@ fn reach(items: &[Token], mut at: usize) -> Option<usize> {
     Some(if items[end].is("{") { closing(items, end) } else { end })
 }
 
+/// Where what belongs to the item at `at` begins: its other attributes, and the comments before them. Nothing may be left without its item.
+fn before(items: &[Token], mut at: usize) -> usize {
+    while at > 0 && items[at - 1].is("]") {
+        let Some(open) = (0..at).rev().find(|&i| items[i].is("[") && closing(items, i) == at - 1) else { break };
+        if open == 0 || !items[open - 1].is("#") {
+            break;
+        }
+        at = open - 1;
+    }
+    at.checked_sub(1).map_or(0, |last| items[last].end)
+}
+
 /// The text without the parts whose `cfg` doesn't hold.
 pub fn settled(text: &[char], features: &[String]) -> Text {
     let items = tokens(text);
@@ -141,7 +153,7 @@ pub fn settled(text: &[char], features: &[String]) -> Text {
             at = closing(&items, at + 1) + 1;
         }
         if let Some(last) = Some(at).filter(|at| at + 1 < items.len()).and_then(|at| reach(&items, at)).filter(|&last| last < items.len()) {
-            blank(&mut made, items[i].start..items[last].end);
+            blank(&mut made, before(&items, i)..items[last].end);
             i = last;
         }
         i += 1;
@@ -176,7 +188,7 @@ pub fn as_module(text: &[char], is_root: bool, libraries: &[String]) -> Text {
         {
             blank(&mut made, token.start..items[closing(&items, i + 1)].end); // a `.rt` file has no attributes for other tools
         } else if says(&items, i, &["extern", "crate"]) && is_library(i + 2) && says(&items, i + 3, &[";"]) {
-            blank(&mut made, token.start..items[i + 3].end);
+            blank(&mut made, before(&items, i)..items[i + 3].end);
         } else if token.is_in(&["core", "alloc"]) && says(&items, i + 1, &["::"]) && !own.contains(&token.text.as_str()) {
             let of_crate = i >= 2 && items[i - 1].is("::") && items[i - 2].is("crate") && !(i >= 3 && items[i - 3].is("::")) && libraries.contains(&token.text);
             if of_crate {

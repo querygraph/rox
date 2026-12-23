@@ -22,6 +22,11 @@ const ONLY_THEIR_TRAIT: [&str; 2] = ["Serialize", "Deserialize"];
 /// Another type's value has to be there for one of these to matter, and then a lost name shows it.
 const BY_ARGUMENT: [&str; 2] = ["From", "TryFrom"];
 
+/// Modules of `std` that have no traits. A name from one can be lost like one of a missing crate. A lost trait could change what a call means.
+const NO_TRAITS: [&str; 11] = ["cell", "collections", "env", "ffi", "fs", "path", "process", "rc", "sync", "thread", "time"];
+/// The exceptions, here or to come.
+const YET_TRAITS: [&str; 1] = ["Termination"];
+
 /// Something needs the missing crate in a way that we can't cut.
 #[derive(Debug, PartialEq)]
 pub struct Stop {
@@ -509,6 +514,11 @@ impl<'a> Walk<'a> {
                 } else if is_upper(source) && !known.items.contains(source) && !sources.is_empty() {
                     return self.stop(item, format!("Rox can't find `{source}` in `{}`", words[0]));
                 }
+            } else if self.refuses(part.start, part.end)
+                && matches!(words[..], ["std" | "core" | "alloc", module, name, ..] if NO_TRAITS.contains(&module) && !YET_TRAITS.contains(&name) && name != "self")
+                && part.name != "*"
+            {
+                // Rattle's `std` doesn't have it.
             } else if !words.iter().any(|w| self.lost.names.contains(*w)) {
                 continue;
             }

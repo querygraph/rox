@@ -119,6 +119,8 @@ pub struct Check {
     built_each_type: bool,
     /// Types whose derives we ask nothing of.
     partial: BTreeSet<(usize, usize)>,
+    /// Those of them that the last copy had.
+    built_partial: BTreeSet<(usize, usize)>,
     /// Functions that Rattle takes only without a mark.
     unmarked: BTreeSet<usize>,
     /// Files that Rattle takes only without marks.
@@ -195,6 +197,7 @@ impl Check {
             each_type: false,
             built_each_type: false,
             partial: BTreeSet::new(),
+            built_partial: BTreeSet::new(),
             unmarked: BTreeSet::new(),
             plain: BTreeSet::new(),
             built: BTreeMap::new(),
@@ -583,7 +586,11 @@ impl Check {
         }
         for (name, verdict) in build(&asked)? {
             if name.contains(GUESS) {
-                self.guessed.push((asked[&name].clone(), verdict));
+                if verdict.failed.is_none() {
+                    self.guessed.push((asked[&name].clone(), verdict));
+                }
+            } else if let Some(why) = verdict.failed {
+                return Err(Unavailable(why));
             } else {
                 found.insert(name, verdict);
             }
@@ -850,6 +857,7 @@ impl Check {
 
     fn marked_package(&mut self) -> Package {
         self.built_each_type = self.each_type;
+        self.built_partial = self.partial.clone();
         let (mut files, mut given, mut copies) = (BTreeMap::new(), vec![], vec![]);
         for file in 0..self.files.len() {
             let name = self.files[file].name.clone();
@@ -1038,12 +1046,14 @@ impl Check {
         }
     }
 
-    /// Ask nothing of the derives of the type at an offset, or just below it. False if that isn't new.
+    /// Ask nothing of the derives of the type at an offset, or just below it. False if the last copy didn't either.
     fn exempt(&mut self, file: usize, offset: usize) -> bool {
         let of = &self.files[file];
         let line = of.line(offset);
         let around = of.types.iter().find(|(start, end)| of.line(*start) <= line + 3 && line <= of.line(*end));
-        around.is_some_and(|(at, _)| self.partial.insert((file, *at)))
+        let Some(&(at, _)) = around else { return false };
+        self.partial.insert((file, at));
+        !self.built_partial.contains(&(file, at))
     }
 
     fn drop_rules(&mut self, key: usize, kinds: &[Kind], message: Option<&str>) {

@@ -58,13 +58,13 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` has been built and tried.
 
 1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
-2. **Two crates still give nothing.** `either` has impls that a macro writes, and Rox can't leave out one use of a macro. `unicode-ident` needs a proof for `get_unchecked`. `semver` says nothing on panics, because `Prerelease` has a drop with a goal and no derive, so there is no mark to take back.
+2. **Two crates still give nothing.** `either` has impls on `Either` itself that a macro writes. Leaving them out would take the type along, and so the whole crate. `unicode-ident` needs a proof for `get_unchecked`.
 3. **Leave out less.** `rox/src/without.rs` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate.
 4. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
 5. **Speed.** The same text is answered from `~/.cache/rox` in under 0.1 seconds. A change to `rattle.rs` drops those answers. New text takes one build of 4 to 6 seconds a round. `foresight.rs` keeps what each round took back, and builds the copies that would follow beside the first, so most edits need one or two builds. On a first check, it reads from the code who calls a function that has just lost its promise. It doesn't guess which functions lose theirs in the first round: a guess has to match that whole set exactly, and that turns on details such as `a / 2` and `a / b`. Functions that a macro writes aren't foreseen, because a check only learns of them on the way, and neither are the rounds of `--ends`.
 6. **Setup.** `rox-dev pack` makes one 160 MB file with all of Rattle that a check needs. It isn't published, which needs the user's yes. Nobody has tried it on another machine, or on an Apple chip. Rox doesn't fetch it by itself.
 7. **Sizes for recursion.** `--ends` can't take a measure for a function that calls itself.
-8. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix.
+8. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix. Trying crates that nobody has fitted Rox to finds the most: 20 of them led to four fixes in an hour.
 
 ## How it works
 

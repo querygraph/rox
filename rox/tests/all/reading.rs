@@ -103,6 +103,19 @@ fn conditions_on_items() {
 }
 
 #[test]
+fn what_belongs_to_an_item_goes_with_it() {
+    let code = "fn a() {}\n/// Of b.\n#[doc = \"[x]\"] #[inline]\n#[cfg(doctest)]\n#[must_use] pub struct B;";
+    assert_eq!(settle(code, &[]), "fn a() {}");
+    assert_eq!(settle("#![allow(x)]\n//@ panics only when a\n#[cfg(windows)] fn b() {} #[inline] fn c() {}", &[]), "#![allow(x)] #[inline] fn c() {}");
+    assert_eq!(
+        settle("const A: [u8; 1] = [1]; #[a] const B: [u8; 1] = #[cfg(windows)] [1];", &[]),
+        "const A: [u8; 1] = [1]; #[a] const B: [u8; 1] = #[cfg(windows)] [1];"
+    );
+    let made = as_module(&text("#[cfg(x)] #[macro_use] extern crate std; use a::b;"), true, &[]);
+    assert_eq!(squeezed(&made), "use a::b;");
+}
+
+#[test]
 fn conditions_on_attributes() {
     assert_eq!(settle("#[cfg_attr(feature = \"p\", no_panic)] fn a() {}", &[]), "fn a() {}");
     assert_eq!(settle("#[cfg_attr(unix, derive(Clone, Copy))] struct A;", &[]), "#[ derive(Clone, Copy) ] struct A;");

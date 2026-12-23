@@ -168,6 +168,16 @@ fn a_refused_item_goes_with_what_needs_it() {
 }
 
 #[test]
+fn a_name_that_std_lacks() {
+    let code = "use std::process::{§Command, Stdio}; fn a() { Command::new() } fn b(s: Stdio) {} fn c() {}";
+    assert_eq!(left(code).unwrap(), "use std::process::{ Stdio}; fn a() { Command::new() } fn b(s: Stdio) {} fn c() {} -a");
+    // These could be traits, or more than one name.
+    for code in ["use std::process::§Termination; fn c() {}", "use std::io::§Seek; fn c() {}", "use std::process::§*; fn c() {}"] {
+        assert_eq!(left(code).unwrap(), code.replace('§', ""));
+    }
+}
+
+#[test]
 fn rox_stops_where_a_refused_item_could_be_missed() {
     let of = |before: &str| left(&format!("{before} trait T {{ fn m(&self); }} impl T for str {{ fn m(§&self) {{ x }} }}"));
     assert_eq!(of("").unwrap(), "");

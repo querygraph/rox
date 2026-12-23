@@ -252,10 +252,10 @@ fn defaults(manifest: &toml::Table) -> Vec<String> {
     chosen
 }
 
-/// The names in `mod name;`. A module inside another's braces is left to Rattle to look for.
+/// The names in `mod name;`, as their files have them. A module inside another's braces is left to Rattle to look for.
 fn modules(text: &[char]) -> Vec<String> {
     let items = tokens(text);
-    (0..items.len()).filter(|&i| items[i].is("mod") && says(&items, i + 2, &[";"])).map(|i| items[i + 1].text.clone()).collect()
+    (0..items.len()).filter(|&i| items[i].is("mod") && says(&items, i + 2, &[";"])).map(|i| items[i + 1].text.trim_start_matches("r#").to_string()).collect()
 }
 
 /// Where a file goes in a marked copy. There, Rattle looks for `a.rt` and not for `a/mod.rt`.

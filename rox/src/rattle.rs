@@ -94,10 +94,13 @@ pub struct Problem {
     pub goals: Vec<Goal>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub proved: bool,
     pub problems: Vec<Problem>,
+    /// Why there is no answer about this crate. Others in the same build can still have theirs.
+    #[serde(skip)]
+    pub failed: Option<String>,
 }
 
 /// What the name of a copy has in it if nobody needs its answer yet. Rattle sees the name without that and what follows.
@@ -421,10 +424,8 @@ pub fn build(crates: &Crates) -> Result<Verdicts, Unavailable> {
     let mut found = Verdicts::new();
     for (name, proved, said) in parts {
         let problems = if proved { vec![] } else { problems(&said, &tops[&name].hash) };
-        if !proved && problems.is_empty() {
-            return Err(Unavailable(format!("Rattle failed without naming a place in the file.\n{}", end_of(&said))));
-        }
-        found.insert(name, Verdict { proved, problems });
+        let failed = (!proved && problems.is_empty()).then(|| format!("Rattle failed without naming a place in the file.\n{}", end_of(&said)));
+        found.insert(name, Verdict { proved, problems, failed });
     }
     Ok(found)
 }

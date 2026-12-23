@@ -38,7 +38,7 @@ Measured on 2026-12-22 with `rox-dev trial`, on copies from crates.io with their
 | shlex 2.0.1 | 34 | 0 | 30 | 16 | 14 | Rattle has no `join` for a `Vec<Cow<[u8]>>`. Three functions are set aside by name, four in all. |
 | unicode-ident 1.0.27 | 2 | 0 | 0 | 0 | 0 | Both functions use `get_unchecked`, which needs a proof |
 | itoa 1.0.19 | 13 | 0 | 6 | 1 | 0 | Seven functions are set aside, three of them written by macros. A `cfg` that a macro is given can't be settled, so Rattle says little about panics. |
-| semver 1.0.28 | 92 | 0 | 77 | 0 | 16 | Two constants turn a number into a pointer, and Rattle can't prove anything about that yet. Eleven functions aren't proved safe. The drop of `Prerelease` has a goal that Rox can't take back, so it doesn't say what never panics. |
+| semver 1.0.28 | 92 | 0 | 77 | 25 | 52 | Two constants turn a number into a pointer, and Rattle can't prove anything about that yet. Eleven functions aren't proved safe. |
 | percent-encoding 2.3.2 | 26 | 0 | 22 | 11 | 11 | Four functions are set aside, one of them written by a macro |
 | scopeguard 1.2.0 | 12 | 0 | 10 | 10 | 0 | Two functions are set aside, and so is its `unsafe impl Sync` |
 | heck 0.5.0 | 23 | 0 | 18 | 2 | 16 | Rattle can't read `Self::Owned` in an `impl` for `str`. Four of the crate's traits are left out for it. |
@@ -99,3 +99,32 @@ A first check has no last check to go by, so it goes by who calls what. Of 5 tes
 | `shlex` | 29.5 s, 6 | 25.3 s, 5 |
 | `percent-encoding` | 28.6 s, 7 | 25.5 s, 6 |
 | `tests/files/panics.rs` | 14.9 s, 3 | 11.5 s, 2 |
+
+## Twenty more crates
+
+On 2026-12-22, Rox checked 20 small crates that nobody had fitted it to, those with no dependencies in this machine's Cargo cache. The first try stopped on all of them, because one failure ended the shared build. After four fixes in Rox, which these crates led to, 61 of 444 functions are safe, and 194 are safe if the parts set aside are. 158 never panic, and 97 may.
+
+| Crate | Functions | Safe | Safe if | Never panic | May panic |
+|---|---|---|---|---|---|
+| option-ext 0.2.0 | 3 | 0 | 0 | 0 | 0 |
+| colorchoice 1.0.6 | 8 | 8 | 0 | 6 | 2 |
+| unindent 0.2.4 | 11 | 0 | 7 | 2 | 5 |
+| utf8parse 0.2.2 | 4 | 0 | 3 | 2 | 1 |
+| outref 0.5.2 | 17 | 0 | 0 | 0 | 0 |
+| num-conv 0.2.2 | 5 | 5 | 0 | 5 | 0 |
+| urlencoding 2.1.3 | 17 | 0 | 15 | 7 | 8 |
+| untrusted 0.9.0 | 26 | 26 | 0 | 22 | 4 |
+| time-core 0.1.9 | 12 | 0 | 0 | 0 | 0 |
+| httpdate 1.0.4 | 19 | 19 | 0 | 3 | 16 |
+| utf8_iter 1.0.4 | 22 | 0 | 16 | 10 | 6 |
+| unarray 0.1.4 | 10 | 0 | 5 | 2 | 3 |
+| cast 0.3.0 | 3 | 3 | 0 | 3 | 0 |
+| clap_lex 1.1.2 | 43 | 0 | 8 | 6 | 2 |
+| autocfg 1.5.2 | 50 | 0 | 0 | 0 | 0 |
+| subtle 2.6.1 | 39 | 0 | 37 | 12 | 25 |
+| constant_time_eq 0.6.2 | 42 | 0 | 41 | 32 | 9 |
+| pkg-config 0.3.34 | 45 | 0 | 28 | 17 | 11 |
+| base64ct 1.8.3 | 64 | 0 | 34 | 29 | 5 |
+| borrow-or-share 0.2.4 | 4 | 0 | 0 | 0 | 0 |
+
+Five give nothing. `autocfg` has a macro named `try`, `option-ext` uses the paths of the 2015 edition, `time-core` has constants of its own types as parameters, and `borrow-or-share` writes impls for `str` with a macro. In `outref`, all that is left needs a type that Rattle can't read.

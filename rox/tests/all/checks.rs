@@ -58,7 +58,7 @@ fn types_that_hold_themselves_and_have_no_derive() {
         if text.contains("#![total(derives)]") {
             return no([2, 3].map(|line| problem("it needs a size", "src/lib.rt", line, 1)).to_vec());
         }
-        Verdict { proved: text.contains("#[never_panics] struct V") && !text.contains("] struct T"), problems: vec![] }
+        Verdict { proved: text.contains("#[never_panics] struct V") && !text.contains("] struct T"), problems: vec![], ..Verdict::default() }
     };
     let code = "\nstruct T(Option<Box<T>>);\nstruct U(Option<Box<U>>);\n\n\n\n\n#[derive(Clone)] struct V;\nfn f() {}\n";
     let report = report(code, false, |_| yes(), answer);
@@ -199,4 +199,44 @@ fn a_refusal_that_nothing_gets_past() {
     let report = report("use other::Thing;\nfn f() {}\n", false, refuse, |_| yes());
     assert_eq!((report.builds, report.refused.len(), safe(&report)), (1, 1, vec!["unknown"]));
     assert!(!report.notes.iter().any(|note| note.contains("left that out")), "{:?}", report.notes);
+}
+
+/// Two derives of one type can fail in the same build, and exempting the type settles both.
+#[test]
+fn two_derives_of_one_type() {
+    let answer = |text: &str| {
+        if text.contains("#[partial] struct T") {
+            return yes();
+        }
+        let goal = |name: &str| with_goal(problem(&format!("`T-impl-{name}` has goals"), "src/lib.rt", 2, 1), "clone-allowed", 2, "p");
+        no(vec![goal("Drop-drop"), goal("Clone-clone")])
+    };
+    let one = report("\n#[derive(Clone)] struct T(u8);\nfn f() {}\n", false, |_| yes(), answer);
+    assert_eq!((panics(&one), one.builds), (vec!["never"], 2));
+    // If that doesn't settle it, Rox stops instead of asking the same again.
+    let goal = with_goal(problem("`T-impl-Clone-clone` has goals", "src/lib.rt", 2, 1), "clone-allowed", 2, "p");
+    let never = report("\n#[derive(Clone)] struct T(u8);\nfn f() {}\n", false, |_| yes(), |_| no(vec![goal.clone(), goal.clone()]));
+    assert_eq!((panics(&never), never.builds), (vec!["unknown"], 2));
+}
+
+/// Rattle can fail on one crate without saying where. That costs the others in the same build nothing.
+#[test]
+fn a_crate_that_fails_alone() {
+    let build = |crates: &Crates| {
+        let answer = |odd: bool| Verdict { failed: odd.then(|| "it can't read x.rt".to_string()), proved: !odd, ..Verdict::default() };
+        Ok(crates.iter().map(|(name, each)| (name.clone(), answer(format!("{each:?}").contains("odd")))).collect())
+    };
+    let job = |code: &'static str| move |ask: &rox::rattle::Build| check(Arc::new(one_file(&format!("/{code}"), code)), ask, false, false);
+    let found = rounds::run(vec![job("fn odd() {}"), job("fn fine() {}")], &build);
+    assert_eq!(found[0].as_ref().unwrap_err().0, "it can't read x.rt");
+    assert_eq!(panics(found[1].as_ref().unwrap()), ["never"]);
+}
+
+#[test]
+fn a_module_named_by_a_keyword() {
+    let folder = crate::Folder::default();
+    folder.write("impl.rs", "pub fn inside() {}");
+    let root = folder.write("lib.rs", "mod r#impl;");
+    let found = rox::krate::find(&root, &Default::default()).unwrap();
+    assert_eq!(found.files.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["lib.rs", "impl.rs"]);
 }
