@@ -11,7 +11,7 @@ if (process.argv.includes('--manifest')) {
 } else {
   execFileSync('cargo', ['build', '--release', '--quiet'], {cwd: path.join(root, 'rox'), stdio: 'inherit'})
   console.log(build({
-    folder: __dirname, files: {'LICENSE.txt': path.join(root, 'LICENSE'), 'tool/bin/rox': path.join(root, 'rox/target/release/rox')}, programs: ['tool/bin/rox'],
+    folder: __dirname, files: {'LICENSE.txt': path.join(root, 'LICENSE'), 'NOTICE.txt': path.join(root, 'NOTICE'), 'tool/bin/rox': path.join(root, 'rox/target/release/rox')}, programs: ['tool/bin/rox'],
     platform: `${process.platform}-${process.arch}`, out: path.join(root, '_build'),
   }))
 }

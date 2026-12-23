@@ -110,4 +110,4 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 
 ## Licence
 
-Rox has the [MIT licence](LICENSE). The prover's file is a separate work: it has Rattle and AnTT under Apache 2.0, BusyBox under GPL 2 and musl under MIT. Their licences are in it, and on [its page](https://querygraph.github.io/rox/) with the sources of the last two.
+Rox has the [Apache 2.0 licence](LICENSE), as Vox does. The prover's file is a separate work: it has Rattle and AnTT under Apache 2.0, BusyBox under GPL 2 and musl under MIT. Their licences are in it, and on [its page](https://querygraph.github.io/rox/) with the sources of the last two.

@@ -30,7 +30,7 @@ The core and COMMON.md live here. The Vox session owns Vox's adapter and a hashe
 
 ## Where it stands
 
-All five milestones work on the cases below. `rox/` is a Rust crate with two programs: `rox`, and `rox-dev` for those who work on it. The source is public at [querygraph/rox](https://github.com/querygraph/rox), under the MIT licence, and so is the prover's file. The section on publishing says what isn't.
+All five milestones work on the cases below. `rox/` is a Rust crate with two programs: `rox`, and `rox-dev` for those who work on it. The source is public at [querygraph/rox](https://github.com/querygraph/rox), under Apache 2.0 as Vox is, and the prover's file is public too. The section on publishing says what isn't.
 
 | Works, seen against real Rattle | Evidence |
 |---|---|
@@ -128,7 +128,7 @@ Colima shares only some folders of this Mac, and `~/src/rox` isn't one, so files
 
 On 2026-12-22 the user was asked whether and where to publish the prover's file, and answered "querygraph.github.io/rox" and "to publish files". So the public repository `querygraph/rox` has a branch `gh-pages`, with the file in two parts, a page, the licences, and the sources of BusyBox and musl.
 
-Later that day the user said "MIT License, publish to the public rox repo", so `main` is there too, with its history. There is no release, no built program or VSIX, and nothing on crates.io or the Marketplace. Those still need the user's yes.
+Later that day the user said "MIT License, publish to the public rox repo", so `main` is there too, with its history. Then they said "then make it Apache 2 as well as Vox", so the licence is Apache 2.0. There is no release, no built program or VSIX, and nothing on crates.io or the Marketplace. Those still need the user's yes.
 
 To publish a new file: run `rox-dev pack`, rebuild Rox, try it with `ROX_SITE=file://FOLDER rox setup`, then add the new parts to that branch and update its page. Keep the old parts, since a Rox that is out there asks for its own. If `BASE` in `rox-dev.rs` changes, the sources there have to change with it. Commit with GitHub's no-reply address.
 
