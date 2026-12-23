@@ -14,7 +14,9 @@ use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts, late};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
 use crate::scripts::SET;
-use crate::source::{Copy, Function, Text, blank, called, calls, get, last, loops, macro_around, macros, put, string, text, thread_impls, tokens};
+use crate::source::{
+    Copy, Function, Text, blank, called, calls, closing, get, last, loops, macro_around, macros, put, says, string, text, thread_impls, tokens,
+};
 use crate::trial::Trial;
 use crate::without::{self, Cuts, Lost, Source};
 use crate::{Unavailable, examples, rounds};
@@ -929,6 +931,7 @@ impl Check {
         for (start, end) in self.cuts(file) {
             blank(&mut made, *start..*end);
         }
+        marks.extend(foreign(&made));
         (made, marks)
     }
 
@@ -1544,6 +1547,29 @@ fn call_it(name: &str, library: &str, package: &mut Package) {
     if let Some(root) = package.files.get_mut(&package.root).filter(|_| !is_said) {
         *root += &format!("\n#[allow(unused_extern_crates)]\nextern crate {library} as {name};\n");
     }
+}
+
+/// `unsafe` for each block such as `extern "C" { .. }`. It says what Rust before the 2024 edition took for granted, and Rattle wants to hear it:
+/// nobody checks what the block declares. A function that uses any of it still isn't proved.
+pub fn foreign(text: &[char]) -> Vec<(usize, String)> {
+    let items = tokens(text);
+    let (mut found, mut i) = (vec![], 0);
+    while i < items.len() {
+        // What is in a macro is the macro's to read.
+        if says(&items, i, &["!"]) && i > 0 && items[i - 1].is_word() {
+            let open = if items[i - 1].is("macro_rules") { i + 2 } else { i + 1 };
+            if items.get(open).is_some_and(|t| t.is_in(&["(", "[", "{"])) {
+                i = closing(&items, open);
+            }
+        } else if items[i].is("extern") && !(i > 0 && items[i - 1].is("unsafe")) {
+            let open = if items.get(i + 1).is_some_and(|t| t.text.starts_with('"')) { i + 2 } else { i + 1 };
+            if says(&items, open, &["{"]) {
+                found.push((items[i].start, "unsafe ".to_string()));
+            }
+        }
+        i += 1;
+    }
+    found
 }
 
 /// The SHA-256 of each file.

@@ -395,6 +395,8 @@ struct Paths {
     names_of: BTreeMap<String, BTreeSet<String>>,
     /// The modules that each file declares.
     declared: BTreeMap<String, BTreeSet<String>>,
+    /// The modules that each file passes on from another, as `pub use sys::name` does.
+    passed: BTreeMap<String, BTreeSet<String>>,
     /// The types of this crate.
     types: BTreeSet<String>,
 }
@@ -558,7 +560,27 @@ impl Paths {
                 }
             }
         }
+        found.passed = found.passes(read);
         found
+    }
+
+    fn passes(&self, read: &[(&str, Vec<Token>)]) -> BTreeMap<String, BTreeSet<String>> {
+        let mut passed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (file, items) in read {
+            for at in (0..items.len()).filter(|&i| is_import(items, i)) {
+                let end = (at..items.len()).find(|&i| items[i].is(";")).unwrap_or(items.len());
+                for part in parts(items, at + 1, end) {
+                    let path: Vec<&str> = part.path.iter().filter(|t| t.is_word()).map(|t| word(t)).rev().collect();
+                    if let [name, back @ ..] = &path[..]
+                        && !path.contains(&"as")
+                        && self.leads_to_module(file, back, name, &BTreeSet::new())
+                    {
+                        passed.entry(file.to_string()).or_default().insert(name.to_string());
+                    }
+                }
+            }
+        }
+        passed
     }
 
     fn is_own(&self, head: &str) -> bool {
@@ -577,7 +599,11 @@ impl Paths {
             ["super"] => above(here).iter().any(|file| declares(file)),
             ["crate"] => self.declared.keys().any(|file| !file.contains('/') && declares(file)),
             [.., head] if !["crate", "self", "super"].contains(head) && !self.declares(here, head) => false,
-            [from, ..] => self.names_of.iter().any(|(file, names)| names.contains(*from) && declares(file)),
+            [from, ..] => {
+                // A module that goes takes the `use` of it along.
+                let passes = |file: &str| self.passed.get(file).is_some_and(|names| names.contains(name)) && !gone.iter().any(|(_, module)| module == name);
+                self.names_of.iter().any(|(file, names)| names.contains(*from) && (declares(file) || passes(file)))
+            }
         }
     }
 
@@ -1327,6 +1353,22 @@ impl<'a> Walk<'a> {
         })
     }
 
+    /// Whether a `use` of something that is lost also brings in a module of that name, which a path goes through.
+    fn brings_module(&self, path: &[&str]) -> bool {
+        let path = &path[..path.iter().position(|w| *w == "as").unwrap_or(path.len())];
+        let Some((name, head)) = path.split_last() else { return false };
+        let back: Vec<&str> = head.iter().rev().copied().collect();
+        if self.within > 0 || !self.paths.leads_to_module(self.file, &back, name, &self.lost.modules) || head.iter().any(|part| self.loses_name(part, &[])) {
+            return false;
+        }
+        // `here::name::..`, in any file
+        let is_here = |t: &Token| self.paths.names_of.get(self.file).is_some_and(|names| names.contains(&t.text));
+        let goes_through = |items: &[Token], i: usize| {
+            items[i].is(name) && is(items, i + 1, "::") && !is(items, i + 2, "<") && i > 1 && items[i - 1].is("::") && is_here(&items[i - 2])
+        };
+        self.read.iter().any(|(_, items)| (0..items.len()).any(|i| goes_through(items, i)))
+    }
+
     /// Whether this file has a path that begins with this name, so that an import of it brings in a module.
     fn opens(&self, name: &str) -> bool {
         (0..self.items.len())
@@ -1997,7 +2039,10 @@ impl<'a> Walk<'a> {
             } else if words.is_empty() || !self.loses_path(&whole) && !words.iter().any(|name| self.lost.macros.contains(*name)) {
                 continue;
             }
-            going.push((part.start, part.end));
+            // The module stays, and the name is still lost for whatever else it meant.
+            if !(part.name != "*" && self.brings_module(&whole)) {
+                going.push((part.start, part.end));
+            }
             if !["_", "*", "self"].contains(&part.name) {
                 self.lose_import(item, &[part.name.to_string()], &BTreeSet::new());
             }

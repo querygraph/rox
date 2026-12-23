@@ -1,5 +1,6 @@
 //! What is left out with a crate that Rattle can't read. What stays must mean what it meant.
 
+use rox::check::foreign;
 use rox::source::{Text, functions, string, text};
 use rox::without::{Lost, without, without_from};
 
@@ -617,6 +618,52 @@ fn a_function_in_a_module_of_its_name() {
     // This is the module, though a function of its name is lost.
     let user = ("a/user.rs", "use super::lazy; fn f() { lazy::lazy() } fn g() { lazy::other() }");
     assert_eq!(of(&[("lib.rs", "mod a;"), ("a/mod.rs", "mod lazy; mod user;"), lazy, user]), (0, 1));
+}
+
+/// A `use` can bring in a module and a lost function of the same name. It stays if a path goes through it to the module.
+/// Then a call by that name is still lost, or it could mean one that `use other::*` brings.
+#[test]
+fn an_import_of_a_module_and_a_lost_function() {
+    fn files(user: &str) -> [(&str, &str); 6] {
+        [
+            ("lib.rs", "mod sys; mod bits; mod user; mod other;"),
+            ("sys/mod.rs", "pub mod act; pub fn act(v: serde::Value) {}"),
+            ("sys/act.rs", "pub struct T;"),
+            ("bits.rs", "pub use crate::sys::act;"),
+            ("other.rs", "pub fn act() {}"),
+            ("user.rs", user),
+        ]
+    }
+    let missing = [("serde".to_string(), vec![("serde".to_string(), text(SERDE))])];
+    let of = |user: &str| {
+        let texts: Vec<_> = files(user).iter().map(|(name, code)| (*name, text(code))).collect();
+        let refs: Vec<(&str, &[char])> = texts.iter().map(|(name, text)| (*name, text.as_slice())).collect();
+        let found = without(&refs, &missing, &[], Lost::default()).unwrap();
+        let cuts = |file: &str| found.cuts.iter().find(|(name, _)| name == file).map_or(0, |(_, cuts)| cuts.len());
+        (cuts("bits.rs"), cuts("user.rs"), found.asides.iter().filter(|(file, _)| file == "user.rs").count())
+    };
+    assert_eq!(of("use crate::bits::act::T; fn f(t: T) {}"), (0, 0, 0));
+    assert_eq!(of("use crate::bits::act::T; use crate::other::*; fn f(t: T) { crate::bits::act() }"), (0, 0, 1));
+    // Without such a path, nothing needs the module.
+    assert_eq!(of("fn f() {}"), (1, 0, 0));
+}
+
+/// Rattle wants `unsafe` before a foreign block. A block that is left out takes it along, and what is in a macro stays.
+#[test]
+fn a_foreign_block() {
+    let of = |code: &str| foreign(&text(code)).into_iter().map(|(at, _)| at).collect::<Vec<_>>();
+    assert_eq!(of("extern \"C\" { fn f(); } extern { fn g(); }"), [0, 23]);
+    let others = [
+        "unsafe extern \"C\" { fn f(); }",
+        "extern \"C\" fn f() {}",
+        "extern crate alloc;",
+        "type F = extern \"C\" fn();",
+        "macro_rules! m { () => { extern \"C\" { } } }",
+        "m! { extern \"C\" { } }",
+    ];
+    for code in others {
+        assert!(of(code).is_empty(), "{code}");
+    }
 }
 
 /// `use<T>` in a type is no import, so what follows it says nothing about where a name comes from.
