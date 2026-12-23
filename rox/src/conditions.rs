@@ -301,7 +301,26 @@ pub fn unwrapped(text: &[char], hands_on: &BTreeMap<String, bool>) -> Text {
         }
         i += 1;
     }
+    shorten_derives(&items, &mut made);
     made
+}
+
+/// `#[::core::prelude::v1::derive(..)]` is `#[derive(..)]`, whatever else has that name. The prover only knows the short one, and knows it
+/// without a `use`.
+fn shorten_derives(items: &[Token], made: &mut [char]) {
+    for i in 1..items.len() {
+        let at = if items[i].is("::") { i + 1 } else { i };
+        if !(items.get(at).is_some_and(|t| t.is_in(&["core", "std"])) && says(items, at + 1, &["::", "prelude", "::", "v1", "::", "derive"])) {
+            continue;
+        }
+        // At the start of an attribute, or in a `cfg_attr`.
+        if says(items, at + 7, &["("]) && (says(items, i.saturating_sub(2), &["#", "["]) || items[i - 1].is(",")) {
+            blank(made, items[i].start..items[at + 6].start);
+        } else if says(items, at + 7, &[";"]) && items[i - 1].is("use") {
+            let first = (0..i - 1).rev().find(|&k| items[k].is_in(&[";", "{", "}", "]"])).map_or(0, |k| k + 1);
+            blank(made, items[first].start..items[at + 7].end);
+        }
+    }
 }
 
 /// Where a `cfg` asks for `target_env`, for which Rattle has another value than we do.

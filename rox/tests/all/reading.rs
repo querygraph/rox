@@ -7,6 +7,7 @@ use rox::krate::{Visible, find};
 use rox::rules::{likely_measure, promise, read, structs};
 use rox::source::{Copy, functions, loops, string, text};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 fn names(code: &str) -> Vec<String> {
@@ -526,6 +527,18 @@ fn a_wrapper_comes_off() {
 fn a_function_that_turns_itself_off() {
     let code = "trait T { fn f(&self) { panic!() } } impl T for A { fn f(&self) { #![cfg(windows)] } }";
     assert_eq!(string(&settled(&text(code), &[], &Default::default())), code);
+}
+
+#[test]
+fn the_long_name_of_derive() {
+    let of = |code: &str| string(&unwrapped(&text(code), &BTreeMap::new())).split_whitespace().collect::<Vec<_>>().join(" ");
+    let code = "macro_rules! s { () => { #[::core::prelude::v1::derive(Clone)] #[cfg_attr(a, ::core::prelude::v1::derive(Copy))] struct A; } } #[std::prelude::v1::derive(Eq)] struct B;";
+    assert_eq!(of(code), "macro_rules! s { () => { #[ derive(Clone)] #[cfg_attr(a, derive(Copy))] struct A; } } #[ derive(Eq)] struct B;");
+    assert_eq!(of("mod a { pub(crate) use core::prelude::v1::derive; use b::C; } use ::std::prelude::v1::derive;"), "mod a { use b::C; }");
+    // This has a place of its own, and no attribute is a call.
+    for code in ["#[mine::prelude::v1::derive(A)] struct A;", "fn f() { ::core::prelude::v1::derive(1) }", "use core::prelude::v1::derive as made;"] {
+        assert_eq!(of(code), code);
+    }
 }
 
 #[test]
