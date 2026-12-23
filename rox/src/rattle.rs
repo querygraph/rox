@@ -1,22 +1,21 @@
 //! Prove crates with Rattle, and read what it prints.
 //!
-//! Rattle, its standard library and its logic come as one file that the `pack` tool makes. Docker runs it, without
-//! a network. We ask for the same four steps as Rattle's own build rules, in bazel/proofs.bzl, for each crate and each
+//! Rattle, its standard library and its logic come as one file that the `pack` tool makes. `grotto-prover`, which rat uses too, gets
+//! that file and starts it in Docker, without a network. We ask for the same four steps as Rattle's own build rules, in bazel/proofs.bzl, for each crate and each
 //! crate that it uses. A crate is proved when its theorem and the types of it are. Its folder is named after a hash
 //! of all that goes into it, so a crate that is proved once is there for all that use it.
 
 use crate::rules::{canonical, sha256};
 use crate::{Unavailable, at};
+use grotto_prover::{RECIPE, Setup, told};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 
-pub static PROVER: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("../prover.json")).expect("prover.json is JSON"));
 const LIMIT: u32 = 900; // seconds, once it is our turn
 const KEPT: u32 = 100; // crates whose proofs stay in the container
 pub const BY_HAND: &str = "a proof by hand";
@@ -53,14 +52,6 @@ find . -mindepth 1 -maxdepth 1 ! -name src ! -name proofs ! -name steps ! -name 
 rm -rf *.cache
 touch $result
 "#;
-
-fn told(key: &str) -> &'static str {
-    PROVER[key].as_str().unwrap_or_default()
-}
-
-fn image() -> String {
-    format!("rox-rattle:{}", told("id"))
-}
 
 pub fn container() -> String {
     format!("rox-rattle-{}", told("id"))
@@ -162,41 +153,17 @@ pub type Verdicts = BTreeMap<String, Verdict>;
 /// Something that proves several crates at once, each under a name.
 pub type Build<'a> = dyn Fn(&Crates) -> Result<Verdicts, Unavailable> + Sync + 'a;
 
-/// What Docker says to some words, with its errors in the same text, once it has read `input`.
-fn docker<S: AsRef<std::ffi::OsStr>>(words: &[S], input: Option<&mut (dyn Read + Send)>) -> Result<Output, Unavailable> {
-    let stuck = |error: std::io::Error| match error.kind() {
-        std::io::ErrorKind::NotFound => Unavailable("Docker isn't installed.".to_string()),
-        _ => Unavailable(format!("Docker doesn't answer: {error}")),
-    };
-    let (mut said, writer) = std::io::pipe().map_err(stuck)?;
-    let mut command = Command::new("docker");
-    command.args(words).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
-    command.stdout(writer.try_clone().map_err(stuck)?).stderr(writer);
-    let mut child = command.spawn().map_err(stuck)?;
-    drop(command); // it holds the writing end of the pipe
-    let mut stdout = vec![];
-    std::thread::scope(|scope| {
-        if let (Some(mut to), Some(from)) = (child.stdin.take(), input) {
-            // Docker may stop reading, and then its answer says why.
-            scope.spawn(move || std::io::copy(from, &mut to).is_ok());
-        }
-        said.read_to_end(&mut stdout)
-    })
-    .map_err(stuck)?;
-    Ok(Output { status: child.wait().map_err(stuck)?, stdout, stderr: vec![] })
+fn docker(words: &[&str], input: Option<&mut (dyn Read + Send)>) -> Result<Output, Unavailable> {
+    grotto_prover::docker(words, input).map_err(unavailable)
 }
 
+fn unavailable(why: grotto_prover::Error) -> Unavailable {
+    Unavailable(why.0)
+}
+
+/// All that it printed, with its errors last.
 fn words(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
-fn ran(words_: &[&str], or: &str) -> Result<String, Unavailable> {
-    let done = docker(words_, None)?;
-    if done.status.success() { Ok(words(&done)) } else { Err(Unavailable(format!("{or} {}", words(&done)))) }
-}
-
-fn exists(kind: &str, name: &str) -> Result<bool, Unavailable> {
-    Ok(docker(&[kind, "inspect", name], None)?.status.success())
+    [&output.stdout, &output.stderr].map(|said| String::from_utf8_lossy(said).trim().to_string()).join("\n").trim().to_string()
 }
 
 /// Where Rox keeps what it can make again.
@@ -205,102 +172,65 @@ pub fn cache() -> PathBuf {
     given.unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".cache")).join("rox")
 }
 
-/// Where the prover's file is, or None. ROX_RATTLE can say.
-fn prover_file() -> Option<PathBuf> {
-    if let Some(given) = std::env::var_os("ROX_RATTLE").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(given)).filter(|p| p.exists());
+/// Where the prover's file may be. ROX_RATTLE can say.
+fn prover_files() -> Result<Vec<PathBuf>, Unavailable> {
+    if let Some(given) = std::env::var_os("ROX_RATTLE").filter(|v| !v.is_empty()).map(PathBuf::from) {
+        return if given.exists() { Ok(vec![given]) } else { Err(Unavailable(format!("ROX_RATTLE is {}, and that isn't there.", given.display()))) };
     }
     let program = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).unwrap_or_default();
     let near = program.ancestors().skip(1).take(4).flat_map(|folder| [folder.to_path_buf(), folder.join("_build")]);
-    near.chain([cache()]).map(|folder| folder.join(told("file"))).find(|p| p.exists())
+    Ok(near.map(|folder| folder.join(told("file"))).collect())
 }
 
-/// Have the prover's container up. The first time, this takes a minute to unpack its file.
+fn up(fetch: &grotto_prover::Fetch) -> Result<(), Unavailable> {
+    let site = std::env::var("ROX_SITE").ok().filter(|v| !v.is_empty());
+    let setup = Setup { container: container(), options: vec![], files: prover_files()?, cache: cache(), site, fetch };
+    setup.start(|| ()).map_err(unavailable)
+}
+
+/// Have the prover's container up. The first time, this takes a minute to unpack its file. It doesn't download that.
 pub fn start() -> Result<(), Unavailable> {
-    const STUCK: &str = "Docker can't start the prover.";
-    let name = container();
-    let asked = docker(&["container", "inspect", "--format", "{{.State.Running}}", &name], None)?;
-    if !asked.status.success() {
-        if !exists("image", &image())? {
-            import()?;
-        }
-        let made = ran(&["run", "-d", "--init", "--platform", "linux/amd64", "--network", "none", "--name", &name, &image(), "sleep", "2147483647"], STUCK);
-        if made.is_err() && !exists("container", &name)? {
-            return made.map(|_| ());
-        }
-    } else if words(&asked) != "true" {
-        ran(&["start", &name], STUCK)?;
+    let is_here = || prover_files().is_ok_and(|all| all.iter().any(|p| p.exists())) || cache().join(told("file")).exists();
+    let has_image = || docker(&["image", "inspect", &grotto_prover::image()], None).map(|done| done.status.success());
+    let missing = || {
+        format!(
+            "Rox needs {}, which has Rattle in it. `rox setup` downloads it, 158 MB. Or put it in ~/.cache/rox, or set ROX_RATTLE to its path.",
+            told("file")
+        )
+    };
+    prover_files()?;
+    if !is_here() && !has_image()? {
+        docker(&["info"], None)
+            .and_then(|done| if done.status.success() { Ok(()) } else { Err(Unavailable(format!("Docker isn't running. {}", words(&done)))) })?;
+        return Err(Unavailable(missing()));
     }
-    Ok(())
-}
-
-/// Whether a file is the one that this Rox was made with.
-fn is_ours(place: &Path) -> Result<bool, Unavailable> {
-    let mut digest = Sha256::new();
-    std::io::copy(&mut std::fs::File::open(place).map_err(at(place))?, &mut digest).map_err(at(place))?;
-    Ok(digest.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() == told("sha256"))
+    up(&|_, _| Err(missing()))
 }
 
 /// Download the prover's file, unless it is here, and have Docker ready to use it. ROX_SITE can name another place to get it from.
 pub fn setup() -> Result<(), Unavailable> {
-    if !exists("image", &image())? && prover_file().is_none() {
-        let site = std::env::var("ROX_SITE").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| told("site").to_string());
-        let folder = cache();
-        std::fs::create_dir_all(&folder).map_err(at(&folder))?;
-        let partial = folder.join(format!("{}.{}", told("file"), unique()));
-        let done = download(&site, &partial).and_then(|()| match is_ours(&partial)? {
-            true => std::fs::rename(&partial, folder.join(told("file"))).map_err(at(&partial)),
-            false => Err(Unavailable(format!("What {site} gave isn't the file that this Rox was made with."))),
-        });
-        if done.is_err() {
-            let _ = std::fs::remove_file(&partial);
-        }
-        done?;
-    }
-    start()
+    up(&download)
 }
 
-/// Put the parts one after the other into a file. `curl` comes with macOS, Windows and most of Linux.
-fn download(site: &str, to: &Path) -> Result<(), Unavailable> {
-    let mut whole = std::fs::File::create(to).map_err(at(to))?;
-    for part in PROVER["parts"].as_array().into_iter().flatten().filter_map(|p| p.as_str()) {
-        let from = format!("{}/{part}", site.trim_end_matches('/'));
-        say(&format!("Downloading {from}"));
-        let piece = to.with_extension("part");
-        let done = Command::new("curl")
-            .args(["--fail", "--location", "--silent", "--show-error", "--retry", "3", "--output"])
-            .arg(&piece)
-            .arg(&from)
-            .stdin(Stdio::null())
-            .status();
-        match done {
-            Ok(status) if status.success() => {
-                let copied = std::fs::File::open(&piece).and_then(|mut piece| std::io::copy(&mut piece, &mut whole));
-                let _ = std::fs::remove_file(&piece);
-                copied.map_err(at(to))?;
-            }
-            Ok(_) => return Err(Unavailable(format!("{from} can't be downloaded."))),
-            Err(_) => return Err(Unavailable("`rox setup` needs `curl`.".to_string())),
+/// Get one part of it. `curl` comes with macOS, Windows and most of Linux.
+fn download(from: &str, to: &mut dyn Write) -> Result<(), String> {
+    // In a file of its own, since `curl` starts again when it has to try again.
+    let piece = cache().join(format!("{}.part", unique()));
+    let done = Command::new("curl")
+        .args(["--fail", "--location", "--silent", "--show-error", "--retry", "3", "--output"])
+        .arg(&piece)
+        .arg(from)
+        .stdin(Stdio::null())
+        .status();
+    let copied = match done {
+        Ok(status) if status.success() => {
+            std::fs::File::open(&piece).and_then(|mut piece| std::io::copy(&mut piece, to)).map(|_| ()).map_err(|error| format!("{from}: {error}"))
         }
-    }
-    whole.flush().map_err(at(to))
-}
-
-fn import() -> Result<(), Unavailable> {
-    ran(&["info", "--format", "{{.ServerVersion}}"], "Docker isn't running.")?;
-    let Some(place) = prover_file() else {
-        return Err(Unavailable(format!(
-            "Rox needs {}, which has Rattle in it. `rox setup` downloads it, 158 MB. Or put it in ~/.cache/rox, or set ROX_RATTLE to its path.",
-            told("file")
-        )));
+        Ok(_) => Err(format!("{from} can't be downloaded.")),
+        Err(_) => Err("`rox setup` needs `curl`.".to_string()),
     };
-    let open = || std::fs::File::open(&place).map_err(at(&place));
-    if !is_ours(&place)? {
-        return Err(Unavailable(format!("{} isn't the file that this Rox was made with, or it is damaged.", place.display())));
-    }
-    let path = "ENV PATH=/usr/sbin:/usr/bin:/sbin:/bin";
-    let done = docker(&["import", "--platform", "linux/amd64", "--change", path, "-", &image()], Some(&mut open()?))?;
-    if done.status.success() { Ok(()) } else { Err(Unavailable(format!("Docker can't unpack the prover. {}", words(&done)))) }
+    let _ = std::fs::remove_file(&piece);
+    copied
 }
 
 /// How many crates to prove at once. Each can take 5 GB and two processors, and others may be at work here too.
@@ -384,7 +314,7 @@ impl Place {
     /// The commands that prove it.
     fn steps(&self) -> Result<String, Unavailable> {
         let set: Vec<String> =
-            PROVER["environment"].as_object().into_iter().flatten().map(|(k, v)| format!("{k}={}", quoted(v.as_str().unwrap_or_default()))).collect();
+            RECIPE["environment"].as_object().into_iter().flatten().map(|(k, v)| format!("{k}={}", quoted(v.as_str().unwrap_or_default()))).collect();
         let mut lines = String::new();
         for step in ["interface", "contracts", "theorem", "typing"] {
             let words: Vec<String> = self.words(step)?.iter().map(|w| quoted(w)).collect();
@@ -396,7 +326,7 @@ impl Place {
     /// The words that the `pack` tool saw for a sample crate that uses only `std`, with this crate in its place.
     pub fn words(&self, step: &str) -> Result<Vec<String>, Unavailable> {
         let (package, sample) = (&*self.package, told("sample"));
-        let given: Vec<&str> = PROVER["steps"][step].as_array().into_iter().flatten().filter_map(|w| w.as_str()).collect();
+        let given: Vec<&str> = RECIPE["steps"][step].as_array().into_iter().flatten().filter_map(|w| w.as_str()).collect();
         let (source, built) = (format!("gen/{sample}/src/lib.rs"), format!("bazel-out/k8-fastbuild/bin/gen/{sample}/{sample}."));
         let for_constants = step == "interface" || package.const_eval;
         let (mut words, mut i): (Vec<String>, usize) = (vec![], 0);
@@ -449,7 +379,7 @@ impl Place {
             add(&[&self.at(&format!("src/{}", package.root))]);
         }
         if words.iter().any(|w| w.contains(sample) && !w.contains(&self.name)) {
-            return Err(Unavailable("prover.json has a word that Rox doesn't know.".to_string()));
+            return Err(Unavailable("The prover's recipe has a word that Rox doesn't know.".to_string()));
         }
         Ok(words)
     }
@@ -541,7 +471,11 @@ pub fn build(crates: &Crates) -> Result<Verdicts, Unavailable> {
     }
     if !done.status.success() || !ended || !parts.iter().map(|(name, ..)| name).eq(tops.keys()) {
         let late = matches!(done.status.code(), Some(124 | 143));
-        return Err(Unavailable(if late { format!("Rattle didn't finish in {LIMIT} seconds.") } else { format!("The prover stopped.\n{}", end_of(&log)) }));
+        return Err(Unavailable(if late {
+            format!("Rattle didn't finish in {LIMIT} seconds.")
+        } else {
+            format!("The prover stopped.\n{}", end_of(&words(&done)))
+        }));
     }
     let mut found = Verdicts::new();
     for (name, proved, said) in parts {

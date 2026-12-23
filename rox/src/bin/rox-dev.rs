@@ -361,7 +361,8 @@ impl Actions {
 
 /// Pack what Rattle needs to prove a crate, and nothing else, into one file that Docker can import.
 ///
-/// It writes _build/rox-rattle-ID.tar.zst, and rox/prover.json, which says which file this Rox belongs to. The file has
+/// It writes _build/rox-rattle-ID.tar.zst, and _build/prover.json beside it, which says which file that is. grotto has a copy, in `prover/`, for all
+/// that use the prover, so put it there by pull request, and then name that commit in rox/Cargo.toml. The file has
 /// the compiler, which is one static program, the compiled standard library, the checked logic with its sources,
 /// the licenses, and Alpine's shell. Its ID is a hash of all of that, so the same files give the same ID.
 /// The system below Rattle, of which we take a shell with its tools, and the library that it needs. tools/licenses has their terms.
@@ -452,7 +453,7 @@ fn pack() -> Done<bool> {
         "id": id, "file": name, "site": SITE, "parts": parts, "sha256": sha256(&small), "bytes": small.len(),
         "rattle": String::from_utf8_lossy(&commit).trim(), "program": words["typing"][0], "environment": environment, "steps": words, "sample": SAMPLE,
     });
-    let prover = root().join("rox/prover.json");
+    let prover = root().join("_build/prover.json");
     std::fs::write(&prover, pretty(&described)?).map_err(at(&prover))?;
     println!("{} has {} of Rattle's files, and is {} MB.", place.display(), inputs.len(), small.len() >> 20);
     Ok(true)

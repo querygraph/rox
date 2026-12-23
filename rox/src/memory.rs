@@ -6,15 +6,15 @@
 //! is tried again after a day.
 
 use crate::Unavailable;
-use crate::rattle::{Build, Crates, GUESS, PROVER, Package, Verdict, Verdicts, cache};
+use crate::rattle::{Build, Crates, GUESS, Package, Verdict, Verdicts, cache};
 use crate::rules::sha256;
 use std::path::{Path, PathBuf};
 
 const READER: &str = include_str!("rattle.rs");
 
-/// What identifies the Rattle in use. The file that has it all is named after a hash of it.
+/// What identifies the Rattle in use, and the code that starts it.
 pub fn version() -> String {
-    PROVER["id"].to_string()
+    grotto_prover::fingerprint()
 }
 
 /// Ask `build` only about what it hasn't answered. The answers are in `folder`.

@@ -4,7 +4,7 @@ use crate::{Folder, no, problem, with_goal, yes};
 use rox::approvals::compare;
 use rox::krate::find;
 use rox::memory::remembered;
-use rox::rattle::{Crates, PROVER, Package, Place, Verdict, place, problems};
+use rox::rattle::{Crates, Package, Place, Verdict, place, problems};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +21,7 @@ fn placed(package: Package) -> Arc<Place> {
 fn every_word_of_the_sample_is_replaced() {
     let one = placed(Package { invariants: "x".to_string(), ..package("fn a() {}") });
     for step in ["interface", "contracts", "theorem", "typing"] {
-        assert!(!one.words(step).unwrap().join(" ").contains(PROVER["sample"].as_str().unwrap()));
+        assert!(!one.words(step).unwrap().join(" ").contains(grotto_prover::told("sample")));
     }
 }
 

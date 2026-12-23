@@ -9,6 +9,7 @@ description = "Prove things about ordinary Rust, using Rattle and AnTT."
 default-run = "rox"
 
 [dependencies]
+grotto-prover = { git = "https://github.com/querygraph/grotto", rev = "f25b105dffc3bfc989da8ccabe5c7e3da21f8519" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

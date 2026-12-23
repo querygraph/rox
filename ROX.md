@@ -4,6 +4,7 @@ Updated 2026-12-23. Last done: version 0.2.0 is released, and The Rox Guide is o
 
 Since then:
 
+- `grotto-prover`, in querygraph/grotto, now says which prover it is, gets it, checks it and starts it. rat uses the same crate. `rattle.rs` keeps only what Rox asks and how it reads the answer. `rox check` still downloads nothing by itself. The key of a remembered answer has `fingerprint()` in it, so another prover, or other code that starts it, drops the answers. Name a grotto commit from f25b105 on.
 - `rox check PROJECT --crate NAME` checks a crate that a project uses, with that project's features and versions. The crate's files aren't touched, and needn't be complete enough for Cargo to test it. In a report, `sources` has the crate's own files and `workspace` has the project's. This came after 0.2.0.
 - A macro that only hands on items, such as `cfg_rt! { .. }`, comes off in both copies (`unwrapped`). Inside such a call, Rattle finds no file for a module, takes no contract, and can only name the call when it refuses something in it. So `tokio` never had a marked copy that worked. Files are found through such macros too.
 - A module of the crate is no longer taken for a function of the same name that another crate lost (`leads_to_module`). `use<T>` in a type is no import. A name that only macros get is no trait if none of those macros writes one with it.
@@ -187,7 +188,7 @@ On 2026-12-22 the user was asked whether and where to publish the prover's file,
 
 Later that day the user said "MIT License, publish to the public rox repo", so `main` is there too, with its history. Then they said "then make it Apache 2 as well as Vox", so the licence is Apache 2.0. On 2026-12-23 they said yes to version 0.2.0 as a GitHub release, with a VSIX for three kinds of machine. There is nothing on crates.io or the Marketplace. Those still need the user's yes.
 
-To publish a new file: run `rox-dev pack`, rebuild Rox, try it with `ROX_SITE=file://FOLDER rox setup`, then add the new parts to that branch and update its page. Keep the old parts, since a Rox that is out there asks for its own. If `BASE` in `rox-dev.rs` changes, the sources there have to change with it. Commit with GitHub's no-reply address.
+To publish a new file: run `rox-dev pack`, put `_build/prover.json` into grotto's `prover/` by pull request, name that commit in `rox/Cargo.toml`, rebuild Rox, try it with `ROX_SITE=file://FOLDER rox setup`, then add the new parts to that branch and update its page. Keep the old parts, since a Rox that is out there asks for its own. If `BASE` in `rox-dev.rs` changes, the sources there have to change with it. Commit with GitHub's no-reply address.
 
 ## Constraints
 

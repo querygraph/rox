@@ -6,7 +6,7 @@
 //! what stays could mean something else to `rustc`. Here `rustc` builds the same reduced code, so the proof is about what runs.
 
 use crate::krate::{self, Crate, Visible};
-use crate::rattle::{self, Build};
+use crate::rattle::Build;
 use crate::report::{Place, Report};
 use crate::source::{Text, Token, before, blank, body_or_end, closing, functions, says, string, tokens};
 use crate::{Unavailable, at, cargo, check, rounds};
@@ -173,7 +173,7 @@ impl Workshop<'_> {
         json!({
             "format": "roxified-1",
             "original": {"name": name, "version": version, "source": of_lock("source"), "checksum": of_lock("checksum")},
-            "rox": env!("CARGO_PKG_VERSION"), "rattle": rattle::PROVER["rattle"], "prover": rattle::PROVER["id"],
+            "rox": env!("CARGO_PKG_VERSION"), "rattle": grotto_prover::told("rattle"), "prover": grotto_prover::told("id"),
             "features": self.each.features, "target": cargo::TARGET, "changes": changes.collect::<Vec<_>>(),
         })
     }
