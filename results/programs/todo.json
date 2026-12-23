@@ -1,0 +1,100 @@
+{
+ "format": "rox-check-1",
+ "folder": "todo",
+ "sources": {
+  "todo.rs": "c853d16c1bd03aca97f214262872ca11598201a4a68f308df7826b1c834b2ab5"
+ },
+ "functions": [
+  {
+   "file": "todo.rs",
+   "name": "todo::Task::fmt",
+   "line": 30,
+   "end_line": 33,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "todo.rs",
+   "name": "todo::List::new",
+   "line": 41,
+   "end_line": 43,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "todo.rs",
+   "name": "todo::List::apply",
+   "line": 45,
+   "end_line": 64,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "todo.rs",
+   "name": "todo::List::print",
+   "line": 66,
+   "end_line": 72,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 68,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&todo-impl-List-print-string-0))) → (todo-impl-List-print-panics_only_if this-call args.self)"
+    },
+    {
+     "line": 71,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&todo-impl-List-print-string-0))) → (todo-impl-List-print-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "todo.rs",
+   "name": "add",
+   "line": 78,
+   "end_line": 80,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "todo.rs",
+   "name": "main",
+   "line": 82,
+   "end_line": 103,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 96,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 101,
+     "message": "`unwrap` may meet an `Err`",
+     "goal": "(⟦(error : E) × (self ≡ Err error)⟧ where self = apply-2.result) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

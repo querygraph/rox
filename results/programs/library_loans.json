@@ -1,0 +1,104 @@
+{
+ "format": "rox-check-1",
+ "folder": "library_loans",
+ "sources": {
+  "library_loans.rs": "144bf05651ca3fa3a7cdb9993fcf6bf0df833d74e551b827f64f489b72023cb0"
+ },
+ "functions": [
+  {
+   "file": "library_loans.rs",
+   "name": "Library::new",
+   "line": 23,
+   "end_line": 25,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "library_loans.rs",
+   "name": "Library::add",
+   "line": 27,
+   "end_line": 33,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "library_loans.rs",
+   "name": "Library::check_out",
+   "line": 35,
+   "end_line": 49,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 46,
+     "message": "the addition may overflow, when `today + 14` doesn't fit in `u32`",
+     "goal": "((2 ^ 32) ≤ (args.today + 14)) → (impl-Library-check_out-panics_only_if this-call args.self args.title args.card args.today)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "library_loans.rs",
+   "name": "Library::search",
+   "line": 51,
+   "end_line": 57,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "library_loans.rs",
+   "name": "main",
+   "line": 60,
+   "end_line": 89,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 70,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-6))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 71,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Err.new; } (str-RefStr-make-RefStr (&main-string-6))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 75,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-10))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 77,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-12))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 81,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-4.new; } (str-RefStr-make-RefStr (&main-string-8))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 87,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-5.new; } (str-RefStr-make-RefStr (&main-string-19))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

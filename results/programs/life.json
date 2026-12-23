@@ -1,0 +1,127 @@
+{
+ "format": "rox-check-1",
+ "folder": "life",
+ "sources": {
+  "life.rs": "64cce2c1a96301e6e5231bef2fe707e7d0dfa0e56aa88a7af2e3901de293aa10"
+ },
+ "functions": [
+  {
+   "file": "life.rs",
+   "name": "Board::new",
+   "line": 17,
+   "end_line": 23,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 20,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = in-Some.field-0.now.0, len = 6) → (impl-Board-new-panics_only_if this-call args.alive)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "life.rs",
+   "name": "Board::neighbors",
+   "line": 25,
+   "end_line": 40,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 32,
+     "message": "the addition may overflow",
+     "goal": "(Not (FitsBits 32 ((converted truncating (sort_of target ty_usize) (int_sort i32) args.row).result +ℤ in-Some.field-0))) → (impl-Board-neighbors-panics_only_if this-call args.self args.row args.col)"
+    },
+    {
+     "line": 33,
+     "message": "the addition may overflow",
+     "goal": "(Not (FitsBits 32 ((converted truncating (sort_of target ty_usize) (int_sort i32) args.col).result +ℤ in-Some-next.field-0))) → (impl-Board-neighbors-panics_only_if this-call args.self args.row args.col)"
+    },
+    {
+     "line": 35,
+     "message": "the addition may overflow, when `count + 1` doesn't fit in `u8`",
+     "goal": "((2 ^ 8) ≤ (loop-dc.count + 1)) → (impl-Board-neighbors-panics_only_if this-call args.self args.row args.col)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "life.rs",
+   "name": "Board::step",
+   "line": 42,
+   "end_line": 51,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 46,
+     "message": "calls `Board::neighbors`, which may panic",
+     "goal": "(impl-Board-neighbors-panics_only_if this-call args.self loop-row.row loop-col.col) → (impl-Board-step-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "life.rs",
+   "name": "Board::population",
+   "line": 53,
+   "end_line": 55,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "life.rs",
+   "name": "Board::fmt",
+   "line": 59,
+   "end_line": 65,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "life.rs",
+   "name": "main",
+   "line": 68,
+   "end_line": 84,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 74,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 75,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-then-generation-lt3.new; } (str-RefStr-make-RefStr (&main-string-3))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 78,
+     "message": "the addition may overflow, when `generation + (1)` doesn't fit in `i32`",
+     "goal": "(Not (FitsBits 32 (loop-board.generation +ℤ (pos 1)))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 83,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-5))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 3
+}

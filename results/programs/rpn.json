@@ -1,0 +1,82 @@
+{
+ "format": "rox-check-1",
+ "folder": "rpn",
+ "sources": {
+  "rpn.rs": "7b6952f02b4940d3d733b6e8f835b6975ca34020c25e3a09b4fdf403be76cd63"
+ },
+ "functions": [
+  {
+   "file": "rpn.rs",
+   "name": "tokenize",
+   "line": 15,
+   "end_line": 29,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "rpn.rs",
+   "name": "evaluate",
+   "line": 31,
+   "end_line": 56,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 42,
+     "message": "the addition may overflow",
+     "goal": "(Not (FitsBits 64 (in-Some-3.field-0 +ℤ in-Some-2.field-0))) → (evaluate-panics_only_if this-call args.tokens)"
+    },
+    {
+     "line": 43,
+     "message": "the subtraction may overflow",
+     "goal": "(Not (FitsBits 64 (in-Some-3.field-0 -ℤ in-Some-2.field-0))) → (evaluate-panics_only_if this-call args.tokens)"
+    },
+    {
+     "line": 44,
+     "message": "the multiplication may overflow",
+     "goal": "(Not (FitsBits 64 (in-Some-3.field-0 *ℤ in-Some-2.field-0))) → (evaluate-panics_only_if this-call args.tokens)"
+    },
+    {
+     "line": 46,
+     "message": "may divide by zero, or overflow",
+     "goal": "((in-Some-2.field-0 ≡ pos 0) ⊎ (Not (FitsBits 64 (in-Some-3.field-0 /ℤ in-Some-2.field-0)))) → (evaluate-panics_only_if this-call args.tokens)"
+    },
+    {
+     "line": 54,
+     "message": "`format` may panic, as far as Rox can tell",
+     "goal": "(⟦arguments.is_ok ≡ false⟧ where arguments = format!debug-else-len-eq0.result) → (evaluate-panics_only_if this-call args.tokens)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "rpn.rs",
+   "name": "main",
+   "line": 58,
+   "end_line": 66,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 62,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-7))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 63,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Err.new; } (str-RefStr-make-RefStr (&main-string-7))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

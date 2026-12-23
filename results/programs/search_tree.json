@@ -1,0 +1,149 @@
+{
+ "format": "rox-check-1",
+ "folder": "search_tree",
+ "sources": {
+  "search_tree.rs": "b087ac004b26867d3bb7482be242889f124bef4c14ce35b15d765c2767663c06"
+ },
+ "functions": [
+  {
+   "file": "search_tree.rs",
+   "name": "Node::height",
+   "line": 20,
+   "end_line": 24,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 23,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (1 + max.result)) → (impl-Node-T-height-panics_only_if generics.T.Value generics.T-Drop this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "search_tree.rs",
+   "name": "Node::walk",
+   "line": 26,
+   "end_line": 34,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "search_tree.rs",
+   "name": "Tree::new",
+   "line": 38,
+   "end_line": 40,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "search_tree.rs",
+   "name": "Tree::insert",
+   "line": 42,
+   "end_line": 54,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 52,
+     "message": "the addition may overflow, when `self.len + 1` doesn't fit in `usize`",
+     "goal": "((address_space target) ≤ (args.self.old.len + 1)) → (impl-Tree-T-insert-panics_only_if generics.T.Value generics.T-LoosePartialEq-2 generics.T-LooseEq generics.T-LoosePartialEq-3 generics.T-LoosePartialOrd generics.T-LooseOrd generics.T-Drop this-call args.self args.value)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "search_tree.rs",
+   "name": "Tree::contains",
+   "line": 56,
+   "end_line": 66,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "search_tree.rs",
+   "name": "Tree::height",
+   "line": 68,
+   "end_line": 70,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 69,
+     "message": "`map_or` may panic, as far as Rox can tell",
+     "goal": "⟦(value : T) (_ : self ≡ Some value) → F-FnOnce.pre f value⟧ where self = as_ref.result, f = { }"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "search_tree.rs",
+   "name": "Tree::sorted",
+   "line": 72,
+   "end_line": 78,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "search_tree.rs",
+   "name": "main",
+   "line": 81,
+   "end_line": 98,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 85,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 88,
+     "message": "the assertion may fail",
+     "goal": "(rt-plain_comparison_failed-panics_only_if (RefValue ℕ) (RefValue ℕ) (fmt-targets-impl-Debug-for-T-members ℕ fmt-numbers-impl-Debug-for-usize-members) (fmt-targets-impl-Debug-for-T-members ℕ fmt-numbers-impl-Debug-for-usize-members) this-call (str-RefStr-make-RefStr (&main-string-2)) { now = { now = loop-n.numbers.len; }; } { now = { now = 8; }; } (panicking-Location-make-At (&file-path-0) 373662154756)) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 89,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-then-len.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 90,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-then-len-2.new; } (str-RefStr-make-RefStr (&main-string-5))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 96,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 97,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-9))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 3
+}

@@ -1,0 +1,158 @@
+{
+ "format": "rox-check-1",
+ "folder": "matrix_product",
+ "sources": {
+  "matrix_product.rs": "9f9a67b1d7c59abcef46ac06e1a5dd001eb98efa333dc1b256d0dde08294029a"
+ },
+ "functions": [
+  {
+   "file": "matrix_product.rs",
+   "name": "Matrix::zeros",
+   "line": 20,
+   "end_line": 22,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "matrix_product.rs",
+   "name": "Matrix::from_rows",
+   "line": 24,
+   "end_line": 26,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 25,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = 0, len = length deref.result.now) → (impl-Matrix-T-from_rows-panics_only_if generics.T.Value generics.T-Default generics.T-AddAssign generics.T-Mul generics.T-Drop generics.T-Clone this-call args.cells)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "matrix_product.rs",
+   "name": "Matrix::multiply",
+   "line": 28,
+   "end_line": 41,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 36,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = loop-i.i, len = length deref_mut.result.old) → (impl-Matrix-T-multiply-panics_only_if generics.T.Value generics.T-Default generics.T-AddAssign generics.T-Mul generics.T-Drop generics.T-Clone this-call args.self args.other)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "matrix_product.rs",
+   "name": "Matrix::transpose",
+   "line": 43,
+   "end_line": 51,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 47,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = in-Some-next.field-0.0, len = length deref_mut.result.old) → (impl-Matrix-T-transpose-panics_only_if generics.T.Value generics.T-Default generics.T-AddAssign generics.T-Mul generics.T-Drop generics.T-Clone this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "matrix_product.rs",
+   "name": "show",
+   "line": 54,
+   "end_line": 62,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 55,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&show-string-0))) → (show-panics_only_if generics.T.Value generics.T-Display generics.T-Drop this-call args.title args.matrix)"
+    },
+    {
+     "line": 58,
+     "message": "`print!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = print!borrow-begin.new; } (str-RefStr-make-RefStr (&show-string-0))) → (show-panics_only_if generics.T.Value generics.T-Display generics.T-Drop this-call args.title args.matrix)"
+    },
+    {
+     "line": 60,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&show-string-4))) → (show-panics_only_if generics.T.Value generics.T-Display generics.T-Drop this-call args.title args.matrix)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "matrix_product.rs",
+   "name": "main",
+   "line": 64,
+   "end_line": 85,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 64,
+     "message": "`report` may panic, as far as Rox can tell",
+     "goal": "(process-impl-Termination-for-Result-T-E-report-panics_only_if ⊤ string-String-Value process-impl-Termination-for-members fmt-impl-Debug-for-String-members string-String-impl-Drop-members this-call after-if.value) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 65,
+     "message": "`from_rows` may panic, as far as Rox can tell",
+     "goal": "(impl-Matrix-T-from_rows-panics_only_if ℤ default-impl-Default-for-i32-members ops-forwarded-impl-AddAssign-for-i32-members ops-mul-impl-Mul-for-i32-members (ops-impl-Drop-for-T-members ℤ) (clone-impl-Clone-for-T-members ℤ) this-call vec!from_array-3.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 68,
+     "message": "`multiply` may panic, as far as Rox can tell",
+     "goal": "(impl-Matrix-T-multiply-panics_only_if ℤ default-impl-Default-for-i32-members ops-forwarded-impl-AddAssign-for-i32-members ops-mul-impl-Mul-for-i32-members (ops-impl-Drop-for-T-members ℤ) (clone-impl-Clone-for-T-members ℤ) this-call { now = loop-power.power; } { now = from_rows-square.result; }) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 71,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(impl-Matrix-T-transpose-panics_only_if ℤ default-impl-Default-for-i32-members ops-forwarded-impl-AddAssign-for-i32-members ops-mul-impl-Mul-for-i32-members (ops-impl-Drop-for-T-members ℤ) (clone-impl-Clone-for-T-members ℤ) this-call { now = loop-power.power; }) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 76,
+     "message": "`from_rows` may panic, as far as Rox can tell",
+     "goal": "(impl-Matrix-T-from_rows-panics_only_if ℤ default-impl-Default-for-i32-members ops-forwarded-impl-AddAssign-for-i32-members ops-mul-impl-Mul-for-i32-members (ops-impl-Drop-for-T-members ℤ) (clone-impl-Clone-for-T-members ℤ) this-call vec!from_array-9.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 77,
+     "message": "`multiply` may panic, as far as Rox can tell",
+     "goal": "(impl-Matrix-T-multiply-panics_only_if ℤ default-impl-Default-for-i32-members ops-forwarded-impl-AddAssign-for-i32-members ops-mul-impl-Mul-for-i32-members (ops-impl-Drop-for-T-members ℤ) (clone-impl-Clone-for-T-members ℤ) this-call { now = from_rows-square.result; } { now = from_rows-wide.result; }) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 78,
+     "message": "`multiply` may panic, as far as Rox can tell",
+     "goal": "(impl-Matrix-T-multiply-panics_only_if ℤ default-impl-Default-for-i32-members ops-forwarded-impl-AddAssign-for-i32-members ops-mul-impl-Mul-for-i32-members (ops-impl-Drop-for-T-members ℤ) (clone-impl-Clone-for-T-members ℤ) this-call { now = from_rows-wide.result; } { now = from_rows-square.result; }) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 80,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Err.new; } (str-RefStr-make-RefStr (&main-string-6))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 83,
+     "message": "`transpose` may panic, as far as Rox can tell",
+     "goal": "(impl-Matrix-T-transpose-panics_only_if ℤ default-impl-Default-for-i32-members ops-forwarded-impl-AddAssign-for-i32-members ops-mul-impl-Mul-for-i32-members (ops-impl-Drop-for-T-members ℤ) (clone-impl-Clone-for-T-members ℤ) this-call { now = from_rows-wide.result; }) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

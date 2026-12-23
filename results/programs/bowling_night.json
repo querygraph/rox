@@ -1,0 +1,133 @@
+{
+ "format": "rox-check-1",
+ "folder": "bowling_night",
+ "sources": {
+  "bowling_night.rs": "0f3f7746e9c50d88d42c05de4c55bbdce74e0a23910a6d5ef7d8398bae7b9c8e"
+ },
+ "functions": [
+  {
+   "file": "bowling_night.rs",
+   "name": "Frame::mark",
+   "line": 16,
+   "end_line": 22,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "bowling_night.rs",
+   "name": "parse_rolls",
+   "line": 31,
+   "end_line": 37,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "bowling_night.rs",
+   "name": "score",
+   "line": 39,
+   "end_line": 57,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 43,
+     "message": "the index may be out of bounds, when `i >= rolls.len()`",
+     "goal": "(⟦len ≤ index⟧ where index = loop-i.i, len = length args.rolls.now) → (score-panics_only_if this-call args.rolls)"
+    },
+    {
+     "line": 43,
+     "message": "the index may be out of bounds, when `i + 1 >= rolls.len()`",
+     "goal": "(⟦len ≤ index⟧ where index = loop-i.i + 1, len = length args.rolls.now) → (score-panics_only_if this-call args.rolls)"
+    },
+    {
+     "line": 45,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 32) ≤ (element-rolls.value + element-rolls-2.value)) → (score-panics_only_if this-call args.rolls)"
+    },
+    {
+     "line": 48,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 32) ≤ (loop-i.card-total + match-frame.value)) → (score-panics_only_if this-call args.rolls)"
+    },
+    {
+     "line": 49,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 32) ≤ (10 + element-rolls-2.value)) → (score-panics_only_if this-call args.rolls)"
+    },
+    {
+     "line": 49,
+     "message": "the index may be out of bounds, when `i + 2 >= rolls.len()`",
+     "goal": "(⟦len ≤ index⟧ where index = loop-i.i + 2, len = length args.rolls.now) → (score-panics_only_if this-call args.rolls)"
+    },
+    {
+     "line": 50,
+     "message": "the index may be out of bounds, when `i + 2 >= rolls.len()`",
+     "goal": "(⟦len ≤ index⟧ where index = loop-i.i + 2, len = length args.rolls.now) → (score-panics_only_if this-call args.rolls)"
+    },
+    {
+     "line": 50,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 32) ≤ (10 + element-rolls-3.value)) → (score-panics_only_if this-call args.rolls)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "bowling_night.rs",
+   "name": "main",
+   "line": 59,
+   "end_line": 92,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 70,
+     "message": "`expect` may meet `None`",
+     "goal": "(⟦self ≡ None⟧ where self = split_once.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 74,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-7))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 78,
+     "message": "`sum` may panic, as far as Rox can tell",
+     "goal": "(⟦S-Sum.start_gives None ⊎ S-Sum.start_sum-allows this-call panic ⊎ ((c : _) × (x : _) × specs.iter.IsOffered S-Sum.step_gives Self-Iterator.next_gives S-Sum.start_gives self c.old x × S-Sum.sum_one-allows this-call c x panic) ⊎ ((x : _) × Self-Iterator.next-allows this-call x panic) ⊎ ((x : _) × Self-Drop.drop-allows this-call x panic)⟧ where self = iter.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 79,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-10))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 83,
+     "message": "`print!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = print!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-13))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 85,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-14))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 91,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-4.new; } (str-RefStr-make-RefStr (&main-string-15))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

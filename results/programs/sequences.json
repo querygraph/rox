@@ -1,0 +1,190 @@
+{
+ "format": "rox-check-1",
+ "folder": "sequences",
+ "sources": {
+  "sequences.rs": "14e4eea5f4b37de5878ede2006a07dae4613ea1d23442d085da1ddfc744b75d7"
+ },
+ "functions": [
+  {
+   "file": "sequences.rs",
+   "name": "Collatz::next",
+   "line": 13,
+   "end_line": 21,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 18,
+     "message": "the multiplication may overflow",
+     "goal": "((2 ^ 64) ≤ (3 * in_ok-self.field-0)) → (impl-Iterator-for-Collatz-next-panics_only_if this-call args.self)"
+    },
+    {
+     "line": 18,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 64) ≤ ((3 * in_ok-self.field-0) + 1)) → (impl-Iterator-for-Collatz-next-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "sequences.rs",
+   "name": "collatz",
+   "line": 24,
+   "end_line": 26,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "sequences.rs",
+   "name": "primes_up_to",
+   "line": 28,
+   "end_line": 40,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 29,
+     "message": "the addition may overflow, when `limit + 1` doesn't fit in `usize`",
+     "goal": "((address_space target) ≤ (args.limit + 1)) → (primes_up_to-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 31,
+     "message": "the multiplication may overflow, when `i * i` doesn't fit in `usize`",
+     "goal": "((address_space target) ≤ (loop-i.i * loop-i.i)) → (primes_up_to-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 32,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = loop-i.i, len = length deref.result.now) → (primes_up_to-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 33,
+     "message": "`step_by` may panic, as far as Rox can tell",
+     "goal": "(⟦step ≡ 0⟧ where step = loop-i.i) → (primes_up_to-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 34,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = in-Some.field-0, len = length deref_mut.result.old) → (primes_up_to-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 39,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = args.parameter-1.now, len = length deref.result.now) → (primes_up_to-closure-1-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "sequences.rs",
+   "name": "gcd",
+   "line": 42,
+   "end_line": 48,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "sequences.rs",
+   "name": "main",
+   "line": 50,
+   "end_line": 79,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 52,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-1))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 54,
+     "message": "`max_by_key` may panic, as far as Rox can tell",
+     "goal": "(lang-rust-iterators-LooseIterator-max_by_key-panics_only_if (iter-mapping-Map-Value (ops-range-Range-Value ℕ) main-closure-2-Value) (TupleOf (cons ℕ (cons ℕ nil))) (iter-mapping-impl-Iterator-for-Map-I-F-members (TupleOf (cons ℕ (cons ℕ nil))) (ops-range-Range-Value ℕ) main-closure-2-Value ℕ (iter-step-impl-Iterator-for-Range-T-members ℕ iter-step-integers-impl-Step-for-u64-members) (main-closure-2-FnMut-members { })) (lang-rust-iterators-impl-LooseIterator-for-I-members (iter-mapping-Map-Value (ops-range-Range-Value ℕ) main-closure-2-Value) (TupleOf (cons ℕ (cons ℕ nil))) (iter-mapping-impl-Iterator-for-Map-I-F-members (TupleOf (cons ℕ (cons ℕ nil))) (ops-range-Range-Value ℕ) main-closure-2-Value ℕ (iter-step-impl-Iterator-for-Range-T-members ℕ iter-step-integers-impl-Step-for-u64-members) (main-closure-2-FnMut-members { }))) ℕ main-closure-3-Value (iter-mapping-Map-impl-Drop-members (ops-range-Range-Value ℕ) main-closure-2-Value (ops-range-Range-impl-Drop-members ℕ (ops-impl-Drop-for-T-members ℕ)) (ops-impl-Drop-for-T-members main-closure-2-Value)) (ops-impl-Drop-for-T-members (TupleOf (cons ℕ (cons ℕ nil)))) (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members) (lang-rust-traits-impl-LooseEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members cmp-scalars-impl-Eq-for-usize-members) (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members) (lang-rust-traits-impl-LoosePartialOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members cmp-scalars-impl-PartialOrd-for-usize-members) (lang-rust-traits-impl-LooseOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members cmp-scalars-impl-Eq-for-usize-members cmp-scalars-impl-PartialOrd-for-usize-members cmp-scalars-impl-Ord-for-usize-members) (ops-impl-Drop-for-T-members ℕ) (main-closure-3-FnMut-members { }) (ops-impl-Drop-for-T-members main-closure-3-Value) this-call map-2.result { }) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 54,
+     "message": "`unwrap` may meet `None`",
+     "goal": "(⟦self ≡ None⟧ where self = max_by_key.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 55,
+     "message": "`count` may panic, as far as Rox can tell",
+     "goal": "(impl-Iterator-for-Collatz-count-panics_only_if Collatz-impl-Drop-members (ops-impl-Drop-for-T-members ℕ) this-call collatz.result) → (main-closure-2-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 58,
+     "message": "`max` may panic, as far as Rox can tell",
+     "goal": "(lang-rust-iterators-LooseIterator-max-panics_only_if Collatz-Value ℕ impl-Iterator-for-Collatz-members (lang-rust-iterators-impl-LooseIterator-for-I-members Collatz-Value ℕ impl-Iterator-for-Collatz-members) Collatz-impl-Drop-members (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members) (lang-rust-traits-impl-LooseEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members cmp-scalars-impl-Eq-for-u64-members) (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members) (lang-rust-traits-impl-LoosePartialOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members cmp-scalars-impl-PartialOrd-for-u64-members) (lang-rust-traits-impl-LooseOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members cmp-scalars-impl-Eq-for-u64-members cmp-scalars-impl-PartialOrd-for-u64-members cmp-scalars-impl-Ord-for-u64-members) (ops-impl-Drop-for-T-members ℕ) this-call collatz-2.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 59,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-3))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 62,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "((slice-index-checked_subslice-bounds-panics_only_if (ops-range-RangeTo-Value ℕ) (slice-RefSlice-Value ℕ) (slice-RefSlice-Value ℕ) (slice-index-impl-SliceIndex-a-T-for-RangeTo-usize-members ℕ) this-call { end = 5; } println!deref-2.result (panicking-Location-make-At (&file-path-0) 261993005122)) → (main-panics_only_if this-call)) → ((⟦¬ I-SliceIndex.fits range slice ⊎ bounds-panic⟧ where range = { end = 5; }, slice = println!deref-2.result) → (main-panics_only_if this-call))"
+    },
+    {
+     "line": 66,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = 1, len = length args.parameter-1.now.now) → (main-closure-4-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 66,
+     "message": "the subtraction may go below zero",
+     "goal": "(element-pair.value < element-pair-2.value) → (main-closure-4-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 67,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = 0, len = length args.parameter-1.now) → (main-closure-5-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 69,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-4.new; } (str-RefStr-make-RefStr (&main-string-7))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 71,
+     "message": "`print!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = print!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-8))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 73,
+     "message": "`print!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = print!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-9))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 75,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-5.new; } (str-RefStr-make-RefStr (&main-string-2))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 77,
+     "message": "`fold` may panic, as far as Rox can tell",
+     "goal": "⟦(state : F) (kept : B) (item : Self-Item) (_ : specs.iter.Reaches Self-Iterator.next_gives (specs.results.Combines F-FnMut.post) self function start state kept item) → F-FnMut.pre state (kept, item)⟧ where self = new.result, start = 1, function = { }"
+    },
+    {
+     "line": 78,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-6.new; } (str-RefStr-make-RefStr (&main-string-12))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

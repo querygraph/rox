@@ -1,0 +1,132 @@
+{
+ "format": "rox-check-1",
+ "folder": "game_of_life",
+ "sources": {
+  "game_of_life.rs": "16c2795759cf881592a784881cefd70b53f4147ff2101016aa58c30ab8c43930"
+ },
+ "functions": [
+  {
+   "file": "game_of_life.rs",
+   "name": "World::new",
+   "line": 17,
+   "end_line": 23,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 20,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = in-Some.field-0.now.0, len = length deref_mut.result.old) → (impl-World-new-panics_only_if this-call args.alive)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "game_of_life.rs",
+   "name": "World::live_neighbors",
+   "line": 26,
+   "end_line": 41,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 33,
+     "message": "the addition may overflow",
+     "goal": "(Not (FitsBits 32 ((converted truncating (sort_of target ty_usize) (int_sort i32) args.row).result +ℤ in-Some.field-0))) → (impl-World-live_neighbors-panics_only_if this-call args.self args.row args.col)"
+    },
+    {
+     "line": 34,
+     "message": "the addition may overflow",
+     "goal": "(Not (FitsBits 32 ((converted truncating (sort_of target ty_usize) (int_sort i32) args.col).result +ℤ in-Some-next.field-0))) → (impl-World-live_neighbors-panics_only_if this-call args.self args.row args.col)"
+    },
+    {
+     "line": 35,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = r.result, len = length deref.result.now) → (impl-World-live_neighbors-panics_only_if this-call args.self args.row args.col)"
+    },
+    {
+     "line": 36,
+     "message": "the addition may overflow, when `count + 1` doesn't fit in `u8`",
+     "goal": "((2 ^ 8) ≤ (loop-dc.count + 1)) → (impl-World-live_neighbors-panics_only_if this-call args.self args.row args.col)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "game_of_life.rs",
+   "name": "World::step",
+   "line": 43,
+   "end_line": 51,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 47,
+     "message": "calls `World::live_neighbors`, which may panic",
+     "goal": "(impl-World-live_neighbors-panics_only_if this-call args.self in-Some.field-0.0 in-Some-next.field-0.0) → (impl-World-step-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "game_of_life.rs",
+   "name": "World::population",
+   "line": 53,
+   "end_line": 55,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "game_of_life.rs",
+   "name": "World::fmt",
+   "line": 59,
+   "end_line": 65,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "game_of_life.rs",
+   "name": "main",
+   "line": 68,
+   "end_line": 84,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 71,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 76,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-then-rem-eq0.new; } (str-RefStr-make-RefStr (&main-string-2))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 77,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-then-rem-eq0-2.new; } (str-RefStr-make-RefStr (&main-string-5))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 80,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-then-eq.new; } (str-RefStr-make-RefStr (&main-string-6))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 3
+}

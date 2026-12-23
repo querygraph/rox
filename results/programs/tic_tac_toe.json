@@ -1,0 +1,110 @@
+{
+ "format": "rox-check-1",
+ "folder": "tic_tac_toe",
+ "sources": {
+  "tic_tac_toe.rs": "7a06d22c5785ea05b2ad7db3ecd7e19d38a232ac245b5d085193fd79503fd40c"
+ },
+ "functions": [
+  {
+   "file": "tic_tac_toe.rs",
+   "name": "Game::new",
+   "line": 30,
+   "end_line": 32,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "tic_tac_toe.rs",
+   "name": "Game::play",
+   "line": 34,
+   "end_line": 47,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "tic_tac_toe.rs",
+   "name": "Game::winner",
+   "line": 49,
+   "end_line": 55,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 53,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = args.parameter-1.now, len = 9) → (impl-Game-winner-closure-1-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "tic_tac_toe.rs",
+   "name": "Game::print",
+   "line": 57,
+   "end_line": 69,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 67,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&impl-Game-print-string-4))) → (impl-Game-print-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "tic_tac_toe.rs",
+   "name": "main",
+   "line": 72,
+   "end_line": 91,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 76,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (in-Some.field-0.0 + 1)) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 76,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 81,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-OffBoard.new; } (str-RefStr-make-RefStr (&main-string-3))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 82,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Taken.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 87,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Some.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 88,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-None.new; } (str-RefStr-make-RefStr (&main-string-7))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

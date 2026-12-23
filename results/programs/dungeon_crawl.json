@@ -1,0 +1,146 @@
+{
+ "format": "rox-check-1",
+ "folder": "dungeon_crawl",
+ "sources": {
+  "dungeon_crawl.rs": "3f96a1d7601201992e9515ac68a51e1a4bfaeffabbc9c9a57216dbbeb243387e"
+ },
+ "functions": [
+  {
+   "file": "dungeon_crawl.rs",
+   "name": "Fighter::new",
+   "line": 22,
+   "end_line": 24,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "dungeon_crawl.rs",
+   "name": "Fighter::carrying",
+   "line": 26,
+   "end_line": 29,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "dungeon_crawl.rs",
+   "name": "Fighter::is_alive",
+   "line": 31,
+   "end_line": 33,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "dungeon_crawl.rs",
+   "name": "Fighter::strike",
+   "line": 35,
+   "end_line": 39,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 36,
+     "message": "the subtraction may go below zero, when `self.attack < target.armor`",
+     "goal": "(args.self.now.attack < args.target.old.armor) → (impl-Fighter-strike-panics_only_if this-call args.self args.target)"
+    },
+    {
+     "line": 38,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&impl-Fighter-strike-string-0))) → (impl-Fighter-strike-panics_only_if this-call args.self args.target)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "dungeon_crawl.rs",
+   "name": "Fighter::pick_up",
+   "line": 41,
+   "end_line": 56,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 44,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 32) ≤ (args.self.old.health + in-Potion.field-0)) → (impl-Fighter-pick_up-panics_only_if this-call args.self args.item)"
+    },
+    {
+     "line": 45,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&impl-Fighter-pick_up-string-0))) → (impl-Fighter-pick_up-panics_only_if this-call args.self args.item)"
+    },
+    {
+     "line": 48,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 32) ≤ (args.self.old.attack + in-Weapon.bonus)) → (impl-Fighter-pick_up-panics_only_if this-call args.self args.item)"
+    },
+    {
+     "line": 49,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Weapon.new; } (str-RefStr-make-RefStr (&impl-Fighter-pick_up-string-2))) → (impl-Fighter-pick_up-panics_only_if this-call args.self args.item)"
+    },
+    {
+     "line": 52,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Gold.new; } (str-RefStr-make-RefStr (&impl-Fighter-pick_up-string-5))) → (impl-Fighter-pick_up-panics_only_if this-call args.self args.item)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "dungeon_crawl.rs",
+   "name": "main",
+   "line": 59,
+   "end_line": 89,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 71,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (in-Some.field-0.0 + 1)) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 71,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-7))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 79,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-then-not-is_alive.new; } (str-RefStr-make-RefStr (&main-string-10))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 85,
+     "message": "the addition may overflow, when `hero.armor + 1` doesn't fit in `u32`",
+     "goal": "((2 ^ 32) ≤ (loop-item.hero.armor + 1)) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 86,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-12))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 88,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-15))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

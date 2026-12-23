@@ -1,0 +1,179 @@
+{
+ "format": "rox-check-1",
+ "folder": "fraction_arithmetic",
+ "sources": {
+  "fraction_arithmetic.rs": "eaf8ab55e664675f716d1a5ac06d4bd0a640580be377dfca43f0652934106bb9"
+ },
+ "functions": [
+  {
+   "file": "fraction_arithmetic.rs",
+   "name": "gcd",
+   "line": 15,
+   "end_line": 17,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 16,
+     "message": "`abs` may panic, as far as Rox can tell",
+     "goal": "(⟦$at usize_bits λ bits. self ≡ specs.int.least bits⟧ where self = args.a) → (gcd-panics_only_if this-call args.a args.b)"
+    },
+    {
+     "line": 16,
+     "message": "may divide by zero, when `b == 0`, or overflow",
+     "goal": "((args.b ≡ pos 0) ⊎ (Not (FitsBits 64 (args.a /ℤ args.b)))) → (gcd-panics_only_if this-call args.a args.b)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "fraction_arithmetic.rs",
+   "name": "Fraction::new",
+   "line": 20,
+   "end_line": 27,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 21,
+     "message": "the assertion may fail",
+     "goal": "(rt-panic-panics_only_if this-call assert!new-else-den-ne0.result (panicking-Location-make-At (&file-path-0) 85899345928)) → (impl-Fraction-new-panics_only_if this-call args.num args.den)"
+    },
+    {
+     "line": 22,
+     "message": "the multiplication may overflow",
+     "goal": "(Not (FitsBits 64 (gcd.result *ℤ signum.result))) → (impl-Fraction-new-panics_only_if this-call args.num args.den)"
+    },
+    {
+     "line": 24,
+     "message": "may divide by zero, or overflow",
+     "goal": "((divisor.result ≡ pos 0) ⊎ (Not (FitsBits 64 (args.num /ℤ divisor.result)))) → (impl-Fraction-new-panics_only_if this-call args.num args.den)"
+    },
+    {
+     "line": 25,
+     "message": "may divide by zero, or overflow",
+     "goal": "((divisor.result ≡ pos 0) ⊎ (Not (FitsBits 64 (args.den /ℤ divisor.result)))) → (impl-Fraction-new-panics_only_if this-call args.num args.den)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "fraction_arithmetic.rs",
+   "name": "Fraction::to_f64",
+   "line": 29,
+   "end_line": 31,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "fraction_arithmetic.rs",
+   "name": "Fraction::add",
+   "line": 37,
+   "end_line": 39,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 38,
+     "message": "the multiplication may overflow, when `self.num * other.den` doesn't fit in `i64`",
+     "goal": "(Not (FitsBits 64 (args.self.num *ℤ args.other.den))) → (impl-Add-for-Fraction-add-panics_only_if this-call args.self args.other)"
+    },
+    {
+     "line": 38,
+     "message": "the multiplication may overflow, when `other.num * self.den` doesn't fit in `i64`",
+     "goal": "(Not (FitsBits 64 (args.other.num *ℤ args.self.den))) → (impl-Add-for-Fraction-add-panics_only_if this-call args.self args.other)"
+    },
+    {
+     "line": 38,
+     "message": "the addition may overflow, when `(self.num * other.den) + (other.num * self.den)` doesn't fit in `i64`",
+     "goal": "(Not (FitsBits 64 ((args.self.num *ℤ args.other.den) +ℤ (args.other.num *ℤ args.self.den)))) → (impl-Add-for-Fraction-add-panics_only_if this-call args.self args.other)"
+    },
+    {
+     "line": 38,
+     "message": "the multiplication may overflow, when `self.den * other.den` doesn't fit in `i64`",
+     "goal": "(Not (FitsBits 64 (args.self.den *ℤ args.other.den))) → (impl-Add-for-Fraction-add-panics_only_if this-call args.self args.other)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "fraction_arithmetic.rs",
+   "name": "Fraction::mul",
+   "line": 45,
+   "end_line": 47,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 46,
+     "message": "the multiplication may overflow, when `self.num * other.num` doesn't fit in `i64`",
+     "goal": "(Not (FitsBits 64 (args.self.num *ℤ args.other.num))) → (impl-Mul-for-Fraction-mul-panics_only_if this-call args.self args.other)"
+    },
+    {
+     "line": 46,
+     "message": "the multiplication may overflow, when `self.den * other.den` doesn't fit in `i64`",
+     "goal": "(Not (FitsBits 64 (args.self.den *ℤ args.other.den))) → (impl-Mul-for-Fraction-mul-panics_only_if this-call args.self args.other)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "fraction_arithmetic.rs",
+   "name": "Fraction::fmt",
+   "line": 51,
+   "end_line": 57,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "fraction_arithmetic.rs",
+   "name": "main",
+   "line": 60,
+   "end_line": 73,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 63,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 64,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 65,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-5))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 70,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-4.new; } (str-RefStr-make-RefStr (&main-string-7))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 72,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-5.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

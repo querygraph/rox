@@ -1,0 +1,126 @@
+{
+ "format": "rox-check-1",
+ "folder": "bank",
+ "sources": {
+  "bank.rs": "c50835f5ef144e5860903384aecace33008d25d8257ce39628ad40dbe4c58019"
+ },
+ "functions": [
+  {
+   "file": "bank.rs",
+   "name": "BankError::fmt",
+   "line": 15,
+   "end_line": 22,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "bank.rs",
+   "name": "dollars",
+   "line": 38,
+   "end_line": 40,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "bank.rs",
+   "name": "Bank::open",
+   "line": 43,
+   "end_line": 47,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 44,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 32) ≤ ((len.result % (2 ^ 32)) + 1)) → (impl-Bank-open-panics_only_if this-call args.self args.owner args.cents)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "bank.rs",
+   "name": "Bank::account_mut",
+   "line": 49,
+   "end_line": 54,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "bank.rs",
+   "name": "Bank::transfer",
+   "line": 56,
+   "end_line": 66,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 64,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 64) ≤ (in_ok-account_mut-2.field-0.old.cents + args.cents)) → (impl-Bank-transfer-panics_only_if this-call args.self args.from args.to args.cents)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "bank.rs",
+   "name": "main",
+   "line": 69,
+   "end_line": 89,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 69,
+     "message": "`report` may panic, as far as Rox can tell",
+     "goal": "(process-impl-Termination-for-Result-T-E-report-panics_only_if ⊤ (object-BoxDyn-Value DynValue) process-impl-Termination-for-members (object-text-impl-Debug-for-BoxDyn-D-members DynValue error-Error-impl-dyn-4-members) (object-impl-Drop-for-BoxDyn-D-members (any_dyn (bundle_name 16576139346928633476 4) (listing false false) (partial_calls []) (cons (dyn_method 2 9541179735176873320 0 0 (λ bound-1. fmt-Display-fmt-dyn_default no_declarations)) (cons (dyn_method 3 13076980444373917715 0 0 (λ bound-1. fmt-Debug-fmt-dyn_default no_declarations)) (cons (dyn_method 4 17912956707867456643 0 0 (λ bound-1. method_in_group (dyn_group (cons (error-Error-dyn-methods no_declarations) nil)) 0 0 1)) (cons (dyn_method 4 17912956707867456643 1 0 (λ bound-1. method_in_group (dyn_group (cons (error-Error-dyn-methods no_declarations) nil)) 0 1 1)) (cons (dyn_method 4 17912956707867456643 2 0 (λ bound-1. method_in_group (dyn_group (cons (error-Error-dyn-methods no_declarations) nil)) 0 2 1)) (cons (dyn_method 4 17912956707867456643 3 0 (λ bound-1. method_in_group (dyn_group (cons (error-Error-dyn-methods no_declarations) nil)) 0 3 0)) nil))))))).calling.is_total ops-Drop-dyn_members) this-call after-try-transfer.value) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 74,
+     "message": "`from` may panic, as far as Rox can tell",
+     "goal": "(error-impl-From-E-for-Box-dyn-Error-Drop-from-panics_only_if BankError-Value impl-crate-fmt-Debug-for-BankError-members impl-fmt-Display-for-BankError-members impl-std-error-Error-for-BankError-members BankError-impl-Drop-members this-call in_err-transfer.field-0) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 78,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-2))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 79,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Err.new; } (str-RefStr-make-RefStr (&main-string-6))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 84,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-7))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 86,
+     "message": "`sum` may panic, as far as Rox can tell",
+     "goal": "(⟦S-Sum.start_gives None ⊎ S-Sum.start_sum-allows this-call panic ⊎ ((c : _) × (x : _) × specs.iter.IsOffered S-Sum.step_gives Self-Iterator.next_gives S-Sum.start_gives self c.old x × S-Sum.sum_one-allows this-call c x panic) ⊎ ((x : _) × Self-Iterator.next-allows this-call x panic) ⊎ ((x : _) × Self-Drop.drop-allows this-call x panic)⟧ where self = map.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 87,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-9))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

@@ -1,0 +1,88 @@
+{
+ "format": "rox-check-1",
+ "folder": "settings_parser",
+ "sources": {
+  "settings_parser.rs": "3251a1364286523438f9f432f424159a3e89fb2658f8acc6b209088904a211cd"
+ },
+ "functions": [
+  {
+   "file": "settings_parser.rs",
+   "name": "SettingsError::fmt",
+   "line": 25,
+   "end_line": 31,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "settings_parser.rs",
+   "name": "SettingsError::from",
+   "line": 35,
+   "end_line": 37,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "settings_parser.rs",
+   "name": "parse_settings",
+   "line": 40,
+   "end_line": 66,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 50,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (in-Some.field-0.0 + 1)) → (parse_settings-panics_only_if this-call args.text)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "settings_parser.rs",
+   "name": "main",
+   "line": 68,
+   "end_line": 87,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 77,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (in-Some.field-0.0 + 1)) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 77,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 81,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Ok.new; } (str-RefStr-make-RefStr (&main-string-8))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 82,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Ok-2.new; } (str-RefStr-make-RefStr (&main-string-12))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 84,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Err.new; } (str-RefStr-make-RefStr (&main-string-14))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

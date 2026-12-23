@@ -1,0 +1,152 @@
+{
+ "format": "rox-check-1",
+ "folder": "weekly_timesheet",
+ "sources": {
+  "weekly_timesheet.rs": "8148130f5b254b6e43dc309118ef4c66985c89edf03c05dde07603ba6e1bcb5b"
+ },
+ "functions": [
+  {
+   "file": "weekly_timesheet.rs",
+   "name": "Time::minutes",
+   "line": 15,
+   "end_line": 17,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 16,
+     "message": "the multiplication may overflow, when `self.hour * 60` doesn't fit in `u32`",
+     "goal": "((2 ^ 32) ≤ (args.self.hour * 60)) → (impl-Time-minutes-panics_only_if this-call args.self)"
+    },
+    {
+     "line": 16,
+     "message": "the addition may overflow, when `(self.hour * 60) + self.minute` doesn't fit in `u32`",
+     "goal": "((2 ^ 32) ≤ ((args.self.hour * 60) + args.self.minute)) → (impl-Time-minutes-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "weekly_timesheet.rs",
+   "name": "Time::from_str",
+   "line": 23,
+   "end_line": 32,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "weekly_timesheet.rs",
+   "name": "Shift::parse",
+   "line": 43,
+   "end_line": 49,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 45,
+     "message": "`unwrap` may meet `None`",
+     "goal": "(⟦self ≡ None⟧ where self = next.result) → (impl-Shift-parse-panics_only_if this-call args.line)"
+    },
+    {
+     "line": 46,
+     "message": "`unwrap` may meet `None`",
+     "goal": "(⟦self ≡ None⟧ where self = next-2.result) → (impl-Shift-parse-panics_only_if this-call args.line)"
+    },
+    {
+     "line": 46,
+     "message": "`unwrap` may meet an `Err`",
+     "goal": "(⟦(error : E) × (self ≡ Err error)⟧ where self = parse.result) → (impl-Shift-parse-panics_only_if this-call args.line)"
+    },
+    {
+     "line": 47,
+     "message": "`unwrap` may meet `None`",
+     "goal": "(⟦self ≡ None⟧ where self = next-3.result) → (impl-Shift-parse-panics_only_if this-call args.line)"
+    },
+    {
+     "line": 47,
+     "message": "`unwrap` may meet an `Err`",
+     "goal": "(⟦(error : E) × (self ≡ Err error)⟧ where self = parse-2.result) → (impl-Shift-parse-panics_only_if this-call args.line)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "weekly_timesheet.rs",
+   "name": "Shift::paid_minutes",
+   "line": 51,
+   "end_line": 59,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 52,
+     "message": "the subtraction may go below zero",
+     "goal": "(minutes.result < minutes-2.result) → (impl-Shift-paid_minutes-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "weekly_timesheet.rs",
+   "name": "hours_and_minutes",
+   "line": 62,
+   "end_line": 64,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "weekly_timesheet.rs",
+   "name": "main",
+   "line": 66,
+   "end_line": 88,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 73,
+     "message": "`zip` may panic, as far as Rox can tell",
+     "goal": "(iter-iterator-Iterator-zip-panics_only_if (ops-range-RangeFrom-Value ℤ) ℤ (iter-step-impl-Iterator-for-RangeFrom-T-members ℤ iter-step-integers-impl-Step-for-i32-members) (List str-RefStr-Value) str-RefStr-Value (array-iter-IntoIter-Value str-RefStr-Value) (array-iter-impl-Iterator-for-IntoIter-T-N-members str-RefStr-Value 2) (array-iter-impl-IntoIterator-for-T-N-members str-RefStr-Value 2) this-call { start = pos 1; } ((str-RefStr-make-RefStr (&main-string-0)) ∷ ((str-RefStr-make-RefStr (&main-string-1)) ∷ []))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 73,
+     "message": "`next` may panic, as far as Rox can tell",
+     "goal": "(iter-joining-impl-Iterator-for-Zip-A-B-next-panics_only_if ℤ str-RefStr-Value (ops-range-RangeFrom-Value ℤ) (array-iter-IntoIter-Value str-RefStr-Value) (ops-impl-Drop-for-T-members ℤ) (iter-step-impl-Iterator-for-RangeFrom-T-members ℤ iter-step-integers-impl-Step-for-i32-members) (array-iter-impl-Iterator-for-IntoIter-T-N-members str-RefStr-Value 2) this-call { old = loop-number.number-iterator; new = borrow-next.new; }) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 74,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-2))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 81,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 82,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 32) ≤ (loop-line.total + paid_minutes-paid.result)) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 86,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

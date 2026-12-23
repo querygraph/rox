@@ -1,0 +1,149 @@
+{
+ "format": "rox-check-1",
+ "folder": "meter_ring_buffer",
+ "sources": {
+  "meter_ring_buffer.rs": "60d3fb2a81f8ca24bc09c33e597c1db242b2ecbb36f72f10037ba1ca42a48eeb"
+ },
+ "functions": [
+  {
+   "file": "meter_ring_buffer.rs",
+   "name": "RingBuffer::new",
+   "line": 13,
+   "end_line": 19,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "meter_ring_buffer.rs",
+   "name": "RingBuffer::push",
+   "line": 22,
+   "end_line": 30,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 27,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = args.self.old.oldest, len = length deref_mut.result.old) → (impl-RingBuffer-T-push-panics_only_if generics.T.Value generics.T-Drop this-call args.self args.item)"
+    },
+    {
+     "line": 28,
+     "message": "may divide by zero, when `self.capacity == 0`",
+     "goal": "(args.self.old.capacity ≡ 0) → (impl-RingBuffer-T-push-panics_only_if generics.T.Value generics.T-Drop this-call args.self args.item)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "meter_ring_buffer.rs",
+   "name": "RingBuffer::newest",
+   "line": 32,
+   "end_line": 38,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 37,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (args.self.now.oldest + len-len.result)) → (impl-RingBuffer-T-newest-panics_only_if generics.T.Value generics.T-Drop this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "meter_ring_buffer.rs",
+   "name": "RingBuffer::average",
+   "line": 46,
+   "end_line": 49,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 47,
+     "message": "`sum` may panic, as far as Rox can tell",
+     "goal": "(⟦S-Sum.start_gives None ⊎ S-Sum.start_sum-allows this-call panic ⊎ ((c : _) × (x : _) × specs.iter.IsOffered S-Sum.step_gives Self-Iterator.next_gives S-Sum.start_gives self c.old x × S-Sum.sum_one-allows this-call c x panic) ⊎ ((x : _) × Self-Iterator.next-allows this-call x panic) ⊎ ((x : _) × Self-Drop.drop-allows this-call x panic)⟧ where self = map.result) → (impl-RingBuffer-T-2-average-panics_only_if generics.T.Value generics.T-Drop-2 generics.T-Measure generics.T-Drop this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "meter_ring_buffer.rs",
+   "name": "RingBuffer::peak",
+   "line": 51,
+   "end_line": 53,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 52,
+     "message": "`max_by_key` may panic, as far as Rox can tell",
+     "goal": "(lang-rust-iterators-LooseIterator-max_by_key-panics_only_if (slice-iter-Iter-Value generics.T.Value) (RefValue generics.T.Value) (slice-iter-impl-Iterator-for-Iter-a-T-members generics.T.Value) (lang-rust-iterators-impl-LooseIterator-for-I-members (slice-iter-Iter-Value generics.T.Value) (RefValue generics.T.Value) (slice-iter-impl-Iterator-for-Iter-a-T-members generics.T.Value)) ℕ (impl-RingBuffer-T-2-peak-closure-1-Value generics.T.Value) (slice-iter-Iter-impl-Drop-members generics.T.Value) (ops-impl-Drop-for-T-members (RefValue generics.T.Value)) (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members) (lang-rust-traits-impl-LooseEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members cmp-scalars-impl-Eq-for-u32-members) (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members) (lang-rust-traits-impl-LoosePartialOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members cmp-scalars-impl-PartialOrd-for-u32-members) (lang-rust-traits-impl-LooseOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members cmp-scalars-impl-Eq-for-u32-members cmp-scalars-impl-PartialOrd-for-u32-members cmp-scalars-impl-Ord-for-u32-members) (ops-impl-Drop-for-T-members ℕ) (impl-RingBuffer-T-2-peak-closure-1-FnMut-members generics.T.Value generics.T-Drop-2 generics.T-Measure generics.T-Drop { }) (ops-impl-Drop-for-T-members (impl-RingBuffer-T-2-peak-closure-1-Value generics.T.Value)) this-call iter.result { }) → (impl-RingBuffer-T-2-peak-panics_only_if generics.T.Value generics.T-Drop-2 generics.T-Measure generics.T-Drop this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "meter_ring_buffer.rs",
+   "name": "Reading::amount",
+   "line": 63,
+   "end_line": 65,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "meter_ring_buffer.rs",
+   "name": "main",
+   "line": 68,
+   "end_line": 88,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 75,
+     "message": "the subtraction may go below zero",
+     "goal": "(in-Some.field-0.1 < in-Some-newest.field-0.now.liters) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 79,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-8))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 82,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Some.new; } (str-RefStr-make-RefStr (&main-string-13))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 84,
+     "message": "`expect` may meet `None`",
+     "goal": "(⟦self ≡ None⟧ where self = peak.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 85,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-15))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 87,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-17))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

@@ -11,7 +11,7 @@ import hashlib
 
 from . import explain, rattle, rules as rule_book
 from .crate import marked_name
-from .source import Copy, closing, functions, tokens, without_tests
+from .source import Copy, closing, functions, loops as loops_in, tokens, without_tests
 
 DIALECT = '#![dialect(Rust)] '
 ROOT = '#![targets("x86_64-linux")] '
@@ -21,7 +21,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.{crate}.crate.given use {given}
 from RattleGenerated.Prelude use
-    false, length, pos, true, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌, ◌+ℤ◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌↔◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌
+    false, length, pos, true, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌, ◌+ℤ◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌↔◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ⊤
 '''
 
 
@@ -238,9 +238,12 @@ class _Check:
             return ''
         text = INVARIANTS.format(crate=self.marked, given=', '.join(name + '-given' for _, name, _ in given))
         for key, name, loops in given:
-            by_loop = {}
+            # Rattle wants each loop named. One without an invariant gets one that says nothing.
+            by_loop = {loop.name: ['⊤'] for loop in loops_in(self.files[key[0]].text, key[1]) if loop.name}
             for rule in loops:
-                by_loop.setdefault(rule.loop, []).append(rule.clause)
+                if by_loop[rule.loop] == ['⊤']:
+                    by_loop[rule.loop] = []
+                by_loop[rule.loop].append(rule.clause)
             fields = ' '.join(f'loop-{loop} = λ now. {" × ".join(clauses)};' for loop, clauses in by_loop.items())
             text += f'\nabbrev pub {name} {{𝓁}} : {name}-given {{𝓁, _}}\n{name} = record {{ {fields} }}\n'
             last = text.count('\n')
@@ -255,12 +258,18 @@ class _Check:
         same = [f.name for _, f in self.verdicts if f.name.split('::')[-1] == last]
         return same[0] if len(same) == 1 and '-for-' in rattle_name else None
 
+    def _ruled(self, last):
+        """The one function of that last name with a rule on when it panics, and the rule's condition."""
+        found = [(key[1].name, r.text) for key, rules in self.rules.items() for r in rules
+                 if r.kind == 'panics' and key[1].name.split('::')[-1] == last]
+        return found[0] if len(found) == 1 else None
+
     def _learn(self, problem):
         """Take back what this problem shows to be too much. Returns a message if we can't."""
         if problem.file == 'proofs/Invariants.antt':
             key = self.invariant_lines.get(problem.line)
             if key:
-                return self._drop(key, ['invariant'], problem.message)
+                return self._drop(key, ['invariant'], explain.refusal(problem.message))
             keys = set(self.invariant_lines.values())
             for key in keys:
                 self._drop(key, ['invariant'], problem.message)
@@ -273,7 +282,7 @@ class _Check:
         key = file.name, function
         if not problem.goals:
             if function and offset <= function.body and any((key, r) not in self.dropped for r in self.rules[key]):
-                return self._drop(key, ['panics', 'ensures'], problem.message)
+                return self._drop(key, ['panics', 'ensures'], explain.refusal(problem.message))
             if function and key not in self.open | self.unmarked and 'cfg' not in problem.message:
                 # Such as a `drop` that calls itself. Its callers are then checked as callers of one that may panic.
                 self.unmarked.add(key)
@@ -297,7 +306,7 @@ class _Check:
             if goal.name.endswith('-allowed'):
                 self.open.add(key)
                 self._drop(key, ['panics'], None)
-                self._explain(key, Reason(goal.line, explain.panic(goal, self._callee), goal.text))
+                self._explain(key, Reason(goal.line, explain.panic(goal, self._callee, self._ruled), goal.text))
             else:
                 kind = 'invariant' if goal.name.startswith('loop-') else 'ensures'
                 rules = [r for r in self.rules[key] if r.kind == kind and (key, r) not in self.dropped]

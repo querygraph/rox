@@ -1,0 +1,109 @@
+{
+ "format": "rox-check-1",
+ "folder": "grades",
+ "sources": {
+  "grades.rs": "dbc735f910e8f459b6e3a8a0ce2c4633410a14dbc399ae48724960e30bf7b33b"
+ },
+ "functions": [
+  {
+   "file": "grades.rs",
+   "name": "Student::parse",
+   "line": 21,
+   "end_line": 28,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "grades.rs",
+   "name": "Student::average",
+   "line": 30,
+   "end_line": 32,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 31,
+     "message": "`sum` may panic, as far as Rox can tell",
+     "goal": "(⟦S-Sum.start_gives None ⊎ S-Sum.start_sum-allows this-call panic ⊎ ((c : _) × (x : _) × specs.iter.IsOffered S-Sum.step_gives Self-Iterator.next_gives S-Sum.start_gives self c.old x × S-Sum.sum_one-allows this-call c x panic) ⊎ ((x : _) × Self-Iterator.next-allows this-call x panic) ⊎ ((x : _) × Self-Drop.drop-allows this-call x panic)⟧ where self = iter.result) → (impl-Student-average-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "grades.rs",
+   "name": "Student::grade",
+   "line": 34,
+   "end_line": 41,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 35,
+     "message": "calls `Student::average`, which may panic",
+     "goal": "(impl-Student-average-panics_only_if this-call args.self) → (impl-Student-grade-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "grades.rs",
+   "name": "main",
+   "line": 51,
+   "end_line": 79,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 55,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 56,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 58,
+     "message": "`max` may panic, as far as Rox can tell",
+     "goal": "(lang-rust-iterators-LooseIterator-max-panics_only_if (slice-iter-Iter-Value ℕ) (RefValue ℕ) (slice-iter-impl-Iterator-for-Iter-a-T-members ℕ) (lang-rust-iterators-impl-LooseIterator-for-I-members (slice-iter-Iter-Value ℕ) (RefValue ℕ) (slice-iter-impl-Iterator-for-Iter-a-T-members ℕ)) (slice-iter-Iter-impl-Drop-members ℕ) (lang-rust-impls-impl-LoosePartialEq-b-U-for-T-2-members ℕ ℕ (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members)) (lang-rust-impls-impl-LooseEq-for-T-2-members ℕ (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members) (lang-rust-traits-impl-LooseEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members cmp-scalars-impl-Eq-for-u32-members)) (lang-rust-impls-impl-LoosePartialEq-b-U-for-T-2-members ℕ ℕ (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members)) (lang-rust-impls-impl-LoosePartialOrd-b-U-for-T-members ℕ ℕ (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members) (lang-rust-traits-impl-LoosePartialOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members cmp-scalars-impl-PartialOrd-for-u32-members)) (lang-rust-impls-impl-LooseOrd-for-T-2-members ℕ (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members) (lang-rust-traits-impl-LooseEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members cmp-scalars-impl-Eq-for-u32-members) (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members) (lang-rust-traits-impl-LoosePartialOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members cmp-scalars-impl-PartialOrd-for-u32-members) (lang-rust-traits-impl-LooseOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u32-members cmp-scalars-impl-Eq-for-u32-members cmp-scalars-impl-PartialOrd-for-u32-members cmp-scalars-impl-Ord-for-u32-members)) (ops-impl-Drop-for-T-members (RefValue ℕ)) this-call iter-2.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 58,
+     "message": "`unwrap` may meet `None`",
+     "goal": "(⟦self ≡ None⟧ where self = max.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 59,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (in-Some.field-0.0 + 1)) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 59,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 74,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-4.new; } (str-RefStr-make-RefStr (&main-string-10))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 77,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Some.new; } (str-RefStr-make-RefStr (&main-string-11))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 3
+}

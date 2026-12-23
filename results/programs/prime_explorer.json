@@ -1,0 +1,166 @@
+{
+ "format": "rox-check-1",
+ "folder": "prime_explorer",
+ "sources": {
+  "prime_explorer.rs": "4a0fff47ce95c5b3dce6677ce0fa0d081e1078e8896e8aa4c06386e9c25b02df"
+ },
+ "functions": [
+  {
+   "file": "prime_explorer.rs",
+   "name": "sieve",
+   "line": 8,
+   "end_line": 20,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 9,
+     "message": "the addition may overflow, when `limit + 1` doesn't fit in `usize`",
+     "goal": "((address_space target) ≤ (args.limit + 1)) → (sieve-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 11,
+     "message": "the multiplication may overflow, when `n * n` doesn't fit in `usize`",
+     "goal": "((address_space target) ≤ (loop-n.n * loop-n.n)) → (sieve-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 12,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = loop-n.n, len = length deref.result.now) → (sieve-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 13,
+     "message": "`step_by` may panic, as far as Rox can tell",
+     "goal": "(⟦step ≡ 0⟧ where step = loop-n.n) → (sieve-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 14,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = in-Some.field-0, len = length deref_mut.result.old) → (sieve-panics_only_if this-call args.limit)"
+    },
+    {
+     "line": 19,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = args.parameter-1.now, len = length deref.result.now) → (sieve-closure-1-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "prime_explorer.rs",
+   "name": "Factors::of",
+   "line": 29,
+   "end_line": 31,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "prime_explorer.rs",
+   "name": "Factors::next",
+   "line": 37,
+   "end_line": 46,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 39,
+     "message": "may divide by zero",
+     "goal": "(loop-self.self-divisor ≡ 0) → (impl-Iterator-for-Factors-next-panics_only_if this-call args.self)"
+    },
+    {
+     "line": 43,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 64) ≤ (loop-self.self-divisor + 1)) → (impl-Iterator-for-Factors-next-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "prime_explorer.rs",
+   "name": "classify",
+   "line": 56,
+   "end_line": 62,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 57,
+     "message": "may divide by zero",
+     "goal": "(args.parameter-1.now ≡ 0) → (classify-closure-1-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 57,
+     "message": "`sum` may panic, as far as Rox can tell",
+     "goal": "(⟦S-Sum.start_gives None ⊎ S-Sum.start_sum-allows this-call panic ⊎ ((c : _) × (x : _) × specs.iter.IsOffered S-Sum.step_gives Self-Iterator.next_gives S-Sum.start_gives self c.old x × S-Sum.sum_one-allows this-call c x panic) ⊎ ((x : _) × Self-Iterator.next-allows this-call x panic) ⊎ ((x : _) × Self-Drop.drop-allows this-call x panic)⟧ where self = filter.result) → (classify-panics_only_if this-call args.n)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "prime_explorer.rs",
+   "name": "main",
+   "line": 64,
+   "end_line": 84,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 66,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 67,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "((slice-index-checked_subslice-bounds-panics_only_if (ops-range-RangeTo-Value ℕ) (slice-RefSlice-Value ℕ) (slice-RefSlice-Value ℕ) (slice-index-impl-SliceIndex-a-T-for-RangeTo-usize-members ℕ) this-call { end = 10; } println!deref.result (panicking-Location-make-At (&file-path-0) 283467841573)) → (main-panics_only_if this-call)) → ((⟦¬ I-SliceIndex.fits range slice ⊎ bounds-panic⟧ where range = { end = 10; }, slice = println!deref.result) → (main-panics_only_if this-call))"
+    },
+    {
+     "line": 71,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = 1, len = length args.parameter-1.now.now) → (main-closure-1-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 71,
+     "message": "the subtraction may go below zero",
+     "goal": "(element-pair.value < element-pair-2.value) → (main-closure-1-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 72,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = 0, len = length args.parameter-1.now) → (main-closure-2-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 74,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 78,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-4.new; } (str-RefStr-make-RefStr (&main-string-6))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 81,
+     "message": "`max` may panic, as far as Rox can tell",
+     "goal": "(lang-rust-iterators-LooseIterator-max-panics_only_if Factors-Value ℕ impl-Iterator-for-Factors-members (lang-rust-iterators-impl-LooseIterator-for-I-members Factors-Value ℕ impl-Iterator-for-Factors-members) Factors-impl-Drop-members (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members) (lang-rust-traits-impl-LooseEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members cmp-scalars-impl-Eq-for-u64-members) (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members) (lang-rust-traits-impl-LoosePartialOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members cmp-scalars-impl-PartialOrd-for-u64-members) (lang-rust-traits-impl-LooseOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-u64-members cmp-scalars-impl-Eq-for-u64-members cmp-scalars-impl-PartialOrd-for-u64-members cmp-scalars-impl-Ord-for-u64-members) (ops-impl-Drop-for-T-members ℕ) this-call of-2.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 82,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Some.new; } (str-RefStr-make-RefStr (&main-string-10))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

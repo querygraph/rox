@@ -1,0 +1,127 @@
+{
+ "package/Cargo.toml": [
+  "lib.rs twice: safe yes, panics may",
+  "  line 4: the addition may overflow",
+  "parts.rs half: safe yes, panics never",
+  "parts.rs next: safe yes, panics may",
+  "  line 6: the addition may overflow, when `x + 1` doesn't fit in `u32`"
+ ],
+ "panics.rs": [
+  "panics.rs midpoint: safe yes, panics may",
+  "  line 3: the subtraction may go below zero, when `high < low`",
+  "panics.rs caller: safe yes, panics may",
+  "  line 5: calls `midpoint`, which may panic",
+  "panics.rs P::sum: safe yes, panics may",
+  "  line 8: the addition may overflow, when `self.x + self.y` doesn't fit in `u32`",
+  "panics.rs P::fmt: safe yes, panics may",
+  "  line 11: the addition may overflow, when `self.x + self.y` doesn't fit in `u32`",
+  "panics.rs P::add: safe yes, panics may",
+  "  line 15: the addition may overflow, when `self.x + o.x` doesn't fit in `u32`",
+  "panics.rs pick: safe yes, panics may",
+  "  line 17: the index may be out of bounds, when `i >= v.len()`",
+  "panics.rs twice: safe yes, panics may",
+  "  line 18: the multiplication may overflow",
+  "panics.rs read: safe yes, panics may",
+  "  line 19: `unwrap` may meet an `Err`",
+  "panics.rs boom: safe yes, panics may",
+  "  line 20: may reach `panic!`",
+  "panics.rs sl: safe yes, panics may",
+  "  line 21: the slice's range may be out of bounds",
+  "panics.rs dv: safe yes, panics may",
+  "  line 22: may divide by zero, when `b == 0`, or overflow",
+  "panics.rs neg: safe yes, panics may",
+  "  line 23: the negation may overflow, when `(0) - a` doesn't fit in `i32`",
+  "panics.rs sh: safe yes, panics may",
+  "  line 24: the shift may be too far, when `b >= 32`",
+  "panics.rs chk: safe yes, panics may",
+  "  line 25: the assertion may fail",
+  "panics.rs ex: safe yes, panics may",
+  "  line 26: `expect` may meet `None`",
+  "panics.rs inner::deep: safe yes, panics may",
+  "  line 27: the subtraction may go below zero, when `a < 1`",
+  "Test code was left out."
+ ],
+ "refused.rs": [
+  "refused.rs fine: safe unknown, panics unknown",
+  "stopped at refused.rs 1: nothing named `serde` is in scope"
+ ],
+ "rules/false_invariant.rs": [
+  "false_invariant.rs at_start: safe yes, panics never",
+  "  rule 5 no: invariant 1 <= i",
+  "  line 5: Rox can't prove that the invariant holds when the loop starts",
+  "false_invariant.rs after_a_turn: safe yes, panics never",
+  "  rule 14 no: invariant i <= 5",
+  "  line 14: Rox can't prove that the invariant holds after each turn of the loop",
+  "false_invariant.rs fine: safe yes, panics never"
+ ],
+ "rules/methods.rs": [
+  "methods.rs Tank::new: safe yes, panics only when its rule says",
+  "  rule 9 yes: panics only when level > limit",
+  "  rule 10 yes: ensures result.level == level && result.limit == limit",
+  "methods.rs Tank::room: safe yes, panics only when its rule says",
+  "  rule 16 yes: panics only when self.limit < self.level",
+  "  rule 17 yes: ensures result + self.level == self.limit",
+  "methods.rs Tank::fill: safe yes, panics only when its rule says",
+  "  rule 22 yes: panics only when self.level + amount > u32::MAX",
+  "  rule 23 yes: ensures new(self).level == old(self).level + amount && new(self).limit == old(self).limit",
+  "methods.rs Tank::empty: safe yes, panics never",
+  "  rule 28 yes: ensures result == self.level"
+ ],
+ "rules/modules.rs": [
+  "modules.rs meter::share: safe yes, panics only when its rule says",
+  "  rule 4 yes: panics only when parts == 0",
+  "modules.rs meter::deeper::less: safe yes, panics only when its rule says",
+  "  rule 10 yes: panics only when value == 0",
+  "modules.rs meter::deeper::count: safe yes, panics never",
+  "  rule 17 yes: invariant i <= items.len()",
+  "modules.rs half: safe yes, panics never",
+  "modules.rs careless: safe yes, panics may",
+  "  line 31: calls `meter::share`, which panics only when parts == 0"
+ ],
+ "rules/refused_type.rs": [
+  "refused_type.rs odd: safe yes, panics never",
+  "refused_type.rs guessed: safe yes, panics never",
+  "  rule 17 no: invariant left <= 7",
+  "  line 17: the rule mixes signed and unsigned numbers. Rox takes a variable for `usize` unless its `let` gives a type, as in `let mut n: i32`, and one of these is signed",
+  "refused_type.rs fine: safe yes, panics never",
+  "refused_type.rs told: safe yes, panics never",
+  "  rule 30 yes: invariant left <= 7 || left == start",
+  "stopped at refused_type.rs 10: Rox can only compare and add numbers here"
+ ],
+ "rules/signed.rs": [
+  "signed.rs add: safe yes, panics only when its rule says",
+  "  rule 3 yes: panics only when a + b > i32::MAX || a + b < i32::MIN",
+  "  rule 4 yes: ensures result == a + b",
+  "signed.rs negate: safe yes, panics only when its rule says",
+  "  rule 9 yes: panics only when value == i32::MIN",
+  "  rule 10 yes: ensures result == -value",
+  "signed.rs floor: safe yes, panics never",
+  "  rule 15 yes: ensures result >= 0"
+ ],
+ "rules/two_loops.rs": [
+  "two_loops.rs second_only: safe yes, panics never",
+  "  rule 9 yes: invariant b <= more.len()",
+  "two_loops.rs both: safe yes, panics never",
+  "  rule 18 yes: invariant a <= items.len()",
+  "  rule 23 yes: invariant b <= more.len()"
+ ],
+ "rules.rs": [
+  "rules.rs midpoint: safe yes, panics only when its rule says",
+  "  rule 3 yes: panics only when high < low",
+  "rules.rs half: safe yes, panics never",
+  "rules.rs deposit: safe yes, panics only when its rule says",
+  "  rule 16 yes: panics only when account.balance + amount > u64::MAX",
+  "  rule 17 yes: ensures new(account).balance == old(account).balance + amount",
+  "rules.rs find_sorted: safe yes, panics never",
+  "  rule 25 yes: invariant low <= high && high <= items.len()",
+  "rules.rs percent: safe yes, panics never",
+  "  rule 39 no: ensures result <= 99",
+  "  line 39: Rox can't prove this rule"
+ ],
+ "unsound.rs": [
+  "unsound.rs first: safe no, panics unknown",
+  "  line 2: `get_unchecked` has a condition for safe use that isn't proved",
+  "unsound.rs fine: safe unknown, panics unknown",
+  "Rattle gives no verdict on a crate with an open safety question, so the rest isn't confirmed."
+ ]
+}

@@ -1,0 +1,139 @@
+{
+ "format": "rox-check-1",
+ "folder": "maze_solver",
+ "sources": {
+  "maze_solver.rs": "4130796b9e60b2e88cd68d222c0c373d546ce3609df84384bf15f1007b0850f6"
+ },
+ "functions": [
+  {
+   "file": "maze_solver.rs",
+   "name": "Point::neighbors",
+   "line": 25,
+   "end_line": 33,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 28,
+     "message": "the subtraction may go below zero, when `self.row < 1`",
+     "goal": "(args.self.row < 1) → (impl-Point-neighbors-panics_only_if this-call args.self)"
+    },
+    {
+     "line": 29,
+     "message": "the addition may overflow, when `self.row + 1` doesn't fit in `usize`",
+     "goal": "((address_space target) ≤ (args.self.row + 1)) → (impl-Point-neighbors-panics_only_if this-call args.self)"
+    },
+    {
+     "line": 30,
+     "message": "the subtraction may go below zero, when `self.col < 1`",
+     "goal": "(args.self.col < 1) → (impl-Point-neighbors-panics_only_if this-call args.self)"
+    },
+    {
+     "line": 31,
+     "message": "the addition may overflow, when `self.col + 1` doesn't fit in `usize`",
+     "goal": "((address_space target) ≤ (args.self.col + 1)) → (impl-Point-neighbors-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "maze_solver.rs",
+   "name": "find_tile",
+   "line": 36,
+   "end_line": 43,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "maze_solver.rs",
+   "name": "shortest_path",
+   "line": 45,
+   "end_line": 72,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 48,
+     "message": "the index may be out of bounds, when `0 >= grid.len()`",
+     "goal": "(⟦len ≤ index⟧ where index = 0, len = length args.grid.now) → (shortest_path-panics_only_if this-call args.grid)"
+    },
+    {
+     "line": 56,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = loop-came_from.at.row, len = length deref.result.now) → (shortest_path-panics_only_if this-call args.grid)"
+    },
+    {
+     "line": 64,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = in-Some-next.field-0.row, len = length deref-else-eq.result.now) → (shortest_path-panics_only_if this-call args.grid)"
+    },
+    {
+     "line": 65,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = in-Some-next.field-0.row, len = length args.grid.now) → (shortest_path-panics_only_if this-call args.grid)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "maze_solver.rs",
+   "name": "main",
+   "line": 74,
+   "end_line": 90,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 76,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = 0, len = length println!deref.result.now) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 76,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 79,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-else-shortest_path.new; } (str-RefStr-make-RefStr (&main-string-3))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 83,
+     "message": "the subtraction may go below zero",
+     "goal": "(len.result < 1) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 83,
+     "message": "the slice's range may be out of bounds",
+     "goal": "((slice-index-checked_subslice-bounds-panics_only_if (ops-range-Range-Value ℕ) (slice-RefSlice-Value Point-Value) (slice-RefSlice-Value Point-Value) (slice-index-impl-SliceIndex-a-T-for-Range-usize-members Point-Value) this-call { start = 1; end = len.result - 1; } deref-2.result (panicking-Location-make-At (&file-path-0) 352187318290)) → (main-panics_only_if this-call)) → ((⟦¬ I-SliceIndex.fits range slice ⊎ bounds-panic⟧ where range = { start = 1; end = len.result - 1; }, slice = deref-2.result) → (main-panics_only_if this-call))"
+    },
+    {
+     "line": 84,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = in-Some-next.field-0.now.row, len = length deref_mut.result.old) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 87,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 89,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-6))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

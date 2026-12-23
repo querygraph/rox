@@ -1,0 +1,102 @@
+{
+ "format": "rox-check-1",
+ "folder": "word_frequency",
+ "sources": {
+  "word_frequency.rs": "f5b00ce64809e9d401d9f5a1ad614d3906ebe55c15952a6eb4183e25606b82f3"
+ },
+ "functions": [
+  {
+   "file": "word_frequency.rs",
+   "name": "normalize",
+   "line": 16,
+   "end_line": 21,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "word_frequency.rs",
+   "name": "count_words",
+   "line": 23,
+   "end_line": 35,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 27,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (in-Some-find.field-0.old.count + 1)) → (count_words-panics_only_if this-call args.words)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "word_frequency.rs",
+   "name": "main",
+   "line": 37,
+   "end_line": 67,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 40,
+     "message": "`sum` may panic, as far as Rox can tell",
+     "goal": "(⟦S-Sum.start_gives None ⊎ S-Sum.start_sum-allows this-call panic ⊎ ((c : _) × (x : _) × specs.iter.IsOffered S-Sum.step_gives Self-Iterator.next_gives S-Sum.start_gives self c.old x × S-Sum.sum_one-allows this-call c x panic) ⊎ ((x : _) × Self-Iterator.next-allows this-call x panic) ⊎ ((x : _) × Self-Drop.drop-allows this-call x panic)⟧ where self = map-2.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 42,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-0))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 43,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-2))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 44,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-3))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 49,
+     "message": "`max_by_key` may panic, as far as Rox can tell",
+     "goal": "(lang-rust-iterators-LooseIterator-max_by_key-panics_only_if (slice-iter-Iter-Value string-String-Value) (RefValue string-String-Value) (slice-iter-impl-Iterator-for-Iter-a-T-members string-String-Value) (lang-rust-iterators-impl-LooseIterator-for-I-members (slice-iter-Iter-Value string-String-Value) (RefValue string-String-Value) (slice-iter-impl-Iterator-for-Iter-a-T-members string-String-Value)) ℕ main-closure-4-Value (slice-iter-Iter-impl-Drop-members string-String-Value) (ops-impl-Drop-for-T-members (RefValue string-String-Value)) (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members) (lang-rust-traits-impl-LooseEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members cmp-scalars-impl-Eq-for-usize-members) (lang-rust-traits-impl-LoosePartialEq-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members) (lang-rust-traits-impl-LoosePartialOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members cmp-scalars-impl-PartialOrd-for-usize-members) (lang-rust-traits-impl-LooseOrd-for-T-members ℕ cmp-scalars-impl-PartialEq-for-usize-members cmp-scalars-impl-Eq-for-usize-members cmp-scalars-impl-PartialOrd-for-usize-members cmp-scalars-impl-Ord-for-usize-members) (ops-impl-Drop-for-T-members ℕ) (main-closure-4-FnMut-members { }) (ops-impl-Drop-for-T-members main-closure-4-Value) this-call iter-2.result { }) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 50,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-in-Some.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 56,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-4.new; } (str-RefStr-make-RefStr (&main-string-5))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 58,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (in-Some-next.field-0.0 + 1)) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 58,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-5.new; } (str-RefStr-make-RefStr (&main-string-7))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 66,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-6.new; } (str-RefStr-make-RefStr (&main-string-11))) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

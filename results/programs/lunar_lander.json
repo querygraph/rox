@@ -1,0 +1,126 @@
+{
+ "format": "rox-check-1",
+ "folder": "lunar_lander",
+ "sources": {
+  "lunar_lander.rs": "3696f5abad1519ecc6fae57979ab17b14b4b92a5a8d8b73f65455f7f094ecebb"
+ },
+ "functions": [
+  {
+   "file": "lunar_lander.rs",
+   "name": "Pilot::throttle",
+   "line": 21,
+   "end_line": 23,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "lunar_lander.rs",
+   "name": "Asleep::name",
+   "line": 29,
+   "end_line": 31,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "lunar_lander.rs",
+   "name": "Braker::name",
+   "line": 40,
+   "end_line": 42,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "lunar_lander.rs",
+   "name": "Braker::throttle",
+   "line": 44,
+   "end_line": 50,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 47,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&impl-Pilot-for-Braker-throttle-string-0))) → (impl-Pilot-for-Braker-throttle-panics_only_if this-call args.self args.lander)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "lunar_lander.rs",
+   "name": "fly",
+   "line": 53,
+   "end_line": 65,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 57,
+     "message": "`throttle` may panic, as far as Rox can tell",
+     "goal": "(CallsMayPanic loop-lander.pilot.old) → (fly-panics_only_if this-call args.pilot)"
+    },
+    {
+     "line": 62,
+     "message": "the addition may overflow, when `ticks + (1)` doesn't fit in `i32`",
+     "goal": "(Not (FitsBits 32 (loop-lander.ticks +ℤ (pos 1)))) → (fly-panics_only_if this-call args.pilot)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "lunar_lander.rs",
+   "name": "main",
+   "line": 67,
+   "end_line": 90,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 76,
+     "message": "`name` may panic, as far as Rox can tell",
+     "goal": "(CallsMayPanic as_ref.result.now) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 78,
+     "message": "`unwrap` may meet `None`",
+     "goal": "(⟦self ≡ None⟧ where self = partial_cmp.result) → (main-closure-1-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 80,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-4))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 81,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&main-string-5))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 88,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-5))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 90,
+     "message": "`drop` may panic, as far as Rox can tell",
+     "goal": "(⟦specs.vec.Any self (λ value. T-Drop.drop-allows this-call value panic) ⊎ specs.vec.Sometimes (A-Allocator.allocate-allows this-call) (A-Allocator.deallocate-allows this-call) (A-Allocator.allocate_zeroed-allows this-call) (A-Allocator.reallocate-allows this-call) ⊎ ((alloc : A) × A-Drop.drop-allows this-call alloc panic)⟧ where self = borrow-into_iter.new) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

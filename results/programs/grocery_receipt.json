@@ -1,0 +1,168 @@
+{
+ "format": "rox-check-1",
+ "folder": "grocery_receipt",
+ "sources": {
+  "grocery_receipt.rs": "59b77d728b0d39ae918ee634198112c0767e56009888906f31050ec480d83993"
+ },
+ "functions": [
+  {
+   "file": "grocery_receipt.rs",
+   "name": "Item::from_line",
+   "line": 24,
+   "end_line": 36,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 26,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = 2, len = length deref.result.now) → (impl-Item-from_line-panics_only_if this-call args.line)"
+    },
+    {
+     "line": 26,
+     "message": "`expect` may meet an `Err`",
+     "goal": "(⟦(error : E) × (self ≡ Err error)⟧ where self = parse.result) → (impl-Item-from_line-panics_only_if this-call args.line)"
+    },
+    {
+     "line": 31,
+     "message": "the index may be out of bounds",
+     "goal": "(⟦len ≤ index⟧ where index = 3, len = length deref-4.result.now) → (impl-Item-from_line-panics_only_if this-call args.line)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "grocery_receipt.rs",
+   "name": "Item::total",
+   "line": 38,
+   "end_line": 40,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 39,
+     "message": "the multiplication may overflow, when `self.quantity * self.cents` doesn't fit in `u32`",
+     "goal": "((2 ^ 32) ≤ (args.self.now.quantity * args.self.now.cents)) → (impl-Item-total-panics_only_if this-call args.self)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "grocery_receipt.rs",
+   "name": "Item::fmt",
+   "line": 44,
+   "end_line": 46,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 45,
+     "message": "calls `Item::total`, which may panic",
+     "goal": "(impl-Item-total-panics_only_if this-call args.self) → (impl-fmt-Display-for-Item-fmt-panics_only_if this-call args.self args.f)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "grocery_receipt.rs",
+   "name": "money",
+   "line": 49,
+   "end_line": 51,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "grocery_receipt.rs",
+   "name": "print_receipt",
+   "line": 53,
+   "end_line": 73,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 54,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&print_receipt-string-0))) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    },
+    {
+     "line": 58,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-2.new; } (str-RefStr-make-RefStr (&print_receipt-string-0))) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    },
+    {
+     "line": 61,
+     "message": "`sum` may panic, as far as Rox can tell",
+     "goal": "(⟦S-Sum.start_gives None ⊎ S-Sum.start_sum-allows this-call panic ⊎ ((c : _) × (x : _) × specs.iter.IsOffered S-Sum.step_gives Self-Iterator.next_gives S-Sum.start_gives self c.old x × S-Sum.sum_one-allows this-call c x panic) ⊎ ((x : _) × Self-Iterator.next-allows this-call x panic) ⊎ ((x : _) × Self-Drop.drop-allows this-call x panic)⟧ where self = map-2.result) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    },
+    {
+     "line": 62,
+     "message": "`sum` may panic, as far as Rox can tell",
+     "goal": "(⟦S-Sum.start_gives None ⊎ S-Sum.start_sum-allows this-call panic ⊎ ((c : _) × (x : _) × specs.iter.IsOffered S-Sum.step_gives Self-Iterator.next_gives S-Sum.start_gives self c.old x × S-Sum.sum_one-allows this-call c x panic) ⊎ ((x : _) × Self-Iterator.next-allows this-call x panic) ⊎ ((x : _) × Self-Drop.drop-allows this-call x panic)⟧ where self = map-3.result) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    },
+    {
+     "line": 67,
+     "message": "the multiplication may overflow",
+     "goal": "((2 ^ 32) ≤ (sum-taxable.result * 8)) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    },
+    {
+     "line": 69,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&print_receipt-string-0))) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    },
+    {
+     "line": 70,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-4.new; } (str-RefStr-make-RefStr (&print_receipt-string-0))) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    },
+    {
+     "line": 71,
+     "message": "the addition may overflow",
+     "goal": "((2 ^ 32) ≤ (sum-subtotal.result + tax.result)) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    },
+    {
+     "line": 71,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-5.new; } (str-RefStr-make-RefStr (&print_receipt-string-0))) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    },
+    {
+     "line": 72,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-6.new; } (str-RefStr-make-RefStr (&print_receipt-string-1))) → (print_receipt-panics_only_if this-call args.store args.lines)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "grocery_receipt.rs",
+   "name": "main",
+   "line": 75,
+   "end_line": 89,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 87,
+     "message": "calls `print_receipt`, which may panic",
+     "goal": "(print_receipt-panics_only_if this-call (str-RefStr-make-RefStr (&main-string-6)) deref.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 88,
+     "message": "calls `print_receipt`, which may panic",
+     "goal": "(print_receipt-panics_only_if this-call (str-RefStr-make-RefStr (&main-string-7)) deref-2.result) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 3
+}

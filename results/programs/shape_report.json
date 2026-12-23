@@ -1,0 +1,184 @@
+{
+ "format": "rox-check-1",
+ "folder": "shape_report",
+ "sources": {
+  "shape_report.rs": "da9d8da612a3f1f6236110849eea61a66c07d0eee8bc0953477146a5e9980668"
+ },
+ "functions": [
+  {
+   "file": "shape_report.rs",
+   "name": "Shape::describe",
+   "line": 13,
+   "end_line": 15,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": true
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "Circle::name",
+   "line": 30,
+   "end_line": 32,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "Circle::area",
+   "line": 34,
+   "end_line": 36,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "Circle::perimeter",
+   "line": 38,
+   "end_line": 40,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "Rectangle::name",
+   "line": 44,
+   "end_line": 46,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "Rectangle::area",
+   "line": 48,
+   "end_line": 50,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "Rectangle::perimeter",
+   "line": 52,
+   "end_line": 54,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "Triangle::name",
+   "line": 58,
+   "end_line": 60,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "Triangle::area",
+   "line": 62,
+   "end_line": 65,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "Triangle::perimeter",
+   "line": 67,
+   "end_line": 69,
+   "safe": "yes",
+   "panics": "never",
+   "reasons": [],
+   "rules": [],
+   "assumes_type_parameters": false
+  },
+  {
+   "file": "shape_report.rs",
+   "name": "main",
+   "line": 72,
+   "end_line": 90,
+   "safe": "yes",
+   "panics": "may",
+   "reasons": [
+    {
+     "line": 79,
+     "message": "`unwrap` may meet `None`",
+     "goal": "(⟦self ≡ None⟧ where self = partial_cmp.result) → (main-closure-1-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 79,
+     "message": "`sort_by` may panic, as far as Rox can tell",
+     "goal": "⟦(state : F) (x y : Self-Item) (_ : specs.calls.Reaches F-FnMut.post compare state) (_ : specs.sort.IsAmong (Self-Sort.items self).old x) (_ : specs.sort.IsAmong (Self-Sort.items self).old y) → F-FnMut.pre state (record { now = x }, record { now = y })⟧ where self = deref_mut.result, compare = { }"
+    },
+    {
+     "line": 81,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin.new; } (str-RefStr-make-RefStr (&main-string-3))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 83,
+     "message": "the addition may overflow",
+     "goal": "((address_space target) ≤ (in-Some.field-0.0 + 1)) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 83,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(CallsMayPanic println!as_ref.result.now) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 86,
+     "message": "`area` may panic, as far as Rox can tell",
+     "goal": "(CallsMayPanic as_ref.result.now) → (main-closure-2-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 86,
+     "message": "`sum` may panic, as far as Rox can tell",
+     "goal": "(⟦S-Sum.start_gives None ⊎ S-Sum.start_sum-allows this-call panic ⊎ ((c : _) × (x : _) × specs.iter.IsOffered S-Sum.step_gives Self-Iterator.next_gives S-Sum.start_gives self c.old x × S-Sum.sum_one-allows this-call c x panic) ⊎ ((x : _) × Self-Iterator.next-allows this-call x panic) ⊎ ((x : _) × Self-Drop.drop-allows this-call x panic)⟧ where self = map.result) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 88,
+     "message": "`area` may panic, as far as Rox can tell",
+     "goal": "(CallsMayPanic as_ref.result.now) → (main-closure-3-FnMut-call_mut-panics_only_if { } this-call args.self args.parameter-1)"
+    },
+    {
+     "line": 89,
+     "message": "`println!` panics if the output can't be written",
+     "goal": "(fmt-printing-output-impl-Arguments-begin-panics_only_if this-call { old = option-Option-make-None fmt-printing-Printer-Value; new = println!borrow-begin-3.new; } (str-RefStr-make-RefStr (&main-string-8))) → (main-panics_only_if this-call)"
+    },
+    {
+     "line": 90,
+     "message": "`drop` may panic, as far as Rox can tell",
+     "goal": "(⟦specs.vec.Any self (λ value. T-Drop.drop-allows this-call value panic) ⊎ specs.vec.Sometimes (A-Allocator.allocate-allows this-call) (A-Allocator.deallocate-allows this-call) (A-Allocator.allocate_zeroed-allows this-call) (A-Allocator.reallocate-allows this-call) ⊎ ((alloc : A) × A-Drop.drop-allows this-call alloc panic)⟧ where self = borrow-deref_mut.new) → (main-panics_only_if this-call)"
+    }
+   ],
+   "rules": [],
+   "assumes_type_parameters": false
+  }
+ ],
+ "refused": [],
+ "notes": [],
+ "builds": 2
+}

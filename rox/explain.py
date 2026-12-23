@@ -36,8 +36,9 @@ def _balanced(text):
 PRINTS = ('println', 'print', 'eprintln', 'eprint')
 
 
-def panic(goal, callee):
-    """Why a function may panic. `callee` finds the author's name for one of the file's functions."""
+def panic(goal, callee, ruled=lambda last: None):
+    """Why a function may panic. `callee` finds the author's name for one of the file's functions, and `ruled` the
+    name and rule of one that has a rule on when it panics."""
     name = goal.name.removesuffix('-allowed')
     premise = goal.text.split(' → ')[0]
     step = re.split(r'!', name)[-1]
@@ -83,7 +84,18 @@ def panic(goal, callee):
     if kind in ('unwrap', 'expect'):
         empty = 'an `Err`' if 'Err' in premise else '`None`' if 'None' in premise else 'an empty value'
         return f'`{kind}` may meet {empty}'
+    if rule := ruled(kind):
+        return f'calls `{rule[0]}`, which {rule[1]}'
     return f'`{kind}` may panic, as far as Rox can tell'
+
+
+def refusal(message):
+    """Why AnTT can't read a rule."""
+    if match := re.fullmatch(r'expected type `(ℕ|ℤ)`, but this has type `(ℕ|ℤ)`', message):
+        words = {'ℕ': 'unsigned', 'ℤ': 'signed'}
+        return (f'the rule mixes signed and unsigned numbers. Rox takes a variable for `usize` unless its `let` gives a type, '
+                f'as in `let mut n: i32`, and one of these is {words[match[2]]}')
+    return f'AnTT can\'t read this rule: {message}'
 
 
 def safety(goal):
