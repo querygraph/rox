@@ -4,6 +4,7 @@ Updated 2026-12-23. Last done: version 0.2.0 is released, and The Rox Guide is o
 
 Since then:
 
+- `rox check PROJECT --crate NAME` checks a crate that a project uses, with that project's features and versions. The crate's files aren't touched, and needn't be complete enough for Cargo to test it. In a report, `sources` has the crate's own files and `workspace` has the project's. This came after 0.2.0.
 - A macro that only hands on items, such as `cfg_rt! { .. }`, comes off in both copies (`unwrapped`). Inside such a call, Rattle finds no file for a module, takes no contract, and can only name the call when it refuses something in it. So `tokio` never had a marked copy that worked. Files are found through such macros too.
 - A module of the crate is no longer taken for a function of the same name that another crate lost (`leads_to_module`). `use<T>` in a type is no import. A name that only macros get is no trait if none of those macros writes one with it.
 - The traits of `std::os`, which Rattle mostly lacks, go with exactly their own methods (`OS_TRAITS`).
