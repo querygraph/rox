@@ -167,6 +167,13 @@ fn a_refused_item_goes_with_what_needs_it() {
     );
 }
 
+/// The impl comes first, and its trait goes too. So nothing can mean something else, and the type stays.
+#[test]
+fn an_impl_before_its_lost_trait() {
+    let code = "struct K; impl T for K { fn a(&self) -> W { loop {} } fn b(&self) {} } fn f(k: K) { k.b() } fn g(k: K) {} trait T { fn a(&self) -> W; fn b(&self); } struct W(§str);";
+    assert_eq!(left(code).unwrap(), "struct K; fn f(k: K) { k.b() } fn g(k: K) {} -f");
+}
+
 /// A macro that writes only impls goes with their types. Any other could have written something that stays in use.
 #[test]
 fn a_macro_for_a_lost_type() {

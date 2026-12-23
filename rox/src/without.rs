@@ -270,20 +270,24 @@ pub fn without(files: &[(&str, &[char])], missing: &Missing, refused: &[(String,
     lost.names.extend(missing.iter().map(|(name, _)| name.clone()));
     let read: Vec<(&str, Vec<Token>)> = files.iter().map(|(name, text)| (*name, tokens(text))).collect();
     let own = own_traits(&read);
+    // An impl of a trait that goes does no harm to its type. So an impl takes its type along only once all else is settled.
+    let mut settled = false;
     loop {
         let size = (lost.names.len(), lost.methods.len());
         let mut cuts = Cuts::new();
         let mut asides = BTreeSet::new();
         for (name, items) in &read {
-            let mut walk = Walk { file: name, items, missing, known: &known, refused, own: &own, lost, cuts: vec![], asides: vec![] };
+            let mut walk = Walk { file: name, items, missing, known: &known, refused, own: &own, settled, lost, cuts: vec![], asides: vec![] };
             walk.all(split(items, 0, items.len()), None)?;
             cuts.push((name.to_string(), walk.cuts));
             asides.extend(walk.asides.into_iter().map(|at| (name.to_string(), at)));
             lost = walk.lost;
         }
-        if size == (lost.names.len(), lost.methods.len()) {
+        let same = size == (lost.names.len(), lost.methods.len());
+        if same && settled {
             return Ok(Found { lost, cuts, asides });
         }
+        settled = same;
     }
 }
 
@@ -294,6 +298,7 @@ struct Walk<'a> {
     known: &'a Vec<(String, Names)>,
     refused: &'a [(String, usize)],
     own: &'a BTreeMap<String, BTreeSet<String>>,
+    settled: bool,
     lost: Lost,
     cuts: Vec<(usize, usize)>,
     asides: Vec<usize>,
@@ -487,6 +492,9 @@ impl<'a> Walk<'a> {
                 return Ok(());
             }
             trait_path = Some(path);
+        }
+        if !self.settled {
+            return Ok(());
         }
         // Without this impl, a call on its type could mean something else. So all that names the type goes too.
         if !self.loses(of, bounds) {
