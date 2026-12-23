@@ -2,6 +2,7 @@
 
 use crate::{Folder, no, one_file, problem, with_goal, yes};
 use rox::check::check_again;
+use rox::foresight::calls;
 use rox::rattle::{Crates, GUESS, Package, Verdict};
 use rox::{Unavailable, memory};
 use std::path::Path;
@@ -104,4 +105,24 @@ fn nobody_waits_for_a_guess_alone() {
     let both = Crates::from([("c".to_string(), package("one")), (format!("c{GUESS}0"), package("two"))]);
     assert_eq!(memory::remembered(&both, &build, &folder.0, "1").unwrap().len(), 1);
     assert_eq!(*asked.lock().unwrap(), [1]);
+}
+
+#[test]
+fn calls_are_read_from_the_code() {
+    let code = "impl P { fn all(&self) { one(); a::two(1); self.three(); Self::four(); Q::five(); x.six(); self.y.seven::<u8>(); fn nine() {} <T as U>::ten(); let z = eight; } }";
+    let text: Vec<char> = code.chars().collect();
+    let found = calls(&text, &rox::source::functions(&text)[0]);
+    let shown: Vec<String> = found.iter().map(|c| format!("{}{}.{}", if c.method { "?" } else { "" }, c.of, c.name)).collect();
+    assert_eq!(shown, [".one", ".two", "P.three", "P.four", "Q.five", "?.six", "?.seven", "?.ten"]);
+}
+
+/// On a first check, nothing says what comes next but the code.
+#[test]
+fn a_first_check_foresees_the_callers() {
+    let fine = |_: &Crates| Ok(());
+    let code = "fn a(a: u8) -> u8 { a - 1 }\nfn b(x: u8) -> u8 { a(x) /* above */ }\nfn c(a: u8) -> u8 { b(a) /* above */ }\nfn d(a: u8) -> u8 { c(a) /* above */ }\nfn e() {}\n";
+    let code = code.replace("/* above */", "+ above(0)");
+    let (alone, rounds) = told(&code, None, fine);
+    let (guided, builds) = told(&code, Some(&Folder::default().0), fine);
+    assert_eq!((alone == guided, rounds, builds), (true, 5, 2));
 }

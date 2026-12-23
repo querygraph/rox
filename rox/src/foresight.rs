@@ -2,9 +2,11 @@
 //!
 //! Each round takes back what the last build disproved. After a small edit, the rounds mostly take back the same things
 //! as last time. So we keep what each round took back, and build the copies that would follow beside the one that is needed.
+//! Without that, a caller of a function that may panic is likely to be next, and the code says who calls it.
 //! A guess decides nothing. Its answer counts only if the check comes to ask about exactly that copy.
 
 use crate::rattle::unique;
+use crate::source::{Function, Token, last, tokens};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -80,4 +82,59 @@ pub fn save(place: &Path, rounds: &[Taken]) {
     if written.and_then(|()| std::fs::rename(&partial, place)).is_err() {
         let _ = std::fs::remove_file(&partial);
     }
+}
+
+/// A call in a function's body, as far as words show it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    /// The last word of its path.
+    pub name: String,
+    /// The type that its path names, with `Self` and `self.` settled. Nothing if it names none.
+    pub of: String,
+    /// Whether it is a method, called on something other than `self`.
+    pub method: bool,
+}
+
+/// The type that a function belongs to, as its name shows it.
+fn owner(function: &Function) -> &str {
+    let around = function.name.rsplit_once("::").map_or("", |(around, _)| last(around));
+    if around.starts_with(char::is_uppercase) { around } else { "" }
+}
+
+impl Call {
+    /// Whether it may call this function. `any` counts a method of that name on anything.
+    pub fn may_be(&self, function: &Function, any: bool) -> bool {
+        self.name == function.last() && if self.method { any && !owner(function).is_empty() } else { self.of == owner(function) }
+    }
+}
+
+/// The calls in a function's body. One that a macro makes isn't seen.
+pub fn calls(text: &[char], function: &Function) -> Vec<Call> {
+    let items: Vec<Token> = tokens(&text[function.body..function.end]);
+    let is = |at: Option<usize>, word: &str| at.and_then(|at| items.get(at)).is_some_and(|t| t.is(word));
+    let mut found = vec![];
+    for (i, item) in items.iter().enumerate().filter(|(_, item)| item.is_word()) {
+        // After the name comes `(`, or types between `::<` and `>(`.
+        let typed = is(Some(i + 1), "::") && is(Some(i + 2), "<");
+        if !(is(Some(i + 1), "(") || typed) || is(i.checked_sub(1), "fn") {
+            continue;
+        }
+        let (mut of, mut method) = (String::new(), false);
+        if is(i.checked_sub(1), ".") {
+            let on_self = is(i.checked_sub(2), "self") && !is(i.checked_sub(3), ".");
+            (of, method) = (if on_self { owner(function).to_string() } else { of }, !on_self);
+        } else if is(i.checked_sub(1), "::") {
+            of = match i.checked_sub(2).map(|at| items[at].text.as_str()) {
+                Some("Self") => owner(function).to_string(),
+                Some(word) if word.starts_with(char::is_uppercase) => word.to_string(),
+                Some(">") => "?".to_string(), // `<T as Trait>::f` or `Vec::<u8>::f`, which we don't follow
+                _ => of,
+            };
+        }
+        let call = Call { name: item.text.clone(), of, method };
+        if !found.contains(&call) {
+            found.push(call);
+        }
+    }
+    found
 }

@@ -87,3 +87,12 @@ After an edit, Rox builds the copies that the last check's rounds lead to, toget
 | A new function in `tests/files/rules.rs` that may overflow | 8.7 s, 2 | 9.1 s, 2 |
 
 When the guess is wrong, a check can take up to about 1.5 seconds longer. Eight copies at once take about twice as long as one, and the number of threads that each step may use makes no difference.
+
+A first check has no last check to go by, so it goes by who calls what. Of 5 test files and 8 crates, that made 4 faster, and none slower by more than a second. The reports were the same each time.
+
+| First check | Without | With |
+|---|---|---|
+| `strsim` | 52.1 s, 4 builds | 34.4 s, 2 builds |
+| `shlex` | 29.5 s, 6 | 25.3 s, 5 |
+| `percent-encoding` | 28.6 s, 7 | 25.5 s, 6 |
+| `tests/files/panics.rs` | 14.9 s, 3 | 11.5 s, 2 |

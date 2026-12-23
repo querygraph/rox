@@ -6,7 +6,7 @@
 
 use crate::explain;
 use crate::file::{File, ids};
-use crate::foresight::{self, AHEAD, Id, Taken};
+use crate::foresight::{self, AHEAD, Call, Id, Taken};
 use crate::krate::{Crate, marked_name};
 use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
@@ -567,36 +567,74 @@ impl Check {
         Arc::new(package)
     }
 
-    /// The copies that the next rounds would ask about, if they take back what those of the last check did.
+    /// The copies that the next rounds may ask about.
     fn guesses(&mut self) -> Vec<Arc<Package>> {
         if self.past.is_none() || !self.ending.is_empty() {
             return vec![];
         }
-        let (mut taken, mut found) = (self.taken(), vec![]);
-        let next: Vec<Taken> = self.expected.iter().skip(self.rounds.len()).cloned().collect();
+        let (taken, round) = (self.taken(), self.rounds.len());
+        let news = self.rounds.last().map(|before| taken.since(before)).unwrap_or_default();
         self.rounds.push(taken.clone());
-        if next.is_empty() {
-            return found;
+        let mut plans: Vec<Vec<Taken>> = vec![];
+        if self.expected.len() > round {
+            plans.push(self.expected[round..].to_vec());
+        }
+        // When this check isn't going as the last one did, the code itself says who is next.
+        if round > 0 && self.expected.get(round - 1) != Some(&news) || plans.is_empty() {
+            plans.extend([false, true].map(|any| self.callers_next(&news, any)));
         }
         let now = (self.open.clone(), self.dropped.clone(), self.aside.clone(), self.unmarked.clone(), self.unshared.clone());
         let of_types = (self.partial.clone(), self.plain.clone(), self.each_type, self.const_eval);
         let of_plain = |more: &Taken| !(more.aside.is_empty() && more.unshared.is_empty()) || more.const_eval;
-        for (i, more) in next.iter().enumerate() {
-            if found.len() >= AHEAD {
-                break;
-            }
-            taken.add(more);
-            self.suppose(&taken);
-            if of_plain(more) {
-                found.push(self.whole_package(PLAIN));
-            }
-            if !next.get(i + 1).is_some_and(of_plain) {
-                found.push(self.whole_package(MARKED));
+        let mut found: Vec<Arc<Package>> = vec![];
+        for plan in plans {
+            let mut taken = taken.clone();
+            for (i, more) in plan.iter().enumerate() {
+                taken.add(more);
+                self.suppose(&taken);
+                let plain = of_plain(more).then_some(PLAIN);
+                let marked = (!plan.get(i + 1).is_some_and(of_plain)).then_some(MARKED);
+                for which in plain.into_iter().chain(marked) {
+                    let guess = self.whole_package(which);
+                    if found.len() < AHEAD && !found.contains(&guess) {
+                        found.push(guess);
+                    }
+                }
             }
         }
         (self.open, self.dropped, self.aside, self.unmarked, self.unshared) = now;
         (self.partial, self.plain, self.each_type, self.const_eval) = of_types;
         found
+    }
+
+    /// What the next rounds take back if each function that calls one that has just lost its promise loses its own.
+    /// `any` also counts a call of a method by its name alone, since we don't know the type of what it is called on.
+    fn callers_next(&self, news: &Taken, any: bool) -> Vec<Taken> {
+        let id = |e: &Entry| -> Id { (e.verdict.file.clone(), e.verdict.id.clone()) };
+        let mut lost: Vec<&Function> = self.entries.iter().filter(|e| news.open.contains(&id(e))).map(|e| &e.function).collect();
+        let mut left: Vec<usize> =
+            (0..self.entries.len()).filter(|key| !self.open.contains(key) && !self.unmarked.contains(key) && !self.is_aside(*key)).collect();
+        let calls: BTreeMap<usize, Vec<Call>> = if lost.is_empty() {
+            return vec![];
+        } else {
+            left.iter().map(|&key| (key, foresight::calls(&self.files[self.entries[key].file].text, &self.entries[key].function))).collect()
+        };
+        let mut plan = vec![];
+        while !lost.is_empty() && plan.len() < AHEAD {
+            let (next, rest): (Vec<usize>, Vec<usize>) = left.iter().partition(|key| calls[key].iter().any(|call| lost.iter().any(|f| call.may_be(f, any))));
+            let mut more = Taken::default();
+            for &key in &next {
+                let rules = &self.entries[key].rules;
+                more.open.insert(id(&self.entries[key]));
+                more.dropped.extend(rules.iter().enumerate().filter(|(_, r)| r.kind == Kind::Panics).map(|(i, _)| (id(&self.entries[key]), i)));
+            }
+            if !next.is_empty() {
+                plan.push(more);
+            }
+            lost = next.iter().map(|&key| &self.entries[key].function).collect();
+            left = rest;
+        }
+        plan
     }
 
     /// What we have taken back so far, in words that outlast an edit.
