@@ -11,7 +11,7 @@ class Approvals {
 
   approve(file, id, rule, snapshot) {
     const sources = Object.fromEntries(Object.entries(snapshot.files).map(([name, data]) => [name, data.toString()]))
-    return this.memento.update(this.key(file, id), {digest: rule.digest, sources})
+    return this.memento.update(this.key(file, id), {digest: rule.digest, contract: rule.contract, sources})
   }
 }
 
@@ -30,4 +30,23 @@ function changes(approved, snapshot) {
     .map(name => ({file: name, before: approved.sources[name] || '', after: now(name)}))
 }
 
-module.exports = {Approvals, standing, changes}
+const FORMAT = 'approved-rules-1'
+
+// The text of a file that a project can commit, so that a build on any machine can hold the code to what was approved.
+// It has no full path, name or date. `before` is the file's text so far, and `file` is relative to it, with `/`.
+// `approvals` maps each function that was checked to its approval, or to nothing if it has none.
+// The editor only writes this file. It never reads an approval from it.
+function exported(tool, before, file, approvals) {
+  const old = before ? JSON.parse(before) : {format: FORMAT, tool, rules: []}
+  if (old.format !== FORMAT || old.tool !== tool || !Array.isArray(old.rules)) throw Error('That file has something else in it.')
+  if (/^([/\\]|[A-Za-z]:)|\\|(^|\/)\.\.(\/|$)/.test(file)) throw Error('Keep the approved rules in a folder that holds the source.')
+  const rules = old.rules.filter(rule => rule.file !== file || !Object.hasOwn(approvals, rule.function))
+  for (const [id, approval] of Object.entries(approvals)) {
+    if (approval) rules.push({file, function: id, digest: approval.digest, ...(approval.contract ? {contract: approval.contract} : {})})
+  }
+  const order = rule => rule.file + '\0' + rule.function
+  rules.sort((a, b) => order(a) < order(b) ? -1 : 1)
+  return JSON.stringify({format: FORMAT, tool, rules}, null, 2) + '\n'
+}
+
+module.exports = {Approvals, standing, changes, exported}

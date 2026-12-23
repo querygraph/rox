@@ -57,6 +57,8 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 
 `python3 editors/vscode/build.py` makes `_build/rox-0.1.0.vsix`, which `code --install-extension` installs. Click **Verify** above a function. You can approve a rule once you have read it, and Rox tells you if it changes.
 
+**Export Approved Rules…** writes your approvals to a file that you can commit. `rox check src/lib.rs --approved rox-approvals.json` then fails on any machine if a rule isn't the one that was approved. The editor never takes an approval from that file.
+
 ## Setup
 
 You need Docker, Python 3 and a built [Rattle](https://github.com/anthropics/rattle) in `../rattle`. Run `tools/lab.sh start` once. The first check also proves Rattle's library, which takes about 5 minutes.

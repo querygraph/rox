@@ -7,8 +7,8 @@ const os = require('node:os')
 const path = require('node:path')
 const text = require('../text')
 const snapshots = require('../snapshots')
-const {Approvals, standing, changes} = require('../approvals')
-const {checked} = require('../verdicts')
+const {Approvals, standing, changes, exported} = require('../approvals')
+const {checked, headline} = require('../verdicts')
 const {run} = require('../process')
 const {manifest} = require('../manifest')
 
@@ -65,6 +65,35 @@ test('an approval outlives an edit, and reports a changed rule', () => {
   assert.deepEqual(changes(saved, after), [{file: 'a', before: '1', after: ''}, {file: 'b', before: '', after: '2'}])
 })
 
+test('a proof does not hide an approval that no longer holds', () => {
+  const found = {verdict: 'proved', sentence: 'fine'}
+  for (const where of ['none', 'new', 'approved']) assert.deepEqual(headline(found, where), {icon: 'verified-filled', sentence: 'fine'})
+  for (const where of ['changed', 'removed']) {
+    assert.equal(headline(found, where).icon, 'warning')
+    assert.match(headline(found, where).sentence, /approved rule/)
+  }
+})
+
+test('approvals keep the place and shape that Vox 0.7.2 gave them', () => {
+  const kept = new Map([['t.rule:["/x/a.t","f"]', {function: 'A.f', digest: 'p', sources: {'a.t': 'old'}}]])
+  const saved = new Approvals({get: k => kept.get(k)}, 't').get('/x/a.t', 'f')
+  assert.equal(standing({digest: 'p'}, saved), 'approved')
+  assert.deepEqual(changes(saved, {files: {'a.t': Buffer.from('new')}}), [{file: 'a.t', before: 'old', after: 'new'}])
+})
+
+test('exported approvals are the same on every machine', () => {
+  const p = {digest: 'p', contract: {rules: ['r']}, sources: {'a.t': 'text'}}
+  const first = exported('t', undefined, 'src/a.t', {g: p, f: {digest: 'q'}, h: undefined})
+  assert.deepEqual(JSON.parse(first), {format: 'approved-rules-1', tool: 't', rules: [
+    {file: 'src/a.t', function: 'f', digest: 'q'}, {file: 'src/a.t', function: 'g', digest: 'p', contract: {rules: ['r']}}]})
+  assert.equal(exported('t', undefined, 'src/a.t', {f: {digest: 'q'}, g: p}), first)
+  // Another file's rules stay, a forgotten one goes, and one that this check didn't cover stays.
+  const next = JSON.parse(exported('t', exported('t', first, 'b.t', {f: p}), 'src/a.t', {f: undefined}))
+  assert.deepEqual(next.rules.map(r => r.file + ' ' + r.function), ['b.t f', 'src/a.t g'])
+  for (const file of ['/x/a.t', 'C:/a.t', '../a.t', 'a\\b.t']) assert.throws(() => exported('t', undefined, file, {}), /folder that holds/)
+  assert.throws(() => exported('u', first, 'a.t', {}), /something else/)
+})
+
 test('an unknown verdict is refused', () => {
   const result = verdict => ({functions: {f: {verdict, sentence: 's'}}})
   assert.ok(checked(result('open'), 'f'))
@@ -85,7 +114,9 @@ test('a tool runs without a shell, reports as it goes, and can be stopped', asyn
 })
 
 test('every command in a menu exists, and settings take the prefix', () => {
-  const {contributes} = manifest({id: 't', name: 'T', extension: '.t', commands: [{command: 't.more', title: 'More'}]})
+  const {contributes} = manifest({id: 't', name: 'T', extension: '.t', commands: [{command: 't.more', title: 'More'}],
+    menus: {'view/title': [{command: 't.more'}], 'explorer/context': [{command: 't.more'}]}})
+  assert.deepEqual([contributes.menus['view/title'].length, contributes.menus['explorer/context'].length], [3, 1])
   const known = contributes.commands.map(c => c.command)
   for (const entry of Object.values(contributes.menus).flat()) assert.ok(known.includes(entry.command), entry.command)
   assert.ok(known.includes('t.more'))

@@ -106,7 +106,8 @@ function read(report, snapshot) {
 function rule(result, id) {
   const promise = result.functions[id]?.promise
   if (!promise) return
-  return {digest: promise.digest, title: promise.rules.join(' · '), rows: [
+  const {digest, ...contract} = promise
+  return {digest, contract, title: promise.rules.join(' · '), rows: [
     {label: promise.signature, icon: 'symbol-method', tooltip: promise.signature},
     ...promise.rules.map(label => ({label, icon: 'symbol-boolean'})),
     ...Object.entries(promise.types).map(([name, fields]) => ({label: name, icon: 'symbol-structure',

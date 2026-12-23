@@ -62,10 +62,19 @@ async function run() {
   assert.deepEqual([second.verdict, second.rule], ['proved', 'approved'], JSON.stringify(second))
   assert.equal(await fs.readFile(file, 'utf8'), CODE, 'the file on disk changed')
 
+  // What it exports, Rox can check on any machine.
+  const target = vscode.Uri.file(path.join(folder, 'rox-approvals.json'))
+  await execute('rox.exportApprovals', target)
+  const {rules} = JSON.parse(await fs.readFile(target.fsPath, 'utf8'))
+  assert.deepEqual(rules.map(r => [r.file, r.function, r.digest]), [['tank.rs', 'room', second.digest]])
+
   // A weaker rule is still proved, and a person has to read it again.
   await replace('tank.limit < tank.level', 'tank.limit <= tank.level')
   const third = await check('room')
   assert.deepEqual([third.verdict, third.rule], ['proved', 'changed'], JSON.stringify(third))
+  assert.match(third.title, /\$\(warning\) Rox: room · approved rule changed/)
+  assert.match((await link('room')).title, /approved rule changed/)
+  assert(problems().some(p => p.code === 'approval' && p.range.start.line === 3), 'no problem at the function')
   const change = await execute('rox.compareRule', 'tank.rs')
   assert(change.before.includes('limit < tank') && change.after.includes('limit <= tank'))
   await vscode.window.showTextDocument(doc)

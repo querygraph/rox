@@ -1,8 +1,12 @@
 'use strict'
 
+// A tool's own menu items come after the core's, and may be in places where the core has none.
+const joined = (own, core) => Object.fromEntries([...new Set([...Object.keys(core), ...Object.keys(own)])]
+  .map(place => [place, [...(core[place] || []), ...(own[place] || [])]]))
+
 // The parts of package.json that every extension on this core has. `own` is a tool's manifest.json.
 function manifest(own) {
-  const {id, name, extension, files = [], commands = [], settings = {}, ...rest} = own
+  const {id, name, extension, files = [], commands = [], menus = {}, settings = {}, ...rest} = own
   const command = (key, title, icon, enablement) => ({command: id + '.' + key, title, category: name,
     ...(icon ? {icon: '$(' + icon + ')'} : {}), ...(enablement ? {enablement: id + '.' + enablement} : {})})
   const here = 'resourceScheme == file && resourceExtname == ' + extension + ' && isWorkspaceTrusted'
@@ -24,9 +28,10 @@ function manifest(own) {
         command('showOutput', 'Show Details'),
         command('approveRule', 'Approve the Rule', 'thumbsup', 'canApprove'),
         command('forgetRule', 'Forget the Approved Rule', 'trash', 'hasRule'),
+        command('exportApprovals', 'Export Approved Rules…', 'export', 'hasRule'),
         command('cancel', 'Cancel Verification', 'debug-stop', 'running'),
         ...commands],
-      menus: {
+      menus: joined(menus, {
         'editor/title': [{command: id + '.verifyFunction', when: here, group: 'navigation@55'}],
         'editor/context': [
           {command: id + '.verifyFunction', when: here, group: '1_modification@1'},
@@ -34,7 +39,7 @@ function manifest(own) {
         'view/title': [
           {command: id + '.cancel', when: view + 'running', group: 'navigation'},
           {command: id + '.approveRule', when: view + 'canApprove', group: 'navigation@1'}]
-      },
+      }),
       views: {explorer: [{id: id + '.results', name, when: id + '.active', visibility: 'visible'}]},
       configuration: {title: name, properties: {
         [id + '.executable']: {type: 'string', scope: 'machine', default: '',

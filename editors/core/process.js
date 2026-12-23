@@ -13,12 +13,17 @@ function cancel(child) {
   }
 }
 
-// Run {command, args, env, cwd} without a shell. Gives {status, out, err}. `line` sees each line of standard error.
+// Start {command, args, env, cwd} without a shell, in a group of its own that cancel() can stop.
+function launch(tool) {
+  return spawn(tool.command, tool.args, {cwd: tool.cwd, env: tool.env, shell: false,
+    detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe']})
+}
+
+// Run a tool to its end. Gives {status, out, err}. `line` sees each line of standard error.
 function run(tool, input, signal, line) {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
-    const child = spawn(tool.command, tool.args, {cwd: tool.cwd, env: tool.env, shell: false,
-      detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe']})
+    const child = launch(tool)
     const stop = () => cancel(child)
     signal.addEventListener('abort', stop, {once: true})
     const out = [], err = []
@@ -42,4 +47,4 @@ function run(tool, input, signal, line) {
   })
 }
 
-module.exports = {run, cancel}
+module.exports = {launch, run, cancel}

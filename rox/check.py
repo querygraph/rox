@@ -73,6 +73,7 @@ class Report:
     refused: list  # places that Rattle or Rox can't read
     notes: list
     aside: list = field(default_factory=list)  # functions that every other answer takes to be safe
+    approvals: list = field(default_factory=list)  # how each rule in an exported file stands
     builds: int = 0
 
     def data(self):

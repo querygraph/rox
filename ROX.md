@@ -18,7 +18,9 @@ The user added two requests on 2026-12-22:
 
 > also for Rox and Vox -- can we conceptualize common approaches and keep them aligned?
 
-[COMMON.md](COMMON.md) answers the second, and `editors/core` the first. Vox's repository belongs to another session, so nothing there has been changed. **Vox doesn't use the core yet.**
+[COMMON.md](COMMON.md) answers the second, and `editors/core` the first. They also said that approvals "can be exported of course, must be portable".
+
+The core and COMMON.md live here. The Vox session owns Vox's adapter and a hashed copy of the core, on its branch `shared-editor`. Neither session edits the other's repository, so send changes as text or a patch.
 
 ## Where it stands
 
@@ -32,13 +34,14 @@ All five milestones work on the cases below. Everything is local: **no remote, n
 | Which functions always end, with `--ends` | `tests/files/ends.rs` |
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
 | Real crates | `tools/trial.py --crates`. RESULTS.md has the table. |
-| The packaged extension in a real VS Code | `editors/vscode/test_host.py` |
+| The packaged extension, and the core with a toy language, in a real VS Code | `editors/vscode/test_host.py`, about 15 seconds |
+| Approvals that a build can check | `rox check --approved`, `tests/test_approvals.py` |
 
 `python3 -m unittest discover -s tests` and `python3 editors/vscode/build.py` run the tests that need no container.
 
 ## Do this next
 
-1. **Offer the core to Vox.** Show its session COMMON.md and `editors/core`. Its adapter would wrap `protocol.js`, `proofs.js`, `runner.js` and `portable.js`. Its `V306` flow, where Vox itself compares the digest, has to fit `rule()`. Decide where the core lives.
+1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
 2. **Counterexamples.** An open goal often names its condition, such as `high < low`. Running the function on such an input would turn "may panic" into "panics on `midpoint(1, 0)`".
 3. **Speed.** The same text is answered from `~/.cache/rox` in about a second. New text still takes one build of 5 to 15 seconds a round. Predict the functions that lose their promise from the last check, and build that copy beside the fresh one.
 4. **Setup.** The extension needs the `rox-lab` container, which takes a Rattle that was hours in the building. Vox ships an offline image, and Rox could too.

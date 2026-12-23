@@ -9,6 +9,13 @@ const verdicts = {
   unknown: {icon: 'question'}
 }
 
+// How the title and the links show a result. An approval that no longer holds comes before the verdict.
+function headline(found, standing) {
+  if (standing === 'changed') return {icon: 'warning', sentence: 'approved rule changed'}
+  if (standing === 'removed') return {icon: 'warning', sentence: 'approved rule is gone'}
+  return {icon: verdicts[found.verdict].icon, sentence: found.sentence}
+}
+
 // Refuse what an adapter gives unless every part of it has a known meaning.
 function checked(result, id) {
   for (const [name, found] of Object.entries(result.functions)) {
@@ -18,4 +25,4 @@ function checked(result, id) {
   return result
 }
 
-module.exports = {verdicts, checked}
+module.exports = {verdicts, checked, headline}

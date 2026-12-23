@@ -8,11 +8,11 @@ const fs = require('node:fs/promises')
 const {performance} = require('node:perf_hooks')
 const text = require('./text')
 const snapshots = require('./snapshots')
-const {Approvals, standing, changes} = require('./approvals')
+const {Approvals, standing, changes, exported} = require('./approvals')
 const {Outline} = require('./outline')
 const {Results} = require('./view')
 const {documents} = require('./documents')
-const {verdicts, checked} = require('./verdicts')
+const {checked, headline} = require('./verdicts')
 
 const {window, workspace, commands} = vscode
 
@@ -45,12 +45,14 @@ async function install(context, adapter) {
   const log = window.createOutputChannel(name)
   const status = window.createStatusBarItem(id + '.verify', vscode.StatusBarAlignment.Left, 10)
   status.name = name + ' function verification'
-  const outline = new Outline(adapter, options, () => state)
+  const outline = new Outline(adapter, options, () => state, id => where(id))
   const subscribe = (...items) => context.subscriptions.push(...items)
   const register = (key, f) => subscribe(commands.registerCommand(id + '.' + key, f))
 
   const rule = () => state?.result && adapter.rule?.(state.result, state.id)
   const approved = () => state && approvals.get(state.file, state.id)
+  // One check can give many functions a verdict, and each has its own approval.
+  const where = id => standing(state?.result && adapter.rule?.(state.result, id), state && approvals.get(state.file, id))
 
   function update() {
     const doc = window.activeTextEditor?.document, active = isSource(doc)
@@ -82,6 +84,7 @@ async function install(context, adapter) {
   function invalidate(uri) {
     if (uri.scheme !== 'file') return
     outline.forget(uri.fsPath)
+    if (adapter.affectsOutline?.(uri.fsPath)) outline.clear()
     if (state && (state.file === uri.fsPath || state.snapshot?.watched.has(uri.fsPath))) reset('Source changed · verify again')
   }
 
@@ -114,9 +117,18 @@ async function install(context, adapter) {
         {label: changed ? 'Approve the new rule' : 'Approve this rule', icon: 'thumbsup', detail: 'Report later changes', run: 'approveRule'}, ...(changed ? [forget] : [])]}]
   }
 
+  // An approval that no longer holds is a problem at the function, even when its proof passes.
+  function problems(now) {
+    const broken = Object.entries(now.result.functions).filter(([id, found]) => found.place && ['changed', 'removed'].includes(where(id)))
+    return [...now.result.problems, ...broken.map(([id, found]) => ({place: found.place, severe: true, code: 'approval',
+      message: where(id) === 'changed' ? 'The rule for ' + id + ' is not the one you approved.' : 'The rule you approved for ' + id + ' is gone.'}))]
+  }
+
   function show(now, reveal = true) {
-    const found = now.result.functions[now.id]
-    results.set([{label: now.shown, icon: verdicts[found.verdict].icon, detail: found.sentence, place: found.place},
+    const found = now.result.functions[now.id], top = headline(found, where(now.id))
+    now.title = '$(' + top.icon + ') ' + name + ': ' + now.shown + ' · ' + top.sentence
+    report(problems(now), now.snapshot)
+    results.set([{label: now.shown, icon: top.icon, detail: found.sentence, place: found.place},
       ...ruleRows(now), ...(found.rows || []),
       {label: now.snapshot.dirty ? 'Unsaved snapshot' : 'Saved source', icon: 'file-code', detail: now.seconds.toFixed(1) + ' s'},
       ...now.result.rows], reveal)
@@ -155,7 +167,9 @@ async function install(context, adapter) {
       if (!item || !current()) return
       const capture = async () => {
         const {directory, file, names, optional} = await adapter.capture({file: doc.fileName, outline: data})
-        return snapshots.capture(directory, file, names, visible, optional)
+        const taken = await snapshots.capture(directory, file, names, visible, optional)
+        if (adapter.agrees && !adapter.agrees(taken, data)) throw Error('The files changed. Verify again.')
+        return taken
       }
       const snapshot = await capture()
       if (!current()) return
@@ -186,12 +200,11 @@ async function install(context, adapter) {
       if (state !== attempt) return
       const result = checked(adapter.read(raw, snapshot, item.id), item.id)
       const found = result.functions[item.id]
-      Object.assign(attempt, {result, running: false, seconds: (performance.now() - started) / 1000,
-        title: '$(' + verdicts[found.verdict].icon + ') ' + name + ': ' + item.shown + ' · ' + found.sentence})
+      Object.assign(attempt, {result, running: false, seconds: (performance.now() - started) / 1000})
       log.appendLine('  ' + found.sentence + ' · ' + attempt.seconds.toFixed(1) + ' s')
-      report(result.problems, snapshot)
       show(attempt)
-      return {id: item.id, verdict: found.verdict, sentence: found.sentence, rule: standing(rule(), approved())}
+      return {id: item.id, verdict: found.verdict, sentence: found.sentence, rule: standing(rule(), approved()),
+        title: attempt.title, digest: rule()?.digest, problems: problems(attempt), facts: found.facts, seconds: attempt.seconds}
     } catch (error) {
       if (!current()) return
       log.appendLine(error.stack || String(error))
@@ -205,7 +218,7 @@ async function install(context, adapter) {
         update()
       }
       window.showWarningMessage(name + ' · ' + message, 'Show details').then(choice => { if (choice) log.show(true) })
-      return {id: attempt.id, verdict: 'unknown', message}
+      return {id: attempt.id, verdict: 'unknown', message, problems: error.problems || []}
     } finally {
       if (state === attempt && attempt.running) reset('Source changed · verify again')
     }
@@ -218,10 +231,11 @@ async function install(context, adapter) {
     workspace.onDidCloseTextDocument(doc => invalidate(doc.uri)),
     workspace.onDidChangeConfiguration(e => {
       if (!e.affectsConfiguration(id)) return
+      adapter.dispose?.()
       outline.clear()
       reset('Settings changed · verify again')
     }),
-    {dispose: () => { state?.watches?.forEach(watch => watch.dispose()); state?.abort.abort() }})
+    {dispose: () => { state?.watches?.forEach(watch => watch.dispose()); state?.abort.abort(); adapter.dispose?.() }})
   register('verifyFunction', (...args) => verify(false, ...args))
   register('selectFunction', () => verify(true))
   register('approveRule', async () => {
@@ -236,6 +250,22 @@ async function install(context, adapter) {
     if (!now) return
     await approvals.forget(now.file, now.id)
     if (now === state && now.result) show(now)
+  })
+  // Writes the approvals of the functions in this file for a build to check. Nothing here ever reads them back.
+  register('exportApprovals', async target => {
+    const now = state
+    if (!now?.result) return
+    const source = vscode.Uri.file(now.file)
+    const root = workspace.getWorkspaceFolder(source)?.uri || vscode.Uri.file(path.dirname(now.file))
+    target ||= await window.showSaveDialog({title: name + ' · Export approved rules', filters: {JSON: ['json']},
+      defaultUri: vscode.Uri.joinPath(root, id + '-approvals.json')})
+    if (!target || now !== state) return
+    const before = await fs.readFile(target.fsPath, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error })
+    const file = path.relative(path.dirname(target.fsPath), now.file).split(path.sep).join('/')
+    const all = Object.fromEntries(Object.keys(now.result.functions).map(key => [key, approvals.get(now.file, key)]))
+    await fs.writeFile(target.fsPath, exported(id, before, file, all))
+    window.setStatusBarMessage(name + ' · Exported the approved rules', 3000)
+    return target
   })
   register('compareRule', async file => {
     const saved = state?.snapshot && approved()
@@ -257,8 +287,8 @@ async function install(context, adapter) {
     ticket++
     if (state?.running) reset('Verification cancelled')
   })
-  // An adapter's own commands get the current result, and never change it.
-  adapter.commands?.({register, options, log, window, current: () => state?.result && {id: state.id, result: state.result, snapshot: state.snapshot}})
+  // An adapter's own commands get the current result. They can drop it, and never change it.
+  adapter.commands?.({context, reset, register, options, log, window, current: () => state?.result && {id: state.id, result: state.result, snapshot: state.snapshot}})
   update()
 }
 

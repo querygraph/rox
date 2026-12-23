@@ -16,7 +16,7 @@ import re
 
 from .source import closing, loops, tokens
 
-RULE = re.compile(r'^[ \t]*//@[ \t]*(.*?)[ \t]*$', re.M)
+RULE = re.compile(r'^[ \t]*//@[ \t]*(.*?)[ \t\r]*$', re.M)
 UNSIGNED = {'u8': 8, 'u16': 16, 'u32': 32, 'u64': 64, 'u128': 128, 'usize': 64}
 SIGNED = {'i8': 8, 'i16': 16, 'i32': 32, 'i64': 64, 'i128': 128, 'isize': 64}
 COMPARISONS = {'<': ('<', False), '<=': ('≤', False), '>': ('<', True), '>=': ('≤', True)}

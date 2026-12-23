@@ -67,6 +67,13 @@
         "enablement": "rox.hasRule"
       },
       {
+        "command": "rox.exportApprovals",
+        "title": "Export Approved Rules…",
+        "category": "Rox",
+        "icon": "$(export)",
+        "enablement": "rox.hasRule"
+      },
+      {
         "command": "rox.cancel",
         "title": "Cancel Verification",
         "category": "Rox",

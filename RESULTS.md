@@ -26,3 +26,21 @@ Nobody wrote a contract or a proof. The generated part is a root file that sets 
 **Limits.** The functions are small, self-contained and written for this test. Nothing here uses Cargo dependencies, traits with generics, threads or async. The proof covers Rattle's build of the code and not rustc's.
 
 To repeat: `tools/lab.sh start`, then `tools/lab.sh run python3 tools/experiment.py confirm` and `time`.
+
+## Real crates
+
+Measured on 2026-12-22 with `tools/trial.py --crates`, on copies from crates.io with their default features. The functions are the ones that Rox lists, so one that a macro makes isn't counted. All eleven took 146 seconds together.
+
+| Crate | Functions | Safe | Safe if those set aside are | Never panic | May panic | What stops the rest |
+|---|---|---|---|---|---|---|
+| equivalent 1.0.3 | 2 | 2 | 0 | 2 | 0 | |
+| strsim 0.11.1 | 29 | 29 | 0 | 7 | 22 | |
+| shlex 2.0.1 | 34 | 0 | 30 | 16 | 14 | Rattle has no `join` for a `Vec<Cow<[u8]>>`. Three functions are set aside by name, four in all. |
+| unicode-ident 1.0.27 | 2 | 0 | 0 | 0 | 0 | Both functions use `get_unchecked`, which needs a proof |
+| itoa 1.0.19 | 10 | 0 | 0 | 0 | 0 | A macro makes functions with unsafe code, and Rox can't set those aside |
+| semver 1.0.28 | 92 | 0 | 0 | 0 | 0 | A constant takes more steps than Rattle's limit |
+| percent-encoding 2.3.2 | 25 | 0 | 0 | 0 | 0 | A pointer to a kind of function that Rattle can't prove yet |
+| scopeguard 1.2.0 | 12 | 0 | 0 | 0 | 0 | Rattle refuses its `unsafe impl Sync` |
+| heck, glob, either | 196 | 0 | 0 | 0 | 0 | Rattle says that a type has no size, at an `impl` for `str` or `Path` |
+
+So Rattle takes 2 of 11 whole, and Rox gets answers from a third. The other eight stop outside any one function's body, or have nothing left once it is set aside.

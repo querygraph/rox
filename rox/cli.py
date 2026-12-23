@@ -7,7 +7,7 @@ import signal
 import sys
 import time
 
-from . import crate as crates, memory, rattle
+from . import approvals, crate as crates, memory, rattle
 from .check import check, outline
 
 
@@ -65,6 +65,10 @@ def show(report, texts, shown, seconds):
             place(item.file, item)
     for note in report.notes:
         print(note)
+    for each in report.approvals:
+        words = {'approved': 'is the one that was approved', 'changed': 'isn\'t the one that was approved', 'gone': 'was approved and is gone',
+                 'not checked': 'wasn\'t compared, because its file isn\'t in this crate'}[each['standing']]
+        print(f'The rule for `{each["function"]}` in {each["file"]} {words}.')
     count = len(shown)
     safe = sum(v.safe == 'yes' for v in shown)
     supposed = sum(v.safe == 'yes, if' for v in shown)
@@ -95,6 +99,8 @@ def main():
                                               'its rules, 1 if not, and 2 if the check couldn\'t run.')
     command.add_argument('path', type=pathlib.Path, help='an .rs file, or a folder with a src/lib.rs or src/main.rs')
     command.add_argument('--json', action='store_true', help='print a report for other tools')
+    command.add_argument('--approved', type=pathlib.Path, metavar='FILE', help='also fail if a rule isn\'t the one that was approved, going by a file '
+                                                                               'that the editor exported')
     command.add_argument('--fresh', action='store_true', help='prove everything again, even what Rox remembers')
     command.add_argument('--ends', action='store_true', help='also say which functions always end, which takes longer')
     command.add_argument('--progress', action='store_true', help='print a JSON line on standard error before each build')
@@ -115,6 +121,8 @@ def main():
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         build = rattle.build if options.fresh else memory.remembering()
         report = check(crate, telling(build) if options.progress else build, options.ends)
+        if options.approved:
+            report.approvals = approvals.compare(options.approved, crate, report.functions)
     except (OSError, ValueError, rattle.Unavailable) as error:
         print(f'rox: {error}', file=sys.stderr)
         return 2
@@ -127,4 +135,5 @@ def main():
         show(report, crate.files, shown, time.time() - start)
     if report.refused:
         return 2
-    return 0 if all(map(settled, shown)) else 1
+    held = all(each['standing'] in ('approved', 'not checked') for each in report.approvals)
+    return 0 if held and all(map(settled, shown)) else 1

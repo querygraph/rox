@@ -1,0 +1,41 @@
+'use strict'
+
+// The smallest whole adapter. A line `name = body ; rule` is a function, and it is proved unless its body is `no`.
+const fs = require('node:fs')
+const path = require('node:path')
+const {hash} = require('./core/text')
+
+const seen = {outlines: 0, disposed: 0, context: undefined}
+const lines = text => text.split('\n').flatMap((line, i) => {
+  const match = /^(\w+) = (\w+)(?: ; (.+))?$/.exec(line)
+  return match ? [{name: match[1], body: match[2], rule: match[3], line: i + 1}] : []
+})
+const project = folder => fs.existsSync(path.join(folder, 'toy.project')) ? hash(fs.readFileSync(path.join(folder, 'toy.project'))) : undefined
+
+module.exports = {
+  seen, id: 'toy', name: 'Toy', extension: '.toy',
+  outline({file, text}) {
+    seen.outlines++
+    let at = 0
+    const starts = text.split('\n').map(line => { const start = at; at += Buffer.byteLength(line) + 1; return start })
+    return {proof: false, source: hash(text), project: project(path.dirname(file)), functions: lines(text).map(f => {
+      const start = starts[f.line - 1]
+      return {name: f.name, bytes: [start, start + f.name.length + 3 + f.body.length], nameBytes: [start, start + f.name.length]}
+    })}
+  },
+  capture: ({file}) => ({directory: path.dirname(file), file: path.basename(file), names: [path.basename(file)], optional: ['toy.project']}),
+  affectsOutline: file => path.basename(file) === 'toy.project',
+  agrees: (snapshot, outline) => (snapshot.files['toy.project'] && hash(snapshot.files['toy.project'])) === outline.project,
+  check: async ({snapshot}) => lines(snapshot.files[snapshot.file].toString()),
+  read: (found, {file}) => ({problems: [], rows: [], functions: Object.fromEntries(found.map(f => [f.name,
+    {verdict: f.body === 'no' ? 'open' : 'proved', sentence: f.body, place: {file, line: f.line}, rule: f.rule, facts: {line: f.line}}]))}),
+  rule(result, id) {
+    const rule = result.functions[id]?.rule
+    return rule && {digest: hash(rule), title: rule, rows: [], contract: {rule}}
+  },
+  commands({context, register, reset}) {
+    seen.context = context
+    register('drop', () => reset('Dropped'))
+  },
+  dispose() { seen.disposed++ }
+}

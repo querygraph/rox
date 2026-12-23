@@ -2,12 +2,12 @@
 
 const vscode = require('vscode')
 const {functions} = require('./text')
-const {verdicts} = require('./verdicts')
+const {headline} = require('./verdicts')
 
 // The links above functions. A file is read again after a pause in typing. Only a command starts a proof.
 class Outline {
-  constructor(adapter, options, state) {
-    Object.assign(this, {adapter, options, state, cache: new Map(), changed: new vscode.EventEmitter()})
+  constructor(adapter, options, state, standing) {
+    Object.assign(this, {adapter, options, state, standing, cache: new Map(), changed: new vscode.EventEmitter()})
     this.onDidChangeCodeLenses = this.changed.event
   }
 
@@ -67,7 +67,9 @@ class Outline {
     if (!state) return
     if (state.running) return state.file === file && state.id === item.id ? '$(sync~spin) ' + this.adapter.name + ': Checking ' + item.shown : undefined
     const found = state.file === file && state.result?.functions[item.id]
-    return found ? '$(' + verdicts[found.verdict].icon + ') ' + this.adapter.name + ': ' + found.sentence : undefined
+    if (!found) return
+    const {icon, sentence} = headline(found, this.standing(item.id))
+    return '$(' + icon + ') ' + this.adapter.name + ': ' + sentence
   }
 }
 
