@@ -61,9 +61,6 @@ def settled(text, features):
     items = tokens(text)
     blanks, i = [], 0
     while i < len(items):
-        if items[i].text == 'macro_rules':
-            i = closing(items, body_or_end(items, i) or i) + 1  # a macro's own `cfg` belongs to where it is used
-            continue
         inner = items[i].text == '#' and items[i + 1:i + 2] and items[i + 1].text == '!'
         opening = i + 1 + bool(inner)
         if items[i].text != '#' or opening + 1 >= len(items) or items[opening].text != '[' or items[opening + 1].text not in ('cfg', 'cfg_attr'):
@@ -71,6 +68,10 @@ def settled(text, features):
             continue
         end = closing(items, opening)
         words = [t.text for t in items[opening + 3:end]]
+        # In a macro, what it is given can decide. One at the end of a call or a pattern is only passed on.
+        if '$' in words or items[end + 1:end + 2] and items[end + 1].text in (')', ']', '}', ','):
+            i = end + 1
+            continue
         try:
             holds = _holds(words, features)
         except (IndexError, KeyError):

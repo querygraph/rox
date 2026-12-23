@@ -20,7 +20,7 @@ class Conditions(unittest.TestCase):
         self.assertEqual(self.settle('#[cfg_attr(unix, derive(Clone, Copy))] struct A;'), '#[ derive(Clone, Copy) ] struct A;')
 
     def test_what_stays(self):
-        for text in ('struct A { #[cfg(windows)] x: u8, y: u8 }', 'macro_rules! m { () => { #[cfg(windows)] fn a() {} } }', '#![cfg(windows)] fn a() {}'):
+        for text in ('struct A { #[cfg(windows)] x: u8, y: u8 }', 'macro_rules! m { ($w:literal) => { #[cfg(target_os = $w)] fn a() {} } }', 'm!(u8 #[cfg(unix)]);', '#![cfg(windows)] fn a() {}'):
             self.assertEqual(self.settle(text), text)
 
     def test_names(self):

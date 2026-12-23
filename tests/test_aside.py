@@ -44,6 +44,35 @@ class Aside(unittest.TestCase):
         self.assertEqual([p.message for p in report.refused], ['no such type'])
         self.assertEqual(report.aside, [])
 
+    def test_a_function_that_a_macro_writes(self):
+        text = 'macro_rules! make { ($t:ty) => { impl T for $t { fn raw(self) -> u8 { unsafe { x } } fn ok() {} } }; }\nmake!(u8);\nfn fine() {}\n'
+
+        def plain(text):
+            if 'unsafe' in text:
+                return Result(False, [Problem('`impl-T-for-u8-raw` has goals that its tactic doesn\'t prove', 'src/file.rs', 2, 1, [Goal('x-requires', 2, 'p')])])
+            return Result(True, [])
+        report, seen = run(text, plain)
+        self.assertEqual([(v.id, v.safe) for v in report.functions], [('fine', 'yes, if'), ('make!::raw', 'no')])
+        self.assertEqual([a['id'] for a in report.aside], ['make!::raw'])
+        self.assertIn('fn ok() {}', seen[-1][1])
+        self.assertIn('loop {}', seen[-1][1])
+
+    def test_a_macro_that_still_fails_stops_the_check(self):
+        text = 'macro_rules! make { () => { fn odd(x: Odd) {} } }\nmake!();\nfn fine() {}\n'
+        report, _ = run(text, lambda text: Result(False, [Problem('no such type', 'src/file.rs', 2, 1)]))
+        self.assertEqual({v.safe for v in report.functions}, {'unknown'})
+        self.assertEqual([p.message for p in report.refused], ['no such type'])
+
+    def test_an_impl_of_sync(self):
+        text = 'struct S<T>(T);\nunsafe impl<T> Sync for S<T> where T: Sync {}\nfn fine() {}\n'
+
+        def plain(text):
+            return Result('Sync' not in text, [Problem('this impl would let another thread', 'src/file.rs', 2, 1)] if 'Sync' in text else [])
+        report, seen = run(text, plain)
+        self.assertEqual([v.safe for v in report.functions], ['yes, if'])
+        self.assertEqual(report.aside, [{'file': 'file.rs', 'id': 'unsafe impl Sync for S', 'line': 2}])
+        self.assertNotIn('Sync', seen[-1][1])
+
 
 if __name__ == '__main__':
     unittest.main()

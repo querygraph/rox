@@ -99,6 +99,7 @@ async function run() {
   await fs.writeFile(path.join(folder, 'toy.project'), 'one')
   const stale = await check('first')
   assert.deepEqual([stale.verdict, stale.message], ['unknown', 'The files changed. Verify again.'])
+  assert.equal((await check('first')).verdict, 'proved', 'the next try used the old function list')
   const other = await vscode.workspace.openTextDocument(path.join(folder, 'toy.project'))
   const before = seen.outlines, change = new vscode.WorkspaceEdit()
   change.insert(other.uri, new vscode.Position(0, 0), 'x')

@@ -177,7 +177,10 @@ async function install(context, adapter) {
       const capture = async () => {
         const {directory, file, names, optional} = await adapter.capture({file: doc.fileName, outline: data})
         const taken = await snapshots.capture(directory, file, names, visible, optional)
-        if (adapter.agrees && !adapter.agrees(taken, data)) throw Error('The files changed. Verify again.')
+        if (adapter.agrees && !adapter.agrees(taken, data)) {
+          outline.forget(doc.fileName)  // so that the next try reads the project again
+          throw Error('The files changed. Verify again.')
+        }
         return taken
       }
       const snapshot = await capture()

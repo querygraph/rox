@@ -29,7 +29,7 @@ To repeat: `tools/lab.sh start`, then `tools/lab.sh run python3 tools/experiment
 
 ## Real crates
 
-Measured on 2026-12-22 with `tools/trial.py --crates`, on copies from crates.io with their default features. The functions are the ones that Rox lists, so one that a macro makes isn't counted. All eleven took 146 seconds together.
+Measured on 2026-12-22 with `tools/trial.py --crates`, on copies from crates.io with their default features. The functions are the ones that Rox lists, so one that a macro writes is counted only if it is set aside. The first run of all eleven took 146 seconds.
 
 | Crate | Functions | Safe | Safe if those set aside are | Never panic | May panic | What stops the rest |
 |---|---|---|---|---|---|---|
@@ -37,10 +37,13 @@ Measured on 2026-12-22 with `tools/trial.py --crates`, on copies from crates.io 
 | strsim 0.11.1 | 29 | 29 | 0 | 7 | 22 | |
 | shlex 2.0.1 | 34 | 0 | 30 | 16 | 14 | Rattle has no `join` for a `Vec<Cow<[u8]>>`. Three functions are set aside by name, four in all. |
 | unicode-ident 1.0.27 | 2 | 0 | 0 | 0 | 0 | Both functions use `get_unchecked`, which needs a proof |
-| itoa 1.0.19 | 10 | 0 | 0 | 0 | 0 | A macro makes functions with unsafe code, and Rox can't set those aside |
+| itoa 1.0.19 | 13 | 0 | 6 | 1 | 0 | Seven functions are set aside, three of them written by macros. A `cfg` that a macro is given can't be settled, so Rattle says little about panics. |
 | semver 1.0.28 | 92 | 0 | 0 | 0 | 0 | A constant takes more steps than Rattle's limit |
-| percent-encoding 2.3.2 | 25 | 0 | 0 | 0 | 0 | A pointer to a kind of function that Rattle can't prove yet |
-| scopeguard 1.2.0 | 12 | 0 | 0 | 0 | 0 | Rattle refuses its `unsafe impl Sync` |
-| heck, glob, either | 196 | 0 | 0 | 0 | 0 | Rattle says that a type has no size, at an `impl` for `str` or `Path` |
+| percent-encoding 2.3.2 | 26 | 0 | 22 | 11 | 11 | Four functions are set aside, one of them written by a macro |
+| scopeguard 1.2.0 | 12 | 0 | 10 | 10 | 0 | Two functions are set aside, and so is its `unsafe impl Sync` |
+| heck 0.5.0 | 23 | 0 | 0 | 0 | 0 | Rattle can't read `Self::Owned` in an `impl` for `str` |
+| glob 0.3.4, either 1.19.0 | 173 | 0 | 0 | 0 | 0 | An `impl` whose own type or `Target` is `str`, `Path` or the like |
 
-So Rattle takes 2 of 11 whole, and Rox gets answers from a third. The other eight stop outside any one function's body, or have nothing left once it is set aside.
+So Rattle takes 2 of 11 whole, and Rox gets answers from four more by setting parts aside: 31 functions are safe, and 68 are safe if the parts set aside are. Five crates give nothing. In four of them Rattle stops outside any function's body. In `unicode-ident`, nothing is left once both functions are set aside.
+
+`semver` was also tried with a limit of 300 million steps. That stopped earlier, because the trial left out `const_eval`, so it doesn't say whether a higher limit helps. Changing the limit makes Bazel rebuild Rattle's libraries, which took 6 to 7 minutes each way.

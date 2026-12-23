@@ -35,6 +35,22 @@
   "ends.rs itself: safe yes, panics never, ends no",
   "  line 59: may not end: it may call itself without end"
  ],
+ "made.rs": [
+  "made.rs Kept::get: safe yes, if, panics never",
+  "made.rs also_bad: safe no, panics unknown",
+  "  line 20: `get_unchecked` has a condition for safe use that isn't proved",
+  "made.rs after: safe yes, if, panics may",
+  "  line 21: `first` may panic, as far as Rox can tell",
+  "made.rs may: safe yes, if, panics may",
+  "  line 22: the addition may overflow, when `a + 1` doesn't fit in `u8`",
+  "made.rs first_of!::first: safe no, panics unknown",
+  "  line 6: `get_unchecked` has a condition for safe use that isn't proved, where made.rs line 11 uses `first_of!`",
+  "  line 6: `get_unchecked` has a condition for safe use that isn't proved, where made.rs line 12 uses `first_of!`",
+  "set aside: made.rs also_bad",
+  "set aside: made.rs first_of!::first",
+  "set aside: made.rs unsafe impl Sync for Kept",
+  "This assumes that `also_bad`, `first_of!::first` and `unsafe impl Sync for Kept` are safe, which Rox couldn't confirm."
+ ],
  "package/Cargo.toml": [
   "lib.rs twice: safe yes, panics may",
   "  line 4: the addition may overflow",

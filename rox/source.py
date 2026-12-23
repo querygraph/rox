@@ -144,6 +144,45 @@ def functions(text):
     return found
 
 
+def macros(text):
+    """The functions that each `macro_rules` in a file writes, with their places in the macro. A name that it is given isn't known."""
+    items, found = tokens(text), {}
+    for i, token in enumerate(items):
+        if token.text == 'macro_rules' and i + 3 < len(items) and items[i + 1].text == '!':
+            inside = slice(items[i + 3].end, items[closing(items, i + 3)].start)
+            found[items[i + 2].text] = functions(' ' * inside.start + text[inside])
+    return found
+
+
+def called(text, offset):
+    """The name of the outermost macro whose call is around an offset, or None."""
+    items, i = tokens(text), 0
+    while i + 2 < len(items):
+        if items[i].text == 'macro_rules':
+            i = closing(items, body_or_end(items, i) or i)
+        elif items[i].kind == 'word' and items[i + 1].text == '!' and items[i + 2].text in ('(', '[', '{'):
+            end = closing(items, i + 2)
+            if items[i].start <= offset < items[end].end:
+                return items[i].text
+            i = end
+        i += 1
+    return None
+
+
+def thread_impls(text):
+    """The start, end and words of each `unsafe impl` of `Send` or `Sync`, which has no body to prove."""
+    items, found = tokens(text), []
+    for i in range(len(items) - 1):
+        if (items[i].text, items[i + 1].text) == ('unsafe', 'impl') and (block := body_or_end(items, i)) and items[block].text == '{':
+            end, words = closing(items, block), [t.text for t in items[i + 1:block]]
+            if end == block + 1 and 'for' in words:
+                at = words.index('for')
+                if words[at - 1] in ('Send', 'Sync') and '!' not in words[:at]:
+                    of = next((w for w in words[at + 1:] if w[0].isalpha() and w not in ('dyn', 'mut', 'const')), '')
+                    found.append((items[i].start, items[end].end, f'unsafe impl {words[at - 1]} for {of}'))
+    return found
+
+
 def _first_word(items, at):
     """The index where the item whose `fn` is at `at` begins, after its attributes."""
     while at and (items[at - 1].text in ('pub', 'const', 'async', 'unsafe', 'extern', 'default') or items[at - 1].kind == 'text'):

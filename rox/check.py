@@ -13,7 +13,7 @@ import re
 from . import examples, explain, rattle, rules as rule_book
 from .conditions import as_module, settled
 from .crate import marked_name
-from .source import Copy, closing, functions, loops as loops_in, tokens, without_tests
+from .source import Copy, called, closing, functions, loops as loops_in, macros, thread_impls, tokens, without_tests
 
 DIALECT = '#![dialect(Rust)] '
 ROOT = '#![targets("x86_64-linux")] '
@@ -168,6 +168,7 @@ class _Check:
         self.dropped = set()  # rules that aren't proved
         self.const_eval = False
         self.aside = set()  # functions whose bodies Rattle can't prove safe or can't read
+        self.unshared = {}  # each `unsafe impl` of `Send` or `Sync` that Rattle can't confirm, by its file and place
         self.ending = set()  # functions that have to end, once we know which never panic
         self.fields = {}
         self.each_type = False  # whether each type is marked for its derives, and not the crate
@@ -211,10 +212,11 @@ class _Check:
             results = self._build(plain, self.marked)
         for key, verdict in self.verdicts.items():
             if not self._is_aside(key):
-                verdict.safe = 'yes, if' if self.aside else 'yes'
-        if self.aside:
+                verdict.safe = 'yes, if' if self.aside or self.unshared else 'yes'
+        if self.aside or self.unshared:
             self.report.aside = [{'file': key[0], 'id': self.verdicts[key].id} for key in self.verdicts if key in self.aside]
-            self.report.notes.append(f'This assumes that {_list([each['id'] for each in self.report.aside])} {"is" if len(self.aside) == 1 else "are"} safe, which Rox couldn\'t confirm.')
+            self.report.aside += [{'file': name, 'id': words, 'line': self.files[name].line(start)} for (name, start, _), words in self.unshared.items()]
+            self.report.notes.append(f'This assumes that {_list([each['id'] for each in self.report.aside])} {"is" if len(self.report.aside) == 1 else "are"} safe, which Rox couldn\'t confirm.')
         result = results[self.marked]
         while not result.proved:
             before = self._taken_back(), self.each_type
@@ -229,7 +231,7 @@ class _Check:
         return self.report
 
     def find_examples(self):
-        if self.aside or any(v.safe != 'yes' for v in self.verdicts.values()):
+        if self.aside or self.unshared or any(v.safe != 'yes' for v in self.verdicts.values()):
             self.report.notes.append('Rox runs a crate to look for examples only if all of it is proved safe.')
             return
         files = {name: file.plain for name, file in self.files.items()}
@@ -316,6 +318,9 @@ class _Check:
                 inside = slice(function.body + 1, function.end - 1)
                 text = text[:inside.start] + re.sub(r'[^\n]', ' ', text[inside]) + text[inside.stop:]
                 marks.append((inside.start, ' loop {} '))
+        for name, start, end in self.unshared:
+            if name == file.name:
+                text = text[:start] + re.sub(r'[^\n]', ' ', text[start:end]) + text[end:]
         return text, marks
 
     def _plain_package(self):
@@ -325,7 +330,7 @@ class _Check:
 
     def _set_aside(self, problems):
         """Set aside each function with a problem in its body. If there is none, say what stopped us, and return False."""
-        before, stops = len(self.aside), []
+        before, stops = len(self.aside) + len(self.unshared), []
         for problem in problems:
             name = problem.file.removeprefix('src/')
             file = self.files.get(name)
@@ -339,12 +344,44 @@ class _Check:
                     self.verdicts[key].safe = 'no'
                 for reason in [Reason(g.line, explain.safety(g), g.text) for g in problem.goals] or [Reason(problem.line, explain.unread(problem.message))]:
                     self._explain(key, reason)
-            else:
+            elif not file or not (self._set_macro_aside(file, offset, problem) or self._unshare(file, offset)):
                 stops.append(Place(name, problem.line, problem.message))
-        if len(self.aside) > before:
+        if len(self.aside) + len(self.unshared) > before:
             return True
         self.report.refused += [place for i, place in enumerate(stops) if place not in stops[:i]]
         self.report.notes.append('Rattle gives no verdict on this crate, so nothing else in it is confirmed.')
+        return False
+
+    def _set_macro_aside(self, file, offset, problem):
+        """Set aside the functions that a macro of this crate wrote where the problem is. False if that sets nothing new aside."""
+        before = len(self.aside)
+        macro = called(file.plain, offset)
+        found = [(name, f) for name, each in self.files.items() for f in macros(each.plain).get(macro, [])] if macro else []
+        last = re.search(r'^`[^`]*?(\w+)` ', problem.message) if problem.goals else None
+        found = [key for key in found if last and key[1].name.split('::')[-1] == last[1]] or found
+        for key in found:
+            name, function = key
+            if key not in self.verdicts:
+                id = f'{macro}!::{function.name.split("::")[-1]}'
+                same = sum(v.file == name and v.id.split('#')[0] == id for v in self.verdicts.values())
+                line = self.files[name].line
+                self.rules[key] = []
+                self.verdicts[key] = Verdict(name, id, line(function.start), line(function.end - 1), id=id + (f'#{same + 1}' if same else ''),
+                                             assumes_type_parameters=function.generic)
+                self.report.functions.append(self.verdicts[key])
+            self.aside.add(key)
+            if problem.goals:
+                self.verdicts[key].safe = 'no'
+            message = explain.safety(problem.goals[0]) if problem.goals else explain.unread(problem.message)
+            self._explain(key, Reason(self.verdicts[key].line, f'{message}, where {file.name} line {problem.line} uses `{macro}!`'))
+        return len(self.aside) > before
+
+    def _unshare(self, file, offset):
+        """Leave out an `unsafe impl` of `Send` or `Sync`. It has no code, and code that needs it no longer builds without it."""
+        for start, end, words in thread_impls(file.plain):
+            if start <= offset < end:
+                self.unshared[file.name, start, end] = words
+                return True
         return False
 
     def _marked_package(self):
@@ -456,7 +493,9 @@ class _Check:
                     return None
             # Such as a `cfg`, which only an `.rs` file can use.
             self.plain.add(file.name)
-            self.report.notes.append(f'Rattle can\'t say which functions in {file.name} never panic: {problem.message} (line {problem.line}).')
+            note = f'Rattle can\'t say which functions in {file.name} never panic: {problem.message}'
+            if not any(each.startswith(note) for each in self.report.notes):
+                self.report.notes.append(f'{note} (line {problem.line}).')
             return None
         if function is None:
             return None if self._exempt(file, offset) else f'{problem.message} ({file.name}, line {problem.line})'
