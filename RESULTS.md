@@ -38,13 +38,16 @@ Measured on 2026-12-22 with `rox-dev trial`, on copies from crates.io with their
 | shlex 2.0.1 | 34 | 0 | 30 | 16 | 14 | Rattle has no `join` for a `Vec<Cow<[u8]>>`. Three functions are set aside by name, four in all. |
 | unicode-ident 1.0.27 | 2 | 0 | 0 | 0 | 0 | Both functions use `get_unchecked`, which needs a proof |
 | itoa 1.0.19 | 13 | 0 | 6 | 1 | 0 | Seven functions are set aside, three of them written by macros. A `cfg` that a macro is given can't be settled, so Rattle says little about panics. |
-| semver 1.0.28 | 92 | 0 | 0 | 0 | 0 | A constant turns a number into a pointer, and Rattle can't prove anything about that yet |
+| semver 1.0.28 | 92 | 0 | 77 | 0 | 16 | Two constants turn a number into a pointer, and Rattle can't prove anything about that yet. Eleven functions aren't proved safe. The drop of `Prerelease` has a goal that Rox can't take back, so it doesn't say what never panics. |
 | percent-encoding 2.3.2 | 26 | 0 | 22 | 11 | 11 | Four functions are set aside, one of them written by a macro |
 | scopeguard 1.2.0 | 12 | 0 | 10 | 10 | 0 | Two functions are set aside, and so is its `unsafe impl Sync` |
-| heck 0.5.0 | 23 | 0 | 0 | 0 | 0 | Rattle can't read `Self::Owned` in an `impl` for `str` |
-| glob 0.3.4, either 1.19.0 | 173 | 0 | 0 | 0 | 0 | An `impl` whose own type or `Target` is `str`, `Path` or the like |
+| heck 0.5.0 | 23 | 0 | 18 | 2 | 16 | Rattle can't read `Self::Owned` in an `impl` for `str`. Four of the crate's traits are left out for it. |
+| glob 0.3.4 | 34 | 0 | 23 | 15 | 8 | A `Deref` whose `Target` is `Path`. All that names its type is left out, and `Pattern` is checked. |
+| either 1.19.0 | 141 | 0 | 0 | 0 | 0 | Impls for `str`, `Path` and the like, which a macro writes, so Rox can't leave them out |
 
-So Rattle takes 2 of 11 whole, and Rox gets answers from four more by setting parts aside: 31 functions are safe, and 68 are safe if the parts set aside are. Five crates give nothing. In four of them Rattle stops outside any function's body. In `unicode-ident`, nothing is left once both functions are set aside.
+So Rattle takes 2 of 11 whole, and Rox gets answers from seven more by setting parts aside or leaving them out: 31 functions are safe, and 186 are safe if the parts set aside are. Two crates give nothing. In `unicode-ident`, nothing is left once both functions are set aside.
+
+Until later on 2026-12-22, Rox stopped at an item outside a function's body that Rattle can't read. Five crates gave nothing then, and 68 functions were safe if the parts set aside are. The rules for leaving out an item are those for a missing crate, in `rox/src/without.rs`.
 
 For `semver`, Rattle's message is that a constant takes more steps than its limit. Small copies of that constant show the cause: with the cast alone, Rattle says that "no proof can be generated yet for a cast from a number to a pointer". So a higher limit isn't expected to help.
 

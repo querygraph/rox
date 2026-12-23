@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 fn stand_in(package: &Package) -> Verdict {
     let Some(text) = package.files.get("lib.rt") else {
         let bad = package.files["file.rs"].lines().position(|line| line.contains("bad"));
-        return bad.map_or(yes(), |i| no(vec![problem("no such thing", "src/file.rs", i + 1, 30)]));
+        return bad.map_or(yes(), |i| no(vec![problem("no such thing", "src/file.rs", i + 1, 22)]));
     };
     let lines: Vec<&str> = text.lines().collect();
     let promises = |i: usize| lines[i].contains("#[never_panics]");

@@ -88,6 +88,17 @@ pub fn settled(text: &[char], features: &[String]) -> Text {
     let (mut made, mut i) = (text.to_vec(), 0);
     while i < items.len() {
         let inner = says(&items, i, &["#", "!"]);
+        if says(&items, i, &["cfg", "!", "("]) && !(i > 0 && items[i - 1].is("::")) {
+            let end = closing(&items, i + 2);
+            let mut words = &items[(i + 3).min(end)..end + 1];
+            if let Some(is_on) = holds(&mut words, features).filter(|_| words.len() == 1 || words.len() == 2 && words[0].is(",")) {
+                blank(&mut made, items[i].start..items[end].end);
+                let value: Text = is_on.to_string().chars().collect();
+                made[items[i].start..items[i].start + value.len()].copy_from_slice(&value);
+            }
+            i += 3;
+            continue;
+        }
         let opening = i + 1 + usize::from(inner);
         if !items[i].is("#") || !says(&items, opening, &["["]) || !items.get(opening + 1).is_some_and(|t| t.is_in(&["cfg", "cfg_attr"])) {
             i += 1;
@@ -143,8 +154,15 @@ fn outside(items: &[Token], at: usize) -> bool {
     items[..at].iter().filter(|t| t.kind == Kind::Mark).map(depth).sum::<i32>() == 0
 }
 
+/// The libraries that a crate's root brings in with `extern crate alloc;`. In every file, `crate::alloc` is then that one.
+pub fn libraries(root: &[char]) -> Vec<String> {
+    let items = tokens(root);
+    let brought = (0..items.len()).filter(|&i| says(&items, i, &["extern", "crate"]) && says(&items, i + 3, &[";"]));
+    brought.map(|i| items[i + 2].text.clone()).filter(|name| ["core", "alloc"].contains(&name.as_str())).collect()
+}
+
 /// The text as a `.rt` file can say it. There, `core` and `alloc` go by the name of `std`.
-pub fn as_module(text: &[char], is_root: bool) -> Text {
+pub fn as_module(text: &[char], is_root: bool, libraries: &[String]) -> Text {
     let items = tokens(text);
     let own: Vec<&str> = items.windows(2).filter(|w| w[0].is("mod")).map(|w| w[1].text.as_str()).collect();
     let mut made = text.to_vec();
@@ -160,8 +178,12 @@ pub fn as_module(text: &[char], is_root: bool) -> Text {
         } else if says(&items, i, &["extern", "crate"]) && is_library(i + 2) && says(&items, i + 3, &[";"]) {
             blank(&mut made, token.start..items[i + 3].end);
         } else if token.is_in(&["core", "alloc"]) && says(&items, i + 1, &["::"]) && !own.contains(&token.text.as_str()) {
+            let of_crate = i >= 2 && items[i - 1].is("::") && items[i - 2].is("crate") && !(i >= 3 && items[i - 3].is("::")) && libraries.contains(&token.text);
+            if of_crate {
+                blank(&mut made, items[i - 2].start..token.start);
+            }
             let follows = i >= 2 && items[i - 1].is("::") && items[i - 2].is_word();
-            if !follows || items[i - 2].is_in(&["use", "in", "as", "return", "impl", "for", "dyn", "mut"]) {
+            if of_crate || !follows || items[i - 2].is_in(&["use", "in", "as", "return", "impl", "for", "dyn", "mut"]) {
                 blank(&mut made, token.start..token.end);
                 made[token.start..token.start + 3].copy_from_slice(&['s', 't', 'd']);
             }

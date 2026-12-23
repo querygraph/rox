@@ -71,11 +71,11 @@ fn a_crate_that_two_others_use_is_there_once() {
 #[test]
 fn what_needs_a_crate_that_rattle_refuses_is_left_out() {
     let top = Folder::default();
-    package(&top, "low", "pub fn a(x: Odd) {}", "");
+    package(&top, "low", "pub fn a() {}\nmake!(Odd);", "");
     let app = package(&top, "app", "pub fn b() {}\npub fn c() { low::a(1) }", LOW);
     let glob = package(&top, "glob", "use low::*;\npub fn b() {}", LOW);
     let build = |crates: &Crates| {
-        let answer = |odd: bool| if odd { no(vec![problem("no such type", "src/lib.rs", 1, 11)]) } else { yes() };
+        let answer = |odd: bool| if odd { no(vec![problem("no such type", "src/lib.rs", 2, 7)]) } else { yes() };
         Ok(crates.iter().map(|(name, each)| (name.clone(), answer(format!("{each:?}").contains("Odd")))).collect())
     };
     let run = |folder: &Path| {
@@ -84,11 +84,27 @@ fn what_needs_a_crate_that_rattle_refuses_is_left_out() {
     };
     let report = run(&app);
     assert_eq!((safe(&report), panics(&report)), (vec!["yes, if", "unknown"], vec!["never", "unknown"]));
-    let notes = ["Rattle gives no verdict on low 0.1.0. lib.rs line 1: no such type.", "Rox left out what needs `low`, and checked the rest."];
+    let notes = ["Rattle gives no verdict on low 0.1.0. lib.rs line 2: no such type.", "Rox left out what needs `low`, and checked the rest."];
     assert_eq!(report.notes[..2], notes);
     let report = run(&glob);
     assert_eq!(safe(&report), ["unknown"]);
     assert!(report.refused[0].message.contains("could bring in any name"));
+}
+
+/// Rattle reads most of `low`, and `app` keeps what doesn't need the rest.
+#[test]
+fn a_crate_that_lost_an_item_is_still_there() {
+    let top = Folder::default();
+    package(&top, "low", "pub fn a(x: Odd) {}\npub fn b() {}", "");
+    let app = package(&top, "app", "pub fn c() { low::b() }\npub fn d() { low::a(1) }", LOW);
+    let build = |crates: &Crates| {
+        let answer = |odd: bool| if odd { no(vec![problem("no such type", "src/lib.rs", 1, 13)]) } else { yes() };
+        Ok(crates.iter().map(|(name, each)| (name.clone(), answer(format!("{each:?}").contains("Odd")))).collect())
+    };
+    lock(&app);
+    let report = check(Arc::new(find(&app, &Default::default()).unwrap()), &build, false, false).unwrap();
+    assert_eq!((safe(&report), panics(&report)), (vec!["yes, if", "unknown"], vec!["never", "unknown"]));
+    assert_eq!(report.notes[0], "Rox left out what needs what was left out of `low 0.1.0`, and checked the rest.");
 }
 
 #[test]

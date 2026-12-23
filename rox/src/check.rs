@@ -92,6 +92,10 @@ pub struct Check {
     /// The names that need one that it couldn't read, and what we leave out for them.
     lost: Option<Lost>,
     cuts: Cuts,
+    /// The crates that Rattle couldn't read, and what the others lost.
+    absent: Vec<(String, Arc<Crate>)>,
+    /// Each place outside a body that Rattle can't read, by its file and offset.
+    unread: Vec<(String, usize)>,
     /// The plain copy that Rattle took, and the marked one if it did.
     proved: Option<[Arc<Package>; 2]>,
     files: Vec<File>,
@@ -142,7 +146,7 @@ const MARKED: usize = 1;
 
 impl Check {
     pub fn new(of: Arc<Crate>, past: Option<&Path>) -> Check {
-        let files: Vec<File> = of.files.iter().map(|(name, text)| File::new(name, text, &of.features, *name == of.root)).collect();
+        let files: Vec<File> = of.files.iter().map(|(name, text)| File::new(name, text, &of)).collect();
         let fields = rules::structs(files.iter().map(|f| f.text.as_slice()));
         let mut sources = serde_json::Map::new();
         for (name, text) in of.texts() {
@@ -179,6 +183,8 @@ impl Check {
             present: vec![],
             lost: None,
             cuts: vec![],
+            absent: vec![],
+            unread: vec![],
             proved: None,
             open: BTreeSet::new(),
             dropped: BTreeSet::new(),
@@ -305,8 +311,8 @@ impl Check {
         }
         let (present, absent): (Vec<_>, Vec<_>) = self.of.uses.iter().cloned().partition(|(_, c)| self.others[&c.name].proved.is_some());
         self.present = present;
-        let lost: Vec<Lost> = self.uses().iter().filter_map(|c| c.lost.clone()).collect();
-        if !(absent.is_empty() && lost.is_empty()) && !self.leave_out(&absent, &lost) {
+        self.absent = absent;
+        if !(self.absent.is_empty() && self.uses().iter().all(|c| c.lost.is_none())) && !self.leave_out_crates() {
             return Ok(false);
         }
         if self.of.script {
@@ -327,17 +333,33 @@ impl Check {
         Ok(true)
     }
 
-    /// Leave out what needs the crates in `absent`, or what those that we have lost themselves. False if we can't.
-    fn leave_out(&mut self, absent: &[(String, Arc<Crate>)], lost: &[Lost]) -> bool {
-        let before =
-            Lost { names: lost.iter().flat_map(|l| l.names.iter().cloned()).collect(), methods: lost.iter().flat_map(|l| l.methods.iter().cloned()).collect() };
-        let names = if absent.is_empty() { "other crates".to_string() } else { list(absent.iter().map(|(name, _)| name)) };
-        for (_, each) in absent {
+    /// Leave out what needs a crate that we don't have, or what those that we have lost themselves. False if we can't.
+    fn leave_out_crates(&mut self) -> bool {
+        let absent = self.absent.clone();
+        let partly: Vec<String> = self.uses().iter().filter(|c| c.lost.is_some()).map(|c| c.of.name.clone()).collect();
+        let names = if absent.is_empty() { format!("what was left out of {}", list(partly)) } else { list(absent.iter().map(|(name, _)| name)) };
+        for (_, each) in &absent {
             let why = if each.unread.is_empty() { ".".to_string() } else { format!(", because {}.", each.unread) };
             let first = self.others[&each.name].report.refused.first().filter(|_| each.unread.is_empty());
             let place = first.map(|p| format!(" {} line {}: {}.", p.file, p.line, p.message)).unwrap_or_default();
             self.note(format!("Rattle gives no verdict on {}{why}{place}", each.name));
         }
+        if let Err((place, why)) = self.leave_out(&names) {
+            self.report.refused.push(Place { message: format!("this needs {names}, and Rox can't leave it out: {why}"), ..place });
+            self.note("So nothing here is confirmed.");
+            return false;
+        }
+        if !self.aside.is_empty() || self.cuts.iter().any(|(_, cuts)| !cuts.is_empty()) {
+            self.note(format!("Rox left out what needs {names}, and checked the rest."));
+        }
+        true
+    }
+
+    /// Work out afresh what to leave out. If we can't, say where and why, and change nothing.
+    fn leave_out(&mut self, names: &str) -> Result<(), (Place, String)> {
+        let lost: Vec<Lost> = self.uses().iter().filter_map(|c| c.lost.clone()).collect();
+        let before =
+            Lost { names: lost.iter().flat_map(|l| l.names.iter().cloned()).collect(), methods: lost.iter().flat_map(|l| l.methods.iter().cloned()).collect() };
         // A macro can name a module, so we look in every file that is there, and not only in those we know of.
         let sources = |each: &Arc<Crate>| {
             let mut found = vec![];
@@ -346,31 +368,42 @@ impl Check {
             }
             found
         };
-        let missing: Vec<(String, Vec<Text>)> = absent.iter().map(|(name, each)| (name.clone(), sources(each))).collect();
+        let missing: Vec<(String, Vec<Text>)> = self.absent.iter().map(|(name, each)| (name.clone(), sources(each))).collect();
         let files: Vec<(&str, &[char])> = self.files.iter().map(|f| (f.name.as_str(), f.text.as_slice())).collect();
-        let found = match without::without(&files, &missing, before) {
-            Ok(found) => found,
-            Err(stop) => {
-                let line = self.files.iter().find(|f| f.name == stop.file).map_or(0, |f| f.line(stop.offset));
-                let message = format!("this needs {names}, and Rox can't leave it out: {}", stop.why);
-                self.report.refused.push(Place { file: stop.file, line, message });
-                self.note("So nothing here is confirmed.");
-                return false;
-            }
-        };
+        let found = without::without(&files, &missing, &self.unread, before).map_err(|stop| {
+            let line = self.files.iter().find(|f| f.name == stop.file).map_or(0, |f| f.line(stop.offset));
+            (Place { file: stop.file, line, message: String::new() }, stop.why)
+        })?;
         (self.lost, self.cuts) = (Some(found.lost), found.cuts);
         for key in 0..self.entries.len() {
             let Entry { file, function, verdict, .. } = &self.entries[key];
             let line = verdict.line;
-            if found.asides.contains(&(verdict.file.clone(), function.name_at)) || self.is_cut(*file, function.start) {
-                self.aside.insert(key);
+            if (found.asides.contains(&(verdict.file.clone(), function.name_at)) || self.is_cut(*file, function.start)) && self.aside.insert(key) {
                 self.explain(key, Reason::new(line, format!("this needs {names}, or something here that does")));
             }
         }
-        if !self.aside.is_empty() || self.cuts.iter().any(|(_, cuts)| !cuts.is_empty()) {
-            self.note(format!("Rox left out what needs {names}, and checked the rest."));
+        Ok(())
+    }
+
+    /// Leave out the items that Rattle refuses at these places, with what needs them. False if we can't, or if that is nothing new.
+    fn leave_out_items(&mut self, places: Vec<(String, usize)>, stops: &[Place]) -> bool {
+        let (before, known) = (self.cuts.clone(), self.unread.len());
+        self.unread.extend(places);
+        let done = self.leave_out("an item that Rattle can't read");
+        if done.is_ok() && self.cuts != before {
+            for stop in stops {
+                self.note(format!(
+                    "Rattle can't read {} line {}: {}. Rox left that out with what needs it, and checked the rest.",
+                    stop.file, stop.line, stop.message
+                ));
+            }
+            return true;
         }
-        true
+        self.unread.truncate(known);
+        if let Err((place, why)) = done {
+            self.note(format!("Rox can't leave that out: {why} ({} line {}).", place.file, place.line));
+        }
+        false
     }
 
     fn cuts(&self, file: usize) -> &[(usize, usize)] {
@@ -737,7 +770,7 @@ impl Check {
 
     /// Set aside each function with a problem in its body. If there is none, say what stopped us, and return false.
     fn set_aside(&mut self, problems: &[Problem]) -> bool {
-        let (before, mut stops) = (self.aside.len() + self.unshared.len(), vec![]);
+        let (before, mut stops, mut places) = (self.aside.len() + self.unshared.len(), vec![], vec![]);
         for problem in problems {
             let name = problem.file.strip_prefix("src/").unwrap_or(&problem.file);
             let file = self.files.iter().position(|f| f.name == name);
@@ -755,12 +788,13 @@ impl Check {
                 }
             } else if !file.is_some_and(|file| self.set_macro_aside(file, offset, problem) || self.unshare(file, offset)) {
                 let stop = Place { file: name.to_string(), line: problem.line, message: problem.message.clone() };
+                places.extend(file.map(|_| (name.to_string(), offset)));
                 if !stops.contains(&stop) {
                     stops.push(stop);
                 }
             }
         }
-        if self.aside.len() + self.unshared.len() > before {
+        if self.aside.len() + self.unshared.len() > before || places.len() >= stops.len() && !places.is_empty() && self.leave_out_items(places, &stops) {
             return true;
         }
         self.report.refused.extend(stops);

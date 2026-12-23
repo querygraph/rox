@@ -1,7 +1,7 @@
 //! One file of a crate, with its functions and what Rox marks in it.
 
 use crate::Unavailable;
-use crate::conditions::{as_module, settled};
+use crate::conditions::{as_module, libraries, settled};
 use crate::krate::Crate;
 use crate::rules::sha256;
 use crate::source::{Function, Text, closing, functions, get, string, tokens, without_tests};
@@ -19,9 +19,10 @@ pub struct File {
 }
 
 impl File {
-    pub fn new(name: &str, whole: &[char], features: &[String], is_root: bool) -> File {
+    pub fn new(name: &str, whole: &[char], of: &Crate) -> File {
         let plain = without_tests(whole);
-        let text = as_module(&settled(&plain, features), is_root);
+        let brought = get(&of.files, &of.root).map(|root| libraries(root)).unwrap_or_default();
+        let text = as_module(&settled(&plain, &of.features), name == of.root, &brought);
         let after_lines = text.iter().enumerate().filter(|(_, c)| **c == '\n').map(|(i, _)| i + 1);
         File { name: name.to_string(), starts: std::iter::once(0).chain(after_lines).collect(), functions: functions(&text), types: types(&text), plain, text }
     }
@@ -80,7 +81,7 @@ pub fn ids(functions: &[Function]) -> Vec<String> {
 /// The functions of one file, with their places in bytes. This proves nothing.
 pub fn outline(of: &Crate, name: &str) -> Result<Value, Unavailable> {
     let text = get(&of.files, name).ok_or_else(|| Unavailable(format!("{name} isn't in this crate.")))?;
-    let file = File::new(name, text, &of.features, name == of.root);
+    let file = File::new(name, text, of);
     let mut bytes = vec![0];
     for c in text {
         bytes.push(bytes[bytes.len() - 1] + c.len_utf8());

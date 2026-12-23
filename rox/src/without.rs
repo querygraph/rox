@@ -1,7 +1,8 @@
-//! Leave out of a crate all that needs another crate that Rattle can't read, so that the rest can still be checked.
+//! Leave out of a crate what Rattle can't read, and all that needs it, so that the rest can still be checked.
+//! That is another crate, or an item of this one.
 //!
 //! What is left has to mean what it meant before. So we follow names. A name is lost if it comes from the missing
-//! crate, or if its item needs a lost name. An item that needs one is cut, and a function whose body alone needs one
+//! crate, if Rattle refuses its item, or if its item needs a lost name. An item that needs one is cut, and a function whose body alone needs one
 //! keeps its header and is set aside. We compare words and not meanings, so we lose too much rather than too little.
 //! Where a name could be lost without a word that shows it, such as in `use other::*`, we stop.
 
@@ -211,21 +212,59 @@ fn names(sources: &[Text]) -> Names {
     found
 }
 
+/// The names of all that is in a trait.
+fn members(items: &[Token], item: &Item) -> BTreeSet<String> {
+    let within = item.block.unwrap_or(item.end)..item.end;
+    within.filter(|&i| items[i].is_in(&["fn", "type", "const"]) && items[i + 1].is_word()).map(|i| word(&items[i + 1]).to_string()).collect()
+}
+
+/// The traits of these files, each with what it has in it, if one word can only mean that trait.
+fn own_traits(read: &[(&str, Vec<Token>)]) -> BTreeMap<String, BTreeSet<String>> {
+    let mut found = BTreeMap::new();
+    let mut twice = BTreeSet::new();
+    for (_, items) in read {
+        for i in (0..items.len().saturating_sub(1)).filter(|&i| items[i].is("trait") && items[i + 1].is_word()) {
+            let name = word(&items[i + 1]).to_string();
+            if found.insert(name.clone(), members(items, &Item::new(items, i, items.len()))).is_some() {
+                twice.insert(name);
+            }
+        }
+    }
+    // A `use` could give the same word to another trait, and `use other::*` could without saying so.
+    let mut from_elsewhere = false;
+    let is_module = |name: &Token| read.iter().any(|(_, items)| items.windows(2).any(|pair| pair[0].is("mod") && pair[1].is(&name.text)));
+    for (_, items) in read {
+        for at in (0..items.len()).filter(|&i| items[i].is("use")) {
+            let end = (at..items.len()).find(|&i| items[i].is(";")).unwrap_or(items.len());
+            for part in parts(items, at + 1, end) {
+                let is_ours = part.path.iter().find(|t| t.is_word()).is_some_and(|t| t.is_in(&["crate", "self", "super"]) || is_module(t));
+                from_elsewhere |= !is_ours && part.name == "*";
+                if !is_ours || part.path.iter().any(|t| t.is("as")) {
+                    twice.insert(part.name.to_string());
+                }
+            }
+        }
+    }
+    found.retain(|name, _| !from_elsewhere && !twice.contains(name));
+    found
+}
+
 /// The name of each missing crate, with the texts of it and all that it uses.
 pub type Missing = [(String, Vec<Text>)];
 
-/// What to leave out of `files`. `before` is what the crates that we do have lost themselves.
-pub fn without(files: &[(&str, &[char])], missing: &Missing, before: Lost) -> Result<Found, Stop> {
+/// What to leave out of `files`. `refused` has the file and offset of each place outside a body that Rattle can't read, and `before` is what the crates that we do have lost themselves.
+pub fn without(files: &[(&str, &[char])], missing: &Missing, refused: &[(String, usize)], before: Lost) -> Result<Found, Stop> {
     let known = missing.iter().map(|(name, sources)| (name.clone(), names(sources))).collect();
     let mut lost = before;
     lost.names.extend(missing.iter().map(|(name, _)| name.clone()));
     let read: Vec<(&str, Vec<Token>)> = files.iter().map(|(name, text)| (*name, tokens(text))).collect();
+    let own = own_traits(&read);
     loop {
         let size = (lost.names.len(), lost.methods.len());
         let mut cuts = Cuts::new();
         let mut asides = BTreeSet::new();
         for (name, items) in &read {
-            let mut walk = Walk { file: name, items, missing, known: &known, lost, cuts: vec![], asides: vec![] };
+            let mut walk = Walk { file: name, items, missing, known: &known, refused, own: &own, lost, cuts: vec![], asides: vec![] };
             walk.all(split(items, 0, items.len()), None)?;
             cuts.push((name.to_string(), walk.cuts));
             asides.extend(walk.asides.into_iter().map(|at| (name.to_string(), at)));
@@ -242,6 +281,8 @@ struct Walk<'a> {
     items: &'a [Token],
     missing: &'a Missing,
     known: &'a Vec<(String, Names)>,
+    refused: &'a [(String, usize)],
+    own: &'a BTreeMap<String, BTreeSet<String>>,
     lost: Lost,
     cuts: Vec<(usize, usize)>,
     asides: Vec<usize>,
@@ -264,10 +305,20 @@ impl<'a> Walk<'a> {
         self.lost.in_any(self.items, start, end)
     }
 
+    /// Whether Rattle refuses a place from the token `start` up to `end`.
+    fn refuses(&self, start: usize, end: usize) -> bool {
+        let within = self.items[start].start..self.items.get(end).map_or(usize::MAX, |t| t.start);
+        self.refused.iter().any(|(file, at)| file == self.file && within.contains(at))
+    }
+
     /// Lose an item's own name, and cut it.
     fn lose(&mut self, item: &Item, owner: Option<&str>) -> Result<(), Stop> {
         let Some(name) = item.name else { return self.stop(item, "Rox can't tell the name of an item here") };
         let name = word(&self.items[name]).to_string();
+        if item.kind == "trait" {
+            // A call that stayed could find another method of the same name.
+            self.lost.methods.extend(members(self.items, item));
+        }
         if owner.is_some() { &mut self.lost.methods } else { &mut self.lost.names }.insert(name);
         self.cut(item.first, item.end);
         Ok(())
@@ -298,7 +349,9 @@ impl<'a> Walk<'a> {
                 }
                 _ => {}
             }
-            let gone = self.attributes(item);
+            // What is in a module or an impl is looked at there, and a body has its own way out.
+            let own_end = if ["mod", "impl", "fn"].contains(&item.kind) { item.block.unwrap_or(item.end) } else { item.end + 1 };
+            let gone = self.attributes(item) | self.refuses(item.first, own_end);
             match item.kind {
                 "call" | "other" => {
                     if gone || self.loses(item.start, item.end + 1) {
@@ -374,6 +427,7 @@ impl<'a> Walk<'a> {
             self.cuts.truncate(kept);
         }
         self.cut(item.first, item.end);
+        let mut trait_path = None;
         if let Some(split_at) = split_at {
             let (mut depth, mut path) = (0, vec![]);
             for (i, token) in items.iter().enumerate().take(split_at).skip(parameters + 1) {
@@ -382,16 +436,23 @@ impl<'a> Walk<'a> {
                     path.push(word(token));
                 }
             }
-            if path.iter().any(|word| self.lost.names.contains(*word)) || path.last().is_some_and(|last| BY_ARGUMENT.contains(last)) {
+            if path.iter().any(|word| self.lost.names.contains(*word))
+                || !self.refuses(item.first, item.end + 1) && path.last().is_some_and(|last| BY_ARGUMENT.contains(last))
+            {
                 return Ok(());
             }
+            trait_path = Some(path);
         }
         // Without this impl, a call on its type could mean something else. So all that names the type goes too.
         if !self.loses(of, bounds) {
             let types = items[of..bounds.max(of)].iter().filter(|t| t.is_word() && is_upper(&t.text) && !t.is_in(&generic));
             self.lost.names.extend(types.map(|t| word(t).to_string()));
             if !self.loses(of, bounds) {
-                return self.stop(item, "an impl for a built-in type needs it");
+                // A trait of this crate can go instead, with all that names it or a method of it.
+                let own = trait_path.as_deref().and_then(|path| if let [name] = path { self.own.get_key_value(*name) } else { None });
+                let Some((name, methods)) = own else { return self.stop(item, "an impl for a built-in type needs it") };
+                self.lost.names.insert(name.clone());
+                self.lost.methods.extend(methods.iter().cloned());
             }
         }
         Ok(())

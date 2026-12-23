@@ -10,7 +10,7 @@ const SERDE: &str =
 fn left_of(code: &str, before: Lost, name: &str, source: &str) -> Option<(String, Vec<String>)> {
     let mut made: Text = text(code);
     let missing = [(name.to_string(), vec![text(source)])];
-    let found = without(&[("lib.rs", &made)], &missing, before).ok()?;
+    let found = without(&[("lib.rs", &made)], &missing, &[], before).ok()?;
     let names: Vec<String> = functions(&made).into_iter().filter(|f| found.asides.contains(&("lib.rs".to_string(), f.name_at))).map(|f| f.name).collect();
     for (start, end) in &found.cuts[0].1 {
         made[*start..*end].fill(' ');
@@ -128,8 +128,61 @@ fn where_we_stop() {
         "use serde::prelude::*;",
         "serde::items! { a } fn f() {}",
         "use serde::Unheard;",
-        "trait T {} impl T for u8 { fn a(x: serde::Value) {} }",
+        "impl std::fmt::Display for u8 { fn a(x: serde::Value) {} }",
     ] {
         assert_eq!(left_of(code, Lost::default(), "serde", SERDE), None, "{code}");
     }
+}
+
+/// What is left of a file once we leave out the item at `§`, then ` -name` for each function that is set aside. None if Rox stops.
+fn left(text: &str) -> Option<String> {
+    let at = text.chars().position(|c| c == '§').unwrap();
+    let mut made: Vec<char> = text.chars().filter(|c| *c != '§').collect();
+    let found = without(&[("lib.rs", &made)], &[], &[("lib.rs".to_string(), at)], Lost::default()).ok()?;
+    let whole: Vec<char> = made.clone();
+    for (start, end) in found.cuts.iter().flat_map(|(_, cuts)| cuts) {
+        made[*start..*end].fill(' ');
+    }
+    let aside: String =
+        found.asides.iter().map(|(_, at)| format!(" -{}", whole[*at..].iter().take_while(|c| c.is_alphanumeric()).collect::<String>())).collect();
+    Some(made.iter().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ") + &aside)
+}
+
+#[test]
+fn a_refused_item_goes_with_what_needs_it() {
+    // An impl takes its type along, since a call on that could now mean something else.
+    let code = "struct W(u8); struct K; impl Deref for W { type Target = §str; } struct Has { w: W } fn makes() -> Has { loop {} } fn uses() { makes(); } impl K { fn fine(&self) {} }";
+    assert_eq!(left(code).unwrap(), "struct K; fn uses() { makes(); } impl K { fn fine(&self) {} } -uses");
+    // An impl for a built-in type takes the crate's own trait along, with all that calls its methods.
+    let code = "trait Kebab { type O; fn kebab(&self) -> Self::O; } impl Kebab for str { type O = String; fn kebab(&self) -> §Self::O { loop {} } } fn a() { \"\".kebab(); } fn kebab() {} fn b() { kebab() }";
+    assert_eq!(left(code).unwrap(), "fn a() { \"\".kebab(); } fn kebab() {} fn b() { kebab() } -a");
+    // One header, one constant, and one method.
+    assert_eq!(left("fn a(x: §str) {} fn b() { a() } fn c() {}").unwrap(), "fn b() { a() } fn c() {} -b");
+    assert_eq!(left("const A: u8 = §1; const B: u8 = A; fn c() -> u8 { 2 }").unwrap(), "fn c() -> u8 { 2 }");
+    assert_eq!(left("struct S; impl S { fn a(x: §str) {} fn b() { S::a() } fn c() {} }").unwrap(), "struct S; impl S { fn b() { S::a() } fn c() {} } -b");
+    // `From` is no exception when its types stay.
+    assert_eq!(
+        left("struct A; struct B; impl From<A> for B { fn from(a: §A) -> B { B } } fn f(a: A) { g(a.into()) } fn h() {}").unwrap(),
+        "struct A; fn f(a: A) { g(a.into()) } fn h() {}"
+    );
+}
+
+#[test]
+fn rox_stops_where_a_refused_item_could_be_missed() {
+    let of = |before: &str| left(&format!("{before} trait T {{ fn m(&self); }} impl T for str {{ fn m(§&self) {{ x }} }}"));
+    assert_eq!(of("").unwrap(), "");
+    assert_eq!(of("mod own; pub use own::T;").unwrap(), "mod own;");
+    // Another trait may have the same name, and a macro may write anything.
+    for before in ["use other::T;", "use std::fmt::*;", "use crate::x::Y as T;", "mod x { trait T {} }"] {
+        assert_eq!(of(before), None, "{before}");
+    }
+    assert_eq!(left("impl std::fmt::Display for str { fn fmt(§&self) { x } }"), None);
+    assert_eq!(left("make!(§a);"), None);
+}
+
+/// A call that stays would find another method of that name.
+#[test]
+fn a_lost_trait_takes_its_methods_along() {
+    let code = "const N: u8 = §1; trait T { const M: u8 = N; fn m(&self) {} } impl T for u8 {} trait U { fn m(&self) {} } impl U for u8 {} fn f() { 1u8.m() }";
+    assert_eq!(left(code).unwrap(), "trait U { fn m(&self) {} } impl U for u8 {} fn f() { 1u8.m() } -f");
 }

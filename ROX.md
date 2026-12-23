@@ -42,6 +42,7 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 | Crates that use other crates, with Cargo's versions and features | `rox/src/cargo.rs`, `tests/files/uses`, `rox/tests/all/cargo.rs` |
 | A verdict goes stale when `Cargo.toml`, `Cargo.lock` or a crate in a nearby folder changes | `editors/vscode/test/host.js` |
 | What needs a crate that Rattle can't read, such as `serde`, is left out, and the rest is checked | `rox/src/without.rs`, `rox/tests/all/without.rs`, `tests/files/uses/part` |
+| An item that Rattle can't read, such as an `impl` for `str`, is left out with all that could then mean something else | `rox/src/without.rs`, `tests/files/left_out.rs`, and `glob`, `heck` and `semver` |
 | A check without Bazel or a network, from one 160 MB file | `rox-dev pack`, `rox/src/rattle.rs` |
 | Which functions always end, with `--ends` | `tests/files/ends.rs` |
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
@@ -57,8 +58,8 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` has been built and tried.
 
 1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
-2. **Five crates still give nothing.** RESULTS.md says why. Don't leave out other impls to get past them: a method call could then mean another method. For `heck`, writing `String` for `Self::Owned` in an `impl` for `str` works in a small file. `semver` needs Rattle to prove a cast from a number to a pointer.
-3. **Leave out less.** `rox/src/without.rs` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate. The same rules could get past a refused item in the crate itself, as in `glob` and `either`.
+2. **Two crates still give nothing.** `either` has impls that a macro writes, and Rox can't leave out one use of a macro. `unicode-ident` needs a proof for `get_unchecked`. `semver` says nothing on panics, because `Prerelease` has a drop with a goal and no derive, so there is no mark to take back.
+3. **Leave out less.** `rox/src/without.rs` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate.
 4. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
 5. **Speed.** The same text is answered from `~/.cache/rox` in under 0.1 seconds. A change to `rattle.rs` drops those answers. New text takes one build of 4 to 6 seconds a round. `foresight.rs` keeps what each round took back, and builds the copies that would follow beside the first, so most edits need one or two builds. On a first check, it reads from the code who calls a function that has just lost its promise. It doesn't guess which functions lose theirs in the first round: a guess has to match that whole set exactly, and that turns on details such as `a / 2` and `a / b`. Functions that a macro writes aren't foreseen, because a check only learns of them on the way, and neither are the rounds of `--ends`.
 6. **Setup.** `rox-dev pack` makes one 160 MB file with all of Rattle that a check needs. It isn't published, which needs the user's yes. Nobody has tried it on another machine, or on an Apple chip. Rox doesn't fetch it by itself.
@@ -110,6 +111,7 @@ Two crates are built each time. One is the author's files as they are, which dec
 
 ### Known gaps
 
+- An impl is never left out alone. Its type goes too, or, for a built-in type, the crate's own trait with its name and its methods. Otherwise a call that stays could find another method. If a `use` could give that trait's name to another one, Rox stops.
 - `source.rs` isn't a Rust parser. It decides what to list and where to mark. A mistake there should make Rattle refuse the copy, but a function made by a macro isn't listed at all.
 - `conditions.rs` copies Rattle's table of `cfg` values. If a newer Rattle changes it, the marked copy could differ from the plain one.
 - "Safe" comes from the untouched files, and "never panics" from the marked copy. An older edition's drop order could differ between the two.

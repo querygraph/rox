@@ -1,6 +1,6 @@
 //! What Rox reads in a file: functions, conditions and rules.
 
-use rox::conditions::{as_module, settled};
+use rox::conditions::{as_module, libraries, settled};
 use rox::file::outline;
 use rox::krate::{Visible, find};
 use rox::rules::{likely_measure, promise, read, structs};
@@ -109,6 +109,17 @@ fn conditions_on_attributes() {
 }
 
 #[test]
+fn conditions_in_code() {
+    assert_eq!(
+        settle("fn f() { if cfg!(windows) && a { b } else { cfg!(all(unix, feature = \"x\")) } }", &["x"]),
+        "fn f() { if false && a { b } else { true } }"
+    );
+    for code in ["cfg!(version(\"1.2\"))", "std::cfg!(unix)", "cfg!($x)", "cfg!()", "cfg!("] {
+        assert_eq!(settle(code, &[]), code);
+    }
+}
+
+#[test]
 fn conditions_that_stay() {
     for code in [
         "struct A { #[cfg(windows)] x: u8, y: u8 }",
@@ -124,11 +135,12 @@ fn conditions_that_stay() {
 
 #[test]
 fn names_of_the_standard_library() {
-    let module = |code: &str, is_root| squeezed(&as_module(&text(code), is_root));
+    let module = |code: &str, is_root| squeezed(&as_module(&text(code), is_root, &libraries(&text("extern crate alloc; extern crate core as other;"))));
     let code = "#![no_std] extern crate alloc; use core::fmt; fn f(x: ::core::u8) { a::core::b(); alloc::vec![] }";
     assert_eq!(module(code, true), "use std ::fmt; fn f(x: ::std ::u8) { a::core::b(); std ::vec![] }");
     assert_eq!(module("#[rustfmt::skip] mod a;", false), "mod a;");
     assert_eq!(module("mod core; use core::x;", false), "mod core; use core::x;");
+    assert_eq!(module("use crate::alloc::a; use crate::core::b; f(x::crate::alloc::c);", false), "use std ::a; use crate::core::b; f(x::crate::alloc::c);");
 }
 
 /// The clause of each rule, then why each other one can't be read.
