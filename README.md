@@ -1,3 +1,5 @@
+![A rat with a yellow stone rides a rattlesnake across the moon over Berkeley, while a robot, a man and an alien watch from a balcony](cover/rox-headboard.png)
+
 # Rox
 
 Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.com/querygraph/vox) is to OxCaml, and [COMMON.md](COMMON.md) has the ideas that they share. [GOAL.md](GOAL.md) says where it is going.
