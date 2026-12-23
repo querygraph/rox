@@ -1,0 +1,144 @@
+{
+  "publisher": "querygraph",
+  "displayName": "Rox for Rust",
+  "description": "Ask whether a Rust function is safe, whether it can panic, and whether it keeps its rules.",
+  "version": "0.1.0",
+  "private": true,
+  "name": "rox",
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Testing"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Rox runs local compilers and proof tools."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "rox.verifyFunction",
+        "title": "Verify Function",
+        "category": "Rox",
+        "icon": "$(verified)"
+      },
+      {
+        "command": "rox.selectFunction",
+        "title": "Select Function to Verify…",
+        "category": "Rox",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "rox.showResults",
+        "title": "Show Verification Results",
+        "category": "Rox"
+      },
+      {
+        "command": "rox.showOutput",
+        "title": "Show Details",
+        "category": "Rox"
+      },
+      {
+        "command": "rox.approveRule",
+        "title": "Approve the Rule",
+        "category": "Rox",
+        "icon": "$(thumbsup)",
+        "enablement": "rox.canApprove"
+      },
+      {
+        "command": "rox.forgetRule",
+        "title": "Forget the Approved Rule",
+        "category": "Rox",
+        "icon": "$(trash)",
+        "enablement": "rox.hasRule"
+      },
+      {
+        "command": "rox.cancel",
+        "title": "Cancel Verification",
+        "category": "Rox",
+        "icon": "$(debug-stop)",
+        "enablement": "rox.running"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "rox.verifyFunction",
+          "when": "resourceScheme == file && resourceExtname == .rs && isWorkspaceTrusted",
+          "group": "navigation@55"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "rox.verifyFunction",
+          "when": "resourceScheme == file && resourceExtname == .rs && isWorkspaceTrusted",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "rox.selectFunction",
+          "when": "resourceScheme == file && resourceExtname == .rs && isWorkspaceTrusted",
+          "group": "1_modification@2"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "rox.cancel",
+          "when": "view == rox.results && rox.running",
+          "group": "navigation"
+        },
+        {
+          "command": "rox.approveRule",
+          "when": "view == rox.results && rox.canApprove",
+          "group": "navigation@1"
+        }
+      ]
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "rox.results",
+          "name": "Rox",
+          "when": "rox.active",
+          "visibility": "visible"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Rox",
+      "properties": {
+        "rox.executable": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to a rox executable. Leave empty to use the one in this extension."
+        },
+        "rox.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Verify links above functions. No proof starts until you ask for one."
+        }
+      }
+    }
+  },
+  "files": [
+    "extension.js",
+    "adapter.js",
+    "core",
+    "tool",
+    "README.md"
+  ]
+}

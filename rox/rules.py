@@ -9,6 +9,8 @@ AnTT by its types, and refuse what we can't translate exactly.
 """
 
 from dataclasses import dataclass
+import hashlib
+import json
 import re
 
 from .source import closing, loops, tokens
@@ -162,6 +164,25 @@ def read(text, found, fields):
         except Unreadable as error:
             wrong.append((line, str(error)))
     return rules, wrong
+
+
+def promise(text, function, rules, fields):
+    """What a person reads before relying on a function's rules, or None if it has none that a caller sees.
+
+    It has the signature, the rules and the fields of each struct that they lead to. The digest changes if any does.
+    """
+    seen = [rule.text for rule in rules if rule.kind != 'invariant']
+    if not seen:
+        return None
+    signature = [t.text for t in tokens(text) if function.start <= t.start < function.body]
+    types, waiting = {}, [function.owner, *signature]
+    while waiting:
+        name = waiting.pop()
+        if name in fields and name not in types:
+            types[name] = fields[name]
+            waiting += [t.text for type in fields[name].values() for t in tokens(type)]
+    found = {'function': function.name, 'signature': ' '.join(signature), 'rules': seen, 'types': dict(sorted(types.items()))}
+    return found | {'digest': hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()}
 
 
 def _next(code, at):

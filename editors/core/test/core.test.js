@@ -1,0 +1,93 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const text = require('../text')
+const snapshots = require('../snapshots')
+const {Approvals, standing, changes} = require('../approvals')
+const {checked} = require('../verdicts')
+const {run} = require('../process')
+const {manifest} = require('../manifest')
+
+test('the core names no language and no tool', async () => {
+  const folder = path.join(__dirname, '..')
+  for (const name of (await fs.readdir(folder)).filter(n => n.endsWith('.js'))) {
+    assert.doesNotMatch(await fs.readFile(path.join(folder, name), 'utf8'), /\b(rox|vox|rust\w*|rattle|o(x)?caml|antt|cargo)\b/i, name)
+  }
+})
+
+test('byte positions become editor positions', () => {
+  const source = '// é😀\nlet f = 1'
+  const at = s => Buffer.byteLength(source.slice(0, source.indexOf(s)))
+  // The shape that both tools' outlines have. An `id` is optional.
+  const data = {proof: false, source: text.hash(source), functions: [{name: 'f', bytes: [at('let'), Buffer.byteLength(source)], nameBytes: [at('f ='), at('f =') + 1]}]}
+  const [f] = text.functions(source, data)
+  assert.deepEqual([f.id, source.slice(f.from, f.end), source.slice(f.nameStart, f.nameEnd)], ['f', 'let f = 1', 'f'])
+  assert.throws(() => text.functions(source + ' ', data), /another version/)
+  assert.throws(() => text.functions(source, {...data, functions: [{...data.functions[0], bytes: [4, 6]}]}), /invalid position/)
+  assert.deepEqual(text.range('  é = x;\n', {line: 1}), [[0, 2], [0, 8]])
+  assert.deepEqual(text.range('é = x', {span: [[1, 5], [1, 6]]}), [[0, 4], [0, 5]])
+})
+
+test('a selection finds the innermost function', () => {
+  const items = [{id: 'a', from: 0, end: 90}, {id: 'b', from: 20, end: 40}, {id: 'c', from: 95, end: 99}]
+  assert.equal(text.atSelection(items, 25, 25).id, 'b')
+  assert.equal(text.atSelection(items, 50, 50).id, 'a')
+  assert.equal(text.atSelection(items, 92, 97).id, 'c')
+  assert.equal(text.atSelection(items, 30, 97), undefined)
+})
+
+test('a snapshot has what is on the screen', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'core-'))
+  t.after(() => fs.rm(folder, {recursive: true}))
+  await fs.writeFile(path.join(folder, 'a'), 'saved')
+  await fs.writeFile(path.join(folder, 'b'), 'saved')
+  const seen = dirty => file => path.basename(file) === 'a' ? {text: 'edited', dirty} : undefined
+  const first = await snapshots.capture(folder, 'a', ['a', 'b'], seen(true), ['c'])
+  assert.deepEqual([String(first.files.a), String(first.files.b), Object.keys(first.files), first.dirty], ['edited', 'saved', ['a', 'b'], true])
+  await assert.rejects(snapshots.capture(folder, 'a', ['a'], seen(false)), /differs from the saved file/)
+  await fs.writeFile(path.join(folder, 'c'), '')
+  assert.equal(snapshots.same(first, await snapshots.capture(folder, 'a', ['a', 'b'], seen(true), ['c'])), false)
+})
+
+test('an approval outlives an edit, and reports a changed rule', () => {
+  const kept = new Map()
+  const approvals = new Approvals({get: k => kept.get(k), update: (k, v) => kept.set(k, v)}, 'x')
+  const before = {files: {a: Buffer.from('1')}}, after = {files: {b: Buffer.from('2')}}
+  assert.equal(standing({digest: 'p'}, approvals.get('f', 'g')), 'new')
+  approvals.approve('f', 'g', {digest: 'p'}, before)
+  const saved = approvals.get('f', 'g')
+  assert.deepEqual([standing({digest: 'p'}, saved), standing({digest: 'q'}, saved), standing(undefined, saved), standing(undefined, undefined)],
+    ['approved', 'changed', 'removed', 'none'])
+  assert.deepEqual(changes(saved, after), [{file: 'a', before: '1', after: ''}, {file: 'b', before: '', after: '2'}])
+})
+
+test('an unknown verdict is refused', () => {
+  const result = verdict => ({functions: {f: {verdict, sentence: 's'}}})
+  assert.ok(checked(result('open'), 'f'))
+  assert.throws(() => checked(result('fine'), 'f'), /no clear verdict/)
+  assert.throws(() => checked(result('open'), 'g'), /no verdict for g/)
+})
+
+test('a tool runs without a shell, reports as it goes, and can be stopped', async () => {
+  const tool = code => ({command: process.execPath, args: ['-e', code], env: process.env, cwd: os.tmpdir()})
+  const lines = [], signal = new AbortController().signal
+  const {out, status} = await run(tool('process.stdin.pipe(process.stdout); console.error("a\\nb"); process.exitCode = 3'), '$HOME', signal, l => lines.push(l))
+  assert.deepEqual([out, status, lines], ['$HOME', 3, ['a', 'b']])
+  const abort = new AbortController()
+  const started = Date.now(), waiting = run(tool('setTimeout(() => {}, 60000)'), '', abort.signal)
+  setTimeout(() => abort.abort(), 200)
+  await assert.rejects(waiting, {name: 'AbortError'})
+  assert.ok(Date.now() - started < 10000)
+})
+
+test('every command in a menu exists, and settings take the prefix', () => {
+  const {contributes} = manifest({id: 't', name: 'T', extension: '.t', commands: [{command: 't.more', title: 'More'}]})
+  const known = contributes.commands.map(c => c.command)
+  for (const entry of Object.values(contributes.menus).flat()) assert.ok(known.includes(entry.command), entry.command)
+  assert.ok(known.includes('t.more'))
+  assert.ok(Object.keys(contributes.configuration.properties).every(key => key.startsWith('t.')))
+})

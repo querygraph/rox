@@ -1,0 +1,11 @@
+{
+  "id": "rox",
+  "name": "Rox",
+  "extension": ".rs",
+  "publisher": "querygraph",
+  "displayName": "Rox for Rust",
+  "description": "Ask whether a Rust function is safe, whether it can panic, and whether it keeps its rules.",
+  "version": "0.1.0",
+  "private": true,
+  "files": ["tool"]
+}

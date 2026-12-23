@@ -2,9 +2,11 @@
 
 from dataclasses import dataclass, field
 import io
+import pathlib
 import re
 import subprocess
 import tarfile
+import uuid
 
 CONTAINER = 'rox-lab'
 HOME = '/src/rox'
@@ -14,7 +16,7 @@ JOBS = 8  # other containers share these cores
 BUILD = '''load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
-    name = "{name}",
+    name = "{name}",{extra}
     crate_edition = "{edition}",
     crate_features = {features},
     root = "src/{root}",
@@ -39,6 +41,7 @@ class Package:
     edition: str = '2024'
     features: tuple = ()
     invariants: str = ''
+    const_eval: bool = False  # whether its constants run another crate's functions
 
 
 @dataclass
@@ -71,6 +74,25 @@ def _docker(*words, **options):
         raise Unavailable('Docker isn\'t installed.') from None
 
 
+def source():
+    """The folder on this machine that the container has as its Rattle, or None."""
+    asked = _docker('inspect', CONTAINER, '--format', '{{range .Mounts}}{{if eq .Destination "/src/rattle"}}{{.Source}}{{end}}{{end}}')
+    folder = asked.stdout.decode(errors='replace').strip()
+    return pathlib.Path(folder) if asked.returncode == 0 and folder else None
+
+
+def _stoppable(*words):
+    """Run something in the container, and stop it there too if we are stopped. Otherwise it would hold Bazel's lock."""
+    pid = f'/tmp/rox-{uuid.uuid4().hex}'
+    try:
+        return _docker('exec', '-w', HOME, CONTAINER, 'sh', '-c', f'echo $$ > {pid}; exec "$@"', 'sh', *words)
+    except BaseException:
+        _docker('exec', CONTAINER, 'sh', '-c', f'kill -INT $(cat {pid})')
+        raise
+    finally:
+        _docker('exec', CONTAINER, 'rm', '-f', pid)
+
+
 def start():
     if _docker('start', CONTAINER).returncode:
         raise Unavailable(f'The container {CONTAINER} isn\'t there. Start Docker, then run tools/lab.sh start.')
@@ -83,7 +105,8 @@ def build(crates):
         for name, crate in crates.items():
             features = '[' + ', '.join(f'"{f}"' for f in crate.features) + ']'
             files = {f'src/{path}': text for path, text in crate.files.items()}
-            files['BUILD.bazel'] = BUILD.format(name=name, root=crate.root, edition=crate.edition, features=features)
+            files['BUILD.bazel'] = BUILD.format(name=name, root=crate.root, edition=crate.edition, features=features,
+                                                extra='\n    const_eval = True,' if crate.const_eval else '')
             files['proofs/Lib.antt'] = TACTIC
             if crate.invariants:
                 files['proofs/Invariants.antt'] = crate.invariants
@@ -97,7 +120,7 @@ def build(crates):
                        f'mkdir -p {HOME}/gen && cd {HOME}/gen && rm -rf {names} && tar xf - --no-same-owner', input=packed.getvalue())
     if unpacked.returncode:
         raise Unavailable(unpacked.stdout.decode(errors='replace').strip())
-    done = _docker('exec', '-w', HOME, CONTAINER, 'timeout', str(LIMIT), 'bazel', '--max_idle_secs=86400', 'build', '--curses=no',
+    done = _stoppable('timeout', str(LIMIT), 'bazel', '--max_idle_secs=86400', 'build', '--curses=no',
                    '--color=no', '--noshow_progress', '--keep_going', f'--jobs={JOBS}', f'--show_result={len(crates)}', *[f'//gen/{name}' for name in crates])
     log = done.stdout.decode(errors='replace')
     if done.returncode == 124:

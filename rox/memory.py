@@ -15,15 +15,18 @@ import subprocess
 from . import rattle
 
 FOLDER = pathlib.Path(os.environ.get('XDG_CACHE_HOME') or pathlib.Path.home() / '.cache') / 'rox'
-SOURCE = pathlib.Path(__file__).resolve().parent.parent.parent / 'rattle'
+READER = pathlib.Path(rattle.__file__).read_text()  # read once, so that an edit during a run can't mislabel its answers
 
 
-def version(source=SOURCE):
+def version():
     """What identifies the Rattle in use: its commit, each file changed since, and the compiler. Or None."""
     def git(*words):
         # Without optional locks, git writes nothing in that folder.
         return subprocess.run(['git', '--no-optional-locks', '-C', str(source), *words], capture_output=True, text=True, check=True).stdout
     try:
+        source = rattle.source()
+        if source is None:
+            return None
         parts = [git('rev-parse', 'HEAD')]
         changed = git('status', '--porcelain', '-z', '--untracked-files=all', '--no-renames').split('\0')
         for path in [source / entry[3:] for entry in changed if entry] + [source / 'rattle/build/rattle']:
@@ -35,7 +38,7 @@ def version(source=SOURCE):
 
 
 def _key(package, version):
-    parts = [version, rattle.BUILD, rattle.TACTIC, pathlib.Path(rattle.__file__).read_text(), json.dumps(asdict(package), sort_keys=True)]
+    parts = [version, rattle.BUILD, rattle.TACTIC, READER, json.dumps(asdict(package), sort_keys=True)]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 

@@ -10,6 +10,7 @@ import bisect
 import hashlib
 
 from . import explain, rattle, rules as rule_book
+from .conditions import as_module, settled
 from .crate import marked_name
 from .source import Copy, closing, functions, loops as loops_in, tokens, without_tests
 
@@ -49,6 +50,8 @@ class Verdict:
     panics: str = 'unknown'  # never, only when its rule says, may, or unknown
     reasons: list = field(default_factory=list)
     rules: list = field(default_factory=list)
+    id: str = ''  # its name, with `#2` and so on after the first of that name in a file
+    promise: dict | None = None  # what a person approves
     # Rattle assumes that the methods of a type parameter don't panic.
     assumes_type_parameters: bool = False
 
@@ -74,9 +77,11 @@ class Report:
 
 
 class File:
-    def __init__(self, name, whole):
+    def __init__(self, name, whole, features, is_root):
         self.name = name
-        self.text = without_tests(whole)
+        self.plain = without_tests(whole)
+        # The same length, so that a place in one is the same place in the other.
+        self.text = as_module(settled(self.plain, features), is_root)
         self.starts = [0] + [i + 1 for i, c in enumerate(self.text) if c == '\n']
         self.functions = functions(self.text)
         self.types = _types(self.text)
@@ -112,6 +117,25 @@ def _types(text):
     return found
 
 
+def ids(functions):
+    seen, found = {}, []
+    for function in functions:
+        seen[function.name] = seen.get(function.name, 0) + 1
+        found.append(function.name + (f'#{seen[function.name]}' if seen[function.name] > 1 else ''))
+    return found
+
+
+def outline(crate, name):
+    """The functions of one file, with their places in bytes. This proves nothing."""
+    file, text = File(name, crate.files[name], crate.features, name == crate.root), crate.files[name]
+    at = lambda offset: len(text[:offset].encode())
+    return {'format': 'rox-functions-1', 'proof': False, 'source': hashlib.sha256(text.encode()).hexdigest(),
+            'functions': [{'id': id, 'name': f.name.split('::')[-1], 'shown': f.name, 'bytes': [at(f.start), at(f.end)],
+                           'nameBytes': [at(f.name_at), at(f.name_at + len(f.name.split('::')[-1]))]}
+                          for f, id in zip(file.functions, ids(file.functions))],
+            'folder': str(crate.folder), 'file': name, 'files': sorted(crate.files)}
+
+
 def check(crate, build=rattle.build):
     return _Check(crate, build).run()
 
@@ -119,10 +143,11 @@ def check(crate, build=rattle.build):
 class _Check:
     def __init__(self, crate, build):
         self.crate, self.build = crate, build
-        self.files = {name: File(name, text) for name, text in crate.files.items()}
+        self.files = {name: File(name, text, crate.features, name == crate.root) for name, text in crate.files.items()}
         self.verdicts, self.rules, self.reasons = {}, {}, {}
         self.open = set()  # functions that may panic
         self.dropped = set()  # rules that aren't proved
+        self.const_eval = False
         self.each_type = False  # whether each type is marked for its derives, and not the crate
         self.partial = set()  # types whose derives we ask nothing of
         self.unmarked = set()  # functions that Rattle takes only without a mark
@@ -132,12 +157,12 @@ class _Check:
         for name, file in self.files.items():
             found, wrong = rule_book.read(file.text, file.functions, fields)
             self.report.refused += [Place(name, line, message) for line, message in wrong]
-            module = self._module(name)
-            for function in file.functions:
+            for function, id in zip(file.functions, ids(file.functions)):
                 key = name, function
                 self.rules[key] = found[function]
                 self.verdicts[key] = Verdict(name, function.name, file.line(function.start), file.line(function.end - 1),
-                                             rules=[RuleVerdict(r.line, r.text) for r in found[function]],
+                                             rules=[RuleVerdict(r.line, r.text) for r in found[function]], id=id,
+                                             promise=rule_book.promise(file.text, function, found[function], fields),
                                              assumes_type_parameters=function.generic)
         self.names = {self._module(name) + f.rattle: key for key in self.verdicts for name, f in [key] if f.rattle}
         self.report.functions = list(self.verdicts.values())
@@ -149,13 +174,18 @@ class _Check:
         return ''.join(part + '-' for part in marked_name(name, '')[:-3].split('/'))
 
     def run(self):
-        if any(self.files[name].text != text for name, text in self.crate.files.items()):
+        if any(self.files[name].plain != text for name, text in self.crate.files.items()):
             self.report.notes.append('Test code was left out.')
         key = 'c' + hashlib.sha256(f'{self.crate.folder}/{self.crate.root}'.encode()).hexdigest()[:12]
         plain, self.marked = key + '_safe', key + '_calm'
-        package = rattle.Package(self.crate.root, {n: f.text for n, f in self.files.items()}, self.crate.edition, self.crate.features)
+        package = rattle.Package(self.crate.root, {n: f.plain for n, f in self.files.items()}, self.crate.edition, self.crate.features)
         results = self.build({plain: package, self.marked: self._marked_package()})
         self.report.builds = 1
+        if any('const_eval' in problem.message for problem in results[plain].problems):
+            # Its constants run another crate's functions. That costs time, so we ask only when it is needed.
+            package.const_eval = self.const_eval = True
+            results = self.build({plain: package, self.marked: self._marked_package()})
+            self.report.builds += 1
         if not self._safety(results[plain]):
             return self.report
         result = results[self.marked]
@@ -202,7 +232,7 @@ class _Check:
         root_is_plain = self.crate.root in self.plain
         for name, file in self.files.items():
             if name in self.plain:
-                files[name] = file.text
+                files[name] = file.plain
                 continue
             root = name == self.crate.root
             marks = [(0, (ROOT + (DERIVES if not self.each_type else '') if root else '') + DIALECT)]
@@ -229,7 +259,7 @@ class _Check:
             self.copies['src/' + target] = file, copy
             files[target] = copy.text
         return rattle.Package(self.crate.root if root_is_plain else 'lib.rt', files, self.crate.edition, self.crate.features,
-                              self._invariants(given))
+                              self._invariants(given), self.const_eval)
 
     def _invariants(self, given):
         """The proof file that hands Rattle each loop's invariant. We keep which function each line is for."""

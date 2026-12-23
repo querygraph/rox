@@ -37,6 +37,7 @@ class Function:
     generic: bool  # whether it, or its impl, has type parameters
     rattle: str  # Rattle's name for it, or nothing if Rox can't tell
     owner: str  # the type that `self` has, or nothing
+    name_at: int = 0  # the offset of its name
 
 
 def tokens(text):
@@ -77,7 +78,7 @@ def closing(items, at):
     return len(items) - 1
 
 
-def _block(items, at):
+def body_or_end(items, at):
     """The index of the first `{` or `;` that no other bracket holds, or None."""
     while at < len(items):
         if items[at].kind == 'mark':
@@ -96,7 +97,7 @@ def without_tests(text):
     while i < len(items):
         words = [t.text for t in items[i:i + 7]]
         if words == ['#', '[', 'cfg', '(', 'test', ')', ']'] or words[:4] == ['#', '[', 'test', ']']:
-            end = _block(items, closing(items, i + 1) + 1)
+            end = body_or_end(items, closing(items, i + 1) + 1)
             if end is not None and items[end].text == '{':
                 end = closing(items, end)
             if end is not None:
@@ -117,8 +118,8 @@ def functions(text):
             word = items[at].text if items[at].kind == 'word' else ''
             following = items[at + 1] if at + 1 < stop else None
             if word == 'macro_rules':
-                at = closing(items, _block(items, at) or stop - 1)
-            elif word in ('impl', 'mod', 'trait') and (block := _block(items, at)) and items[block].text == '{':
+                at = closing(items, body_or_end(items, at) or stop - 1)
+            elif word in ('impl', 'mod', 'trait') and (block := body_or_end(items, at)) and items[block].text == '{':
                 end = closing(items, block)
                 name = _owner(items[at + 1:block], word)
                 known = prefix is not None and not (word == 'impl' and any(t.text == 'for' for t in items[at + 1:block]))
@@ -126,14 +127,14 @@ def functions(text):
                      prefix + (['impl', name] if word == 'impl' else [name]) if known else None, name if word == 'impl' else '')
                 at = end
             elif word == 'fn' and following and following.kind == 'word':
-                block = _block(items, at)
+                block = body_or_end(items, at)
                 if block is None:
                     return
                 if items[block].text == '{':
                     end = closing(items, block)
                     found.append(Function('::'.join(path + [following.text]), items[_first_word(items, at)].start, items[block].start,
                                           items[end].end, generic or _has_types(items[at + 2:block]),
-                                          '-'.join(prefix + [following.text]) if prefix is not None else '', owner))
+                                          '-'.join(prefix + [following.text]) if prefix is not None else '', owner, following.start))
                     walk(block + 1, end, path + [following.text], generic, None, '')
                     block = end
                 at = block

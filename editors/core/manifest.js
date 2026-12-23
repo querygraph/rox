@@ -1,0 +1,50 @@
+'use strict'
+
+// The parts of package.json that every extension on this core has. `own` is a tool's manifest.json.
+function manifest(own) {
+  const {id, name, extension, files = [], commands = [], settings = {}, ...rest} = own
+  const command = (key, title, icon, enablement) => ({command: id + '.' + key, title, category: name,
+    ...(icon ? {icon: '$(' + icon + ')'} : {}), ...(enablement ? {enablement: id + '.' + enablement} : {})})
+  const here = 'resourceScheme == file && resourceExtname == ' + extension + ' && isWorkspaceTrusted'
+  const view = 'view == ' + id + '.results && ' + id + '.'
+  return {
+    ...rest,
+    name: id,
+    engines: {vscode: '^1.93.0'},
+    categories: ['Programming Languages', 'Testing'],
+    extensionKind: ['workspace'],
+    activationEvents: ['onStartupFinished'],
+    main: './extension.js',
+    capabilities: {untrustedWorkspaces: {supported: false, description: name + ' runs local compilers and proof tools.'}, virtualWorkspaces: {supported: false}},
+    contributes: {
+      commands: [
+        command('verifyFunction', 'Verify Function', 'verified'),
+        command('selectFunction', 'Select Function to Verify…', 'list-selection'),
+        command('showResults', 'Show Verification Results'),
+        command('showOutput', 'Show Details'),
+        command('approveRule', 'Approve the Rule', 'thumbsup', 'canApprove'),
+        command('forgetRule', 'Forget the Approved Rule', 'trash', 'hasRule'),
+        command('cancel', 'Cancel Verification', 'debug-stop', 'running'),
+        ...commands],
+      menus: {
+        'editor/title': [{command: id + '.verifyFunction', when: here, group: 'navigation@55'}],
+        'editor/context': [
+          {command: id + '.verifyFunction', when: here, group: '1_modification@1'},
+          {command: id + '.selectFunction', when: here, group: '1_modification@2'}],
+        'view/title': [
+          {command: id + '.cancel', when: view + 'running', group: 'navigation'},
+          {command: id + '.approveRule', when: view + 'canApprove', group: 'navigation@1'}]
+      },
+      views: {explorer: [{id: id + '.results', name, when: id + '.active', visibility: 'visible'}]},
+      configuration: {title: name, properties: {
+        [id + '.executable']: {type: 'string', scope: 'machine', default: '',
+          description: 'Absolute path to a ' + id + ' executable. Leave empty to use the one in this extension.'},
+        [id + '.codeLens']: {type: 'boolean', default: true,
+          description: 'Show Verify links above functions. No proof starts until you ask for one.'},
+        ...settings}}
+    },
+    files: ['extension.js', 'adapter.js', 'core', ...files, 'README.md']
+  }
+}
+
+module.exports = {manifest}

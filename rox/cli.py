@@ -3,11 +3,12 @@
 import argparse
 import json
 import pathlib
+import signal
 import sys
 import time
 
 from . import crate as crates, memory, rattle
-from .check import check
+from .check import check, outline
 
 
 def label(verdict):
@@ -67,6 +68,18 @@ def show(report, texts, shown, seconds):
     print('This covers Rattle\'s build of the code, and not rustc\'s. Running out of stack or memory isn\'t covered.')
 
 
+def telling(build):
+    """A `build` that says which round it is on."""
+    count = 0
+
+    def told(crates):
+        nonlocal count
+        count += 1
+        print(json.dumps({'round': count}), file=sys.stderr, flush=True)
+        return build(crates)
+    return told
+
+
 def main():
     parser = argparse.ArgumentParser(prog='rox', description='Prove things about ordinary Rust, using Rattle and AnTT.')
     commands = parser.add_subparsers(dest='command', required=True)
@@ -76,12 +89,24 @@ def main():
     command.add_argument('path', type=pathlib.Path, help='an .rs file, or a folder with a src/lib.rs or src/main.rs')
     command.add_argument('--json', action='store_true', help='print a report for other tools')
     command.add_argument('--fresh', action='store_true', help='prove everything again, even what Rox remembers')
+    command.add_argument('--progress', action='store_true', help='print a JSON line on standard error before each build')
+    listing = commands.add_parser('functions', help='list the functions of a file, for an editor')
+    listing.add_argument('path', type=pathlib.Path)
+    for each in (command, listing):
+        each.add_argument('--visible', action='store_true', help='read a JSON object from standard input, with the text of files by full path, '
+                                                                 'and use it in place of what is saved')
     options = parser.parse_args()
     start = time.time()
     try:
-        crate = crates.find(options.path)
+        visible = json.load(sys.stdin) if options.visible else {}
+        crate = crates.find(options.path, visible)
+        if options.command == 'functions':
+            print(json.dumps(outline(crate, options.path.resolve().relative_to(crate.folder).as_posix()), ensure_ascii=False))
+            return 0
         rattle.start()
-        report = check(crate, rattle.build if options.fresh else memory.remembering())
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+        build = rattle.build if options.fresh else memory.remembering()
+        report = check(crate, telling(build) if options.progress else build)
     except (OSError, ValueError, rattle.Unavailable) as error:
         print(f'rox: {error}', file=sys.stderr)
         return 2

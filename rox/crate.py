@@ -17,28 +17,28 @@ class Crate:
     features: tuple = ()
 
 
-def find(path):
-    """The crate of a file, a folder or a Cargo.toml."""
-    path = path.resolve()
+def find(path, visible=None):
+    """The crate of a file, a folder or a Cargo.toml. `visible` has the text of files that an editor shows, by full path."""
+    path, visible = path.resolve(), visible or {}
     if path.name == 'Cargo.toml':
         path = path.parent
     if path.is_dir():
         root = next((path / 'src' / name for name in ('lib.rs', 'main.rs') if (path / 'src' / name).exists()), None)
         if root is None:
             raise FileNotFoundError(f'{path} has no src/lib.rs or src/main.rs.')
-        return _read(root, path)
+        return _read(root, path, visible)
     package = next((p for p in path.parents if (p / 'Cargo.toml').exists()), None)
     if package and path.is_relative_to(package / 'src') and path.relative_to(package / 'src').parts[0] != 'bin':
         for name in ('lib.rs', 'main.rs'):
             root = package / 'src' / name
             if root.exists():
-                crate = _read(root, package)
+                crate = _read(root, package, visible)
                 if path.relative_to(crate.folder).as_posix() in crate.files:
                     return crate
-    return _read(path, package)
+    return _read(path, package, visible)
 
 
-def _read(root, package):
+def _read(root, package, visible):
     crate = Crate(root.parent, root.name)
     if package and (package / 'Cargo.toml').exists():
         manifest = tomllib.loads((package / 'Cargo.toml').read_text())
@@ -50,7 +50,7 @@ def _read(root, package):
         name = path.relative_to(crate.folder).as_posix()
         if name in crate.files:
             return
-        text = path.read_bytes().decode('utf-8')
+        text = visible[str(path)] if str(path) in visible else path.read_bytes().decode('utf-8')
         crate.files[name] = text
         for module in modules(text):
             for child in (children / f'{module}.rs', children / module / 'mod.rs'):
