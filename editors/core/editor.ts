@@ -13,7 +13,7 @@ import * as snapshots from './snapshots.ts'
 import * as text from './text.ts'
 import type {Item} from './text.ts'
 import type {Adapter, Failure, Found, FunctionList, Options, Place, Problem, Result, Row, Snapshot} from './types.ts'
-import {checked, headline, summary, verdicts} from './verdicts.ts'
+import {checked, each, headline, summary, verdicts} from './verdicts.ts'
 import {Results} from './view.ts'
 
 /** A request to verify. It has no `id` until a function is chosen. */
@@ -166,17 +166,15 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
       message: where(id) === 'changed' ? 'The rule for ' + id + ' is not the one you approved.' : 'The rule you approved for ' + id + ' is gone.'}))]
   }
 
-  // The functions of the file itself. A check can also give those of others.
-  const listed = (now: Done<F>) => now.items.flatMap(item => Object.hasOwn(now.result.functions, item.id) ? [{...item, found: now.result.functions[item.id]}] : [])
-
   function showFile(now: Done<F>, reveal: boolean) {
-    const all = listed(now), {verdict, sentence} = summary(all.map(item => item.found))
-    const tops = all.map(({id, found}) => headline(found, where(id)))
+    // The functions of the file itself. A check can also give those of others.
+    const all = each(now.items, now.result.functions), {verdict, sentence} = summary(all.map(item => item.found))
+    const tops = all.map(({id, has, found}) => headline(found, has ? where(id) : 'none'))
     const icon = verdict === 'proved' && all.some(({id}) => ['changed', 'removed', 'unknown'].includes(where(id))) ? 'warning' : verdicts[verdict].icon
     now.title = '$(' + icon + ') ' + name + ': ' + now.shown + ' · ' + sentence
     report(problems(now), now.snapshot)
-    results.set([{label: now.shown, icon, detail: sentence, open: true, children: all.map(({id, shown}, i) =>
-      ({label: shown, icon: tops[i].icon, detail: tops[i].sentence, run: 'showFunction', arguments: [id]}))}, ...about(now)], reveal)
+    results.set([{label: now.shown, icon, detail: sentence, open: true, children: all.map(({id, shown, has}, i) =>
+      ({label: shown, icon: tops[i].icon, detail: tops[i].sentence, ...(has ? {run: 'showFunction', arguments: [id]} : {})}))}, ...about(now)], reveal)
     update()
     return {verdict, sentence, functions: Object.fromEntries(all.map(({id, found}) => [id, found.verdict]))}
   }

@@ -9,7 +9,7 @@ import {run} from '../process.ts'
 import * as snapshots from '../snapshots.ts'
 import * as text from '../text.ts'
 import type {Approval, FunctionList, Verdict} from '../types.ts'
-import {checked, headline} from '../verdicts.ts'
+import {checked, each, headline, summary} from '../verdicts.ts'
 
 test('the core names no language and no tool', async () => {
   const folder = path.join(import.meta.dirname, '..')
@@ -79,6 +79,13 @@ test('a rule that could not be read says nothing about its approval', () => {
   assert.deepEqual([standing(null, {digest: 'p'}), standing(null), standing(undefined, {digest: 'p'})], ['unknown', 'none', 'removed'])
   for (const verdict of ['proved', 'partial'] as const) assert.equal(headline({verdict, sentence: 'fine'}, 'unknown').sentence, 'approved rule not compared')
   for (const verdict of ['refuted', 'open', 'unknown'] as const) assert.equal(headline({verdict, sentence: 'as is'}, 'unknown').sentence, 'as is')
+})
+
+test('a function without a verdict counts, and a file with one is not proved', () => {
+  const fine = {verdict: 'proved', sentence: 'fine'} as const
+  const all = each([{id: 'a'}, {id: 'b'}, {id: 'toString'}], {a: fine, elsewhere: fine})
+  assert.deepEqual(all.map(({id, has, found}) => [id, has, found.verdict]), [['a', true, 'proved'], ['b', false, 'unknown'], ['toString', false, 'unknown']])
+  assert.deepEqual(summary(all.map(item => item.found)), {verdict: 'unknown', sentence: '1 of 3 proved'})
 })
 
 test('approvals keep the place and shape that Vox 0.7.2 gave them', () => {

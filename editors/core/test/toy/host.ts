@@ -126,6 +126,13 @@ export async function run() {
   assert.match(await execute('toy.approveRule'), /^[0-9a-f]{64}$/)
   assert.equal(await execute('toy.showFunction', 'none'), undefined)
 
+  // A function that the check says nothing about keeps the file from looking proved.
+  await fs.writeFile(path.join(folder, 'c.toy'), 'one = yes\ntwo = skip\n')
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(path.join(folder, 'c.toy')))
+  const some = await execute('toy.verifyFile')
+  assert.deepEqual([some.functions, some.title], [{one: 'proved', two: 'unknown'}, '$(question) Toy: c.toy · 1 of 2 proved'])
+  assert.equal(await execute('toy.showFunction', 'two'), undefined)
+
   assert.equal((await execute('toy.checkSetup')).ready, true)
   const example = await execute('toy.openExample')
   assert.equal(await fs.readFile(example, 'utf8'), 'one = yes\n')

@@ -27,6 +27,14 @@ export function checked<R extends Pick<Result, 'functions'>>(result: R, id: stri
   return result
 }
 
+// What a check says of each of these functions. One that it says nothing about counts too, or a file could look better than it is.
+export function each<I extends {id: string}, F extends Pick<Found, 'verdict' | 'sentence'>>(items: I[], functions: Record<string, F>) {
+  const missing: Pick<Found, 'verdict' | 'sentence'> = {verdict: 'unknown', sentence: 'no verdict'}
+  return items.map(item => {
+    const has = Object.hasOwn(functions, item.id)
+    return {...item, has, found: has ? functions[item.id] : missing}
+  })
+}
 
 // The verdict on several functions is the least good of theirs.
 export function summary(all: Pick<Found, 'verdict'>[]) {

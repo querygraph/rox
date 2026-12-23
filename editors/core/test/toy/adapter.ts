@@ -2,6 +2,7 @@
 
 // The smallest whole adapter. A line `name = body ; rule` is a function, and it is proved unless its body is `no`.
 // The rule can't be read if the body is `no`, or if it is `lost`.
+// The check says nothing about one whose body is `skip`.
 import fs from 'node:fs'
 import path from 'node:path'
 import type {ExtensionContext} from 'vscode'
@@ -35,7 +36,7 @@ export const adapter: Adapter<Outline, Line[], Judged> = {
   affectsOutline: file => path.basename(file) === 'toy.project',
   agrees: (snapshot, outline) => (snapshot.files['toy.project'] && hash(snapshot.files['toy.project'])) === outline.project,
   check: async ({snapshot}) => lines(snapshot.files[snapshot.file].toString()),
-  read: (found, {file}) => ({problems: [], rows: [], functions: Object.fromEntries(found.map(f => [f.name,
+  read: (found, {file}) => ({problems: [], rows: [], functions: Object.fromEntries(found.filter(f => f.body !== 'skip').map(f => [f.name,
     {verdict: f.body === 'no' ? 'open' : 'proved', sentence: f.body, place: {file, line: f.line}, rule: ['no', 'lost'].includes(f.body) ? null : f.rule, facts: {line: f.line}}]))}),
   rule(result, id) {
     const rule = result.functions[id]?.rule
