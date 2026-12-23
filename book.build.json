@@ -1,0 +1,28 @@
+{
+  "$schema": "../firstpair/publishing/book.build.schema.json",
+  "schemaVersion": 1,
+  "bookRoot": "docs/book",
+  "manuscript": "GUIDE.md",
+  "metadata": "docs/book/metadata.yaml",
+  "css": "docs/book/reader.css",
+  "headboardImage": "cover/rox-headboard.png",
+  "stem": "rox",
+  "version": { "source": "cargo", "file": "rox/Cargo.toml" },
+  "edition": "full",
+  "dist": "docs/book/dist",
+  "buildDir": "docs/book/build",
+  "primaryFormat": "typst",
+  "mobi": false,
+  "pandoc": { "reader": "gfm+smart", "tocDepth": 2, "numberSections": false },
+  "pdf": {
+    "coverImage": "cover/rox-cover.png",
+    "coverWidth": "7.333333in",
+    "coverHeight": "11in",
+    "args": ["--template=docs/book/layout.typ"]
+  },
+  "epub": {
+    "args": ["--epub-cover-image", "${repoRoot}/cover/rox-cover.png"],
+    "imprint": { "publisher": "First Pair Press", "publisherUrl": "https://firstpair.press" }
+  },
+  "html": { "splitLevel": 1 }
+}

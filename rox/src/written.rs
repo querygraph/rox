@@ -1,7 +1,7 @@
 //! What can be there without a word of its own: what `use other::*` brings, and what a macro's call holds.
 
 use crate::expand::{arms, expanded};
-use crate::source::{Token, closing, tokens};
+use crate::source::{Token, closing, is_import, tokens};
 use crate::without::{STD, Source, is, is_upper, parts, word};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,7 +62,7 @@ fn defined(files: &[Vec<Token>], found: &mut BTreeSet<String>) -> Option<Vec<Str
                 found.extend(name.map(|t| word(t).to_string()));
             } else if item.is_in(&["macro_rules", "proc_macro_derive"]) && i + 2 < items.len() {
                 found.insert(word(&items[i + 2]).to_string());
-            } else if item.is("use") {
+            } else if is_import(items, i) {
                 let end = (i..items.len()).find(|&at| items[at].is(";")).unwrap_or(items.len());
                 for part in parts(items, i + 1, end) {
                     let words: Vec<&str> = part.path.iter().filter(|t| t.is_word()).map(|t| word(t)).collect();
@@ -120,7 +120,9 @@ fn only_wraps(items: &[Token], mut at: usize, stop: usize, others: &BTreeSet<Str
             return false;
         }
         let end = closing(items, gives);
-        let is_same = match (&left(&items[at + 1..takes])[..], &left(&items[gives + 1..end])[..]) {
+        // It can take a condition first, as in `cfg_any! { #![any(a, b)] fn c() {} }`. An attribute of the items could choose among them.
+        let first = if items[at + 1].is("#") && is(items, at + 2, "!") { closing(items, at + 3) + 1 } else { at + 1 };
+        let is_same = match (&items[first.min(takes)..takes].iter().map(|t| t.text.as_str()).collect::<Vec<_>>()[..], &left(&items[gives + 1..end])[..]) {
             (["$", "(", "$", name, ":", "item", ")", "*"], ["$", "(", "$", given, ")", "*"]) => name == given,
             (["$", name, ":", "item"], ["$", given]) => name == given,
             (["$", "(", "$", name, ":", "item", ")", "*"], [other, "!", "{", "$", "(", "$", given, ")", "*", "}"]) => name == given && others.contains(*other),
@@ -137,6 +139,39 @@ fn only_wraps(items: &[Token], mut at: usize, stop: usize, others: &BTreeSet<Str
         at = end + 1 + usize::from(is(items, end + 1, ";"));
     }
     any
+}
+
+/// Of the macros that `wrappers` finds: whether each writes exactly the items that it gets, or nothing. Not those that add something.
+/// What a `cfg` turns off has to be gone from these files.
+pub fn hands_on(read: &[Vec<Token>], wrappers: &BTreeSet<String>) -> BTreeMap<String, bool> {
+    let mut found: BTreeMap<String, bool> = BTreeMap::new();
+    let definitions = || read.iter().flat_map(|items| (0..items.len()).filter(|&i| items[i].is("macro_rules") && i + 3 < items.len()).map(move |i| (items, i)));
+    // One can hand its items on to another.
+    for _ in 0..wrappers.len() {
+        let mut now: BTreeMap<String, Option<bool>> = BTreeMap::new();
+        for (items, at) in definitions().filter(|(items, i)| wrappers.contains(word(&items[i + 2]))) {
+            let does = arms(items, at + 3).and_then(|arms| {
+                let each: Vec<Option<bool>> = arms.iter().map(|(_, writes)| hands(writes, &found)).collect();
+                each.iter().all(|one| *one == each[0]).then_some(*each.first()?).flatten()
+            });
+            now.entry(word(&items[at + 2]).to_string()).and_modify(|other| *other = other.filter(|o| Some(*o) == does)).or_insert(does);
+        }
+        let now: BTreeMap<String, bool> = now.into_iter().filter_map(|(name, does)| Some((name, does?))).collect();
+        if now == found {
+            break;
+        }
+        found = now;
+    }
+    found
+}
+
+fn hands(writes: &[Token], others: &BTreeMap<String, bool>) -> Option<bool> {
+    match &writes.iter().map(|t| t.text.as_str()).collect::<Vec<_>>()[..] {
+        ["$", "(", "$", _, ")", "*"] | ["$", _] => Some(true),
+        ["$", "(", ")", "*"] | [] => Some(false),
+        [other, "!", "{", "$", "(", "$", _, ")", "*", "}"] => others.get(*other).copied(),
+        _ => None,
+    }
 }
 
 /// The words without the attributes.

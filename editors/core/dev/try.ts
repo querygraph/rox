@@ -31,6 +31,7 @@ function toy(folder: string) {
   compile(toyFolder, folder)
   const made = manifest(JSON.parse(fs.readFileSync(path.join(toyFolder, 'manifest.json'), 'utf8')))
   fs.writeFileSync(path.join(folder, 'package.json'), JSON.stringify({...made, main: './test/toy/extension.js'}))
+  fs.writeFileSync(path.join(folder, 'example.toy'), 'one = yes\n')
   // The tests are in the extension, because they share the adapter's module.
   return path.join(folder, 'test/toy/host.js')
 }

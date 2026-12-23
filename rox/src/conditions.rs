@@ -4,8 +4,9 @@
 //! spaces, so every line and column stays where it was. A `cfg` whose reach Rox can't tell stays, and then
 //! Rattle refuses the copy. The author's own files, which decide what is safe, keep every `cfg`.
 
-use crate::source::{Kind, Text, Token, before, blank, body_or_end, closing, says, tokens};
-use std::collections::BTreeSet;
+use crate::scripts::SET;
+use crate::source::{Kind, Text, Token, before, blank, body_or_end, closing, first_word, says, tokens};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn values(name: &str) -> &'static [&'static str] {
     match name {
@@ -56,9 +57,10 @@ fn holds(words: &mut &[Token], features: &[String]) -> Option<bool> {
     if says(words, 0, &["="]) {
         let value = words.get(1)?.text.trim_matches('"');
         *words = &words[2..];
-        return Some(if name == "feature" { features.iter().any(|f| f == value) } else { values(name).contains(&value) });
+        let is_set = || features.iter().any(|f| f.strip_prefix(SET).is_some_and(|set| set == format!("{name}=\"{value}\"")));
+        return Some(is_set() || if name == "feature" { features.iter().any(|f| f == value) } else { values(name).contains(&value) });
     }
-    Some(["true", "unix", "debug_assertions"].contains(&name))
+    Some(["true", "unix", "debug_assertions"].contains(&name) || features.iter().any(|f| f.strip_prefix(SET) == Some(name)))
 }
 
 /// The `>` for the `<` at `at`.
@@ -251,13 +253,62 @@ pub fn without_tests(text: &[char]) -> Text {
     cut
 }
 
+/// Macros of other crates that hand on every attribute that they are given.
+const PASS_ON: [&str; 1] = ["pin_project"];
+
+/// The `{` that this is directly in.
+pub fn around(items: &[Token], at: usize) -> Option<usize> {
+    let mut depth = 0;
+    (0..at).rev().find(|&i| {
+        let is_open = items[i].is("{");
+        depth += i32::from(items[i].is("}"));
+        depth -= i32::from(is_open);
+        is_open && depth < 0
+    })
+}
+
+/// Items that a macro only hands on, without the macro: `cfg_io! { mod a; }` is `mod a;`. If it writes nothing, they go.
+/// In a macro's call, the prover finds no file for a module, takes no contract, and can't say which item it refuses.
+pub fn unwrapped(text: &[char], hands_on: &BTreeMap<String, bool>) -> Text {
+    let (items, mut made, mut i) = (tokens(text), text.to_vec(), 0);
+    while i < items.len() {
+        // The name that a crate gives itself, and what kind of file it makes, say nothing about its code.
+        if says(&items, i, &["#", "!", "["]) && items.get(i + 3).is_some_and(|t| t.is_in(&["crate_name", "crate_type"])) {
+            blank(&mut made, items[i].start..items[closing(&items, i + 2)].end);
+        }
+        let is_call = items[i].is_word() && says(&items, i + 1, &["!"]) && items.get(i + 2).is_some_and(|t| t.is_in(&["(", "[", "{"]));
+        if items[i].is("macro_rules") && says(&items, i + 1, &["!"]) && i + 3 < items.len() {
+            i = closing(&items, i + 3);
+        } else if is_call {
+            let (end, is_plain) = (closing(&items, i + 2), i == 0 || items[i - 1].is_in(&[";", "{", "}"]));
+            match hands_on.get(&items[i].text).filter(|_| is_plain && end < items.len()) {
+                Some(writes) => {
+                    let last = if says(&items, end + 1, &[";"]) && !items[i + 2].is("{") { end + 1 } else { end };
+                    if *writes {
+                        blank(&mut made, items[i].start..items[i + 2].end);
+                        blank(&mut made, items[end].start..items[last].end);
+                        i += 2;
+                    } else {
+                        blank(&mut made, items[i].start..items[last].end);
+                        i = last;
+                    }
+                }
+                // Another macro can read it in its own way.
+                None => i = end,
+            }
+        }
+        i += 1;
+    }
+    made
+}
+
 /// The text without the parts whose `cfg` doesn't hold.
 pub fn settled(text: &[char], features: &[String], wrappers: &BTreeSet<String>) -> Text {
     let items = tokens(text);
     // The macro of that name, unless the file has its own.
     let own = (0..items.len()).any(|i| says(&items, i, &["macro_rules", "!", "cfg_if"]));
     let (mut made, mut i) = (text.to_vec(), 0);
-    let mut given = 0;
+    let (mut given, mut takes_attributes) = (0, false);
     while i < items.len() {
         if !own
             && says(&items, i, &["cfg_if", "!", "{"])
@@ -277,6 +328,8 @@ pub fn settled(text: &[char], features: &[String], wrappers: &BTreeSet<String>) 
             && says(&items, i + 1, &["!"])
             && items.get(i + 2).is_some_and(|t| t.is_in(&["(", "[", "{"]))
         {
+            takes_attributes =
+                if i < given { takes_attributes && PASS_ON.contains(&items[i].text.as_str()) } else { PASS_ON.contains(&items[i].text.as_str()) };
             given = given.max(closing(&items, i + 2));
         }
         let inner = says(&items, i, &["#", "!"]);
@@ -292,7 +345,17 @@ pub fn settled(text: &[char], features: &[String], wrappers: &BTreeSet<String>) 
             continue;
         }
         let opening = i + 1 + usize::from(inner);
-        if i < given || !items[i].is("#") || !says(&items, opening, &["["]) || !items.get(opening + 1).is_some_and(|t| t.is_in(&["cfg", "cfg_attr"])) {
+        // These macros take any attributes and hand them on. Another could choose what it writes by how many there are.
+        let adds_nothing = || {
+            let end = closing(&items, opening);
+            let mut words = items.get(opening + 3..end).unwrap_or_default();
+            takes_attributes && items[opening + 1].is("cfg_attr") && !words.iter().any(|t| t.is("$")) && holds(&mut words, features) == Some(false)
+        };
+        if !items[i].is("#")
+            || !says(&items, opening, &["["])
+            || !items.get(opening + 1).is_some_and(|t| t.is_in(&["cfg", "cfg_attr"]))
+            || i < given && !adds_nothing()
+        {
             i += 1;
             continue;
         }
@@ -320,6 +383,22 @@ pub fn settled(text: &[char], features: &[String], wrappers: &BTreeSet<String>) 
             continue;
         }
         if inner {
+            // `#![cfg(..)]` is about all that it is in: the file, or the module around it.
+            if is_on {
+                blank(&mut made, items[i].start..items[end].end);
+            } else if let Some(open) = around(&items, i) {
+                // A module goes whole, since even an empty one hides another of its name. In a function, `rustc` takes the function away.
+                if open >= 2 && items[open - 2].is("mod") {
+                    let close = closing(&items, open);
+                    blank(&mut made, before(&items, first_word(&items, open - 2))..items[close].end);
+                    i = close;
+                }
+                i += 1;
+                continue;
+            } else {
+                blank(&mut made, 0..text.len());
+                return made;
+            }
             i = end + 1;
             continue;
         }
@@ -415,6 +494,8 @@ pub fn as_module(text: &[char], is_root: bool, libraries: &[String]) -> Text {
             blank(&mut made, token.start..items[closing(&items, i + 1)].end); // a `.rt` file has no attributes for other tools
         } else if says(&items, i, &["extern", "crate"]) && is_library(i + 2) && says(&items, i + 3, &[";"]) {
             blank(&mut made, before(&items, i)..items[i + 3].end);
+        } else if says(&items, i, &["extern", "crate"]) && is_library(i + 2) && says(&items, i + 3, &["as", "std", ";"]) {
+            blank(&mut made, before(&items, i)..items[i + 5].end); // `std` has all that `core` has
         } else if token.is_in(&["core", "alloc"]) && says(&items, i + 1, &["::"]) && !own.contains(&token.text.as_str()) {
             let of_crate = i >= 2 && items[i - 1].is("::") && items[i - 2].is("crate") && !(i >= 3 && items[i - 3].is("::")) && libraries.contains(&token.text);
             if of_crate {

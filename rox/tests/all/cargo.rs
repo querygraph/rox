@@ -93,6 +93,27 @@ fn what_needs_a_crate_that_rattle_refuses_is_left_out() {
     assert!(run(&glob).refused[0].message.contains("could bring in any name"));
 }
 
+/// One crate that takes Rattle too long doesn't cost the project its answer.
+#[test]
+fn what_needs_a_crate_that_is_too_slow_is_left_out() {
+    let top = Folder::default();
+    package(&top, "low", "pub fn a() {}\npub fn slow() {}", "");
+    let app = package(&top, "app", "pub fn b() {}\npub fn c() { low::a() }", LOW);
+    let build = |crates: &Crates| {
+        let answer = |slow: bool| if slow { rox::rattle::Verdict { late: true, ..Default::default() }.explained() } else { yes() };
+        Ok(crates.iter().map(|(name, each)| (name.clone(), answer(format!("{each:?}").contains("slow")))).collect())
+    };
+    lock(&app);
+    let report = check(Arc::new(find(&app, &Default::default()).unwrap()), &build, false, false).unwrap();
+    assert_eq!(safe(&report), ["yes, if", "unknown"]);
+    assert!(report.notes[0].starts_with("Rattle gives no verdict on low 0.1.0. Rattle needs more than 5 minutes"), "{}", report.notes[0]);
+    // The project itself has no other answer than that.
+    package(&top, "low", "pub fn a() {}", "");
+    let own = package(&top, "own", "pub fn slow() {}", LOW);
+    lock(&own);
+    assert_eq!(check(Arc::new(find(&own, &Default::default()).unwrap()), &build, false, false).unwrap_err().0, rox::rattle::late());
+}
+
 /// Rattle reads most of `low`, and `app` keeps what doesn't need the rest.
 #[test]
 fn a_crate_that_lost_an_item_is_still_there() {
@@ -158,4 +179,21 @@ fn two_versions_and_a_name_of_our_own() {
         assert!(!last.is_empty() && last.iter().all(|each| each.files.values().any(|text| text.contains(said))), "{last:?}");
         assert_eq!([&last[0].uses["low"].called, &last[0].uses["other"].called], ["low", "low_2_0_0_beta"]);
     }
+}
+
+/// `A` loses `Default`, and with that what `low` gives every type that has it.
+#[test]
+fn what_another_crate_gave_a_type() {
+    let top = Folder::default();
+    package(&top, "low", "pub trait Via { fn k(&self) {} }\nimpl<T: Default> Via for T {}\nimpl<T> Via for &T {}", "");
+    let code = "use low::Via;\npub struct A;\nimpl Default for A { type Odd; }\npub fn g(r: &A) { r.k() }\npub fn h(r: &A) { r.m() }";
+    let app = package(&top, "app", code, LOW);
+    let build = |crates: &Crates| {
+        let answer = |odd: bool| if odd { no(vec![problem("no such type", "src/lib.rs", 3, 27)]) } else { yes() };
+        Ok(crates.iter().map(|(name, each)| (name.clone(), answer(format!("{each:?}").contains("Odd")))).collect())
+    };
+    lock(&app);
+    let report = check(Arc::new(find(&app, &Default::default()).unwrap()), &build, false, false).unwrap();
+    let of = |name: &str| report.functions.iter().find(|f| f.id == name).map(|f| f.safe).unwrap();
+    assert_eq!((of("g"), of("h")), ("unknown", "yes, if"));
 }

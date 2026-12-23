@@ -125,6 +125,10 @@ export interface Adapter<L extends FunctionList = FunctionList, R = unknown, F e
   /** `undefined` says that there is no rule, and `null` that it couldn't be read. */
   rule?(result: Result<F>, id: string): Rule | null | undefined
   commands?(tools: Tools<F>): void
+  /** Makes the tools ready to use, and says what is there. An error says what is missing. */
+  setup?(ask: {options: Options, signal: AbortSignal, progress: (message: string) => void}): Promise<Row[]>
+  /** A file in the extension, to try things on. The person gets a copy. */
+  example?: string
   affectsOutline?(filename: string): boolean
   agrees?(snapshot: Snapshot, outline: L): boolean
   dispose?(): void

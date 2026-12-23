@@ -115,9 +115,28 @@ export async function run() {
   await until(async () => (await check('first'))?.verdict === 'proved', 'the outline was not renewed')
   assert(seen.outlines > before)
 
+  // A whole file has no one rule to approve. From its list, a person gets to each function.
+  await fs.writeFile(path.join(folder, 'b.toy'), 'left = yes ; big\nright = no\n')
+  const both = await vscode.workspace.openTextDocument(path.join(folder, 'b.toy'))
+  await vscode.window.showTextDocument(both)
+  const whole = await execute('toy.verifyFile')
+  assert.deepEqual([whole.verdict, whole.functions, whole.title], ['open', {left: 'proved', right: 'open'}, '$(circle-slash) Toy: b.toy · 1 of 2 proved'])
+  assert.equal(await execute('toy.approveRule'), undefined, 'a rule was approved that nobody saw')
+  assert.equal(await execute('toy.showFunction', 'left'), '$(verified-filled) Toy: left · yes')
+  assert.match(await execute('toy.approveRule'), /^[0-9a-f]{64}$/)
+  assert.equal(await execute('toy.showFunction', 'none'), undefined)
+
+  assert.equal((await execute('toy.checkSetup')).ready, true)
+  const example = await execute('toy.openExample')
+  assert.equal(await fs.readFile(example, 'utf8'), 'one = yes\n')
+  await fs.writeFile(example, 'mine = yes\n')
+  await execute('toy.openExample')
+  assert.equal(await fs.readFile(example, 'utf8'), 'mine = yes\n', 'the example was written over')
+
   const closed = seen.disposed
   await vscode.workspace.getConfiguration('toy').update('loud', true, vscode.ConfigurationTarget.Global)
   await until(() => seen.disposed > closed, 'the adapter was not closed')
+  assert.deepEqual(await execute('toy.checkSetup'), {ready: false, message: 'Too loud.'})
   await fs.writeFile(path.join(folder, 'success'), '')
 }
 

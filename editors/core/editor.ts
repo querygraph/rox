@@ -1,5 +1,6 @@
 // Everything about verifying in an editor that isn't about one language. An adapter supplies the rest.
 // types.ts says what an adapter has, and test/toy/adapter.ts is the smallest one.
+import {constants} from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {performance} from 'node:perf_hooks'
@@ -12,11 +13,11 @@ import * as snapshots from './snapshots.ts'
 import * as text from './text.ts'
 import type {Item} from './text.ts'
 import type {Adapter, Failure, Found, FunctionList, Options, Place, Problem, Result, Row, Snapshot} from './types.ts'
-import {checked, headline} from './verdicts.ts'
+import {checked, headline, summary, verdicts} from './verdicts.ts'
 import {Results} from './view.ts'
 
 /** A request to verify. It has no `id` until a function is chosen. */
-interface Attempt {file: string, id?: string, shown: string, abort: AbortController, running: boolean}
+interface Attempt {file: string, id?: string, shown: string, whole: boolean, abort: AbortController, running: boolean}
 
 /** The check that the editor shows. It has a result once it is done. */
 interface State<F extends Found> extends Attempt {
@@ -24,6 +25,7 @@ interface State<F extends Found> extends Attempt {
   snapshot: Snapshot
   capture: () => Promise<Snapshot>
   title: string
+  items: Item[]
   watches?: vscode.FileSystemWatcher[]
   timer?: NodeJS.Timeout
   result?: Result<F>
@@ -69,8 +71,9 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
   const register = (key: string, f: (...args: any[]) => unknown) => subscribe(commands.registerCommand(id + '.' + key, f))
 
   const isDone = (now: State<F>): now is Done<F> => !!now.result
-  const rule = () => state?.result && adapter.rule?.(state.result, state.id)
-  const approved = () => state && approvals.get(state.file, state.id)
+  // For a whole file, there is no one rule to read and approve.
+  const rule = () => state?.result && !state.whole ? adapter.rule?.(state.result, state.id) : undefined
+  const approved = () => state && !state.whole ? approvals.get(state.file, state.id) : undefined
   // One check can give many functions a verdict, and each has its own approval.
   const where = (id: string) => standing(state?.result && adapter.rule?.(state.result, id), state && approvals.get(state.file, id))
 
@@ -163,14 +166,31 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
       message: where(id) === 'changed' ? 'The rule for ' + id + ' is not the one you approved.' : 'The rule you approved for ' + id + ' is gone.'}))]
   }
 
+  // The functions of the file itself. A check can also give those of others.
+  const listed = (now: Done<F>) => now.items.flatMap(item => Object.hasOwn(now.result.functions, item.id) ? [{...item, found: now.result.functions[item.id]}] : [])
+
+  function showFile(now: Done<F>, reveal: boolean) {
+    const all = listed(now), {verdict, sentence} = summary(all.map(item => item.found))
+    const tops = all.map(({id, found}) => headline(found, where(id)))
+    const icon = verdict === 'proved' && all.some(({id}) => ['changed', 'removed', 'unknown'].includes(where(id))) ? 'warning' : verdicts[verdict].icon
+    now.title = '$(' + icon + ') ' + name + ': ' + now.shown + ' · ' + sentence
+    report(problems(now), now.snapshot)
+    results.set([{label: now.shown, icon, detail: sentence, open: true, children: all.map(({id, shown}, i) =>
+      ({label: shown, icon: tops[i].icon, detail: tops[i].sentence, run: 'showFunction', arguments: [id]}))}, ...about(now)], reveal)
+    update()
+    return {verdict, sentence, functions: Object.fromEntries(all.map(({id, found}) => [id, found.verdict]))}
+  }
+
+  const about = (now: Done<F>): Row[] => [
+    {label: now.snapshot.dirty ? 'Unsaved snapshot' : 'Saved source', icon: 'file-code', detail: now.seconds.toFixed(1) + ' s'}, ...now.result.rows]
+
   function show(now: Done<F>, reveal = true) {
     const found = now.result.functions[now.id], top = headline(found, where(now.id))
     now.title = '$(' + top.icon + ') ' + name + ': ' + now.shown + ' · ' + top.sentence
     report(problems(now), now.snapshot)
     results.set([{label: now.shown, icon: top.icon, detail: found.sentence, place: found.place},
       ...ruleRows(now), ...(found.rows || []),
-      {label: now.snapshot.dirty ? 'Unsaved snapshot' : 'Saved source', icon: 'file-code', detail: now.seconds.toFixed(1) + ' s'},
-      ...now.result.rows], reveal)
+      ...about(now)], reveal)
     update()
   }
 
@@ -180,7 +200,7 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
       placeHolder: 'Choose a function to verify', matchOnDescription: true}))?.item
   }
 
-  async function verify(pick: boolean, uri?: vscode.Uri, version?: number, requested?: string) {
+  async function verify(pick: boolean, uri?: vscode.Uri, version?: number, requested?: string, whole = false) {
     // A link carries its own place, since the focus can be in another group.
     const active = window.activeTextEditor
     const editor = uri && active?.document.fileName !== uri.fsPath ?
@@ -189,14 +209,14 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
     if (!editor || !isSource(doc)) return void window.showInformationMessage('Open a local ' + adapter.extension + ' file first.')
     if (version !== undefined && version !== doc.version) return void window.showInformationMessage('The file changed. Choose a function again.')
     const mine = ++ticket, at = doc.version, selection = editor.selection
-    const attempt: Attempt = {file: doc.fileName, id: requested, shown: requested || 'the file', abort: new AbortController(), running: true}
+    const attempt: Attempt = {file: doc.fileName, id: requested, shown: requested || 'the file', whole, abort: new AbortController(), running: true}
     const current = () => mine === ticket && !attempt.abort.signal.aborted && doc.version === at && !doc.isClosed
     let started = performance.now()
     try {
       const {data, items} = await outline.get(doc)
       if (!current()) return
       if (!items.length) throw Error(name + ' finds no function in this file.')
-      let item = requested ? items.find(f => f.id === requested) :
+      let item = whole ? items[0] : requested ? items.find(f => f.id === requested) :
         !pick && text.atSelection(items, doc.offsetAt(selection.start), doc.offsetAt(selection.end))
       if (requested && !item) throw Error('That function has changed. Verify again.')
       if (!item) {
@@ -216,7 +236,8 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
       const snapshot = await capture()
       if (!current()) return
       reset()
-      const now: State<F> = Object.assign(attempt, {id: item.id, shown: item.shown, snapshot, capture, title: '$(sync~spin) ' + name + ': Checking ' + item.shown})
+      const shown = whole ? path.basename(doc.fileName) : item.shown
+      const now: State<F> = Object.assign(attempt, {id: item.id, shown, items, snapshot, capture, title: '$(sync~spin) ' + name + ': Checking ' + shown})
       state = now
       now.watches = [...new Set([...snapshot.watched].map(file => path.dirname(file)))].map(folder => {
         const watch = workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), '*'))
@@ -224,10 +245,10 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
         return watch
       })
       update()
-      results.set([{label: 'Checking ' + item.shown, icon: 'loading~spin'}], true)
-      log.appendLine('Checking ' + snapshot.file + ' · ' + item.shown)
+      results.set([{label: 'Checking ' + shown, icon: 'loading~spin'}], true)
+      log.appendLine('Checking ' + snapshot.file + (whole ? '' : ' · ' + shown))
       const raw = await window.withProgress({location: vscode.ProgressLocation.Notification,
-        title: name + ' · Verifying ' + item.shown, cancellable: true}, async (progress, token) => {
+        title: name + ' · Verifying ' + shown, cancellable: true}, async (progress, token) => {
         const listener = token.onCancellationRequested(() => { if (state === attempt) reset('Verification cancelled') })
         const say = (message: string) => {
           if (state !== attempt) return
@@ -244,8 +265,13 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
       const result = checked(adapter.read(raw, snapshot, item.id), item.id)
       const found = result.functions[item.id]
       const done: Done<F> = Object.assign(now, {result, running: false, seconds: (performance.now() - started) / 1000})
-      log.appendLine('  ' + found.sentence + ' · ' + done.seconds.toFixed(1) + ' s')
       keepComparing(done, FIRST)
+      if (whole) {
+        const all = showFile(done, true)
+        log.appendLine('  ' + all.sentence + ' · ' + done.seconds.toFixed(1) + ' s')
+        return {...all, title: done.title, problems: problems(done), seconds: done.seconds}
+      }
+      log.appendLine('  ' + found.sentence + ' · ' + done.seconds.toFixed(1) + ' s')
       show(done)
       return {id: item.id, verdict: found.verdict, sentence: found.sentence, rule: standing(rule(), approved()),
         title: done.title, digest: rule()?.digest, problems: problems(done), facts: found.facts, seconds: done.seconds}
@@ -262,7 +288,8 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
           {label: 'Show details', icon: 'output', run: 'showOutput'}], true)
         update()
       }
-      window.showWarningMessage(name + ' · ' + message, 'Show details').then(choice => { if (choice) log.show(true) })
+      window.showWarningMessage(name + ' · ' + message, 'Show details', ...(adapter.setup ? ['Check setup'] : []))
+        .then(choice => choice === 'Check setup' ? commands.executeCommand(id + '.checkSetup') : choice && log.show(true))
       return {id: attempt.id, verdict: 'unknown', message, problems: error.problems || []}
     } finally {
       if (state === attempt && attempt.running) reset('Source changed · verify again')
@@ -284,6 +311,50 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
     {dispose: () => { state?.watches?.forEach(watch => watch.dispose()); clearTimeout(state?.timer); state?.abort.abort(); adapter.dispose?.() }})
   register('verifyFunction', (...args: [uri?: vscode.Uri, version?: number, requested?: string]) => verify(false, ...args))
   register('selectFunction', () => verify(true))
+  register('verifyFile', () => verify(false, undefined, undefined, undefined, true))
+  // From the list of a whole file to one function, with its rule and its reasons.
+  register('showFunction', async (key: string) => {
+    const now = state, item = now?.items.find(item => item.id === key)
+    if (!now || !isDone(now) || !item || !Object.hasOwn(now.result.functions, key)) return
+    Object.assign(now, {id: key, shown: item.shown, whole: false})
+    show(now)
+    const {place} = now.result.functions[key]
+    if (place) await commands.executeCommand(id + '.goToSource', place)
+    return now.title
+  })
+  register('checkSetup', async () => {
+    if (!adapter.setup) return
+    if (state?.running) return void window.showInformationMessage('Wait until the verification ends, or cancel it first.')
+    reset()
+    const abort = new AbortController()
+    try {
+      const rows = await window.withProgress({location: vscode.ProgressLocation.Notification, title: name + ' · Checking the setup', cancellable: true}, (progress, token) => {
+        token.onCancellationRequested(() => abort.abort())
+        return adapter.setup!({options: options(), signal: abort.signal, progress: message => { progress.report({message}); log.appendLine('  ' + message) }})
+      })
+      if (!state) results.set([{label: name + ' is ready', icon: 'pass', open: true, children: rows}], true)
+      window.showInformationMessage(name + ' is ready.', ...(adapter.example ? ['Open an example'] : []))
+        .then(choice => { if (choice) commands.executeCommand(id + '.openExample') })
+      return {ready: true, rows}
+    } catch (thrown) {
+      if (abort.signal.aborted) return
+      const message = (thrown as Failure).message.slice(0, 450)
+      log.appendLine(message)
+      if (!state) results.set([{label: name + ' isn\'t ready', icon: 'error', detail: message, tooltip: message}, {label: 'Check again', icon: 'refresh', run: 'checkSetup'}], true)
+      window.showWarningMessage(name + ' · ' + message, 'Show details').then(choice => { if (choice) log.show(true) })
+      return {ready: false, message}
+    }
+  })
+  // A copy that the person can change. It stays as they left it.
+  register('openExample', async () => {
+    if (!adapter.example) return
+    const folder = path.join(context.globalStorageUri.fsPath, 'example'), target = path.join(folder, path.basename(adapter.example))
+    await fs.mkdir(folder, {recursive: true})
+    await fs.copyFile(path.join(context.extensionPath, adapter.example), target, constants.COPYFILE_EXCL)
+      .catch((error: Failure) => { if (error.code !== 'EEXIST') throw error })
+    await window.showTextDocument(await workspace.openTextDocument(target))
+    return target
+  })
   register('approveRule', async () => {
     const now = state, current = rule()
     if (!now || !current || !['new', 'changed'].includes(standing(current, approved()))) return

@@ -1,7 +1,7 @@
 //! One file of a crate, with its functions and what Rox marks in it.
 
 use crate::Unavailable;
-use crate::conditions::{as_module, libraries, settled, without_tests};
+use crate::conditions::{as_module, libraries, settled, unwrapped, without_tests};
 use crate::krate::Crate;
 use crate::rules::sha256;
 use crate::source::{Function, Text, closing, first_word, functions, get, string, tokens};
@@ -22,7 +22,7 @@ impl File {
     pub fn new(name: &str, whole: &[char], of: &Crate) -> File {
         let plain = without_tests(whole);
         let brought = get(&of.files, &of.root).map(|root| libraries(root)).unwrap_or_default();
-        let text = as_module(&settled(&plain, &of.features, of.wrappers()), name == of.root, &brought);
+        let text = as_module(&unwrapped(&settled(&plain, &of.features, of.wrappers()), of.hands_on()), name == of.root, &brought);
         let after_lines = text.iter().enumerate().filter(|(_, c)| **c == '\n').map(|(i, _)| i + 1);
         File { name: name.to_string(), starts: std::iter::once(0).chain(after_lines).collect(), functions: functions(&text), types: types(&text), plain, text }
     }

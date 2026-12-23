@@ -4,6 +4,7 @@
   "extension": ".toy",
   "publisher": "test",
   "version": "0.0.1",
+  "offers": ["verifyFile", "checkSetup", "openExample"],
   "commands": [{"command": "toy.drop", "title": "Drop", "category": "Toy"}],
   "settings": {"toy.loud": {"type": "boolean", "default": false}}
 }

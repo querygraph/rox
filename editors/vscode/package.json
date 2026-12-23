@@ -2,7 +2,7 @@
   "publisher": "querygraph",
   "displayName": "Rox for Rust",
   "description": "Ask whether a Rust function is safe, whether it can panic, and whether it keeps its rules.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -84,6 +84,21 @@
         "category": "Rox",
         "icon": "$(debug-stop)",
         "enablement": "rox.running"
+      },
+      {
+        "command": "rox.verifyFile",
+        "title": "Verify Every Function in This File",
+        "category": "Rox"
+      },
+      {
+        "command": "rox.checkSetup",
+        "title": "Check Setup",
+        "category": "Rox"
+      },
+      {
+        "command": "rox.openExample",
+        "title": "Open an Example",
+        "category": "Rox"
       }
     ],
     "menus": {
@@ -104,6 +119,11 @@
           "command": "rox.selectFunction",
           "when": "resourceScheme == file && resourceExtname == .rs && isWorkspaceTrusted",
           "group": "1_modification@2"
+        },
+        {
+          "command": "rox.verifyFile",
+          "when": "resourceScheme == file && resourceExtname == .rs && isWorkspaceTrusted",
+          "group": "1_modification@3"
         }
       ],
       "view/title": [
@@ -152,6 +172,11 @@
           "type": "boolean",
           "default": false,
           "description": "Also run the functions that may panic, on small and extreme values, to find an input that shows it. This runs the code in the file, without access to the network or to write files on a Mac. A crate that uses files, the network or processes is never run."
+        },
+        "rox.buildScripts": {
+          "type": "boolean",
+          "default": false,
+          "description": "First have Cargo run the build scripts, and check the code that they choose. This runs code of every crate that the project uses, as any build does."
         }
       }
     }
@@ -160,6 +185,7 @@
     "extension.js",
     "adapter.js",
     "core",
+    "example",
     "tool",
     "README.md"
   ]

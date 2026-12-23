@@ -94,6 +94,16 @@ export async function run() {
   assert.equal(last.verdict, 'partial', JSON.stringify(last))
   assert.match(problems().map(p => p.message).join(), /subtraction may go below zero, when `a < b`/)
 
+  // A new person's way in: the setup, the example, and the whole file at once.
+  const ready = await execute('rox.checkSetup')
+  assert.equal(ready.ready, true, JSON.stringify(ready))
+  assert.match(await execute('rox.openExample'), /tank\.rs$/)
+  const whole = await execute('rox.verifyFile')
+  assert.deepEqual(whole.functions, {room: 'proved', fill: 'proved', percent: 'partial'}, JSON.stringify(whole))
+  assert.equal(whole.title, '$(warning) Rox: tank.rs · 2 of 3 proved')
+  assert.match(await execute('rox.showFunction', 'percent'), /safe, may panic/)
+  await vscode.window.showTextDocument(doc)
+
   // Only when asked, Rox runs the code to show a panic.
   await vscode.workspace.getConfiguration('rox').update('examples', true, vscode.ConfigurationTarget.Global)
   const shown = await until(async () => { const r = await check('careless'); return r?.verdict === 'partial' && r }, 'no verdict with examples')

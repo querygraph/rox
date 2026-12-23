@@ -108,8 +108,10 @@ fn macros_and_attributes() {
     assert_eq!(asides("macro_rules! put { () => { serde::load() } } fn f() { put!() } fn g() {}"), ["f"]);
     assert_eq!(asides("use serde::load; fn f(x: u8) { println!(\"{load}\") } fn g() {}"), ["f"]);
     check_with("tokio", "", "#[tokio::main] async fn main() {} fn f() {}", "fn f() {}", &[]);
-    let code = "use tracing::instrument; #[instrument] fn a() {} #[inline] fn f() {}";
-    check_with("tracing", "pub fn instrument() {}", code, "#[inline] fn f() {}", &[]);
+    // This one only rewrites the body, so who calls `a` can stay. With `impl` in its type, the function needs its body.
+    let code = "use tracing::instrument; #[instrument(skip(x))] fn a(x: u8) {} fn b() { a(1) } #[tracing::instrument] fn c() -> impl Iterator { [].iter() }";
+    check_with("tracing", "", code, "fn a(x: u8) {} fn b() { a(1) }", &["a"]);
+    check_with("other", "", "use other::instrument; #[instrument] fn a() {} fn f() {}", "fn f() {}", &[]);
     check_with("magic", "", "use magic::magic; #[magic] fn a() {} #[magic] struct A; fn f() {}", "fn f() {}", &[]);
     check("#![no_std] use serde::Value; fn f() {}", "#![no_std] fn f() {}", &[]);
 }
@@ -147,7 +149,7 @@ fn a_refused_item_goes_with_what_needs_it() {
     // An impl takes its type along, since a call on that could now mean something else.
     let code = "struct W(u8); struct K; impl Deref for W { type Target = §str; } struct Has { w: W } fn makes() -> Has { loop {} } fn uses() { makes(); } impl K { fn fine(&self) {} }";
     assert_eq!(left(code).unwrap(), "struct K; fn uses() { makes(); } impl K { fn fine(&self) {} } -uses");
-    // An impl for a built-in type takes the crate's own trait along, with all that calls its methods.
+    // One for a built-in type takes all that calls its methods, which could find another.
     let code = "trait Kebab { type O; fn kebab(&self) -> Self::O; } impl Kebab for str { type O = String; fn kebab(&self) -> §Self::O { loop {} } } fn a() { \"\".kebab(); } fn kebab() {} fn b() { kebab() }";
     assert_eq!(left(code).unwrap(), "fn a() { \"\".kebab(); } fn kebab() {} fn b() { kebab() } -a");
     // One header, one constant, and one method.
@@ -221,16 +223,29 @@ fn a_macro_for_a_lost_type() {
 fn a_refused_comparison() {
     let rest = "fn f(a: B, b: [u8; 1]) -> bool { a == b[..] } fn g(a: B) { a.eq(&a) } fn h(a: B) { a.lt(&a) }";
     let of = |header: &str, more: &str| left(&format!("struct B; {more} {header} {{ fn eq(&self, other: §&[u8]) -> bool {{ true }} }} {rest}"));
-    for header in ["impl PartialEq<[u8]> for B", "impl PartialEq<B> for [u8]", "impl core::cmp::PartialEq<B> for str", "impl PartialEq<Vec<u8>> for B"] {
+    for header in [
+        "impl PartialEq<[u8]> for B",
+        "impl PartialEq<B> for [u8]",
+        "impl core::cmp::PartialEq<B> for str",
+        "impl PartialEq<Vec<u8>> for B",
+        "impl PartialEq<&[u8]> for B",
+    ] {
         assert_eq!(of(header, "").unwrap(), format!("struct B; {rest} -g"), "{header}");
     }
     // These arguments can turn into another type, and another trait can have that name.
-    for header in
-        ["impl PartialEq<&[u8]> for B", "impl PartialEq<Box<u8>> for B", "impl<T> PartialEq<T> for B", "impl PartialEq<Alias> for B", "impl PartialEq for B"]
-    {
+    for header in [
+        "impl PartialEq<&mut [u8]> for B",
+        "impl PartialEq<Box<u8>> for B",
+        "impl<T> PartialEq<T> for B",
+        "impl PartialEq<Alias> for B",
+        "impl PartialEq for B",
+    ] {
         assert!(!of(header, "").is_some_and(|left| left.contains("struct B")), "{header}");
     }
-    assert!(!of("impl PartialEq<[u8]> for B", "trait PartialEq<T: ?Sized> { fn eq(&self, other: &T) -> bool; }").is_some_and(|left| left.contains("struct B")));
+    assert!(
+        !of("impl PartialEq<[u8]> for B", "trait PartialEq<T: ?Sized> { fn eq(&self, other: &T) -> bool; } impl PartialEq<u8> for B {}")
+            .is_some_and(|left| left.contains("struct B"))
+    );
 }
 
 #[test]
@@ -248,7 +263,8 @@ fn a_name_that_std_lacks() {
 
 #[test]
 fn rox_stops_where_a_refused_item_could_be_missed() {
-    let of = |before: &str| left(&format!("{before} trait T {{ fn m(&self); }} impl T for str {{ fn m(§&self) {{ x }} }}"));
+    // This one could decide what a bare number is, so the trait goes.
+    let of = |before: &str| left(&format!("{before} trait T {{ fn m(&self); }} impl T for i32 {{ fn m(§&self) {{ x }} }}"));
     assert_eq!(of("").unwrap(), "");
     assert_eq!(of("mod own; pub use own::T;").unwrap(), "mod own;");
     // The trait here hides one that a `*` brings in, but not in a file that has only the `*`.
@@ -357,12 +373,12 @@ fn an_impl_of_a_trait_with_only_constants() {
     assert_eq!(of("impl Zero for B", ""), "trait Zero { const ZERO: Self; } struct B; fn f(b: B) {}");
     assert!(of("impl<T: Zero> Zero for Wrapping<T>", "").contains("fn f(b: B)"));
     // Another impl can turn on it.
-    assert!(!of("impl Zero for B", "trait Loud { fn len(&self); } impl<T: Zero> Loud for T { fn len(&self) {} }").contains("struct B"));
+    assert!(!of("impl Zero for B", "trait Loud { fn len(&self); } impl<T: Zero> Loud for T { fn len(&self) {} } impl<T> Loud for &&T {}").contains("struct B"));
     // A bare number could become another type, unless the trait goes too.
     let gone = of("impl Zero for Wrapping<i32>", "fn g(w: Wrapping<u8>) {}");
     assert!(gone.contains("fn g") && !gone.contains("trait Zero"));
     assert!(of("impl Zero for Wrapping<u8>", "fn g(w: Wrapping<u8>) {}").contains("fn g"));
-    assert!(!of("impl Zero for B", "trait Zero { const ZERO: Self; fn len(&self); }").contains("struct B"));
+    assert!(!of("impl Zero for B", "trait Zero { const ZERO: Self; fn len(&self); } impl<T> Zero for &T {}").contains("struct B"));
 }
 
 /// `#[cfg(test)]` has nothing to do with a lost `test`, and `x.load()` can't be the function.
@@ -468,6 +484,15 @@ fn a_macro_of_another_crate() {
     };
     assert_eq!(of("", "show::show"), Some(1));
     assert_eq!(of("use show::show;", "show"), Some(1));
+    assert_eq!(of("use show::show as other;", "other"), Some(1));
+    assert_eq!(of("macro_rules! __own { ($t:ty) => { pub fn made(a: $t) {} } } use crate::__own as own;", "own"), Some(1));
+    assert_eq!(of("#[macro_use] extern crate show;", "show"), Some(1));
+    assert_eq!(of("extern crate show;", "show"), None);
+    // `safe` is only a keyword before `fn` and the like.
+    assert_eq!(of("macro_rules! safe { ($t:ty) => { pub fn made(a: $t) {} } }", "safe"), Some(1));
+    // One that calls itself for each type.
+    let many = "macro_rules! each { () => {}; ($t:ident $($more:ident)*) => { pub fn made(a: $t) {} each!{$($more)*} } } each!{A A A A A A A A A A A A A A A A A A A A A A A A A}";
+    assert_eq!(of(many, "each"), Some(1));
     assert_eq!(of("", "unknown::show"), None);
 }
 
@@ -484,4 +509,296 @@ fn an_operator_of_a_built_in_type() {
     assert_eq!(of("").unwrap(), "struct Span(u8);  fn f(s: Span) {}".replace("  ", " "));
     // Unless a span turns into something else by itself, or the crate has its own `Mul`.
     assert_eq!(of("trait Mul<T> {} trait Mul<T> { fn x(); }").map(|left| left.contains("trait")), Some(false));
+}
+
+#[test]
+fn a_module_that_a_macro_writes() {
+    let code = "macro_rules! m { ($n:ident, $t:ty) => { pub mod $n { use super::*; pub fn make(a: $t) {} impl Kept { pub fn go(&self) {} } } }; } m!(inner, serde::Value); struct Kept; fn f() { inner::make() } fn g(k: Kept) { k.go() } fn h() {}";
+    assert_eq!(left_of(code, Lost::default(), "serde", SERDE).unwrap().1, ["f", "g"]);
+    assert!(left_of(&code.replace("use super", "pub use super"), Lost::default(), "serde", SERDE).is_none());
+}
+
+#[test]
+fn a_group_of_imports_goes_with_its_path() {
+    let of = |code: &str| left_of(code, Lost::default(), "serde", "pub fn a() {} pub fn b() {} pub mod c { pub fn d() {} }").unwrap().0;
+    assert_eq!(of("use { serde::{a, b}, std::fmt }; fn f() {}"), "use { std::fmt }; fn f() {}");
+    assert_eq!(of("use std::{fmt, io}; use { std::fs, serde::{a, c::{d}} }; fn f() {}"), "use std::{fmt, io}; use { std::fs, }; fn f() {}");
+    assert_eq!(of("use { serde::{a, b} }; fn f() {}"), "fn f() {}");
+}
+
+#[test]
+fn documentation_from_a_missing_macro() {
+    let of = |code: &str| left_of(code, Lost::default(), "serde", "").unwrap().0;
+    assert_eq!(of("#![doc = serde::docs!()] #![no_std] #[doc = serde::docs!()] #[inline] fn f() {}"), "#![no_std] #[inline] fn f() {}");
+}
+
+/// Only the file with the call has to have the trait in scope.
+#[test]
+fn a_macro_calls_a_method_for_another_file() {
+    let rules = text("macro_rules! step { ($s:ident) => { $s.next_u32() } } macro_rules! jump { ($s:ident) => { step!($s) } }");
+    let one = text("use serde::Rng; fn f(a: A) { jump!(a) } fn g() {}");
+    let other = text("fn h(a: A) { jump!(a) }");
+    let missing = [("serde".to_string(), vec![("serde".to_string(), text("pub trait Rng { fn next_u32(&self); }"))])];
+    let found = without(&[("lib.rs", &rules), ("one.rs", &one), ("other.rs", &other)], &missing, &[], Lost::default()).unwrap();
+    assert_eq!(found.asides.into_iter().map(|(file, _)| file).collect::<Vec<_>>(), ["one.rs"]);
+}
+
+/// A module of this crate can have the name of a function that another crate lost.
+#[test]
+fn a_module_is_no_lost_function() {
+    let of = |root: &str| {
+        let root = text(root);
+        let style = text("pub struct Kept; pub fn make() {}");
+        let other = text("use serde::style; fn f() { style() } fn g() { style::x() }");
+        let missing = [("serde".to_string(), vec![("serde".to_string(), text("pub fn style() {}"))])];
+        let found = without(&[("lib.rs", &root), ("style.rs", &style), ("other.rs", &other)], &missing, &[], Lost::default()).unwrap();
+        (found.cuts[0].1.len(), found.asides.into_iter().map(|(file, _)| file).collect::<Vec<_>>())
+    };
+    let lost = ["other.rs", "other.rs"].map(String::from).to_vec();
+    assert_eq!(of("mod style; mod other; pub use style::*; use crate::style::Kept; fn h(k: Kept) { style::make() }"), (0, lost.clone()));
+    // Here it is the function.
+    assert_eq!(of("mod style; mod other; pub use other::*; fn h() { style() }").1.len(), 3);
+}
+
+#[test]
+fn an_own_module_with_the_name_of_a_standard_one() {
+    let root = text("mod core; use core::made; fn f() { made() } fn g() {}");
+    let core = text("pub fn made(v: serde::Value) {}");
+    let missing = [("serde".to_string(), vec![("serde".to_string(), text(SERDE))])];
+    let found = without(&[("lib.rs", &root), ("core.rs", &core)], &missing, &[], Lost::default()).unwrap();
+    assert_eq!((found.cuts[0].1.len(), found.asides.len()), (1, 1));
+}
+
+#[test]
+fn a_macro_given_by_name() {
+    let code = "macro_rules! load { ($x:expr) => { serde::load($x) } } macro_rules! call { ($m:ident) => { $m!(1) } } fn f() { call!(load) } fn g(load: u8) -> u8 { load }";
+    assert_eq!(asides(code), ["f"]);
+}
+
+/// Rattle's `std` lacks most of `std::os`. Each of its traits takes its own methods along, and nothing else.
+#[test]
+fn a_refused_import_from_the_system() {
+    let of = |code: &str| left(code);
+    let code = "use std::os::unix::§process::CommandExt; fn f(c: &mut Command) { c.uid(1); } fn g(c: &mut Command) { c.spawn(); }";
+    assert_eq!(of(code).unwrap(), "fn f(c: &mut Command) { c.uid(1); } fn g(c: &mut Command) { c.spawn(); } -f");
+    assert_eq!(of("use std::os::unix::§net::SocketAddr; fn f(a: SocketAddr) {} fn g() {}").unwrap(), "fn g() {}");
+    // One that Rox doesn't know stays, and then the report says where Rattle stopped.
+    assert_eq!(of("use std::os::unix::§net::NewExt; fn g() {}").unwrap(), "use std::os::unix::net::NewExt; fn g() {}");
+}
+
+/// The place that a path leads to decides whether a name is a module there.
+#[test]
+fn a_function_in_a_module_of_its_name() {
+    let missing = [("serde".to_string(), vec![("serde".to_string(), text(SERDE))])];
+    let of = |files: &[(&str, &str)]| {
+        let texts: Vec<_> = files.iter().map(|(name, code)| (*name, text(code))).collect();
+        let files: Vec<(&str, &[char])> = texts.iter().map(|(name, text)| (*name, text.as_slice())).collect();
+        let found = without(&files, &missing, &[], Lost::default()).unwrap();
+        (found.cuts.last().unwrap().1.len(), found.asides.len())
+    };
+    let lazy = ("a/lazy.rs", "pub fn lazy(v: serde::Value) {}");
+    assert_eq!(
+        of(&[("lib.rs", "mod a;"), ("a/mod.rs", "mod lazy; mod user;"), lazy, ("a/user.rs", "use super::lazy::lazy as made; fn f() { made() }")]),
+        (1, 1)
+    );
+    // Both have the name, and this passes the function on.
+    assert_eq!(
+        of(&[("lib.rs", "mod a;"), ("a/lazy.rs", "pub fn lazy(v: serde::Value) {}"), ("a/mod.rs", "mod lazy; pub use self::lazy::lazy; fn f() {}")]),
+        (1, 0)
+    );
+    assert_eq!(
+        of(&[
+            ("a/lazy.rs", "pub fn lazy(v: serde::Value) {}"),
+            ("a/mod.rs", "mod lazy; pub use self::lazy::lazy;"),
+            ("lib.rs", "mod a; pub use self::a::lazy;")
+        ]),
+        (1, 0)
+    );
+    // This is the module, though a function of its name is lost.
+    let user = ("a/user.rs", "use super::lazy; fn f() { lazy::lazy() } fn g() { lazy::other() }");
+    assert_eq!(of(&[("lib.rs", "mod a;"), ("a/mod.rs", "mod lazy; mod user;"), lazy, user]), (0, 1));
+}
+
+/// `use<T>` in a type is no import, so what follows it says nothing about where a name comes from.
+#[test]
+fn a_use_in_a_type() {
+    let code = "trait Goes { fn go(&self); } impl<S: serde::Value> Goes for S { fn go(&self) {} } fn f<T>(t: T) -> impl Sized + use<T> { serde::load(); Kind::Goes } fn g() {}";
+    let (left, asides) = left_of(code, Lost::default(), "serde", SERDE).unwrap();
+    assert_eq!((left.as_str(), asides.len()), ("fn g() {}", 0));
+}
+
+/// A name that only macros get is no trait, if none of those macros writes one with it.
+#[test]
+fn names_that_macros_get() {
+    let source = "macro_rules! a { ($n:ident) => { pub trait $n {} } } macro_rules! b { ($n:ident) => { a!($n); } } macro_rules! c { ($n:ident) => { pub struct $n; } } b!(OneTrait); c!(AType); #[data(AMarker = 1)] pub fn f() {} use std::io; pub use io::{IoSlice, Read};";
+    let of = |name: &str| left_of(&format!("use serde::{name}; fn f() {{}}"), Lost::default(), "serde", source).map(|(left, _)| left);
+    for name in ["AType", "AMarker", "IoSlice"] {
+        assert_eq!(of(name).as_deref(), Some("fn f() {}"), "{name}");
+    }
+    for name in ["OneTrait", "Read", "Unheard"] {
+        assert_eq!(of(name), None, "{name}");
+    }
+}
+
+#[test]
+fn an_import_of_a_module_that_went() {
+    let missing = [("serde".to_string(), vec![("serde".to_string(), text(SERDE))])];
+    let root = text("macro_rules! on { ($($i:item)*) => { $($i)* serde::items!(); } } on! { mod task; } mod user;");
+    let task = text("pub struct Kept;");
+    let user = text("use crate::task; fn f(a: task::Kept) {} fn g() {}");
+    let found = without(&[("lib.rs", &root), ("task.rs", &task), ("user.rs", &user)], &missing, &[], Lost::default());
+    // Rox may stop here, but can't leave an import of what isn't there.
+    assert!(found.is_err() || found.unwrap().cuts[2].1.len() == 2);
+}
+
+/// Whether a type is one that never turns into another by itself has to be looked up in all files.
+#[test]
+fn an_operator_of_a_type_from_another_file() {
+    let code = "impl<'a> PartialEq<Value> for &'a str { fn eq(&self, b: &Value) -> bool { true } } fn f() {}";
+    let of = |value: &str| {
+        let found = without(&[("lib.rs", &text(code)), ("value.rs", &text(value))], &[], &[("lib.rs".to_string(), 0)], Lost::default());
+        found.map(|found| (found.cuts[0].1.len(), found.cuts[1].1.len(), found.asides.len())).ok()
+    };
+    assert_eq!(of("pub enum Value { A }"), Some((1, 0, 0)));
+    assert_eq!(of("pub type Value = Box<str>;"), None);
+    let refers = |to: &str| {
+        left(&format!("struct A; §impl<'a> PartialEq<{to}> for A {{ fn eq(&self, b: &{to}) -> bool {{ true }} }} fn f(a: A) {{}}"))
+            .unwrap()
+            .contains("struct A")
+    };
+    assert_eq!(["&'a str", "&[u8]", "&String", "&mut [u8]", "&[u8; 4]"].map(refers), [true, true, false, false, false]);
+}
+
+/// A name that Rattle's `std` doesn't have goes with what needs it. A trait goes with its methods, if Rox knows them.
+#[test]
+fn any_name_that_std_lacks() {
+    let rest = "fn f() { find() } fn g(a: A) { a.alloc() } fn h() {}";
+    let of = |import: &str| left(&format!("extern crate std; {import} {rest}"));
+    let gone = |aside: &str| Some(format!("extern crate std; {rest}{aside}"));
+    assert_eq!(of("use core::str::§find;"), gone(" -f"));
+    assert_eq!(of("pub use self::std::sync::§find;"), gone(" -f"));
+    assert_eq!(of("use std::os::unix::§thread::{find, RawPthread};"), gone(" -f"));
+    assert_eq!(of("use std::alloc::§GlobalAlloc;"), gone(" -g"));
+    assert_eq!(of("use std::ascii::§AsciiExt;"), gone(""));
+    // A trait that Rox can't tell the methods of, and all of a module, stay, and then there is no answer.
+    for import in ["use std::io::Write;", "use std::io::prelude::*;"] {
+        assert!(of(&import.replacen("use ", "use §", 1)).unwrap().contains(import), "{import}");
+    }
+}
+
+/// Rattle names a place in the macro that wrote what it can't read. Then all that the macro writes goes.
+#[test]
+fn a_refused_place_in_a_macro() {
+    let rules = "macro_rules! all { ($t:ident) => { struct $t; §impl Odd for $t {} } }";
+    let found = left(&format!("{rules} all!(A); fn f(a: A) {{}} fn g() {{ all!(B); }} fn h() {{}}")).unwrap();
+    assert_eq!(found, format!("{} fn g() {{ all!(B); }} fn h() {{}} -g", rules.replace('§', "")));
+}
+
+/// Another crate can't call what isn't public, so it loses nothing by that. This crate does.
+#[test]
+fn what_another_crate_loses() {
+    let of = |code: &str| {
+        let code = format!("{code} fn f(v: V) {{ v.push(1) }}");
+        let found = without_from(
+            &[("a.rs", &text(&code.replace('§', "")))],
+            &[],
+            &[("a.rs".to_string(), code.chars().position(|c| c == '§').unwrap())],
+            Lost::default(),
+            &|_| vec![],
+        );
+        let found = found.unwrap_or_else(|stop| panic!("{}", stop.why));
+        let passed = found.lost.passed_on();
+        (found.asides.len(), passed.own_methods.len() + passed.traits.len() + passed.methods.len())
+    };
+    assert_eq!(of("struct A; impl A { pub fn push(&self, §b: B) {} }"), (1, 1));
+    for vis in ["", "pub(crate) ", "pub(in crate::a) "] {
+        assert_eq!(of(&format!("struct A; impl A {{ {vis}fn push(&self, §b: B) {{}} }}")), (1, 0), "{vis}");
+        assert_eq!(of(&format!("{vis}trait T: §Odd {{ fn push(&self); }}")), (1, 0), "{vis}");
+    }
+    assert_eq!(of("pub trait T: §Odd { fn push(&self); }"), (1, 1));
+}
+
+/// Two files can each have a macro of one name, and a call means the one that it has at hand.
+#[test]
+fn two_macros_of_one_name() {
+    let of = |own: &str| {
+        let files = [
+            ("a.rs", format!("{own} make!(A); fn f() {{ a() }} fn g() {{ b() }}")),
+            ("b.rs", "macro_rules! make { ($a:ident $b:ident) => { fn b() {} } }".to_string()),
+        ];
+        let texts: Vec<_> = files.iter().map(|(name, code)| (*name, text(code))).collect();
+        let texts: Vec<(&str, &[char])> = texts.iter().map(|(name, text)| (*name, text.as_slice())).collect();
+        without_from(&texts, &[("serde".to_string(), vec![])], &[], Lost::default(), &|_| vec![]).map(|found| found.asides.len())
+    };
+    assert_eq!(of("macro_rules! make { ($a:ident) => { fn a(x: serde::$a) {} } }"), Ok(1));
+}
+
+/// If a call could mean either of two macros, what both write is lost.
+#[test]
+fn a_macro_that_could_be_another() {
+    let of = |here: &str, there: &str| {
+        let code = format!("trait Own {{ fn f(&self); }} trait Two {{ fn f(&self); }} impl<T> Two for &T {{}} struct A; fn g(r: &A) {{ r.f() }} {here}");
+        let at = code.chars().position(|c| c == '§').unwrap();
+        let (here, there) = (text(&code.replace('§', "")), text(there));
+        let found = without_from(&[("a.rs", &here), ("b.rs", &there)], &[], &[("a.rs".to_string(), at)], Lost::default(), &|_| vec![]).unwrap();
+        let g = code.find("g(r").unwrap();
+        found.asides.contains(&("a.rs".to_string(), g)) || found.cuts.iter().flat_map(|(_, cuts)| cuts).any(|(start, end)| (*start..*end).contains(&g))
+    };
+    let writes = "macro_rules! all { ($t:ident) => { impl Own for $t {} } }";
+    let none = "macro_rules! all { ($t:ident) => {} }";
+    assert!(of(&format!("{writes} §all!(A);"), ""));
+    assert!(of(&format!("{writes} §all!(A); mod t {{ {none} }}"), ""));
+    assert!(of(&format!("{writes} §all!(A);"), "use crate::o::none as all; macro_rules! none { ($t:ident) => {} }"));
+    assert!(of(&format!("{writes} §all!(A);"), "use other::none as all;"));
+    assert!(!of("macro_rules! all { ($t:ident) => {} } §all!(A);", ""));
+}
+
+/// A crate that this one uses lost an impl of `Own`, so `r.k()` could find another `k`.
+#[test]
+fn a_trait_lost_elsewhere() {
+    let code = "use a::Own; trait Via { fn k(&self); } impl<T: Own> Via for T { fn k(&self) {} } fn g(r: &A) { r.k() } fn h(r: &A) { r.m() }";
+    let before = Lost { gone: [("Own".to_string(), "*".to_string(), "*".to_string())].into(), ..Lost::default() };
+    let found = without_from(&[("a.rs", &text(code))], &[], &[], before, &|_| vec![]).unwrap();
+    let at = |name: &str| ("a.rs".to_string(), code.find(name).unwrap());
+    assert!(found.asides.contains(&at("g(r")) && !found.asides.contains(&at("h(r")));
+    assert!(found.lost.passed_on().gone.iter().any(|(name, ..)| name == "Via"));
+}
+
+/// Rox can't see another crate's macro here, so it can't say what goes.
+#[test]
+fn a_macro_that_could_be_another_crates() {
+    let of = |lead: &str| left(&format!("{lead} macro_rules! all {{ ($t:ident) => {{}} }} struct A; §all!(A);"));
+    assert_eq!(of("use other::all;"), None);
+    let of_glob = |lead: &str, theirs: &str| {
+        let code = text(&format!("{lead} mod m; struct A; all!(A);"));
+        let at = code.iter().collect::<String>().find("all!").unwrap();
+        let ours = text("macro_rules! all { ($t:ident) => {} }");
+        let others = |name: &str| if name == "other" { vec![("other".to_string(), text(theirs))] } else { vec![] };
+        without_from(&[("a.rs", &code), ("m.rs", &ours)], &[], &[("a.rs".to_string(), at)], Lost::default(), &others).is_ok()
+    };
+    for lead in ["use other::*;", "#[macro_use] extern crate other;"] {
+        assert!(!of_glob(lead, "macro_rules! all { ($t:ident) => { impl Own for $t {} } }"), "{lead}");
+        assert!(of_glob(lead, "macro_rules! some { () => {} }"), "{lead}");
+    }
+    assert!(of("").is_some());
+}
+
+/// A field, the end of a range and a function of another crate can have the name of a lost method.
+#[test]
+fn what_only_looks_like_a_method() {
+    let of = |code: &str| {
+        let lost =
+            Lost { methods: ["key".to_string()].into(), outside: vec![("low".to_string(), Default::default())].into_iter().collect(), ..Lost::default() };
+        left_of(code, lost, "none", "").unwrap().1
+    };
+    let fine = ["&a.key", "for _ in 0..key {}", "a.key = 1", "low::key()", "use low::key; key()", "use low::{key, other}; key()"];
+    for body in fine {
+        assert_eq!(of(&format!("fn f(a: A, key: u8) {{ {body} }}")), [""; 0], "{body}");
+    }
+    for body in ["a.key()", "a.key::<u8>()", "A::key(a)", "<A>::key(a)", "low::A::key(a)", "m::key(a)", "{ use low::other; } A::key(a)"] {
+        assert_eq!(of(&format!("fn f(a: A) {{ {body} }}")), ["f"], "{body}");
+    }
+    // `low` can also be a type here, or what a macro is given.
+    assert_eq!(of("struct low; fn f(a: low) { low::key(a) }"), ["f"]);
+    assert_eq!(of("use other::A as low; fn f(a: low) { low::key(a) }"), ["f"]);
 }

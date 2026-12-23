@@ -1,7 +1,8 @@
 //! What Rox reads in a file: functions, conditions and rules.
 
-use rox::conditions::{as_module, libraries, settled, without_tests};
+use rox::conditions::{as_module, libraries, settled, unwrapped, without_tests};
 use rox::file::outline;
+use rox::krate::Crate;
 use rox::krate::{Visible, find};
 use rox::rules::{likely_measure, promise, read, structs};
 use rox::source::{Copy, functions, loops, string, text};
@@ -113,6 +114,16 @@ fn what_belongs_to_an_item_goes_with_it() {
     );
     let made = as_module(&text("#[cfg(x)] #[macro_use] extern crate std; use a::b;"), true, &[]);
     assert_eq!(squeezed(&made), "use a::b;");
+    let made = as_module(&text("extern crate core as std; use std::fmt; extern crate core as other;"), true, &[]);
+    assert_eq!(squeezed(&made), "use std::fmt; extern crate core as other;");
+}
+
+#[test]
+fn a_condition_on_a_whole_file() {
+    assert_eq!(settle("#![allow(x)]\n#![cfg(feature = \"a\")]\nuse a::b; fn f() {}", &[]), "");
+    assert_eq!(settle("#![cfg(feature = \"a\")]\nuse a::b; fn f() {}", &["a"]), "use a::b; fn f() {}");
+    assert_eq!(settle("fn g() {} mod m { #![cfg(windows)] fn f() {} } fn h() {}", &[]), "fn g() {} fn h() {}");
+    assert_eq!(settle("fn g() {} mod m { #![cfg(unix)] fn f() {} } fn h() {}", &[]), "fn g() {} mod m { fn f() {} } fn h() {}");
 }
 
 #[test]
@@ -193,7 +204,6 @@ fn conditions_that_stay() {
         "macro_rules! m { ($w:literal) => { #[cfg(target_os = $w)] fn a() {} } }",
         "m!(u8 #[cfg(unix)]);",
         "m! { #[cfg(windows)] fn a() {} #[cfg(windows)] b c; }",
-        "#![cfg(windows)] fn a() {}",
         "#[cfg(version(\"1.2\"))] fn a() {}",
         "#[cfg(",
     ] {
@@ -387,6 +397,14 @@ fn modules_for_other_targets() {
     folder.write("Cargo.toml", "[package]\nname = \"a\"\nedition = \"2024\"\n");
     let names: Vec<String> = rox::krate::find(&root, &Default::default()).unwrap().files.into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["lib.rs", "ours.rs", "plain.rs"]);
+
+    // Also in a macro that hands on what it gets.
+    let code = "macro_rules! on { ($($i:item)*) => { $(#[cfg(unix)] $i)* } } macro_rules! off { ($($i:item)*) => { $(#[cfg(windows)] $i)* } }
+        on! { mod ours; #[cfg_attr(unix, path = \"plain.rs\")] mod sys; } off! { mod theirs; }";
+    folder.write("src/lib.rs", code);
+    let of = rox::krate::find(&root, &Default::default()).unwrap();
+    let names: Vec<&str> = of.files.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!((names, of.places), (vec!["lib.rs", "ours.rs", "plain.rs"], vec![("plain.rs".to_string(), "sys.rt".to_string())]));
 }
 
 /// `#[path]` gives a module a file of another name. Its marked copy goes where Rattle looks for the module.
@@ -424,7 +442,7 @@ fn a_module_beside_src() {
 /// Rattle would look for the file of a module that is off. The attribute mustn't fall to the next item.
 #[test]
 fn a_module_that_is_off_is_not_looked_for() {
-    let shown = |code: &str| rox::krate::without_off_modules(&rox::source::text(code), &["b".to_string()]).iter().collect::<String>();
+    let shown = |code: &str| rox::krate::without_off_modules(&rox::source::text(code), &["b".to_string()], &Default::default()).iter().collect::<String>();
     let code = "#[cfg(feature = \"a\")]\npub(crate) mod a;\n#[cfg(feature = \"b\")]\nmod b;\nmod c { fn f() {} }\n#[cfg(windows)] /* w */ mod w;\nfn d() {}\n";
     let made = shown(code);
     assert_eq!(made.split_whitespace().collect::<Vec<_>>().join(" "), "#[cfg(feature = \"b\")] mod b; mod c { fn f() {} } fn d() {}");
@@ -468,5 +486,44 @@ fn a_condition_in_what_a_macro_gets() {
 #[test]
 fn an_off_module_goes_with_all_before_it() {
     let code = "fn a() {}\n/// B\n#[cfg(windows)]\n#[allow(x)]\npub(in crate::a) mod b;\n#[cfg(windows)] pub(crate) mod c; pub mod d;";
-    assert_eq!(squeezed(&rox::krate::without_off_modules(&text(code), &[])), "fn a() {} pub mod d;");
+    assert_eq!(squeezed(&rox::krate::without_off_modules(&text(code), &[], &Default::default())), "fn a() {} pub mod d;");
+}
+
+#[test]
+fn a_wrapper_comes_off() {
+    let macros = "macro_rules! on { ($($i:item)*) => { $(#[cfg(feature = \"a\")] #[cfg_attr(docsrs, doc(cfg(feature = \"a\")))] $i)* } }
+        macro_rules! off { ($($i:item)*) => { $(#[cfg(not(feature = \"a\"))] $i)* } }
+        macro_rules! both { ($($i:item)*) => { on! { $($i)* } } }
+        macro_rules! more { ($($i:item)*) => { $(#[inline] $i)* } }";
+    let of = Crate { features: vec!["a".to_string()], files: vec![("lib.rs".to_string(), text(macros))], ..Crate::default() };
+    let left = |code: &str| {
+        let made = unwrapped(&settled(&text(code), &of.features, of.wrappers()), of.hands_on());
+        assert_eq!(made.len(), code.chars().count());
+        string(&made).split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(left("on! { mod a; on! { fn f() {} } } fn g() {}"), "mod a; fn f() {} fn g() {}");
+    assert_eq!(left("#![crate_name = \"a\"] #![crate_type = \"rlib\"] #![allow(b)] fn f() {}"), "#![allow(b)] fn f() {}");
+    assert_eq!(left("on!(mod a;); both! { mod b; } off! { mod c; } mod d;"), "mod a; mod b; mod d;");
+    assert_eq!(
+        left("pin_project! { #[cfg_attr(docsrs, doc(cfg(feature = \"b\")))] struct A { #[cfg(feature = \"b\")] a: u8 } }"),
+        "pin_project! { struct A { #[cfg(feature = \"b\")] a: u8 } }"
+    );
+    // One that chooses what it writes by its attributes, one that takes only some items, and one that another crate brings.
+    assert_eq!(left("pick! { #[cfg_attr(docsrs, inline)] 1 }"), "pick! { #[cfg_attr(docsrs, inline)] 1 }");
+    let with = |code: &str| Crate { files: vec![("lib.rs".to_string(), text(code))], ..Crate::default() };
+    assert!(with("macro_rules! some { ($(#[cfg(windows)] $i:item)*) => { $($i)* } }").hands_on().is_empty());
+    let on = "macro_rules! on { ($($i:item)*) => { $($i)* } }";
+    assert_eq!(with(&format!("{on} mod m {{ use other::on; }}")).hands_on().len(), 0);
+    assert_eq!(with(&format!("{on} pub(crate) use on; mod m {{ use crate::on; }}")).hands_on().len(), 1);
+    // Not one that adds something, nor one that is given to another macro.
+    for same in ["more! { fn f() {} }", "other! { on! { mod a; } }", "other::on! { mod a; }", "#[doc = \"a\"] on! { mod a; }"] {
+        assert_eq!(left(same), same);
+    }
+}
+
+/// Without its `impl`'s method, a trait's default counts, so an emptied body would say something else.
+#[test]
+fn a_function_that_turns_itself_off() {
+    let code = "trait T { fn f(&self) { panic!() } } impl T for A { fn f(&self) { #![cfg(windows)] } }";
+    assert_eq!(string(&settled(&text(code), &[], &Default::default())), code);
 }

@@ -23,7 +23,7 @@ Build Rox as a practical version of Rust with proofs from Rattle.
 
 The aim, set on 2026-12-22, is all of Rust, or at least its most common subset. Two numbers say how far that is, over every function in a set of published crates that nobody changed: how many get an answer about safety, and how many about panics.
 
-On 53 crates with 1,554 functions, 886 get an answer about safety (57%): 214 are safe, and 672 are safe if the parts set aside are. 862 get one about panics (55%): 487 never panic, and 375 may. Ten crates give nothing. These crates are small, and many use no others, so Rust at large will do worse. The next set should be the most downloaded crates, taken in order and not picked by hand.
+On 53 crates with 1,554 functions, 886 get an answer about safety (57%): 214 are safe, and 672 are safe if the parts set aside are. 862 get one about panics (55%): 487 never panic, and 375 may. Ten crates give nothing. These crates are small, and many use no others, so Rust at large will do worse. These were measured before 0.2.0, which leaves out more to be safe, so measure them again. The next set should be the most downloaded crates, taken in order and not picked by hand.
 
 ## Now
 

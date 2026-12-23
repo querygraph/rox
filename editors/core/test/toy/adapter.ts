@@ -45,5 +45,11 @@ export const adapter: Adapter<Outline, Line[], Judged> = {
     seen.context = context
     register('drop', () => reset('Dropped'))
   },
+  async setup({options, progress}) {
+    progress('Looking')
+    if (options.loud) throw Error('Too loud.')
+    return [{label: 'All there', icon: 'pass'}]
+  },
+  example: 'example.toy',
   dispose() { seen.disposed++ }
 }

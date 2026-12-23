@@ -4,7 +4,9 @@
 
 use crate::Unavailable;
 use crate::krate::resolve;
+use crate::scripts::{SET, Said};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -21,6 +23,8 @@ pub struct Found {
     /// Whether it is in this project, and not from a registry.
     pub near: bool,
     pub script: bool,
+    /// What its build script said, if it ran.
+    pub said: Option<Said>,
     /// The name that it has for each crate that it uses, and that crate's index.
     pub uses: Vec<(String, usize)>,
     pub unread: String,
@@ -43,7 +47,8 @@ pub fn uses_others(manifest: &toml::Table, features: &[String]) -> bool {
 }
 
 /// What Cargo says about a Cargo.toml: its package first, then what that uses, and the workspace's folder.
-pub fn packages(manifest: &Path) -> Result<(Vec<Found>, PathBuf), Unavailable> {
+/// `said` has what the build scripts said, by the id of each package.
+pub fn packages(manifest: &Path, said: &BTreeMap<String, Said>) -> Result<(Vec<Found>, PathBuf), Unavailable> {
     let folder = manifest.parent().unwrap_or(Path::new("/"));
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
     let done = Command::new("cargo")
@@ -63,7 +68,7 @@ pub fn packages(manifest: &Path) -> Result<(Vec<Found>, PathBuf), Unavailable> {
     let data: Value = serde_json::from_slice(&done.stdout).map_err(|_| odd())?;
     let packages = data["packages"].as_array().ok_or_else(odd)?;
     let top = packages.iter().find(|p| resolve(Path::new(text(&p["manifest_path"]))) == resolve(manifest)).ok_or_else(odd)?;
-    let mut graph = Graph { data: &data, found: vec![], ids: vec![], libraries: vec![] };
+    let mut graph = Graph { data: &data, said, found: vec![], ids: vec![], libraries: vec![] };
     graph.visit(text(&top["id"])).ok_or_else(odd)?;
     Ok((graph.found, PathBuf::from(text(&data["workspace_root"]))))
 }
@@ -78,6 +83,7 @@ fn list(value: &Value) -> impl Iterator<Item = &Value> {
 
 struct Graph<'a> {
     data: &'a Value,
+    said: &'a BTreeMap<String, Said>,
     found: Vec<Found>,
     /// The id of each one in `found`.
     ids: Vec<&'a str>,
@@ -120,6 +126,8 @@ impl<'a> Graph<'a> {
         }
         let mut features: Vec<String> = list(&node["features"]).map(|f| text(f).to_string()).collect();
         features.sort();
+        let said = self.said.get(id).cloned();
+        features.extend(said.iter().flat_map(|said| &said.cfgs).map(|cfg| format!("{SET}{cfg}")));
         let at = self.found.len();
         self.ids.push(id);
         self.found.push(Found {
@@ -131,6 +139,7 @@ impl<'a> Graph<'a> {
             folder,
             near: package["source"].is_null(),
             script: target("custom-build").is_some(),
+            said,
             uses: vec![],
             unread,
         });

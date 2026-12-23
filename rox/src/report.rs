@@ -3,8 +3,11 @@
 use crate::approvals::Approval;
 use crate::conditions::TARGET;
 use crate::examples::Example;
+use crate::rules::sha256;
+use crate::scripts::SET;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::sync::OnceLock;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Reason {
@@ -73,12 +76,20 @@ pub struct Aside {
 pub struct Report {
     format: &'static str,
     pub folder: String,
+    /// The SHA-256 of the program that made this report, since two builds can have one version.
+    pub program: &'static str,
     /// The features that were on. Code for others wasn't checked.
     pub features: Vec<String>,
+    /// Each `cfg` that a build script set.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cfgs: Vec<String>,
     /// The system that the code was checked for.
     pub target: &'static str,
     /// The SHA-256 of each file that was checked.
     pub sources: Map<String, Value>,
+    /// The same for each file that a build script wrote and an `include!` brought in. They aren't part of the crate as it is published.
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub generated: Map<String, Value>,
     pub functions: Vec<Verdict>,
     /// Places that Rattle or Rox can't read.
     pub refused: Vec<Place>,
@@ -92,15 +103,25 @@ pub struct Report {
     pub builds: usize,
 }
 
+/// The SHA-256 of this program, or nothing if it can't read itself.
+fn program() -> &'static str {
+    static FOUND: OnceLock<String> = OnceLock::new();
+    FOUND.get_or_init(|| std::env::current_exe().and_then(std::fs::read).map(|bytes| sha256(&bytes)).unwrap_or_default())
+}
+
 impl Report {
-    pub fn new(folder: String, features: Vec<String>, sources: Map<String, Value>) -> Report {
+    pub fn new(folder: String, features: &[String], sources: Map<String, Value>) -> Report {
+        let (set, features): (Vec<String>, Vec<String>) = features.iter().cloned().partition(|f| f.starts_with(SET));
         Report {
             format: "rox-check-1",
             folder,
             features,
+            cfgs: set.iter().filter_map(|f| f.strip_prefix(SET)).map(str::to_string).collect(),
             target: TARGET,
 
             sources,
+            program: program(),
+            generated: Map::new(),
             functions: vec![],
             refused: vec![],
             notes: vec![],

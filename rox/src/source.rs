@@ -150,6 +150,27 @@ fn char_end(text: &[char], mut at: usize) -> Option<usize> {
     ends.into_iter().find(|&end| text.get(end) == Some(&'\'')).map(|end| end + 1)
 }
 
+/// The line ends in some code, to put after what goes in its place, so that no line after it moves.
+pub fn line_ends(code: &[char]) -> Text {
+    code.iter().copied().filter(|&c| c == '\n').collect()
+}
+
+/// The same code without comments and line ends. A string can have one that it needs.
+pub fn on_one_line(whole: &[char]) -> Option<Text> {
+    let (mut made, mut at) = (vec![], 0);
+    for token in tokens(whole) {
+        if token.start > at && !made.is_empty() {
+            made.push(' ');
+        }
+        if token.text.contains('\n') {
+            return None;
+        }
+        made.extend(&whole[token.start..token.end]);
+        at = token.end;
+    }
+    Some(made)
+}
+
 pub fn tokens(text: &[char]) -> Vec<Token> {
     let (mut found, mut at) = (vec![], 0);
     while at < text.len() {
@@ -257,6 +278,11 @@ pub fn blank(text: &mut [char], part: Range<usize>) {
             *c = ' ';
         }
     }
+}
+
+/// Whether an import begins here, and not the `use<..>` in a type.
+pub fn is_import(items: &[Token], at: usize) -> bool {
+    says(items, at, &["use"]) && !says(items, at + 1, &["<"])
 }
 
 /// Whether the texts at `at` are these.

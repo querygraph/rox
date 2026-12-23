@@ -5,13 +5,15 @@
   "publisher": "querygraph",
   "displayName": "Rox for Rust",
   "description": "Ask whether a Rust function is safe, whether it can panic, and whether it keeps its rules.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "repository": {"type": "git", "url": "https://github.com/querygraph/rox.git"},
   "private": true,
   "files": [
+    "example",
     "tool"
   ],
+  "offers": ["verifyFile", "checkSetup", "openExample"],
   "settings": {
     "rox.ends": {
       "type": "boolean",
@@ -22,6 +24,11 @@
       "type": "boolean",
       "default": false,
       "description": "Also run the functions that may panic, on small and extreme values, to find an input that shows it. This runs the code in the file, without access to the network or to write files on a Mac. A crate that uses files, the network or processes is never run."
+    },
+    "rox.buildScripts": {
+      "type": "boolean",
+      "default": false,
+      "description": "First have Cargo run the build scripts, and check the code that they choose. This runs code of every crate that the project uses, as any build does."
     }
   }
 }

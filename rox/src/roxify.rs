@@ -144,7 +144,7 @@ impl Workshop<'_> {
     fn write(&self, draft: &Draft) -> Result<(), Unavailable> {
         let to = self.partial.join("copy");
         let _ = std::fs::remove_dir_all(&to);
-        write(&self.each.folder, &to, &draft.files, &self.original.folder, &draft.changes)
+        write(&self.each.folder, &to, self.original.with_files(&draft.files).own_texts(), &self.original.folder, &draft.changes)
     }
 
     /// The folder of the crate's root, from the crate's own.
@@ -386,13 +386,21 @@ pub fn answers(report: &Report) -> (usize, usize, usize) {
     (count(&|safe, _| safe.starts_with("yes")), count(&|safe, _| safe == "yes"), count(&|safe, panics| safe != "unknown" && panics != "unknown"))
 }
 
+/// What `roxify` may do.
+#[derive(Clone, Copy, Default)]
+pub struct May {
+    /// Take out what a check can do without, if that wins more functions than it takes.
+    pub smaller: bool,
+    /// Have Cargo run the build scripts first.
+    pub scripts: bool,
+}
+
 /// Copy a crate that the project at `path` uses into its folder `roxified`, change it, and check both.
-/// `smaller` also takes out what a check can do without, if that wins more functions than it takes.
-pub fn roxify(name: &str, path: &Path, build: &Build, smaller: bool) -> Result<Made, Unavailable> {
+pub fn roxify(name: &str, path: &Path, build: &Build, may: May) -> Result<Made, Unavailable> {
     let no = |why: String| Unavailable(why);
     let project = krate::resolve(path);
     let project = if project.ends_with("Cargo.toml") { project.parent().unwrap_or(&project).to_path_buf() } else { project };
-    let (found, _) = cargo::packages(&project.join("Cargo.toml"))?;
+    let (found, _) = cargo::packages(&project.join("Cargo.toml"), &Default::default())?;
     let of_name = |full: &str| full == name || full.replacen(' ', "@", 1) == name || full.split(' ').next() == Some(name);
     let those: Vec<_> = found.iter().skip(1).filter(|f| of_name(&f.name)).collect();
     let each = match those.as_slice() {
@@ -422,7 +430,7 @@ pub fn roxify(name: &str, path: &Path, build: &Build, smaller: bool) -> Result<M
         return Err(no(format!("{} is there already. Rox doesn't write over it, since you may have changed it.", folder.display())));
     }
 
-    let of = krate::find(&project, &Visible::new())?;
+    let of = krate::find_with(&project, &Visible::new(), may.scripts)?;
     let original = of.closure().into_iter().find(|c| c.name == each.name).ok_or_else(|| no(format!("Rox can't find the code of {}.", each.name)))?;
     let words: Vec<Vec<Token>> = original.files.iter().map(|(_, t)| tokens(t)).collect();
     let own: Vec<String> = words.iter().flat_map(|w| w.windows(2)).filter(|w| w[0].is("fn")).map(|w| w[1].text.clone()).collect();
@@ -450,7 +458,7 @@ pub fn roxify(name: &str, path: &Path, build: &Build, smaller: bool) -> Result<M
     for _ in 0..ROUNDS {
         // What stops the whole check goes first. A check can do without the rest, and whoever uses the crate may need it.
         let (refused, left_out) = (next.1.refused.clone(), next.1.left_out.clone());
-        if !next.0.remove(&refused) && !(smaller && next.0.remove(&left_out)) {
+        if !next.0.remove(&refused) && !(may.smaller && next.0.remove(&left_out)) {
             break;
         }
         next.1 = check::check(original.with_files(&next.0.files), build, false, false)?;
@@ -496,7 +504,7 @@ pub fn roxify(name: &str, path: &Path, build: &Build, smaller: bool) -> Result<M
     Ok(Made { folder, changes, before, now, unbuilt, name: each.name.clone() })
 }
 
-fn write(from: &Path, to: &Path, files: &[(String, Text)], source: &Path, changes: &[Change]) -> Result<(), Unavailable> {
+fn write<'a>(from: &Path, to: &Path, files: impl Iterator<Item = &'a (String, Text)>, source: &Path, changes: &[Change]) -> Result<(), Unavailable> {
     let mut waiting = vec![PathBuf::new()];
     while let Some(below) = waiting.pop() {
         std::fs::create_dir_all(to.join(&below)).map_err(at(to))?;

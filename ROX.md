@@ -1,6 +1,38 @@
 # Rox handoff
 
-Updated 2026-12-23. Last done: Rox leaves out much less when it can't read a crate. It works out what a macro's call writes (`expand.rs`, `written.rs`), loses a name only where a `use` or a path leads to it, and checks two versions of one crate side by side. Without `libc`, `tokio` loses 1% of its text, where it lost 67%. `rox/examples/leaves.rs` asks `rustc` whether what is left still builds, for every crate and dependency of a big project: about 1,190 cases, of which some 930 build, 42 don't, and Rox stops at the rest. A copy that `rox roxify` makes keeps what Rattle can't read, unless that stops the whole check or `--smaller` asks for it to go. A report now also says which features and target it is about, and when a proof counts only for a build with overflow checks, debug assertions and `panic = "abort"`. Next: the macros that still stop it, the `ensures` of a sorted search (`contains` in `tests/files/each.rs`), why calls into `bytes` may panic, and procedural macros, which a copy could hold already expanded.
+Updated 2026-12-23. Last done: version 0.2.0, with a VSIX for Intel Macs, Linux and, untried, Apple chips. It fixes a fault in earlier source: leaving out an `impl` could quietly make a call mean another function (`needing.rs`). Rox also leaves out much less when it can't read a crate. It works out what a macro's call writes (`expand.rs`, `written.rs`), loses a name only where a `use` or a path leads to it, and checks two versions of one crate side by side. Without `libc`, `tokio` loses 1% of its text, where it lost 67%. `rox/examples/leaves.rs` asks `rustc` whether what is left still builds, for every crate and dependency of a big project: about 1,230 cases, of which some 1,040 build, 27 don't, and Rox stops at most of the rest. A copy that `rox roxify` makes keeps what Rattle can't read, unless that stops the whole check or `--smaller` asks for it to go. A report now also says which features and target it is about, and when a proof counts only for a build with overflow checks, debug assertions and `panic = "abort"`. Next: the macros that still stop it, the `ensures` of a sorted search (`contains` in `tests/files/each.rs`), why calls into `bytes` may panic, and procedural macros, which a copy could hold already expanded.
+
+Since then:
+
+- A macro that only hands on items, such as `cfg_rt! { .. }`, comes off in both copies (`unwrapped`). Inside such a call, Rattle finds no file for a module, takes no contract, and can only name the call when it refuses something in it. So `tokio` never had a marked copy that worked. Files are found through such macros too.
+- A module of the crate is no longer taken for a function of the same name that another crate lost (`leads_to_module`). `use<T>` in a type is no import. A name that only macros get is no trait if none of those macros writes one with it.
+- The traits of `std::os`, which Rattle mostly lacks, go with exactly their own methods (`OS_TRAITS`).
+- `#![cfg(..)]` settles a whole file or module, and `extern crate core as std;` works in the marked copy. `log` then has answers about panics.
+- A function with `#[instrument]` keeps its signature, and only its body is set aside.
+- `rox check --build-scripts` (also `rox roxify` and `rox-dev copies`) has Cargo run the build scripts for Rattle's target (`scripts.rs`), and checks the code for the `cfg`s that they set and the files that they write. It needs `rustup target add x86_64-unknown-linux-gnu`. A report has them in `cfgs`, apart from Cargo's `features`. Inside Rox they stand together, as `cfg:name`.
+- A macro without arguments that declares modules, such as `crate_root!()` of `serde_core`, is replaced by what it writes, on the same line. Before, Rox saw no function of `serde_core`.
+- An error about a borrow counts for the body, even if Rattle reports it at the type that the function returns.
+- `include!` of a file with code is replaced by that code on the same line, so every line keeps its number.
+- A `use` of a name that Rattle's `std` lacks goes with what needs that name (`lacks`), if it is no trait or one whose methods Rox knows. This was the commonest stop: `mime`, `lazy_static`, `crossbeam-utils`, `allocator-api2` and `simdutf8` had no answer before.
+- If Rattle refuses a place in a `macro_rules!` body, all that the calls of that macro write goes. `#![crate_name]` and `#![crate_type]` are dropped.
+- What isn't public is lost only in its own crate (`Inside`), since `rustc` passes over it in others. A private `push` in `tokio` took every `vec.push(..)` of the crates that use it.
+- If an impl such as `Default for A` goes, `A` also lacks what `impl<T: Default> Via for T` gave it, and `r.k()` could then find another `k`. So the methods of each impl that needs a lost trait go too, in every crate of the project (`needing.rs`). It goes by the words of the header. An impl counts only if its type and what its trait gets can still be there. That is not so if a lost word in them is surely a type of its own (`loses_type`). An alias or a constant can be another name for something that stays: without `libc`, `From<libc::c_int> for X` goes, and `X::from(5)` could take another `From`. So `X::from` goes then too. If a bare number could turn into another type that way, the type or the marker trait goes. This is why Rox stops at `aws-smithy-types` and at `hyper` without `http`: safe, but a place to win something back. Rules that let more impls go by themselves were tried and taken out again: they left 0.2% more, and reviews kept finding ways in which a call could quietly mean something else, 13 in all.
+- A method is lost that way only if the type that lacks the trait could find another method of that name (`has_another`), and only in a crate that can have a value of that type (`reach.rs`). A value has to come from something that the crate names: a signature, a public field, a variant, an associated type or a macro. What is unclear counts as within reach. Such methods are in `needed` and aren't passed on, since each crate works out its own.
+- A review found eight ways to get hold of a value that `reach.rs` didn't see, such as an associated type of an impl for `str`. A macro here can also be given a value of any type by the crate above, so a method that a macro names always counts. Each has a test in `only_what_is_within_reach`.
+- A lost method is kept with the type that lost it. A call such as `Bytes::from(..)` that surely names another type isn't touched (`Given::loses`). An alias, a type parameter, a trait's name, or a name that a macro writes isn't sure. Two older faults went too: an impl that goes under another name of its type (`impl Default for Alias`), and a number that a function takes, whose type turns on an impl that went (`run(a, 5)` with `T: Sel<S>`).
+- A field, the end of a range such as `0..len`, and a function such as `other::len` no longer count as a lost method `len`.
+- If Rattle refuses what a macro writes, it can't say for which call. Then the check starts again with each call replaced by the items that it writes, on the same line (`laid_out`). Rox then sees the functions in them too. A call stays as it is if brackets or a macro's own names could matter.
+- If two files have a macro of one name, a call means the one that stands before it in its own file. If Rox can't be sure, what both write is lost.
+- What a macro got as a type or an expression can't be read apart by the macro that it is handed on to, as in `rustc`. Marks such as `<<` count as one.
+- A reason names the word that took a function along, also if it stands in the header of its impl.
+- A review of these changes found eight ways in which the text could quietly mean something else, such as a `cfg_attr` that chooses a macro's arm or a build script that ran for the wrong machine. Each is fixed and has a test.
+- Four later reviews found some twenty more in what stays, mostly about which of several macros with one name a call means, and about what else needs a lost trait. Each is fixed and has a test. `std_methods.txt` lists the traits of `std` with their methods for `needing.rs`; `examples/std_methods.rs` writes it.
+- One step of one crate may take Rattle five minutes (`STEP` in `rattle.rs`). A dependency that needs more counts as one without a verdict, and the rest is checked without it. Rox remembers that for a day. What a crate's `use`s and macros say is read once (`Heard`), since reading it for each macro call took minutes on a big project. Before, it ended the whole check after 15 minutes.
+- A report lists what a build script wrote under `generated`, with a hash of each file. Those aren't in the crate as it is published, so they aren't in `sources`.
+- A report has the SHA-256 of the program that made it, as `program`, since two builds can have one version.
+- The time limit of a step counts the clock, not the work. Another prover on the same machine can make a crate such as `bytes` run out of time, and Rox then remembers that for a day. Run one at a time when the answer matters.
+- `rox setup` and **Check Setup** have the prover prove a small function. The editor can also list a whole file and open an example.
+- A run in the prover that takes over 900 seconds ends with all its processes. Before, the rest went on and kept the lock, and the wait for a turn counted too.
 
 Before that: when the invariants of a function fail together, `trial.rs` finds which hold, and `num-traits` as published has 107 of 108 functions "safe if".
 
@@ -59,22 +91,28 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 
 `cargo test` in `rox/` and `node editors/vscode/build.ts` run the tests that need no container. The second needs `npm ci` in `editors` once.
 
+## The guide
+
+[GUIDE.md](GUIDE.md) is The Rox Guide, and [FIRSTPAIR.md](FIRSTPAIR.md) says how to build and publish it. A test compares its listings with `examples/guide`, and `cargo run --release --example guide` compares what Rox prints with what the guide shows. Run both before a release.
+
 ## Do this next
 
-The user asked on 2026-12-22 for a demo on a realistic project, and named Tokio. The choice is [mini-redis](https://github.com/tokio-rs/mini-redis), the Tokio team's teaching project. Rox reads `async` code, but nothing in `tokio` or `bytes` yet. `bytes` is first, since both need it. Then come rules for mini-redis's `frame.rs` and `parse.rs`, which read what a client sends.
+The user asked on 2026-12-22 for a demo on a realistic project, and named Tokio. The choice is [mini-redis](https://github.com/tokio-rs/mini-redis), the Tokio team's teaching project. Rox reads `async` code, but nothing in `tokio` or `bytes` yet. `bytes` is first, since both need it.
 
 The aim is now coverage: all of Rust, or its most common subset. GOAL.md has the numbers. First measure the most downloaded crates in order, then fix what stops the most functions. Procedural macros matter most, since `serde` and its like use them, and Rattle has none. Expanding them before Rattle reads the code is the idea to try.
 
 The user then asked, on 2026-12-22, for the option to rebuild a crate for Rox on demand, if it is open source, in place of giving up on it. `rox roxify NAME` in `rox/src/roxify.rs` does it. Next for it: run a crate's own tests on the copy, rewrite more kinds of unsafe code, and expand macros in the copy. The copy keeps the original's version, because Cargo ignores a patch with another version if the lock file names the original.
 
-The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` has been built and tried.
+The VSIX has a program in it, so there is one for each platform. `node editors/vscode/build.ts darwin-x64 darwin-arm64 linux-x64` makes all three, once `rustup target add` has got `aarch64-apple-darwin` and `x86_64-unknown-linux-musl`. It takes this machine's paths out of the programs. In VS Code, only `darwin-x64` has been tried. The program for Linux runs on a bare Debian. Nobody has tried the one for Apple chips, where Docker has to imitate an x86-64 processor with AVX2.
 
 1. **Keep the core in step with Vox.** Tell its session each commit that changes `editors/core`. Vox still has to read `approved-rules-1` in its command. A row for who relies on a changed rule is next.
 2. **Two crates still give nothing.** `either` has impls on `Either` itself that a macro writes. Leaving them out would take the type along, and so the whole crate. `unicode-ident` needs a proof for `get_unchecked`.
-3. **Leave out less.** `rox/src/without.rs` mostly compares words. It stops at a macro that writes items in a way that it can't follow, and at `use other::*` if it can't list what that could bring.
+3. **Leave out less.** `rox/src/without.rs` mostly compares words. It stops at a macro that writes items in a way that it can't follow, and at `use other::*` if it can't list what that could bring. When Rox works out what a macro's call writes, it doesn't see a comment such as `/// this` as an attribute, though the compiler does. And `needing.rs` doesn't see what this crate gives a macro of another crate that writes both a trait and an impl for every `T: $b`.
+   With `--build-scripts`, `serde_core` has a verdict, but for only some 36 of its 420 functions. A trial version that left out almost nothing of it made Rattle's `contracts` step take over ten minutes and 22 GB. It did so with nearly every body and impl taken out too, so look for one small thing that costs it so much. Small copies of its traits take seconds.
+   `libc` has no answer, because Rattle says that `target_env` is empty and `libc` has no Linux without a C library. Rox could say `gnu`, as its build scripts do, but the plain copy keeps its `cfg`s, and Rattle would read those with an empty one. The two copies would then be about different code. So either Rattle says `gnu`, or Rox settles the plain copy too
 4. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
 5. **Speed.** The same text is answered from `~/.cache/rox` in under 0.1 seconds. A change to `rattle.rs` drops those answers. New text takes one build of 4 to 6 seconds a round. `foresight.rs` keeps what each round took back, and builds the copies that would follow beside the first, so most edits need one or two builds. On a first check, it reads from the code who calls a function that has just lost its promise. It doesn't guess which functions lose theirs in the first round: a guess has to match that whole set exactly, and that turns on details such as `a / 2` and `a / b`. Functions that a macro writes aren't foreseen, because a check only learns of them on the way, and neither are the rounds of `--ends`.
-6. **Setup.** `rox setup` downloads the prover's file, 158 MB, from `querygraph.github.io/rox`. That works on this Mac. Nobody has tried it on another machine, or on an Apple chip. Other projects download those two files too, so keep them there unchanged; put a new prover beside them.
+6. **Setup.** `rox setup` downloads the prover's file, 158 MB, from `querygraph.github.io/rox`, and then has it prove a small function. That works on this Mac. Nobody has tried it on another machine, or on an Apple chip. Other projects download those two files too, so keep them there unchanged; put a new prover beside them.
 7. **Sizes for recursion.** `--ends` can't take a measure for a function that calls itself.
 8. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix. Trying crates that nobody has fitted Rox to finds the most: 20 of them led to four fixes, and 22 more to five.
 
@@ -93,6 +131,9 @@ rox/src/  cli.rs → krate.rs    find the crate's files
                        rounds.rs     run many crates in shared builds
                        roxify.rs     make a copy of a crate that Rattle can check more of
                        without.rs    work out what to leave out along with something that Rattle can't read
+                       needing.rs    find what needs a trait that some type has lost
+                       reach.rs      find which types of other crates some code can have values of
+                       setup.rs      see whether the prover works on this machine
                        written.rs    find what a macro's call writes, with expand.rs to fill in its rules
 editors/core           the editor, with nothing about a language
 editors/vscode         the Rust adapter, the VSIX and its tests
@@ -143,7 +184,7 @@ Colima shares only some folders of this Mac, and `~/src/rox` isn't one, so files
 
 On 2026-12-22 the user was asked whether and where to publish the prover's file, and answered "querygraph.github.io/rox" and "to publish files". So the public repository `querygraph/rox` has a branch `gh-pages`, with the file in two parts, a page, the licences, and the sources of BusyBox and musl.
 
-Later that day the user said "MIT License, publish to the public rox repo", so `main` is there too, with its history. Then they said "then make it Apache 2 as well as Vox", so the licence is Apache 2.0. There is no release, no built program or VSIX, and nothing on crates.io or the Marketplace. Those still need the user's yes.
+Later that day the user said "MIT License, publish to the public rox repo", so `main` is there too, with its history. Then they said "then make it Apache 2 as well as Vox", so the licence is Apache 2.0. On 2026-12-23 they said yes to version 0.2.0 as a GitHub release, with a VSIX for three kinds of machine. There is nothing on crates.io or the Marketplace. Those still need the user's yes.
 
 To publish a new file: run `rox-dev pack`, rebuild Rox, try it with `ROX_SITE=file://FOLDER rox setup`, then add the new parts to that branch and update its page. Keep the old parts, since a Rox that is out there asks for its own. If `BASE` in `rox-dev.rs` changes, the sources there have to change with it. Commit with GitHub's no-reply address.
 

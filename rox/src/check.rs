@@ -4,14 +4,16 @@
 //! never to panic, or to panic only when its rule says so. A function that breaks its promise loses it, and we
 //! check again, now with its callers warned. We stop at the first build that proves all that is still promised.
 
-use crate::conditions::settled;
+use crate::conditions::{settled, unwrapped};
+use crate::expand::macro_at;
 use crate::explain;
 use crate::file::{File, ids};
 use crate::foresight::{self, AHEAD, Call, Id, Taken};
 use crate::krate::{Crate, without_off_modules, without_paths};
-use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts};
+use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts, late};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
+use crate::scripts::SET;
 use crate::source::{Copy, Function, Text, blank, called, calls, get, last, loops, macro_around, macros, put, string, text, thread_impls, tokens};
 use crate::trial::Trial;
 use crate::without::{self, Cuts, Lost, Source};
@@ -66,8 +68,7 @@ pub fn check(of: Arc<Crate>, build: &Build, ends: bool, tried: bool) -> Result<R
 
 /// The same, guided by the last check of this crate, which left its rounds in the folder `past`. That saves time and changes no answer.
 pub fn check_again(of: Arc<Crate>, build: &Build, ends: bool, tried: bool, past: Option<&Path>) -> Result<Report, Unavailable> {
-    let mut checking = Check::new(of, past);
-    checking.run(build, ends)?;
+    let mut checking = Check::new(of, past).run_through(build, ends)?;
     if tried {
         checking.find_examples();
     }
@@ -153,6 +154,11 @@ pub struct Check {
     rounds: Vec<Taken>,
     /// Answers about copies that we may come to ask about.
     guessed: Vec<(Arc<Package>, crate::rattle::Verdict)>,
+    /// Whether a macro's calls may be replaced by what they write, and the crate with that done, if it has to be.
+    lays_out: bool,
+    /// Whether Rattle took too long on this crate.
+    is_late: bool,
+    laid_out: Option<Arc<Crate>>,
     report: Report,
 }
 
@@ -160,6 +166,9 @@ type Copies = Vec<(String, (usize, Copy))>;
 type Verdictless = BTreeMap<String, Arc<Package>>;
 const PLAIN: usize = 0;
 const MARKED: usize = 1;
+
+/// Errors that only a function's body can have, wherever Rattle puts them.
+const OF_A_BODY: [&str; 1] = ["a borrowed value doesn't live long enough"];
 
 impl Check {
     pub fn new(of: Arc<Crate>, past: Option<&Path>) -> Check {
@@ -169,7 +178,8 @@ impl Check {
         for (name, text) in of.texts() {
             sources.insert(name.clone(), json!(sha256(string(text).as_bytes())));
         }
-        let mut report = Report::new(of.folder.to_string_lossy().into_owned(), of.features.clone(), sources);
+        let mut report = Report::new(of.folder.to_string_lossy().into_owned(), &of.features, sources);
+        report.generated = of.generated.iter().map(|(name, text)| (name.clone(), json!(sha256(string(text).as_bytes())))).collect();
         let (mut entries, mut firsts) = (vec![], vec![]);
         for (i, file) in files.iter().enumerate() {
             firsts.push(entries.len());
@@ -189,6 +199,9 @@ impl Check {
             past: past.map(Path::to_path_buf),
             rounds: vec![],
             guessed: vec![],
+            lays_out: false,
+            is_late: false,
+            laid_out: None,
             names: [format!("{key}_safe"), format!("{key}_calm")],
             of,
             files,
@@ -248,6 +261,9 @@ impl Check {
         if self.entries.iter().any(keeps) {
             found.push(format!("An `ensures` of a function that may panic holds {BUILD}."));
         }
+        if self.entries.is_empty() && self.report.refused.is_empty() {
+            found.push("There are no functions with a body here, so Rox had nothing to prove. Those that a macro writes aren't listed.".to_string());
+        }
         found
     }
 
@@ -266,6 +282,27 @@ impl Check {
 
     fn note(&mut self, note: impl Into<String>) {
         self.report.notes.push(note.into());
+    }
+
+    /// Run the check. If Rattle refuses what a macro writes, it can't say for which call. Then we start again with what each call writes.
+    fn run_through(mut self, build: &Build, ends: bool) -> Result<Check, Unavailable> {
+        let (first, past) = (self.of.clone(), self.past.clone());
+        let again = |of: Arc<Crate>, others: &BTreeMap<String, Arc<Check>>, lays_out: bool| {
+            let mut next = Check::new(of, past.as_deref());
+            (next.others, next.lays_out) = (others.clone(), lays_out);
+            next
+        };
+        self.lays_out = true;
+        self.run(build, ends)?;
+        while let Some(of) = self.laid_out.take() {
+            self = again(of, &self.others, true);
+            self.run(build, ends)?;
+        }
+        if self.proved.is_none() && !Arc::ptr_eq(&self.of, &first) {
+            self = again(first, &self.others, false);
+            self.run(build, ends)?;
+        }
+        Ok(self)
     }
 
     fn run(&mut self, build: &Build, ends: bool) -> Result<(), Unavailable> {
@@ -360,10 +397,19 @@ impl Check {
                 move |ask: &Build| {
                     let mut checking = Check::new(each, past.as_deref());
                     checking.others = others;
-                    if checking.of.unread.is_empty() {
-                        checking.run(ask, false)?;
+                    if !checking.of.unread.is_empty() {
+                        return Ok(checking);
                     }
-                    Ok(checking)
+                    let (of, others) = (checking.of.clone(), checking.others.clone());
+                    checking.run_through(ask, false).or_else(|why| {
+                        if why.0 != late() {
+                            return Err(why);
+                        }
+                        // The crates that use it can do without, as with one that Rattle can't read.
+                        let mut without = Check::new(of, None);
+                        (without.others, without.is_late) = (others, true);
+                        Ok(without)
+                    })
                 }
             };
             for checked in rounds::run(ready.into_iter().map(job).collect(), build) {
@@ -380,7 +426,13 @@ impl Check {
         }
         if self.of.script {
             let name = if self.of.name.is_empty() { "This crate" } else { &self.of.name };
-            self.note(format!("{name} has a build script, which Rox doesn't run. A `cfg` that it sets is taken to be off."));
+            self.note(if self.of.out.is_none() {
+                format!("{name} has a build script, which Rox didn't run. A `cfg` that it sets is taken to be off.")
+            } else {
+                let set: Vec<String> = self.report.cfgs.iter().map(|cfg| format!("`{cfg}`")).collect();
+                let which = if set.is_empty() { "It set no `cfg`".to_string() } else { format!("It set {}", set.join(", ")) };
+                format!("{name} has a build script, which ran with the Rust that is here. {which}, and this is about the code for that.")
+            });
         }
         let used = self.uses();
         for note in used.iter().flat_map(|each| &each.report.notes).filter(|note| note.contains("build script")) {
@@ -402,7 +454,11 @@ impl Check {
         let partly: Vec<String> = self.uses().iter().filter(|c| c.lost.is_some()).map(|c| c.of.name.clone()).collect();
         let names = if absent.is_empty() { format!("what was left out of {}", list(partly)) } else { list(absent.iter().map(|(name, _)| name)) };
         for (_, each) in &absent {
-            let why = if each.unread.is_empty() { ".".to_string() } else { format!(", because {}.", each.unread) };
+            let why = match &each.unread {
+                _ if self.others[&each.name].is_late => format!(". {}", late()),
+                unread if unread.is_empty() => ".".to_string(),
+                unread => format!(", because {unread}."),
+            };
             let first = self.others[&each.name].report.refused.first().filter(|_| each.unread.is_empty());
             let place = first.map(|p| format!(" {} line {}: {}.", p.file, p.line, p.message)).unwrap_or_default();
             self.note(format!("Rattle gives no verdict on {}{why}{place}", each.name));
@@ -420,13 +476,14 @@ impl Check {
 
     /// Work out afresh what to leave out. If we can't, say where and why, and change nothing.
     fn leave_out(&mut self, names: &str) -> Result<(), (Place, String)> {
-        let mut before = Lost::default();
+        let mut before = Lost { given: self.of.gives().into(), ..Lost::default() };
         for lost in self.uses().iter().filter_map(|c| c.lost.as_ref()).map(Lost::passed_on) {
             before.methods.extend(lost.methods);
             for (name, methods) in lost.traits {
                 before.traits.entry(name).or_default().extend(methods);
             }
             before.own_methods.extend(lost.own_methods);
+            before.gone.extend(lost.gone);
         }
         for (name, each) in &self.present {
             // It can pass on what it uses itself.
@@ -438,17 +495,38 @@ impl Check {
         // A macro can name a module, so we look in every file that is there, and not only in those we know of.
         let missing: Vec<(String, Vec<Source>)> = self.absent.iter().map(|(name, each)| (name.clone(), sources(each))).collect();
         let files: Vec<(&str, &[char])> = self.files.iter().map(|f| (f.name.as_str(), f.text.as_slice())).collect();
-        let others = |name: &str| get(&self.of.uses, name).map(sources).unwrap_or_default();
-        let found = without::without_from(&files, &missing, &self.unread, before, &others).map_err(|stop| {
-            let line = self.files.iter().find(|f| f.name == stop.file).map_or(0, |f| f.line(stop.offset));
-            (Place { file: stop.file, line, message: String::new() }, stop.why)
-        })?;
+        let others = |name: &str| get(&self.of.uses, name).map(own_sources).unwrap_or_default();
+        let all = self.of.closure();
+        let found = loop {
+            // A type that lost a trait can lack those that need it in any crate, and `needing` adds these.
+            let mut size = 0;
+            while before.gone.len() > size {
+                size = before.gone.len();
+                for each in all.iter().chain([&self.of]) {
+                    before.needed.extend(each.needing(&mut before.gone, &before.given));
+                }
+            }
+            let found = without::without_from(&files, &missing, &self.unread, before.clone(), &others).map_err(|stop| {
+                let line = self.files.iter().find(|f| f.name == stop.file).map_or(0, |f| f.line(stop.offset));
+                (Place { file: stop.file, line, message: String::new() }, stop.why)
+            })?;
+            if found.lost.gone.is_subset(&before.gone) {
+                break found;
+            }
+            before.gone.extend(found.lost.gone);
+        };
         (self.lost, self.cuts) = (Some(found.lost), found.cuts);
         for key in 0..self.entries.len() {
             let Entry { file, function, verdict, .. } = &self.entries[key];
             if (found.asides.contains(&(verdict.file.clone(), function.name_at)) || self.is_cut(*file, function.start)) && self.aside.insert(key) {
                 let at = |offset| (verdict.file.clone(), offset);
-                let reason = match found.words.range(at(function.start)..at(function.end)).next() {
+                let mut named = found.words.range(at(function.start)..at(function.end)).next();
+                if named.is_none() {
+                    // It can also go with the impl or module that it is in.
+                    let around = self.cuts(*file).iter().find(|(start, end)| *start <= function.start && function.start < *end);
+                    named = around.and_then(|(start, end)| found.words.range(at(*start)..at(*end)).next());
+                }
+                let reason = match named {
                     Some(((_, offset), word)) => Reason::new(self.files[*file].line(*offset), format!("this needs `{word}`, which Rox left out")),
                     None => Reason::new(verdict.line, format!("this needs {names}, or something here that does")),
                 };
@@ -460,6 +538,16 @@ impl Check {
 
     /// Leave out the items that Rattle refuses at these places, with what needs them. False if we can't, or if that is nothing new.
     fn leave_out_items(&mut self, places: Vec<(String, usize)>, stops: &[Place]) -> bool {
+        if self.lays_out {
+            let of_macros: BTreeSet<String> =
+                places.iter().filter_map(|(file, offset)| macro_at(&self.files.iter().find(|f| f.name == *file)?.text, *offset)).collect();
+            let start = self.of.clone();
+            let laid_out = of_macros.iter().fold(start.clone(), |of, name| of.laid_out(name).unwrap_or(of));
+            if !Arc::ptr_eq(&laid_out, &start) {
+                self.laid_out = Some(laid_out);
+                return false;
+            }
+        }
         let count = |cuts: &Cuts| cuts.iter().map(|(_, cuts)| cuts.iter().map(|(start, end)| end - start).sum::<usize>()).sum::<usize>();
         let (before, known) = (count(&self.cuts), self.unread.len());
         self.unread.extend(places);
@@ -477,6 +565,8 @@ impl Check {
         self.unread.truncate(known);
         if let Err((place, why)) = done {
             self.note(format!("Rox can't leave that out: {why} ({} line {}).", place.file, place.line));
+        } else if let Some(stop) = stops.first() {
+            self.note(format!("Rox found nothing that it may leave out at {} line {}.", stop.file, stop.line));
         }
         false
     }
@@ -842,16 +932,21 @@ impl Check {
     fn plain_copy(&self, file: usize) -> Copy {
         let (made, marks) = {
             let (plain, features) = (&self.files[file].plain, &self.of.features);
-            self.without_aside(
-                file,
-                &if self.settled.contains(&file) { settled(plain, features, self.of.wrappers()) } else { without_off_modules(plain, features) },
-            )
+            let has_set = features.iter().any(|f| f.starts_with(SET));
+            let kept = if has_set || self.settled.contains(&file) {
+                settled(plain, features, self.of.wrappers())
+            } else {
+                without_off_modules(plain, features, self.of.wrappers())
+            };
+            self.without_aside(file, &unwrapped(&kept, self.of.hands_on()))
         };
         Copy::new(&made, marks)
     }
 
     fn package(&self, root: &str, files: BTreeMap<String, String>, invariants: String) -> Package {
-        let (edition, features) = (self.of.edition.clone(), self.of.features.clone());
+        // Rattle has no other `cfg`, so those of a build script are settled in the copy.
+        let features = self.of.features.iter().filter(|f| !f.starts_with(SET)).cloned().collect();
+        let edition = self.of.edition.clone();
         let by_element = invariants.contains(ELEMENT) || files.values().any(|text| text.contains(&format!("use {ELEMENT} }}")));
         Package { root: root.to_string(), files, edition, features, invariants, const_eval: self.const_eval, by_element, ..Package::default() }
     }
@@ -897,7 +992,9 @@ impl Check {
                 continue;
             }
             let owner = file.and_then(|file| self.owner(file, offset));
-            if let Some(key) = owner.filter(|&key| !problem.goals.is_empty() || offset > self.entries[key].function.body) {
+            // What a body borrows can also be reported at the type that it returns.
+            let is_of_body = |key: usize| offset > self.entries[key].function.body || OF_A_BODY.contains(&&*problem.message) && !self.aside.contains(&key);
+            if let Some(key) = owner.filter(|&key| !problem.goals.is_empty() || is_of_body(key)) {
                 self.aside.insert(key);
                 if problem.goals.is_empty() {
                     self.explain(key, Reason::new(problem.line, explain::unread(&problem.message)));
@@ -920,6 +1017,9 @@ impl Check {
         }
         if known(self) > before || places.len() >= stops.len() && !places.is_empty() && self.leave_out_items(places, &stops) {
             return true;
+        }
+        if self.of.script && self.of.out.is_none() && stops.iter().any(|stop| stop.message.contains("`include`")) {
+            self.note("Its build script may write a file that this includes. With `--build-scripts`, Rox has Cargo run it first.");
         }
         self.report.refused.extend(stops);
         self.note("Rattle gives no verdict on this crate, so nothing else in it is confirmed.");
@@ -1443,7 +1543,16 @@ fn call_it(name: &str, library: &str, package: &mut Package) {
     }
 }
 
-/// The texts of all Rust files below a folder.
+/// The Rust files of a crate alone, without its tests.
+pub fn own_sources(of: &Arc<Crate>) -> Vec<Source> {
+    let mut found = vec![];
+    if !of.folder.as_os_str().is_empty() {
+        add_sources(&of.folder, &of.library, true, &mut found);
+    }
+    found
+}
+
+/// The same with those of the crates that it uses, which come after.
 pub fn sources(of: &Arc<Crate>) -> Vec<Source> {
     let mut found = vec![];
     for one in [of.clone()].into_iter().chain(of.closure()).filter(|c| !c.folder.as_os_str().is_empty()) {

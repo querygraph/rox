@@ -27,3 +27,10 @@ export function checked<R extends Pick<Result, 'functions'>>(result: R, id: stri
   return result
 }
 
+
+// The verdict on several functions is the least good of theirs.
+export function summary(all: Pick<Found, 'verdict'>[]) {
+  const order: Verdict[] = ['refuted', 'open', 'unknown', 'partial', 'proved']
+  const verdict = order.find(each => all.some(found => found.verdict === each)) || 'unknown'
+  return {verdict, sentence: all.filter(found => found.verdict === 'proved').length + ' of ' + all.length + ' proved'}
+}

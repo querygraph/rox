@@ -1,6 +1,12 @@
 interface Command {command: string, title: string, category?: string, icon?: string, enablement?: string}
 type Menus = Record<string, {command: string, when?: string, group?: string}[]>
 
+const FURTHER = {
+  verifyFile: 'Verify Every Function in This File',
+  checkSetup: 'Check Setup',
+  openExample: 'Open an Example'
+}
+
 /** A tool's manifest.json. The rest of it goes into package.json as it is. */
 export interface Own {
   id: string
@@ -14,6 +20,8 @@ export interface Own {
   commands?: Command[]
   menus?: Menus
   settings?: Record<string, unknown>
+  /** Those of the core's further commands that the adapter has what it takes for. */
+  offers?: (keyof typeof FURTHER)[]
   [more: string]: unknown
 }
 
@@ -23,7 +31,7 @@ const joined = (own: Menus, core: Menus): Menus => Object.fromEntries([...new Se
 
 // The parts of package.json that every extension on this core has. `own` is a tool's manifest.json.
 export function manifest(own: Own) {
-  const {id, name, extension, files = [], commands = [], menus = {}, settings = {}, ...rest} = own
+  const {id, name, extension, files = [], commands = [], menus = {}, settings = {}, offers = [], ...rest} = own
   const command = (key: string, title: string, icon?: string, enablement?: string): Command => ({command: id + '.' + key, title, category: name,
     ...(icon ? {icon: '$(' + icon + ')'} : {}), ...(enablement ? {enablement: id + '.' + enablement} : {})})
   const here = 'resourceScheme == file && resourceExtname == ' + extension + ' && isWorkspaceTrusted'
@@ -47,12 +55,14 @@ export function manifest(own: Own) {
         command('forgetRule', 'Forget the Approved Rule', 'trash', 'hasRule'),
         command('exportApprovals', 'Export Approved Rules…', 'export', 'hasRule'),
         command('cancel', 'Cancel Verification', 'debug-stop', 'running'),
+        ...offers.map(key => command(key, FURTHER[key])),
         ...commands],
       menus: joined(menus, {
         'editor/title': [{command: id + '.verifyFunction', when: here, group: 'navigation@55'}],
         'editor/context': [
           {command: id + '.verifyFunction', when: here, group: '1_modification@1'},
-          {command: id + '.selectFunction', when: here, group: '1_modification@2'}],
+          {command: id + '.selectFunction', when: here, group: '1_modification@2'},
+          ...(offers.includes('verifyFile') ? [{command: id + '.verifyFile', when: here, group: '1_modification@3'}] : [])],
         'view/title': [
           {command: id + '.cancel', when: view + 'running', group: 'navigation'},
           {command: id + '.approveRule', when: view + 'canApprove', group: 'navigation@1'}]

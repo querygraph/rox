@@ -85,11 +85,13 @@ The format is `approved-rules-1`, for both tools:
 | `read(report, snapshot, id)` | Check the report, then give each function a verdict, a sentence and rows for the view |
 | `rule(result, id)` | Give what has to be read, and its digest. `undefined` says that there is no rule, and `null` that it couldn't be read, as when a proof fails. |
 | `commands({context, register, reset, options, log, window, current})` | Add the tool's own commands, such as opening a proof |
+| `setup({options, signal, progress})` | Get the tools ready, and say what is there. An error says what is missing. |
+| `example` | Name a file in the extension to try things on. The person gets a copy. |
 | `affectsOutline(filename)` | Say whether a change to this file makes every function list stale |
 | `agrees(snapshot, outline)` | Say whether the files are still the ones that the function list was made from |
 | `dispose()` | Stop anything that stays up between checks. It is called when settings change and at the end. |
 
-Vox's checks of its own report, such as both kernels and no axioms, stay in Vox's adapter. The core shows only what an adapter's `read` accepted. The last four parts can be left out. `editors/core/test/toy` is the smallest whole adapter.
+Vox's checks of its own report, such as both kernels and no axioms, stay in Vox's adapter. The core shows only what an adapter's `read` accepted. All parts after `read` can be left out. `offers` in `manifest.json` names the commands that go with them: `checkSetup`, `openExample`, and `verifyFile`, which lists each function that one check gave a verdict. From that list a person goes to one function, and only there can they approve its rule. `editors/core/test/toy` is the smallest whole adapter.
 
 The editors are written in TypeScript only. `tsc` compiles them to plain JavaScript without a bundler, and Node runs the tests and `dev/` as they are. Nothing that only builds or tests them ships in an extension. The types of one tool's report stay beside its adapter, since the core names no tool.
 

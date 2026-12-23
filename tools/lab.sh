@@ -10,7 +10,7 @@ start)
   docker run -d --init --name rox-lab --platform linux/amd64 --cpus 12 --memory 32g \
     -v "$(dirname "$here")/rattle":/src/rattle:ro -v rox-lab-cache:/root/.cache debian:13.8 sleep infinity
   docker exec rox-lab bash -c 'mkdir -p /src/rox && apt-get update -qq &&
-    apt-get install -yqq curl ca-certificates gcc g++ libc6-dev python3 git xz-utils >/dev/null 2>&1 &&
+    apt-get install -yqq curl ca-certificates gcc g++ libc6-dev git xz-utils >/dev/null 2>&1 &&
     curl -fsSL -o /usr/local/bin/bazel https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 &&
     chmod +x /usr/local/bin/bazel' ;;
 run)

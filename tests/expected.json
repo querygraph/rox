@@ -77,11 +77,11 @@
  ],
  "left_out.rs": [
   "left_out.rs Wrapped::deref: safe unknown, panics unknown",
-  "  line 12: this needs an item that Rattle can't read, or something here that does",
+  "  line 10: this needs `Wrapped`, which Rox left out",
   "left_out.rs unwrap: safe unknown, panics unknown",
   "  line 17: this needs `Wrapped`, which Rox left out",
   "left_out.rs str::shout: safe unknown, panics unknown",
-  "  line 28: this needs an item that Rattle can't read, or something here that does",
+  "  line 26: this needs `Shout`, which Rox left out",
   "left_out.rs str::whisper: safe yes, if, panics never",
   "left_out.rs quiet: safe yes, if, panics never",
   "left_out.rs half: safe yes, if, panics never",
@@ -171,6 +171,7 @@
  "refused.rs": [
   "refused.rs fine: safe unknown, panics unknown",
   "stopped at refused.rs 1: nothing named `serde` is in scope",
+  "Rox found nothing that it may leave out at refused.rs line 1.",
   "Rattle gives no verdict on this crate, so nothing else in it is confirmed."
  ],
  "requires.rs": [

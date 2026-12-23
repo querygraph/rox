@@ -9,6 +9,7 @@
 use crate::krate::Crate;
 use crate::rattle::unique;
 use crate::rules::{Structs, signature, signed, structs, unsigned};
+use crate::scripts::SET;
 use crate::source::{Function, Text, closing, get, string, tokens};
 use serde::Serialize;
 use std::io::Read;
@@ -321,7 +322,7 @@ fn compile(of: &Crate, files: &[(String, Text)], tests: &mut Vec<Try>, mark: &st
         command.args(["--test", "--edition", &of.edition, "--cap-lints=allow", "--error-format=json", "-Coverflow-checks=on"]);
         command.args(["-Cdebug-assertions=on", "-Cdebuginfo=0"]);
         for feature in &of.features {
-            command.args(["--cfg", &format!("feature=\"{feature}\"")]);
+            command.args(["--cfg", &feature.strip_prefix(SET).map_or_else(|| format!("feature=\"{feature}\""), str::to_string)]);
         }
         command.arg("-o").arg(&program).arg(folder.join(&of.root)).stdout(Stdio::null()).stderr(Stdio::piped());
         let (worked, said) = limited(&mut command, |child| child.stderr.take().map(|e| Box::new(e) as _), 120, 1 << 30)?;

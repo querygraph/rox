@@ -4,6 +4,8 @@
 
 Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.com/querygraph/vox) is to OxCaml, and [COMMON.md](COMMON.md) has the ideas that they share. [GOAL.md](GOAL.md) says where it is going.
 
+**[Read The Rox Guide](https://firstpair.org/read/rox/)** · [Chapters](https://firstpair.org/read/rox/chapters/) · [PDF](https://firstpair.org/rox/pdf/) · [EPUB](https://firstpair.org/rox/epub/) · [In this checkout](GUIDE.md)
+
 ```
 $ rox check bank.rs
   ! midpoint   safe, may panic
@@ -72,22 +74,32 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 
 ## VS Code
 
-`npm ci` in `editors` and then `node editors/vscode/build.ts` make `_build/rox-0.1.0-PLATFORM.vsix` for the machine that you are on, which `code --install-extension` installs. Click **Verify** above a function. You can approve a rule once you have read it, and Rox tells you if it changes.
+Download the VSIX for your machine from [the latest release](https://github.com/querygraph/rox/releases/latest), and install it with **Extensions → Install from VSIX…**. It has the `rox` command in it. Then:
+
+1. **Rox: Check Setup** downloads the prover, has Docker unpack it, and sees whether it can prove a small function on your machine.
+2. **Rox: Open an Example** gives you a file to try things on.
+3. Click **Verify** above a function, or choose **Rox: Verify Every Function in This File**.
+
+You can approve a rule once you have read it, and Rox tells you if it changes.
+
+The settings `rox.ends`, `rox.examples` and `rox.buildScripts` do what `--ends`, `--examples` and `--build-scripts` do.
 
 **Export Approved Rules…** writes your approvals to a file that you can commit. `rox check src/lib.rs --approved rox-approvals.json` then fails on any machine if a rule isn't the one that was approved. The editor never takes an approval from that file.
+
+To make the VSIX yourself, run `npm ci` in `editors` and then `node editors/vscode/build.ts`. It ends up in `_build/`.
 
 ## Setup
 
 You need Docker and a Rust toolchain. Install Rox, and then run `rox setup` once:
 
 ```
-cargo install --git https://github.com/querygraph/rox rox
+cargo install --git https://github.com/querygraph/rox --tag v0.2.0 rox
 rox setup
 ```
 
 It downloads one file of 158 MB from [querygraph.github.io/rox](https://querygraph.github.io/rox/), checks it, and has Docker unpack it, which takes 1.4 GB. The file has [Rattle](https://github.com/anthropics/rattle), its proved library and its logic. After that, a check needs no network, and the prover has none. To use a copy that you have, put it in `~/.cache/rox`, or set `ROX_RATTLE` to its path. `ROX_SITE` names another place to download from.
 
-To make the file yourself, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `cargo run --release --bin rox-dev pack` in `rox/`, which also needs `zstd`. The prover is for x86-64. On an Apple chip, Docker would have to emulate that, which hasn't been tried.
+To make the file yourself, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `cargo run --release --bin rox-dev pack` in `rox/`, which also needs `zstd`. The prover is for x86-64. On an Apple chip, Docker has to emulate that, which nobody has tried. There is a VSIX for Apple chips, and **Rox: Check Setup** or `rox setup` says whether the prover works there.
 
 ## Limits
 
@@ -97,7 +109,7 @@ A crate can have several files, and it can use other crates. Rox asks Cargo for 
 - An item of your own crate that Rattle can't read, outside a function's body, is left out in the same way, with all that needs it.
 - Rox leaves out too much rather than too little, so that the rest can't quietly mean something else. Where it can't tell, as with a macro that writes items in a way it can't follow, it stops and says so.
 - Two versions of one crate are checked side by side, and a crate that you rename goes by your name for it.
-- Build scripts aren't run, and Rox says so when there is one.
+- Build scripts aren't run, and Rox says so when there is one. Then a `cfg` that one sets counts as off, so Rox can look at other code than what you build. `rox check --build-scripts` has Cargo run them first, for x86-64 Linux, and checks the code that they choose. That runs code of every crate your project uses, as `cargo build` does.
 - Features are those of `cargo metadata`, which can include ones that only your tests turn on. The report from `--json` lists them, and the target that it is about.
 - `--examples` doesn't run a crate that uses others yet, and `--ends` counts a call to another crate as one that may not end.
 

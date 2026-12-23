@@ -3,7 +3,7 @@
 use crate::krate::{self, Visible, relative, resolve};
 use crate::report::{Report, Verdict};
 use crate::source::{get, string};
-use crate::{Unavailable, approvals, check, examples, file, memory, rattle, roxify};
+use crate::{Unavailable, approvals, check, examples, file, memory, rattle, roxify, setup};
 use serde_json::json;
 use std::io::Write;
 use std::path::PathBuf;
@@ -26,15 +26,18 @@ Options of `rox check`:
   --ends            also say which functions always end, which takes longer
   --examples        also run the functions that may panic, on small and extreme values, to find an input that shows it
   --approved FILE   also fail if a rule isn't the one that was approved, going by a file that the editor exported
-  --fresh           prove everything again, even what Rox remembers
   --json            print a report for other tools
   --progress        print a JSON line on standard error before each build
 
 Option of `rox roxify`:
   --smaller         also take out what a check can do without, if more functions then get an answer than are lost
 
-Option of both:
-  --visible         read a JSON object from standard input, with the text of files by full path, and use it in place of what is saved
+Options of more than one:
+  --build-scripts   `check` and `roxify`: first have Cargo run the build scripts, and use the code that they choose. This runs code of
+                    all crates that the project uses, as any build does
+  --fresh           `check` and `roxify`: prove everything again, even what Rox remembers
+  --visible         `check` and `functions`: read a JSON object from standard input, with the text of files by full path, and use it in
+                    place of what is saved
 
 Exit status: 0 if every function is proved safe, never panics beyond its rule and keeps its rules, 1 if not, which includes code that
 Rattle or Rox can't read and a file without functions in a crate that has some, and 2 if the check couldn't run.
@@ -55,10 +58,10 @@ impl Options {
         let (mut options, mut words) = (Options::default(), words);
         options.command = words.next().unwrap_or_default();
         let allowed: &[&str] = match options.command.as_str() {
-            "check" => &["--ends", "--examples", "--fresh", "--json", "--progress", "--visible"],
+            "check" => &["--build-scripts", "--ends", "--examples", "--fresh", "--json", "--progress", "--visible"],
             "functions" => &["--visible"],
             "setup" => &[],
-            "roxify" => &["--fresh", "--smaller"],
+            "roxify" => &["--build-scripts", "--fresh", "--smaller"],
             "" => return Err("Say `setup`, `check`, `functions` or `roxify`.".to_string()),
             other => return Err(format!("Rox has no command `{other}`.")),
         };
@@ -136,6 +139,7 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     if options.command == "setup" {
         stop_with_us()?;
         rattle::setup()?;
+        setup::try_out()?;
         say("Rox is ready.");
         return Ok(0);
     }
@@ -148,7 +152,7 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         Visible::new()
     };
     let path = resolve(options.path.as_deref().unwrap_or(std::path::Path::new(".")));
-    let of = Arc::new(krate::find(&path, &visible)?);
+    let of = Arc::new(krate::find_with(&path, &visible, options.has("--build-scripts"))?);
     let only = relative(&path, &of.folder);
     if options.command == "functions" {
         say(file::outline(&of, &only)?);
@@ -194,7 +198,8 @@ fn copied(options: &Options) -> Result<u8, Unavailable> {
     rattle::start()?;
     let build = |crates: &rattle::Crates| if options.has("--fresh") { rattle::build(crates) } else { memory::build(crates) };
     let path = options.path.clone().unwrap_or_else(|| ".".into());
-    let made = roxify::roxify(&options.name, &path, &build, options.has("--smaller"))?;
+    let may = roxify::May { smaller: options.has("--smaller"), scripts: options.has("--build-scripts") };
+    let made = roxify::roxify(&options.name, &path, &build, may)?;
     let short = made.name.split(' ').next().unwrap_or_default();
     let counts = |report: &Report| {
         let (answered, safe, panics) = roxify::answers(report);

@@ -1,9 +1,14 @@
 //! Find the files that a crate is made of.
 
-use crate::source::{Text, before, blank, first_word, get, put, says, string, text, tokens};
-use crate::written::wrappers;
-use crate::{Unavailable, at, cargo, conditions};
-use std::collections::{BTreeSet, HashMap};
+use crate::conditions::{settled, unwrapped};
+use crate::expand::{laid_out, opened};
+use crate::needing;
+use crate::scripts::{self, included};
+use crate::source::{Text, Token, before, blank, closing, first_word, get, is_import, put, says, string, text, tokens};
+use crate::without::parts;
+use crate::written::{hands_on, wrappers};
+use crate::{Unavailable, at, cargo};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -17,9 +22,12 @@ pub struct Crate {
     pub root: String,
     /// Each file's path below the folder, and its text.
     pub files: Vec<(String, Text)>,
+    /// Those of them where we put in what a file includes or a macro writes, as they are saved.
+    pub saved: Vec<(String, Text)>,
     /// Where the marked copy of a file goes, if `#[path]` gave its module a file of another name. Rattle looks there.
     pub places: Vec<(String, String)>,
     pub edition: String,
+    /// Also each `cfg` that its build script set, with `scripts::SET` before it.
     pub features: Vec<String>,
     /// With its version, if it is a dependency.
     pub name: String,
@@ -33,19 +41,86 @@ pub struct Crate {
     pub unread: String,
     /// Whether Cargo would run a build script for it.
     pub script: bool,
+    /// Where that wrote its files, if it ran.
+    pub out: Option<PathBuf>,
+    /// The files of those that the crate includes, by their path in that folder.
+    pub generated: Vec<(String, Text)>,
     /// See `wrappers`, which fills it.
     pub wraps: OnceLock<BTreeSet<String>>,
+    pub hands: OnceLock<BTreeMap<String, bool>>,
+    /// Its files as `gives` reads them.
+    pub open: OnceLock<Vec<Text>>,
 }
 
 impl Crate {
+    /// What the files of this crate and of those that it uses give their types.
+    pub fn gives(&self) -> needing::Given {
+        let below = self.closure();
+        let text = |(_, text): &'_ (String, Text)| -> Text { text.clone() };
+        let own: Vec<Text> = self.files.iter().map(text).collect();
+        needing::Given::new(own.iter().map(|text| text.as_slice()), below.iter().flat_map(|each| each.open()).map(|text| text.as_slice()))
+    }
+
+    /// Its files without what their `cfg`s leave out, and without the macros around items that they only hand on.
+    fn open(&self) -> &[Text] {
+        self.open.get_or_init(|| self.files.iter().map(|(_, text)| unwrapped(&settled(text, &self.features, self.wrappers()), self.hands_on())).collect())
+    }
+
+    /// See `needing::needing`.
+    pub fn needing(&self, gone: &mut needing::Gone, given: &needing::Given) -> needing::Needed {
+        let read: Vec<_> = self.files.iter().map(|(_, text)| tokens(text)).collect();
+        needing::needing(&read.iter().map(Vec::as_slice).collect::<Vec<_>>(), gone, given)
+    }
+
+    /// The same crate with calls of this macro replaced by what they write, if any can be.
+    pub fn laid_out(&self, name: &str) -> Option<Arc<Crate>> {
+        // An attribute would be about only the first item, so those that a `cfg` settles go first.
+        let has_call = |text: &Text| tokens(text).windows(2).any(|w| w[0].is(name) && w[1].is("!"));
+        let on = |(file, text): &(String, Text)| (file.clone(), if has_call(text) { settled(text, &self.features, self.wrappers()) } else { text.clone() });
+        let files = laid_out(&self.files.iter().map(on).collect::<Vec<_>>(), name)?;
+        let changed = files.iter().zip(&self.files).filter(|((name, now), (_, was))| now != was && get(&self.saved, name).is_none());
+        let saved = self.saved.iter().cloned().chain(changed.map(|(_, was)| was.clone())).collect();
+        Some(Arc::new(Crate { files, saved, wraps: OnceLock::new(), hands: OnceLock::new(), open: OnceLock::new(), ..self.clone() }))
+    }
+
     /// The same crate with other text.
     pub fn with_files(&self, files: &[(String, Text)]) -> Arc<Crate> {
-        Arc::new(Crate { files: files.to_vec(), wraps: OnceLock::new(), ..self.clone() })
+        let as_saved = |(name, saved): &(String, Text)| {
+            let (made, shown) = (get(files, name)?, get(&self.files, name)?);
+            Some((name.clone(), as_saved(made, shown, saved)))
+        };
+        let saved = self.saved.iter().filter_map(as_saved).collect();
+        Arc::new(Crate { files: files.to_vec(), saved, wraps: OnceLock::new(), hands: OnceLock::new(), open: OnceLock::new(), ..self.clone() })
     }
 
     /// Its macros that only take whole items and hand them on. A `cfg` that is given to one means what it does elsewhere.
     pub fn wrappers(&self) -> &BTreeSet<String> {
-        self.wraps.get_or_init(|| wrappers(&self.files.iter().map(|(name, text)| (name.as_str(), tokens(text))).collect::<Vec<_>>()))
+        self.wraps.get_or_init(|| {
+            let read = self.files.iter().map(|(name, text)| (name.as_str(), tokens(text))).filter(|(_, items)| items.iter().any(|t| t.is("macro_rules")));
+            wrappers(&read.collect::<Vec<_>>())
+        })
+    }
+
+    /// Those of them that write exactly the items that they get, and those that write nothing, with these features.
+    pub fn hands_on(&self) -> &BTreeMap<String, bool> {
+        self.hands.get_or_init(|| {
+            let wrap = self.wrappers();
+            let defines = |items: &[Token]| (2..items.len()).any(|i| items[i - 2].is("macro_rules") && wrap.contains(&items[i].text));
+            let read = self.files.iter().filter(|(_, text)| !wrap.is_empty() && defines(&tokens(text)));
+            let mut found = hands_on(&read.map(|(_, text)| tokens(&settled(text, &self.features, wrap))).collect::<Vec<_>>(), wrap);
+            // A file can also bring in another crate's macro of that name.
+            for items in self.files.iter().filter(|_| !found.is_empty()).map(|(_, text)| tokens(text)).collect::<Vec<_>>() {
+                for at in (0..items.len()).filter(|&i| is_import(&items, i)) {
+                    let end = (at..items.len()).find(|&i| items[i].is(";")).unwrap_or(items.len());
+                    for part in parts(&items, at + 1, end) {
+                        if part.path.len() > 1 && !part.path[0].is_in(&["crate", "self", "super"]) {
+                            found.remove(part.name);
+                        }
+                    }
+                }
+            }
+            found
+        })
     }
 
     /// Where a file goes in a marked copy. There, Rattle looks for `a.rt` and not for `a/mod.rt`.
@@ -74,8 +149,25 @@ impl Crate {
 
     /// Every text that decides what is checked.
     pub fn texts(&self) -> impl Iterator<Item = &(String, Text)> {
-        self.files.iter().chain(&self.beside)
+        self.own_texts().chain(&self.beside)
     }
+
+    /// Its own files, as they are saved.
+    pub fn own_texts(&self) -> impl Iterator<Item = &(String, Text)> {
+        self.files.iter().map(|file| self.saved.iter().find(|(name, _)| *name == file.0).unwrap_or(file))
+    }
+}
+
+/// A file that we changed after we put more in it, without that. Each line that is still what it was then is as it was before.
+fn as_saved(made: &[char], shown: &[char], saved: &[char]) -> Text {
+    // What we put in is on one line, and stands for all lines that it took the place of.
+    let (mut lines, mut is_ours) = (shown.split(|&c| c == '\n').zip(saved.split(|&c| c == '\n')), false);
+    let line = |one: &[char]| {
+        let Some((shown, saved)) = lines.next() else { return one.to_vec() };
+        is_ours = shown != saved && (is_ours || shown != one);
+        if shown == one && !is_ours { saved.to_vec() } else { one.to_vec() }
+    };
+    made.split(|&c| c == '\n').map(line).collect::<Vec<_>>().join(&'\n')
 }
 
 /// A full path without links. What isn't there keeps the name that it was given.
@@ -113,6 +205,11 @@ fn read_text(path: &Path) -> Result<String, Unavailable> {
 
 /// The crate of a file, a folder or a Cargo.toml.
 pub fn find(path: &Path, visible: &Visible) -> Result<Crate, Unavailable> {
+    find_with(path, visible, false)
+}
+
+/// The same, and `scripts` says to run the build scripts first.
+pub fn find_with(path: &Path, visible: &Visible, scripts: bool) -> Result<Crate, Unavailable> {
     let mut path = resolve(path);
     if path.ends_with("Cargo.toml") {
         path.pop();
@@ -120,23 +217,23 @@ pub fn find(path: &Path, visible: &Visible) -> Result<Crate, Unavailable> {
     let root_in = |package: &Path| ["lib.rs", "main.rs"].map(|name| package.join("src").join(name)).into_iter().filter(|p| p.exists());
     if path.is_dir() {
         let Some(root) = root_in(&path).next() else { return Err(Unavailable(format!("{} has no src/lib.rs or src/main.rs.", path.display()))) };
-        return read(&root, Some(&path), visible);
+        return read(&root, Some(&path), visible, scripts);
     }
     let package = path.ancestors().skip(1).find(|p| p.join("Cargo.toml").exists());
     if let Some(package) = package
         && path.strip_prefix(package.join("src")).is_ok_and(|inside| !inside.starts_with("bin"))
     {
         for root in root_in(package) {
-            let found = read(&root, Some(package), visible)?;
+            let found = read(&root, Some(package), visible, scripts)?;
             if get(&found.files, &relative(&path, &found.folder)).is_some() {
                 return Ok(found);
             }
         }
     }
-    read(&path, package, visible)
+    read(&path, package, visible, scripts)
 }
 
-fn read(root: &Path, package: Option<&Path>, visible: &Visible) -> Result<Crate, Unavailable> {
+fn read(root: &Path, package: Option<&Path>, visible: &Visible, scripts: bool) -> Result<Crate, Unavailable> {
     let mut made = Crate { edition: "2024".to_string(), ..placed(root) };
     if let Some(package) = package {
         let path = package.join("Cargo.toml");
@@ -152,9 +249,12 @@ fn read(root: &Path, package: Option<&Path>, visible: &Visible) -> Result<Crate,
         };
         made.edition = about.and_then(|p| p.get("edition")).map_or("2015", |e| e.as_str().unwrap_or("2024")).to_string();
         made.features = defaults(&manifest);
-        if cargo::uses_others(&manifest, &made.features) {
-            let (found, workspace) = cargo::packages(&path)?;
+        let ours = made.script && scripts;
+        if ours || cargo::uses_others(&manifest, &made.features) {
+            let said = if scripts { scripts::run(&path)? } else { BTreeMap::new() };
+            let (found, workspace) = cargo::packages(&path, &said)?;
             let top = &found[0];
+            made.out = top.said.as_ref().map(|said| said.out.clone());
             (made.edition, made.features) = (top.edition.clone(), top.features.clone());
             for name in ["Cargo.toml", "Cargo.lock"] {
                 if workspace.join(name).exists() {
@@ -190,10 +290,10 @@ pub fn without_paths(text: &[char]) -> Text {
 
 /// The text without each `mod name;` that a `cfg` turns off. Nothing is built from its file, so the crate that we hand over doesn't have it, and
 /// Rattle would look for it all the same.
-pub fn without_off_modules(text: &[char], features: &[String]) -> Text {
+pub fn without_off_modules(text: &[char], features: &[String], wrappers: &BTreeSet<String>) -> Text {
     let (items, mut made) = (tokens(text), text.to_vec());
-    let settled = conditions::settled(text, features, &BTreeSet::new());
-    for i in (0..items.len()).filter(|&i| items[i].is("mod") && says(&items, i + 2, &[";"]) && settled[items[i].start] != text[items[i].start]) {
+    let on = settled(text, features, wrappers);
+    for i in (0..items.len()).filter(|&i| items[i].is("mod") && says(&items, i + 2, &[";"]) && on[items[i].start] != text[items[i].start]) {
         blank(&mut made, before(&items, first_word(&items, i))..items[i + 2].end);
     }
     made
@@ -240,6 +340,7 @@ fn used(i: usize, all: &[cargo::Found], visible: &Visible, made: &mut Vec<(usize
             edition: found.edition.clone(),
             features: found.features.clone(),
             script: found.script,
+            out: found.said.as_ref().map(|said| said.out.clone()),
             library: found.library.clone().unwrap_or_default(),
             name: about.name,
             unread: about.unread,
@@ -264,7 +365,7 @@ fn used(i: usize, all: &[cargo::Found], visible: &Visible, made: &mut Vec<(usize
 }
 
 fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Unavailable> {
-    fn add(made: &mut Crate, path: &Path, children: &Path, names: &str, visible: &Visible) -> Result<(), Unavailable> {
+    fn add(made: &mut Crate, path: &Path, children: &Path, names: &str, visible: &Visible, macros: &mut Crate) -> Result<(), Unavailable> {
         let name = relative(path, &made.folder);
         if get(&made.files, &name).is_some() {
             return Ok(());
@@ -277,10 +378,41 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
             Some(shown) => text(shown),
             None => text(&read_text(path)?),
         };
-        // A module whose `cfg` is off has a file that isn't built, such as one for Windows.
-        let inside = modules(&conditions::settled(&found, &made.features, &BTreeSet::new()));
-        made.files.push((name, found));
-        for Module { within, name: module, given } in inside {
+        let (saved, (found, others)) = (found.clone(), included(&found, path, made.out.as_deref()));
+        for other in &others {
+            match made.out.as_ref().and_then(|out| other.strip_prefix(out).ok()) {
+                Some(place) => put(&mut made.generated, &place.to_string_lossy(), text(&read_text(other)?)),
+                None => {
+                    beside(made, &resolve(other), visible)?;
+                }
+            }
+        }
+        let (at, mut seen, mut read) = (made.files.len(), usize::MAX, BTreeSet::new());
+        if let Some(found) = definitions(&found) {
+            macros.files.push((name.clone(), found));
+            (macros.wraps, macros.hands, macros.open) = (OnceLock::new(), OnceLock::new(), OnceLock::new());
+        }
+        made.files.push((name.clone(), found));
+        let mut inside = vec![];
+        loop {
+            // A macro comes before its use, but it can be in a module that we have only just read. Then we look at this file again.
+            if seen != macros.files.len() {
+                seen = macros.files.len();
+                made.files[at].1 = {
+                    let on = |(name, text): &(String, Text)| (name.clone(), settled(text, &made.features, macros.wrappers()));
+                    opened(&made.files[at].1, &macros.files.iter().map(on).collect::<Vec<_>>())
+                };
+                // A module whose `cfg` is off has a file that isn't built, such as one for Windows.
+                inside = modules(&unwrapped(&settled(&made.files[at].1, &made.features, macros.wrappers()), macros.hands_on()));
+            }
+            let is_new = |m: &&Module| !read.contains(&(m.within.clone(), m.name.clone()));
+            let Some(Module { within, name: module, given }) = inside.iter().find(is_new).cloned() else {
+                if made.files[at].1 != saved {
+                    made.saved.push((name, saved));
+                }
+                return Ok(());
+            };
+            read.insert((within.clone(), module.clone()));
             let children = &if within.is_empty() { children.to_path_buf() } else { children.join(&within) };
             let folder = children.join(&module);
             let names = format!("{names}{within}{module}");
@@ -288,17 +420,24 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
                 let child = clean(&if within.is_empty() { path.with_file_name(given) } else { children.join(given) });
                 if child.exists() {
                     put_at(made, &child, &names);
-                    add(made, &child, child.parent().unwrap_or(children), &(names + "/"), visible)?;
+                    add(made, &child, child.parent().unwrap_or(children), &(names + "/"), visible, macros)?;
                 }
             } else if let Some(child) = [children.join(format!("{module}.rs")), folder.join("mod.rs")].into_iter().find(|p| p.exists()) {
                 put_at(made, &child, &names);
-                add(made, &child, &folder, &(names + "/"), visible)?;
+                add(made, &child, &folder, &(names + "/"), visible, macros)?;
             }
         }
-        Ok(())
     }
     let folder = made.folder.clone();
-    add(made, root, &folder, "", visible)
+    add(made, root, &folder, "", visible, &mut Crate { features: made.features.clone(), ..Crate::default() })
+}
+
+/// Only the macros that a file defines, with the attributes of each.
+fn definitions(whole: &[char]) -> Option<Text> {
+    let items = tokens(whole);
+    let of = (0..items.len()).filter(|&i| items[i].is("macro_rules") && says(&items, i + 1, &["!"]) && i + 3 < items.len());
+    let found: Text = of.flat_map(|i| [&whole[before(&items, i)..items[closing(&items, i + 3)].end], &['\n']]).flatten().copied().collect();
+    Some(found).filter(|found| !found.is_empty())
 }
 
 /// Note where the marked copy of a module's file goes, if the file's own name doesn't say.
@@ -323,6 +462,7 @@ fn defaults(manifest: &toml::Table) -> Vec<String> {
 }
 
 /// A `mod name;`.
+#[derive(Clone)]
 struct Module {
     /// The modules in the same file whose braces it is in, as `a/b/`.
     within: String,

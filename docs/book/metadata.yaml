@@ -1,0 +1,10 @@
+title: The Rox Guide
+subtitle: Verified Rust with Rattle
+title_stem: rox
+author: Alexy Khrabrov
+lang: en-US
+publisher: First Pair Press
+rights: Copyright 2026 Alexy Khrabrov.
+cover_image: cover/rox-cover.png
+headboard_image: cover/rox-headboard.png
+description: Find the lines of ordinary Rust that can panic, and prove that the others can't. Start in VS Code or on the command line, repair a function, write a rule and approve it, prove a loop, and check unsafe code and a project with other crates.

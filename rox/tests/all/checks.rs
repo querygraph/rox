@@ -371,3 +371,15 @@ fn a_callee_is_named_only_if_its_type_fits() {
         assert_eq!(found.functions.last().unwrap().reasons[0].message, expected, "{callee}");
     }
 }
+
+/// Rattle puts what a body borrows for too short a time at the type that the function returns.
+#[test]
+fn a_borrow_that_a_header_is_blamed_for() {
+    let code = "fn a(x: &u8) -> &u8 { b(x) }\nfn c() {}\n";
+    let short = |text: &str| if text.contains("b(x)") { no(vec![problem("a borrowed value doesn't live long enough", "src/file.rs", 1, 17)]) } else { yes() };
+    let found = report(code, false, short, |_| yes());
+    assert_eq!((found.functions.len(), found.refused.len(), found.aside.len()), (2, 0, 1));
+    // Without its body, it can only be the header, and then the function goes.
+    let always = |text: &str| if text.contains("fn a") { no(vec![problem("a borrowed value doesn't live long enough", "src/file.rs", 1, 17)]) } else { yes() };
+    assert_eq!(safe(&report(code, false, always, |_| yes())), ["unknown", "yes, if"]);
+}

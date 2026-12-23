@@ -2,7 +2,8 @@
 //!
 //! An answer is kept under a hash of everything that could change it: the crate's files, how Rox
 //! asks about them, and the exact Rattle.
-//! Only a proof, or a failure at a named place in the crate, is kept. A crash or a timeout is always tried again.
+//! Only a proof, or a failure at a named place in the crate, is kept. A crash is always tried again, and a crate that took too long
+//! is tried again after a day.
 
 use crate::Unavailable;
 use crate::rattle::{Build, Crates, GUESS, PROVER, Package, Verdict, Verdicts, cache};
@@ -31,7 +32,7 @@ pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) 
     if !needed.is_empty() {
         let answers = build(&fresh).or_else(|why| if needed.len() < fresh.len() { build(&needed) } else { Err(why) })?;
         for (name, verdict) in answers {
-            if verdict.proved || !verdict.problems.is_empty() && verdict.problems.iter().all(|p| !p.file.is_empty() && p.line > 0) {
+            if verdict.proved || verdict.late || !verdict.problems.is_empty() && verdict.problems.iter().all(|p| !p.file.is_empty() && p.line > 0) {
                 save(&place(&fresh[&name]), &verdict);
             }
             found.insert(name, verdict);
@@ -46,7 +47,9 @@ pub fn build(crates: &Crates) -> Result<Verdicts, Unavailable> {
 }
 
 fn load(place: &Path) -> Option<Verdict> {
-    serde_json::from_slice(&std::fs::read(place).ok()?).ok()
+    let found: Verdict = serde_json::from_slice(&std::fs::read(place).ok()?).ok()?;
+    let is_fresh = || std::fs::metadata(place).ok()?.modified().ok()?.elapsed().ok().map(|age| age.as_secs() < 24 * 60 * 60);
+    (!found.late || is_fresh() == Some(true)).then(|| found.explained())
 }
 
 /// Without room to write it, the answer is only asked again.

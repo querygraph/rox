@@ -4,3 +4,5 @@ gen/
 results/crates/
 _build/
 target/
+docs/book/build/
+docs/book/dist/

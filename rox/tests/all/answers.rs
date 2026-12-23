@@ -85,6 +85,9 @@ fn what_is_remembered() {
     assert_eq!(asked(&[("x", yes(), "1"), ("x", yes(), "2")]).1.len(), 2, "another Rattle is asked again");
     let nowhere = [("x", no(vec![]), "1"), ("x", no(vec![problem("crash", "", 0, 0)]), "1"), ("x", yes(), "1")];
     assert_eq!(asked(&nowhere).1.len(), 3, "a failure without a place is asked again");
+    let late = Verdict { late: true, ..Verdict::default() }.explained();
+    let (found, seen) = asked(&[("x", late.clone(), "1"), ("x", yes(), "1")]);
+    assert_eq!((&found[1], seen.len()), (&late, 1), "one that took too long isn't asked again at once");
 }
 
 /// Another tool that keeps approved rules reads the same cases.

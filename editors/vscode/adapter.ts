@@ -32,7 +32,7 @@ const capture = ({outline}: {outline: Outline}) => ({directory: outline.folder, 
 
 async function check({snapshot, options, signal, progress}: Question): Promise<Report> {
   const visible = Object.fromEntries(Object.entries(snapshot.files).map(([name, data]) => [path.join(snapshot.directory, name), data.toString()]))
-  return parsed(await process_.run(tool(options, ['check', ...(options.ends ? ['--ends'] : []), ...(options.examples ? ['--examples'] : []), '--json', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
+  return parsed(await process_.run(tool(options, ['check', ...(options.ends ? ['--ends'] : []), ...(options.examples ? ['--examples'] : []), ...(options.buildScripts ? ['--build-scripts'] : []), '--json', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
     JSON.stringify(visible), signal, line => {
       try {
         const {round} = JSON.parse(line)
@@ -132,4 +132,15 @@ function rule(result: Result<Judged>, id: string): Rule | undefined {
 }
 
 
-export const adapter = {id: 'rox', name: 'Rox', extension: '.rs', outline, capture, check, read, rule} satisfies Adapter<Outline, Report, Judged>
+// `rox setup` downloads the prover if need be, and has it prove a small function.
+async function setup({options, signal, progress}: {options: Options, signal: AbortSignal, progress: (message: string) => void}): Promise<Row[]> {
+  const {status, err} = await process_.run(tool(options, ['setup']), '', signal, progress)
+  if (status !== 0) throw Error(err.trim().split('\n').at(-1)?.replace(/^rox: /, '') || 'Rox stopped without saying why.')
+  const cargo = await process_.run({...tool(options, []), command: 'cargo', args: ['--version']}, '', signal).then(({status, out}) => status === 0 ? out.trim() : '', () => '')
+  signal.throwIfAborted()
+  return [
+    {label: 'The prover works', icon: 'pass', detail: 'It proved a small function'},
+    cargo ? {label: 'Cargo', icon: 'pass', detail: cargo} : {label: 'Cargo isn\'t here', icon: 'warning', detail: 'Rox needs it for a project, but not for a single file'}]
+}
+
+export const adapter = {id: 'rox', name: 'Rox', extension: '.rs', example: 'example/tank.rs', outline, capture, check, read, rule, setup} satisfies Adapter<Outline, Report, Judged>

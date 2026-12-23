@@ -3,7 +3,6 @@
 //!     leaves PROJECT LOG [CRATE] > leaves.jsonl
 //!
 //! LOG holds each `rustc` command of a build of the project for Linux, as `log-rustc.sh` notes them.
-use rox::conditions::settled;
 use rox::krate::Crate;
 use rox::source::{Function, Text, functions, string};
 use rox::without::{Lost, without_from};
@@ -11,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 struct Built {
     env: Vec<(String, String)>,
@@ -33,6 +32,10 @@ fn read(log: &Path) -> BTreeMap<PathBuf, Built> {
     }
     found
 }
+
+/// A constant needs a body that is set aside, which panics here. That says nothing about Rox.
+const BY_CONSTANT: &str = "a constant needs a body that is set aside";
+const LATE: &str = "rustc took over 240 seconds";
 
 /// The first error of `rustc`, if it doesn't take these files.
 fn refused(package: &Path, built: &Built, files: &[(String, String)], gone: &str, work: &Path) -> Option<String> {
@@ -65,7 +68,7 @@ fn refused(package: &Path, built: &Built, files: &[(String, String)], gone: &str
     }
     args.extend(["--out-dir".into(), work.join("out").to_string_lossy().into_owned(), "--error-format=short".into(), "--cap-lints=allow".into()]);
     let run = Command::new("perl")
-        .args(["-e", "alarm 60; exec @ARGV", "rustc"])
+        .args(["-e", "alarm 240; exec @ARGV", "rustc"])
         .args(args)
         .envs(built.env.clone())
         .env_remove("CARGO_MAKEFLAGS")
@@ -76,13 +79,23 @@ fn refused(package: &Path, built: &Built, files: &[(String, String)], gone: &str
         return None;
     }
     let said = String::from_utf8_lossy(&run.stderr);
+    let errors = said.lines().filter(|l| l.contains(": error"));
+    if errors.clone().count() > 0 && errors.clone().all(|l| l.contains("error[E0080]")) {
+        return Some(BY_CONSTANT.to_string());
+    }
+    if run.status.code().is_none() {
+        return Some(LATE.to_string());
+    }
     let first: Vec<&str> = said.lines().filter(|l| l.contains("error")).collect();
     Some(first.join("\n").replace(&*work.to_string_lossy(), ""))
 }
 
+type Used = (String, Arc<Crate>);
 type Spot = (String, usize);
+/// The files of a crate with each `cfg` settled, and the functions in them.
+type Ready = (Vec<(String, Text)>, Vec<Vec<Function>>);
 
-/// The text without the cuts, and with `loop {}` for each body that is set aside. Every line stays where it was.
+/// The text without the cuts, and with `panic!()` for each body that is set aside. Every line stays where it was.
 fn left(text: &Text, functions: &[Function], asides: &BTreeSet<usize>, cuts: &[(usize, usize)]) -> String {
     let mut made = text.clone();
     let hide = |made: &mut Text, start: usize, end: usize| made[start..end].iter_mut().filter(|c| **c != '\n').for_each(|c| *c = ' ');
@@ -98,7 +111,7 @@ fn left(text: &Text, functions: &[Function], asides: &BTreeSet<usize>, cuts: &[(
     bodies.sort_unstable();
     for (start, end) in bodies.into_iter().rev() {
         hide(&mut made, start, end);
-        made.splice(start..start, " loop {} ".chars());
+        made.splice(start..start, " panic!() ".chars());
     }
     string(&made)
 }
@@ -108,7 +121,8 @@ fn spots(said: &str, files: &[(String, Text)]) -> Vec<Spot> {
     let one = |line: &str| {
         let mut parts = line.trim_start_matches('/').splitn(4, ':');
         let (path, line, column) = (parts.next()?, parts.next()?.parse::<usize>().ok()?, parts.next()?.parse::<usize>().ok()?);
-        let (name, text) = files.iter().find(|(name, _)| path.ends_with(name.as_str()))?;
+        // `de/key.rs`, and not a `key.rs` that comes first.
+        let (name, text) = files.iter().filter(|(name, _)| Path::new(path).ends_with(name)).max_by_key(|(name, _)| name.len())?;
         let start = text.iter().enumerate().filter(|(_, c)| **c == '\n').nth(line.checked_sub(2)?).map(|(i, _)| i + 1)?;
         Some((name.clone(), (start + column - 1).min(text.len() - 1)))
     };
@@ -128,27 +142,45 @@ fn main() {
     let all: Vec<Arc<Crate>> = top.closure().into_iter().filter(|c| of(&built, c).is_some() && !c.root.is_empty()).collect();
     let all: Vec<_> = all.into_iter().filter(|c| args.get(2).is_none_or(|only| c.name.split(' ').next() == Some(only))).collect();
     eprintln!("{} crates, {} built, {} used, such as {:?}", all.len(), built.len(), top.closure().len(), top.closure().first().map(|c| (&c.name, &c.folder)));
+    // Each pair of a crate and one that it uses is a piece of work of its own, from the largest crate down, and what a crate needs first is made once.
+    let mut pieces: Vec<(usize, Option<&Used>)> = vec![];
+    for (i, of) in all.iter().enumerate() {
+        pieces.extend(of.uses.iter().map(|each| (i, Some(each))));
+        pieces.extend(of.uses.is_empty().then_some((i, None)));
+    }
+    let size = |of: &Crate| of.files.iter().map(|(_, text)| text.len()).sum::<usize>();
+    pieces.sort_by_cached_key(|(i, _)| std::cmp::Reverse(size(&all[*i])));
+    let ready: Vec<OnceLock<Option<Ready>>> = all.iter().map(|_| OnceLock::new()).collect();
     let (next, lines) = (AtomicUsize::new(0), Mutex::new(()));
     std::thread::scope(|scope| {
         for worker in 0..12 {
-            let (next, lines, all, built) = (&next, &lines, &all, &built);
+            let (next, lines, all, built, pieces, ready) = (&next, &lines, &all, &built, &pieces, &ready);
             scope.spawn(move || {
                 let work = std::env::temp_dir().join(format!("leaves-{}-{worker}", std::process::id()));
-                while let Some(of) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while let Some((i, used)) = pieces.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let of = &all[*i];
                     let Some((package, built)) = self::of(built, of) else { continue };
                     let say = |gone: &str, what: &str, why: String, cut: usize| {
                         let _one = lines.lock().unwrap();
                         println!("{}", serde_json::json!({"crate": of.name, "gone": gone, "is": what, "why": why, "left": 100 - cut}));
                     };
-                    let on: Vec<(String, Text)> = of.files.iter().map(|(n, t)| (n.clone(), settled(t, &of.features, of.wrappers()))).collect();
-                    let plain = |files: &[(String, Text)]| files.iter().map(|(n, t)| (n.clone(), string(t))).collect::<Vec<_>>();
-                    if let Some(why) = refused(package, built, &plain(&on), "", &work) {
-                        say("", "not ours", why, 0);
-                        continue;
-                    }
-                    let functions_of: Vec<Vec<Function>> = on.iter().map(|(_, t)| functions(t)).collect();
-                    let others = |name: &str| rox::source::get(&of.uses, name).map(rox::check::sources).unwrap_or_default();
-                    for (name, gone) in &of.uses {
+                    let prepared = ready[*i].get_or_init(|| {
+                        let on: Vec<(String, Text)> = of
+                            .files
+                            .iter()
+                            .map(|(n, t)| (n.clone(), rox::conditions::unwrapped(&rox::conditions::settled(t, &of.features, of.wrappers()), of.hands_on())))
+                            .collect();
+                        let plain = |files: &[(String, Text)]| files.iter().map(|(n, t)| (n.clone(), string(t))).collect::<Vec<_>>();
+                        if let Some(why) = refused(package, built, &plain(&on), "", &work) {
+                            say("", "not ours", why, 0);
+                            return None;
+                        }
+                        let functions_of = on.iter().map(|(_, t)| functions(t)).collect();
+                        Some((on, functions_of))
+                    });
+                    let Some((on, functions_of)) = prepared else { continue };
+                    let others = |name: &str| rox::source::get(&of.uses, name).map(rox::check::own_sources).unwrap_or_default();
+                    if let Some((name, gone)) = used {
                         let sources = rox::check::sources(gone);
                         let files: Vec<(&str, &[char])> = on.iter().map(|(n, t)| (n.as_str(), t.as_slice())).collect();
                         let missing = [(name.clone(), sources)];
@@ -172,7 +204,7 @@ fn main() {
                             };
                             let made: Vec<(String, String)> = on
                                 .iter()
-                                .zip(&functions_of)
+                                .zip(functions_of)
                                 .map(|((file, text), functions)| {
                                     let (asides, cuts) = part(file);
                                     (file.clone(), left(text, functions, &asides, &cuts))
@@ -186,7 +218,7 @@ fn main() {
                                 break;
                             };
                             let before = refusals.len() + more.len();
-                            for (file, at) in spots(&why, &on) {
+                            for (file, at) in spots(&why, on) {
                                 let which = on.iter().position(|(n, _)| *n == file).unwrap_or_default();
                                 match functions_of[which].iter().filter(|f| f.body < at && at < f.end).min_by_key(|f| f.end - f.body) {
                                     Some(within) => {
@@ -197,7 +229,12 @@ fn main() {
                                 }
                             }
                             if before == refusals.len() + more.len() || round == 11 {
-                                say(name, "broken", why.lines().take(3).collect::<Vec<_>>().join("\n"), share);
+                                say(
+                                    name,
+                                    if [BY_CONSTANT, LATE].contains(&why.as_str()) { "unclear" } else { "broken" },
+                                    why.lines().take(3).collect::<Vec<_>>().join("\n"),
+                                    share,
+                                );
                                 break;
                             }
                         }

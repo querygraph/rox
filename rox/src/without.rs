@@ -6,13 +6,15 @@
 //! keeps its header and is set aside. We compare words and not meanings, so we lose too much rather than too little.
 //! Where a name could be lost without a word that shows it, such as in `use other::*`, we stop.
 
-use crate::expand::{arms, expanded};
+use crate::expand::{arms, expanded, sure};
+use crate::needing::{Given, Gone, Needed, needing};
 use crate::roxify::only_impls;
-use crate::source::{Kind, Text, Token, body_or_end, closing, get, tokens};
+use crate::source::{Kind, Text, Token, body_or_end, closing, get, is_import, tokens};
 use crate::written::{brought, projected, wrappers, written};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 const ITEMS: [&str; 13] = ["fn", "mod", "struct", "enum", "union", "use", "impl", "static", "const", "trait", "type", "macro_rules", "extern"];
 const BEFORE: [&str; 8] = ["pub", "unsafe", "async", "default", "extern", "const", "crate", "safe"];
@@ -24,6 +26,8 @@ const KNOWN: [&str; 37] = [
 ];
 /// Derives known to write only an impl of their own trait. Another could write methods that nothing here names.
 const ONLY_THEIR_TRAIT: [&str; 2] = ["Serialize", "Deserialize"];
+/// Attributes that rewrite only the body of a function, and the crate that each comes from.
+const ONLY_THE_BODY: [(&str, &str); 1] = [("instrument", "tracing")];
 /// Another type's value has to be there for one of these to matter, and then a lost name shows it.
 const BY_ARGUMENT: [&str; 2] = ["From", "TryFrom"];
 /// Traits whose operators look for the exact types on both sides, and the methods that could find another impl.
@@ -43,7 +47,7 @@ const BY_METHOD: [(&str, &[&str]); 4] =
 /// Those of them that take no `self`.
 const STATIC: [&str; 2] = ["from_iter", "default"];
 /// What a bare number is if nothing else decides. Without an impl for these, it could become what another impl is for.
-const FALLBACK: [&str; 2] = ["i32", "f64"];
+pub const FALLBACK: [&str; 6] = ["i32", "f64", "c_int", "c_double", "RawFd", "pid_t"];
 
 /// Modules of `std` that have no traits. A name from one can be lost like one of a missing crate. A lost trait could change what a call means.
 const NO_TRAITS: [&str; 12] = ["arch", "cell", "collections", "env", "ffi", "fs", "path", "process", "rc", "sync", "thread", "time"];
@@ -69,14 +73,30 @@ pub struct Lost {
     pub traits: BTreeMap<String, BTreeSet<String>>,
     /// A type's own methods, by its name. `Other::new` can't mean one of them.
     pub own_methods: BTreeSet<(String, String)>,
+    /// The same for those that aren't public, and the methods of traits that aren't. No other crate can call them, and in one, `rustc` passes them over.
+    pub inside: Inside,
     /// What each file loses only for itself, since it imports it and doesn't pass it on.
     pub imports: BTreeMap<String, Imports>,
     /// What the crates that this one uses have lost, by the name that it has for each. That counts only in a path from there.
     pub outside: BTreeMap<String, BTreeSet<String>>,
+    /// The traits that some type lost, where only the methods of the trait went with that. See `needing`.
+    pub gone: Gone,
+    /// The methods that go with those here. Another crate finds its own, since it can have values of other types.
+    pub needed: Needed,
+    /// What the files of this crate and of those that it uses give their types.
+    pub given: Arc<Given>,
     /// Its macros. A call of one says so with `!`.
     pub macros: BTreeSet<String>,
     /// Names that are only lost to other crates, since we can't see how those use them.
     pub for_others: BTreeSet<String>,
+    /// The modules that go, with the file that declares each.
+    pub modules: BTreeSet<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Inside {
+    pub methods: BTreeSet<String>,
+    pub own_methods: BTreeSet<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -136,7 +156,7 @@ impl Item {
         item.start = at;
         // `extern "C" { .. }`, and not a function that says `extern "C"`.
         let is_foreign = |at: usize| items[at].is("extern") && is(items, at + if items.get(at + 1).is_some_and(|t| t.kind == Kind::Text) { 2 } else { 1 }, "{");
-        while at < stop && (items[at].is_in(&BEFORE) || items[at].kind == Kind::Text || items[at].is("(")) {
+        while at < stop && !is(items, at + 1, "!") && (items[at].is_in(&BEFORE) || items[at].kind == Kind::Text || items[at].is("(")) {
             let following = if at + 1 < stop { items[at + 1].text.as_str() } else { "" };
             if items[at].is("(") {
                 at = closing(items, at);
@@ -206,20 +226,38 @@ pub fn is_upper(text: &str) -> bool {
 impl Lost {
     fn size(&self) -> usize {
         let imports: usize = self.imports.values().map(|each| each.names.len() + each.items.len() + each.methods.len()).sum();
-        self.names.len() + self.macros.len() + self.methods.len() + self.own_methods.len() + self.traits.len() + self.for_others.len() + imports
+        self.names.len()
+            + self.macros.len()
+            + self.methods.len()
+            + self.own_methods.len()
+            + self.inside.methods.len()
+            + self.inside.own_methods.len()
+            + self.traits.len()
+            + self.for_others.len()
+            + self.gone.len()
+            + self.needed.len()
+            + self.modules.len()
+            + imports
     }
 
     /// What another crate that uses this one has to know.
     pub fn passed_on(&self) -> Lost {
         let items = self.imports.values().flat_map(|each| &each.items);
         let names = self.names.iter().chain(&self.macros).chain(&self.for_others).chain(items).cloned().collect();
-        Lost { names, methods: self.methods.clone(), traits: self.traits.clone(), own_methods: self.own_methods.clone(), ..Lost::default() }
+        Lost {
+            names,
+            methods: self.methods.clone(),
+            traits: self.traits.clone(),
+            own_methods: self.own_methods.clone(),
+            gone: self.gone.clone(),
+            ..Lost::default()
+        }
     }
 
     /// A trait that another crate lost takes its methods along in each file that names it, or that brings in names without saying which.
     fn follow_traits(&mut self, read: &[(&str, Vec<Token>)]) {
         let mut traits = std::mem::take(&mut self.traits);
-        let uses = |items: &[Token]| -> Vec<usize> { (0..items.len()).filter(|&i| items[i].is("use")).collect() };
+        let uses = |items: &[Token]| -> Vec<usize> { (0..items.len()).filter(|&i| is_import(items, i)).collect() };
         loop {
             let size = traits.len();
             for (_, items) in read {
@@ -251,7 +289,7 @@ impl Lost {
             for (_, items) in read {
                 for at in 0..items.len() {
                     let end = || (at..items.len()).find(|&i| items[i].is(";")).unwrap_or(items.len());
-                    if items[at].is("use") {
+                    if is_import(items, at) {
                         for part in parts(items, at + 1, end()) {
                             self.follow_path(&part.path.iter().filter(|t| t.is_word()).map(|t| word(t)).collect::<Vec<_>>(), part.name);
                         }
@@ -296,7 +334,35 @@ const STD_TRAITS: &[&str] = &[
     "IntoFuture", "IntoIterator", "IntoRawFd", "IntoRawHandle", "IntoRawSocket", "IsTerminal", "Iterator", "Join", "LowerExp", "LowerHex", "Mul", "MulAssign",
     "Neg", "Not", "Octal", "Ord", "PartialEq", "PartialOrd", "Pattern", "Pointer", "Product", "RangeBounds", "Read", "Receiver", "Rem", "RemAssign",
     "Searcher", "Seek", "Send", "Shl", "ShlAssign", "Shr", "ShrAssign", "Sized", "SliceIndex", "Step", "Sub", "SubAssign", "Sum", "Sync", "Termination",
-    "ToOwned", "ToSocketAddrs", "ToString", "TrustedLen", "Try", "TryFrom", "TryInto", "Tuple", "Unpin", "UnwindSafe", "RefUnwindSafe",
+    "ToOwned", "ToSocketAddrs", "ToString", "TrustedLen", "Try", "TryFrom", "TryInto", "Tuple", "Unpin", "UnwindSafe", "RefUnwindSafe", "Unsize",
+    "UpperExp", "UpperHex", "Wake", "LocalWake", "Write", "ZeroablePrimitive", "Freeze", "Destruct", "Random", "SliceConcat",
+];
+/// Traits elsewhere in `std` that Rattle's doesn't have, with their methods. All that `AsciiExt` was for has methods of its own by those names.
+const LACKING: [(&str, &[&str]); 2] = [("GlobalAlloc", &["alloc", "alloc_zeroed", "dealloc", "realloc"]), ("AsciiExt", &[])];
+/// The traits in `std::os` for Unix, with all methods of each, from the documentation of Rust 1.100. Rattle's `std` has few of them.
+#[rustfmt::skip]
+const OS_TRAITS: [(&str, &[&str]); 21] = [
+    ("OsStrExt", &["as_bytes", "from_bytes"]),
+    ("OsStringExt", &["from_vec", "into_vec"]),
+    ("DirBuilderExt", &["mode"]),
+    ("DirEntryExt", &["ino"]),
+    ("FileExt", &["read_at", "read_buf_at", "read_buf_exact_at", "read_exact_at", "read_vectored_at", "write_all_at", "write_at", "write_vectored_at"]),
+    ("FileTypeExt", &["is_block_device", "is_char_device", "is_fifo", "is_socket"]),
+    ("MetadataExt", &["atime", "atime_nsec", "blksize", "blocks", "ctime", "ctime_nsec", "dev", "gid", "ino", "mode", "mtime", "mtime_nsec", "nlink", "rdev", "size", "uid", "as_raw_stat", "st_atime", "st_atime_nsec", "st_blksize", "st_blocks", "st_ctime", "st_ctime_nsec", "st_dev", "st_gid", "st_ino", "st_mode", "st_mtime", "st_mtime_nsec", "st_nlink", "st_rdev", "st_size", "st_uid"]),
+    ("OpenOptionsExt", &["custom_flags", "mode"]),
+    ("PermissionsExt", &["from_mode", "mode", "set_mode"]),
+    ("StdioExt", &["replace_fd", "set_fd", "take_fd"]),
+    ("ChildExt", &["kill_process_group", "send_process_group_signal", "send_signal", "into_pidfd", "pidfd"]),
+    ("CommandExt", &["arg0", "before_exec", "chroot", "exec", "gid", "groups", "pre_exec", "process_group", "setsid", "uid", "create_pidfd"]),
+    ("ExitStatusExt", &["continued", "core_dumped", "from_raw", "into_raw", "signal", "stopped_signal"]),
+    ("JoinHandleExt", &["as_pthread_t", "into_pthread_t"]),
+    ("SocketAddrExt", &["as_abstract_name", "from_abstract_name"]),
+    ("TcpStreamExt", &["deferaccept", "quickack", "set_deferaccept", "set_quickack"]),
+    ("UnixSocketExt", &["passcred", "set_passcred"]),
+    ("AsFd", &["as_fd"]),
+    ("AsRawFd", &["as_raw_fd"]),
+    ("FromRawFd", &["from_raw_fd"]),
+    ("IntoRawFd", &["into_raw_fd"]),
 ];
 /// The methods that `pin_project!` of the crate pin-project-lite writes.
 const PROJECTS: [&str; 3] = ["project", "project_ref", "project_replace"];
@@ -323,8 +389,12 @@ struct Paths {
     brings_any: BTreeSet<String>,
     /// The macros of this crate.
     macros: BTreeSet<String>,
+    /// The methods that each of them calls, itself or in another macro. The file with the call has to have them in scope.
+    called: BTreeMap<String, BTreeSet<String>>,
     /// The names that a path can have for the module of each file, or for one inside it.
     names_of: BTreeMap<String, BTreeSet<String>>,
+    /// The modules that each file declares.
+    declared: BTreeMap<String, BTreeSet<String>>,
     /// The types of this crate.
     types: BTreeSet<String>,
 }
@@ -403,9 +473,43 @@ impl Callers {
     }
 }
 
+fn called_in_macros(read: &[(&str, Vec<Token>)]) -> BTreeMap<String, BTreeSet<String>> {
+    let (mut found, mut within) = (BTreeMap::<String, BTreeSet<String>>::new(), BTreeMap::<String, BTreeSet<String>>::new());
+    for (_, items) in read {
+        for i in (0..items.len().saturating_sub(3)).filter(|&i| items[i].is("macro_rules") && items[i + 1].is("!")) {
+            let (name, open) = (word(&items[i + 2]).to_string(), i + 3);
+            for at in open..closing(items, open).min(items.len() - 1) {
+                let next = word(&items[at + 1]).to_string();
+                if items[at].is(".") && items[at + 1].is_word() && !is(items, at.wrapping_sub(1), ".") {
+                    found.entry(name.clone()).or_default().insert(next);
+                } else if items[at].is_word() && items[at + 1].is("!") {
+                    within.entry(name.clone()).or_default().insert(word(&items[at]).to_string());
+                }
+            }
+        }
+    }
+    loop {
+        let size: usize = found.values().map(BTreeSet::len).sum();
+        for (name, others) in &within {
+            let more: Vec<String> = others.iter().filter_map(|other| found.get(other)).flatten().cloned().collect();
+            found.entry(name.clone()).or_default().extend(more);
+        }
+        if size == found.values().map(BTreeSet::len).sum::<usize>() {
+            return found;
+        }
+    }
+}
+
+/// The files that can hold the module above the one of this file.
+fn above(file: &str) -> Vec<String> {
+    let (folder, own) = file.rsplit_once('/').unwrap_or(("", file));
+    let folder = if own == "mod.rs" { folder.rsplit_once('/').map_or("", |(up, _)| up) } else { folder };
+    if folder.is_empty() { vec!["lib.rs".into(), "main.rs".into()] } else { vec![format!("{folder}/mod.rs"), format!("{folder}.rs")] }
+}
+
 impl Paths {
     fn new(read: &[(&str, Vec<Token>)]) -> Paths {
-        let mut found = Paths { wrappers: wrappers(read), ..Paths::default() };
+        let mut found = Paths { wrappers: wrappers(read), called: called_in_macros(read), ..Paths::default() };
 
         let after = |items: &[Token], kind: &str| {
             let named = items.windows(2).filter(|pair| pair[0].is(kind) && pair[1].is_word());
@@ -425,6 +529,7 @@ impl Paths {
             found.aliases.extend([after(items, "type"), after(items, "as")].concat());
         }
         for (name, items) in read {
+            found.declared.insert(name.to_string(), after(items, "mod").into_iter().collect());
             let (folder, own) = name.rsplit_once('/').unwrap_or(("", name));
             let own = own.trim_end_matches(".rs");
             let own = if own == "mod" { folder.rsplit('/').next().unwrap_or(folder) } else { own };
@@ -441,7 +546,7 @@ impl Paths {
             }
         }
         for (name, items) in read {
-            for at in (0..items.len()).filter(|&i| items[i].is("use")) {
+            for at in (0..items.len()).filter(|&i| is_import(items, i)) {
                 let end = (at..items.len()).find(|&i| items[i].is(";")).unwrap_or(items.len());
                 let own = |part: &Part| part.path.iter().find(|t| t.is_word()).is_some_and(|t| found.is_own(word(t)));
                 let (ours, others): (Vec<_>, Vec<_>) = parts(items, at + 1, end).into_iter().filter(|part| part.name == "*").partition(own);
@@ -458,6 +563,22 @@ impl Paths {
 
     fn is_own(&self, head: &str) -> bool {
         ["crate", "self", "super"].contains(&head) || self.modules.contains(head)
+    }
+
+    fn declares(&self, here: &str, name: &str) -> bool {
+        self.declared.get(here).is_some_and(|names| names.contains(name))
+    }
+
+    /// Whether a path in `here`, given from its last word to its first, leads to a file that declares this module.
+    fn leads_to_module(&self, here: &str, path: &[&str], name: &str, gone: &BTreeSet<(String, String)>) -> bool {
+        let declares = |file: &str| self.declares(file, name) && !gone.iter().any(|(of, module)| of == file && module == name);
+        match path {
+            [] | ["self"] => declares(here),
+            ["super"] => above(here).iter().any(|file| declares(file)),
+            ["crate"] => self.declared.keys().any(|file| !file.contains('/') && declares(file)),
+            [.., head] if !["crate", "self", "super"].contains(head) && !self.declares(here, head) => false,
+            [from, ..] => self.names_of.iter().any(|(file, names)| names.contains(*from) && declares(file)),
+        }
     }
 
     /// Whether a path in `here` that goes through this word can lead to something in that file.
@@ -532,6 +653,23 @@ fn depth(items: &[Token], start: usize, end: usize) -> usize {
     count(&["(", "[", "{"]).saturating_sub(count(&[")", "]", "}"]))
 }
 
+/// Whether this is in what a macro gets.
+fn is_given(items: &[Token], at: usize) -> bool {
+    let (mut depth, mut i) = (0, at);
+    while i > 0 {
+        i -= 1;
+        if items[i].is_in(&[")", "]", "}"]) {
+            depth += 1;
+        } else if items[i].is_in(&["(", "[", "{"]) {
+            if depth == 0 && i > 1 && items[i - 1].is("!") && items[i - 2].is_word() {
+                return true;
+            }
+            depth = 0.max(depth - 1);
+        }
+    }
+    false
+}
+
 /// The words before this one in its path.
 fn before_in_path(items: &[Token], mut at: usize) -> Vec<&str> {
     let mut found = vec![];
@@ -554,6 +692,29 @@ pub struct Part<'a> {
     end: usize,
     pub name: &'a str,
     pub path: Vec<&'a Token>,
+}
+
+/// What goes of a `use` when these parts of it do. A group without any left goes with its path, which leads nowhere now.
+fn emptied(items: &[Token], start: usize, end: usize, going: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let (mut found, mut at) = (vec![], start);
+    while at < end {
+        let mut stop = at;
+        while stop < end && !items[stop].is(",") {
+            stop = if items[stop].is("{") { closing(items, stop) } else { stop } + 1;
+        }
+        if let Some(group) = (at..stop).find(|&i| items[i].is("{")) {
+            let inside = parts(items, at, stop);
+            if !inside.is_empty() && inside.iter().all(|part| going.contains(&(part.start, part.end))) {
+                found.push((at, stop));
+            } else {
+                found.extend(emptied(items, group + 1, closing(items, group), going));
+            }
+        } else if going.contains(&(at, stop)) {
+            found.push((at, stop));
+        }
+        at = stop + 1;
+    }
+    found
 }
 
 pub fn parts(items: &[Token], start: usize, end: usize) -> Vec<Part<'_>> {
@@ -583,9 +744,10 @@ struct Names {
     brought: Option<BTreeSet<String>>,
     items: BTreeSet<String>,
     methods: BTreeMap<String, BTreeSet<String>>,
-    /// The words that macros get, which can name an item, and whether some macro writes a trait with such a name.
-    given: BTreeSet<String>,
-    makes_traits: bool,
+    /// The words that macros get, which can name an item, by the macro.
+    given: BTreeMap<String, BTreeSet<String>>,
+    /// The macros that write a trait with a name that they get, themselves or through another.
+    make_traits: BTreeSet<String>,
     /// Its macros, which `#[macro_use]` brings in without a path.
     macros: BTreeSet<String>,
 }
@@ -595,20 +757,40 @@ impl Names {
     fn is_no_trait(&self, words: &[&str], name: &str) -> bool {
         let is_constant = name.len() > 1 && !name.chars().any(char::is_lowercase);
         let is_variant = words.iter().position(|w| *w == name).is_some_and(|at| at > 0 && is_upper(words[at - 1]));
-        self.items.contains(name) || is_constant || is_variant || !self.makes_traits && self.given.contains(name)
+        self.items.contains(name) || is_constant || is_variant || self.is_only_given(name)
+    }
+
+    /// Whether macros get this name, and none of them could make it a trait.
+    fn is_only_given(&self, name: &str) -> bool {
+        let mut by = self.given.iter().filter(|(_, given)| given.contains(name)).map(|(by, _)| by).peekable();
+        by.peek().is_some() && by.all(|by| !self.make_traits.contains(by))
     }
 }
 
 fn names(sources: &[Source]) -> Names {
     let mut found = Names { brought: brought(sources), ..Names::default() };
+    let mut calls: BTreeSet<(String, String)> = BTreeSet::new();
     for (_, text) in sources {
         let items = tokens(text);
-        found.makes_traits |= items.windows(2).any(|w| w[0].is("trait") && w[1].is("$"));
-        for (_, range, is_body) in macros(&items) {
+        for (name, range, is_body) in macros(&items) {
+            let within = &items[range];
             if !is_body {
-                found.given.extend(items[range].iter().filter(|t| t.is_word()).map(|t| word(t).to_string()));
+                found.given.entry(name.to_string()).or_default().extend(within.iter().filter(|t| t.is_word()).map(|t| word(t).to_string()));
+                continue;
             }
+            if within.windows(2).any(|w| w[0].is("trait") && w[1].is("$")) {
+                found.make_traits.insert(name.to_string());
+            }
+            calls.extend(within.windows(2).filter(|w| w[1].is("!") && w[0].is_word()).map(|w| (name.to_string(), word(&w[0]).to_string())));
         }
+        // An attribute that isn't Rust's own is a macro too.
+        for at in (0..items.len().saturating_sub(2)).filter(|&i| items[i].is("#") && items[i + 1].is("[") && !KNOWN.contains(&word(&items[i + 2]))) {
+            let words = items[at + 2..closing(&items, at + 1).min(items.len())].iter().filter(|t| t.is_word());
+            found.given.entry("#".to_string()).or_default().extend(words.map(|t| word(t).to_string()));
+        }
+        // `use std::io; pub use io::Error;`
+        let of_std: BTreeSet<&str> =
+            items.windows(5).filter(|w| w[0].is("use") && STD.contains(&word(&w[1])) && w[2].is("::") && w[4].is(";")).map(|w| word(&w[3])).collect();
         for i in 0..items.len().saturating_sub(1) {
             let following = word(&items[i + 1]).to_string();
             if items[i].is_in(&["struct", "enum", "union", "type", "fn", "const", "static", "mod", "as"]) {
@@ -620,7 +802,7 @@ fn names(sources: &[Source]) -> Names {
                 let is_plain = |part: &&Part| {
                     let words: Vec<&str> = part.path.iter().filter(|t| t.is_word()).map(|t| word(t)).collect();
                     let is_trait = |name: &str| STD_TRAITS.contains(&name) || name.ends_with("Ext") || name == "*" || name == "self";
-                    matches!(words[..], ["std" | "core" | "alloc", .., name] if !is_trait(name) && !YET_TRAITS.contains(&name))
+                    matches!(words[..], [head, .., name] if (STD.contains(&head) || of_std.contains(head)) && !is_trait(name) && !YET_TRAITS.contains(&name))
                 };
                 if parts.iter().any(|part| part.name == "Future" && part.path.first().is_some_and(|t| STD.contains(&word(t)))) {
                     found.methods.entry("Future".to_string()).or_default().insert("poll".to_string());
@@ -638,6 +820,14 @@ fn names(sources: &[Source]) -> Names {
                 }
             }
         }
+    }
+    loop {
+        let more: Vec<String> =
+            calls.iter().filter(|(by, of)| found.make_traits.contains(of) && !found.make_traits.contains(by)).map(|(by, _)| by.clone()).collect();
+        if more.is_empty() {
+            break;
+        }
+        found.make_traits.extend(more);
     }
     found
 }
@@ -662,7 +852,7 @@ fn own_traits(read: &[(&str, Vec<Token>)]) -> BTreeMap<String, BTreeSet<String>>
     // A `use` could give the same word to another trait.
     let is_module = |name: &Token| read.iter().any(|(_, items)| items.windows(2).any(|pair| pair[0].is("mod") && pair[1].is(&name.text)));
     for (_, items) in read {
-        for at in (0..items.len()).filter(|&i| items[i].is("use")) {
+        for at in (0..items.len()).filter(|&i| is_import(items, i)) {
             let end = (at..items.len()).find(|&i| items[i].is(";")).unwrap_or(items.len());
             for part in parts(items, at + 1, end) {
                 let is_ours = part.path.iter().find(|t| t.is_word()).is_some_and(|t| t.is_in(&["crate", "self", "super"]) || is_module(t));
@@ -694,7 +884,7 @@ pub fn without_from(
     before: Lost,
     others: &dyn Fn(&str) -> Vec<Source>,
 ) -> Result<Found, Stop> {
-    let rules = Rules { others, read: RefCell::default() };
+    let rules = Rules { others, read: RefCell::default(), types: RefCell::default(), places: RefCell::default() };
     let known = missing.iter().map(|(name, sources)| (name.clone(), names(sources))).collect();
     let mut lost = before;
     lost.imports.clear();
@@ -704,6 +894,11 @@ pub fn without_from(
     lost.follow_traits(&read);
     let own = own_traits(&read);
     let paths = Paths::new(&read);
+    let of: Vec<&[Token]> = read.iter().map(|(_, items)| items.as_slice()).collect();
+    if *lost.given == Given::default() {
+        lost.given = Arc::new(Given::new(files.iter().map(|(_, text)| *text), [].into_iter()));
+    }
+    let heard = Heard::new(&read);
     let callers = Callers::new(&read);
     let quiets: Vec<_> = read.iter().map(|(name, items)| (quiet(items), paths.wide(name, items, &callers))).collect();
     // An impl of a trait that goes does no harm to its type. So an impl takes its type along only once all else is settled.
@@ -726,19 +921,27 @@ pub fn without_from(
                 refused,
                 own: &own,
                 paths: &paths,
+                heard: &heard,
                 of: None,
                 settled,
+                call: 0,
                 within: 0,
+                hidden: false,
                 lost,
                 cuts: vec![],
                 asides: vec![],
                 words: RefCell::default(),
             };
+            walk.lose_docs();
             walk.all(split(items, 0, items.len()), None)?;
             cuts.push((name.to_string(), walk.cuts));
             asides.extend(walk.asides.into_iter().map(|at| (name.to_string(), at)));
             words.extend(walk.words.into_inner().into_iter().map(|(at, word)| ((name.to_string(), at), word)));
             lost = walk.lost;
+        }
+        if !lost.gone.is_empty() {
+            let needed = needing(&of, &mut lost.gone, &lost.given);
+            lost.needed.extend(needed);
         }
         let same = size == lost.size();
         if same && settled {
@@ -748,13 +951,37 @@ pub fn without_from(
     }
 }
 
+/// How deep a macro may call others, or itself, as in `rustc`.
+const DEEPEST: usize = 128;
+
 /// The files with macros of other crates, each read once.
 struct Rules<'a> {
     others: &'a dyn Fn(&str) -> Vec<Source>,
     read: RefCell<BTreeMap<String, Rc<Vec<Vec<Token>>>>>,
+    types: RefCell<BTreeMap<String, Rc<Kinds>>>,
+    /// Where each file has a `macro_rules`, by where its words are in memory. They all stay there as long as this does.
+    places: RefCell<HashMap<*const Token, Rc<Vec<usize>>>>,
 }
 
 impl Rules<'_> {
+    /// What the names of a missing crate are, without those of the crates that it uses.
+    fn types(&self, library: &str, missing: &Missing) -> Rc<Kinds> {
+        if let Some(found) = self.types.borrow().get(library) {
+            return found.clone();
+        }
+        let sources = get(missing, library).map(Vec::as_slice).unwrap_or_default();
+        let first = sources.first().map(|(of, _)| of.as_str());
+        let files: Vec<Vec<Token>> = sources.iter().filter(|(of, _)| Some(of.as_str()) == first).map(|(_, text)| tokens(text)).collect();
+        let found = Kinds::of(&files.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        self.types.borrow_mut().entry(library.to_string()).or_insert(Rc::new(found)).clone()
+    }
+
+    /// Where this file defines a macro.
+    fn places(&self, items: &[Token]) -> Rc<Vec<usize>> {
+        let find = || Rc::new((0..items.len()).filter(|&i| items[i].is("macro_rules")).collect());
+        self.places.borrow_mut().entry(items.as_ptr()).or_insert_with(find).clone()
+    }
+
     fn of(&self, library: &str, missing: &Missing) -> Rc<Vec<Vec<Token>>> {
         if let Some(found) = self.read.borrow().get(library) {
             return found.clone();
@@ -765,6 +992,121 @@ impl Rules<'_> {
             sources.iter().filter(|(of, _)| *of == first).map(|(_, text)| tokens(text)).filter(|items| items.iter().any(|t| t.is("macro_rules"))).collect();
         self.read.borrow_mut().entry(library.to_string()).or_insert(Rc::new(files)).clone()
     }
+}
+
+type Uses<'a> = BTreeMap<&'a str, (&'a str, &'a str)>;
+
+/// What the `use`s and macros of a crate say, read once.
+struct Heard<'a> {
+    /// By file, for each name that a `use` gives, the first word of its path, and the name that it has there.
+    uses: Vec<(&'a str, Uses<'a>)>,
+    /// The macros that these files define.
+    macros: BTreeSet<&'a str>,
+    /// The crates that `use other::*` or `#[macro_use]` can bring macros from.
+    crates: BTreeSet<&'a str>,
+    /// How often these files define a `struct`, `enum` or `union` of a name, and the other names that they give to types.
+    types: Kinds,
+}
+
+/// How often each name is a type of its own, and which names stand for another type or a value.
+#[derive(Clone, Default)]
+struct Kinds {
+    made: BTreeMap<String, usize>,
+    other: BTreeSet<String>,
+    /// Those that `type` or `as` gives, which can stand for a number's type.
+    aliases: BTreeSet<String>,
+}
+
+impl Kinds {
+    fn add(&mut self, items: &[Token], modules: &BTreeSet<&str>) {
+        // `pub use std::time::Instant`, next to a `struct Instant` for another system.
+        for i in (0..items.len()).filter(|&i| is_import(items, i)) {
+            let end = (i..items.len()).find(|&j| items[j].is(";")).unwrap_or(items.len());
+            let is_own =
+                |part: &Part| part.path.iter().find(|t| t.is_word()).is_some_and(|t| t.is_in(&["crate", "self", "super"]) || modules.contains(word(t)));
+            for part in parts(items, i + 1, end) {
+                let is_renamed = part.path.iter().any(|t| t.is("as"));
+                if is_renamed {
+                    self.aliases.insert(part.name.to_string());
+                }
+                if is_renamed || !is_own(&part) {
+                    self.other.insert(part.name.to_string());
+                }
+            }
+        }
+        let mut i = 0;
+        while i + 1 < items.len() {
+            let starts = i == 0 || items[i - 1].is_in(&[";", "{", "}", "]", "unsafe", "default", "pub", ")", "auto"]);
+            if starts && items[i].is_in(&["impl", "trait"]) {
+                // What an impl calls `Error` is no name for others.
+                i = (i..items.len()).find(|&j| items[j].is_in(&["{", ";"])).map_or(items.len(), |j| if items[j].is("{") { closing(items, j) } else { j });
+            } else if items[i].is_in(&["struct", "enum", "union"]) && items[i + 1].is_word() {
+                *self.made.entry(word(&items[i + 1]).to_string()).or_default() += 1;
+            } else if items[i].is_in(&["type", "const", "static"]) && items[i + 1].is_word() && !(i > 0 && items[i - 1].is_in(&["<", ","])) {
+                self.other.insert(word(&items[i + 1]).to_string());
+                if items[i].is("type") {
+                    self.aliases.insert(word(&items[i + 1]).to_string());
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn of(files: &[&[Token]]) -> Kinds {
+        let modules = files.iter().flat_map(|items| items.windows(2).filter(|w| w[0].is("mod")).map(|w| w[1].text.as_str())).collect();
+        let mut found = Kinds::default();
+        files.iter().for_each(|items| found.add(items, &modules));
+        found
+    }
+
+    /// Whether this name could be a type.
+    fn has(&self, name: &str) -> bool {
+        self.made.contains_key(name) || self.other.contains(name)
+    }
+
+    /// Whether this name is a type of its own, and only that.
+    fn is_sure(&self, name: &str) -> bool {
+        self.made.get(name) == Some(&1) && !self.other.contains(name)
+    }
+}
+
+impl<'a> Heard<'a> {
+    fn new(read: &'a [(&'a str, Vec<Token>)]) -> Heard<'a> {
+        let from = |part: &Part<'a>| {
+            let words: Vec<&'a str> = part.path.iter().filter(|t| t.is_word()).map(|t| word(t)).collect();
+            let source = if words.len() > 2 && words[words.len() - 2] == "as" { words.len() - 3 } else { words.len().checked_sub(1)? };
+            Some((words[0], words[source]))
+        };
+        let uses = |items: &'a [Token]| {
+            let mut found = BTreeMap::new();
+            for i in (0..items.len()).filter(|&i| is_import(items, i)) {
+                let end = (i..items.len()).find(|&j| items[j].is(";")).unwrap_or(items.len());
+                for part in parts(items, i + 1, end) {
+                    if let Some(from) = from(&part) {
+                        found.entry(part.name).or_insert(from);
+                    }
+                }
+            }
+            found
+        };
+        let crates = read.iter().flat_map(|(_, items)| {
+            let globs = (1..items.len()).filter(|&i| items[i].is("*") && items[i - 1].is("::"));
+            let heads =
+                globs.filter_map(|i| items[..i].iter().rposition(|t| t.is("use"))).filter_map(|i| items[i + 1..].iter().find(|t| t.is_word())).map(word);
+            with_macros(items).chain(heads)
+        });
+        let macros = read.iter().flat_map(|(_, items)| items.windows(3).filter(|w| w[0].is("macro_rules")).map(|w| w[2].text.as_str()));
+        let types = Kinds::of(&read.iter().map(|(_, items)| items.as_slice()).collect::<Vec<_>>());
+        Heard { types, uses: read.iter().map(|(file, items)| (*file, uses(items))).collect(), macros: macros.collect(), crates: crates.collect() }
+    }
+}
+
+/// The crates that `#[macro_use] extern crate other;` brings in.
+fn with_macros(items: &[Token]) -> impl Iterator<Item = &str> {
+    let is_so = |i: usize| {
+        items[i].is("extern") && is(items, i + 1, "crate") && items[..i].iter().rev().take_while(|t| !t.is_in(&[";", "}"])).any(|t| t.is("macro_use"))
+    };
+    (0..items.len()).filter(move |&i| is_so(i)).filter_map(|i| items.get(i + 2)).map(word)
 }
 
 struct Walk<'a> {
@@ -781,11 +1123,16 @@ struct Walk<'a> {
     refused: &'a [(String, usize)],
     own: &'a BTreeMap<String, BTreeSet<String>>,
     paths: &'a Paths,
+    heard: &'a Heard<'a>,
     /// The type of the impl that we are in, if it is of no trait and has a plain name.
     of: Option<String>,
     settled: bool,
+    /// Where the outermost of the calls that we are in stands in the file.
+    call: usize,
     /// How many calls of macros we are in, all of which go with what they write.
     within: usize,
+    /// Whether we are in a module that such a call writes. What it imports for itself is no loss to others.
+    hidden: bool,
     lost: Lost,
     cuts: Vec<(usize, usize)>,
     asides: Vec<usize>,
@@ -794,9 +1141,23 @@ struct Walk<'a> {
 
 impl<'a> Walk<'a> {
     fn cut(&mut self, first: usize, last: usize) {
+        for i in (first..last).filter(|&i| self.items[i].is("mod") && self.items[i + 1].is_word()) {
+            self.lost.modules.insert((self.file.to_string(), word(&self.items[i + 1]).to_string()));
+        }
         // With the comments before it, since a macro would take one for an attribute.
         let start = if first > 0 { self.items[first - 1].end } else { 0 };
         self.cuts.push((start, self.items[last].end));
+    }
+
+    /// `#[doc = other::call!()]` only writes words.
+    fn lose_docs(&mut self) {
+        let items = self.items;
+        for i in (0..items.len()).filter(|&i| items[i].is("#")) {
+            let open = i + if is(items, i + 1, "!") { 2 } else { 1 };
+            if is(items, open, "[") && is(items, open + 1, "doc") && self.loses(open + 2, closing(items, open)) {
+                self.cut(i, closing(items, open));
+            }
+        }
     }
 
     fn stop<T>(&self, item: &Item, why: impl Into<String>) -> Result<T, Stop> {
@@ -842,11 +1203,24 @@ impl<'a> Walk<'a> {
         }
         let is_member = follows(".") && !(i > 1 && items[i - 2].is(".")); // and not the end of a range
         let path = before_in_path(items, i);
+        if is(items, i + 1, "::") && !is(items, i + 2, "<") && self.is_own_module(name, &path) {
+            return false;
+        }
         let head = path.last().copied().unwrap_or("");
         if follows("::") && path.is_empty() && !(i > 1 && items[i - 2].is(">")) {
             return self.is_missing(name); // `::other`
         }
-        if is(items, i + 1, "!") && !is(items, i + 2, "=") && self.lost.macros.contains(name) {
+        if is(items, i + 1, "!") && !is(items, i + 2, "=") {
+            let calls_lost = |methods: &BTreeSet<String>| self.imports().any(|each| !each.methods.is_disjoint(methods));
+            if self.lost.macros.contains(name) || self.paths.called.get(name).is_some_and(calls_lost) {
+                return true;
+            }
+        }
+        // `call!(name, x)` can hand a macro on by its name.
+        if self.lost.macros.contains(name) && !is_member && path.is_empty() && is_given(items, i) {
+            return true;
+        }
+        if !is_member && !follows("fn") && self.lost.given.loses_function(&self.lost.needed, name) {
             return true;
         }
         let in_file = |file: &String| self.loses_name_in(file, name, &path);
@@ -855,20 +1229,38 @@ impl<'a> Walk<'a> {
         {
             return true;
         }
-        if !follows(".") && !follows("::") {
+        // A field isn't a method, and neither is the end of a range. A macro can hand on the arguments of a call.
+        let is_called = ["(", "::", "$"].iter().any(|sign| is(items, i + 1, sign));
+        if !(is_member && is_called || follows("::") && !self.is_in_crate(i)) {
             return false;
         }
         let of = if follows("::") && i > 1 { word(&items[i - 2]) } else { "" };
-        if STD.contains(&head) && !is_upper(of) {
+        if STD.contains(&head) && !is_upper(of) && !self.paths.declares(self.file, head) {
             return false; // a function in a module of `std`
         }
         // A trait's own bodies have no such type.
         let of = if of == "Self" { self.of.as_deref().unwrap_or(of) } else { of };
         let is_plain = is_upper(of) && of != "Self" && !self.paths.aliases.contains(of);
+        // `$Of::name` and `Self::Of::name` can be of any type.
+        let is_sure =
+            is_plain && !(i > 2 && items[i - 3].is("$")) && !(i > 3 && items[i - 3].is("::") && !(items[i - 4].is_word() && !is_upper(word(&items[i - 4]))));
+        let sure = is_sure.then_some(of);
         self.lost.methods.contains(name)
+            || self.lost.given.loses(&self.lost.needed, sure, name)
             || self.lost.traits.values().any(|methods| methods.contains(name))
             || self.imports().any(|each| each.methods.contains(name))
-            || self.lost.own_methods.iter().any(|(owner, method)| method == name && (!is_plain || owner == of))
+            || self.lost.inside.methods.contains(name)
+            || self.lost.own_methods.iter().chain(&self.lost.inside.own_methods).any(|(owner, method)| method == name && (!is_plain || owner == of))
+    }
+
+    /// Whether the word at `i` comes right after the name of another crate, which has no methods, as in `other::name`.
+    fn is_in_crate(&self, i: usize) -> bool {
+        let items = self.items;
+        let [from] = before_in_path(items, i)[..] else { return false };
+        let is_import =
+            (0..i).rev().map(|at| &items[at]).find(|t| !(t.is_word() && !t.is("use") || t.is_in(&["::", "{", "}", ",", "*"]))).is_some_and(|t| t.is("use"));
+        let is_other = is_import || self.imported(from).is_none() && !self.heard.types.has(from);
+        self.lost.outside.contains_key(from) && is_other && !self.paths.declares(self.file, from) && !(i > 2 && items[i - 3].is_in(&["$", "::"]))
     }
 
     /// Whether a name is lost, with the words before it in its path, the nearest first.
@@ -877,7 +1269,7 @@ impl<'a> Walk<'a> {
     }
 
     fn loses_name_in(&self, here: &str, name: &str, path: &[&str]) -> bool {
-        if path.last().is_some_and(|head| STD.contains(head) && !self.lost.names.contains(*head)) {
+        if path.last().is_some_and(|head| STD.contains(head) && !self.lost.names.contains(*head) && !self.paths.declares(here, head)) {
             return false;
         }
         if self.lost.names.contains(name) {
@@ -894,38 +1286,124 @@ impl<'a> Walk<'a> {
             || self.paths.take_all.iter().any(|file| leads(file)) && self.lost.imports.values().any(has)
     }
 
-    fn loses_path(&self, path: &[&str]) -> bool {
-        let before = |at: usize| path[..at].iter().rev().copied().collect::<Vec<_>>();
-        path.iter().enumerate().any(|(at, name)| self.loses_name(name, &before(at)))
+    /// Whether the path that ends at `i` is lost.
+    fn loses_path_to(&self, i: usize) -> bool {
+        let is_end = self.items[i].is_word() && !(is(self.items, i + 1, "::") && self.items.get(i + 2).is_some_and(|t| t.is_word()));
+        is_end && (0..=before_in_path(self.items, i).len()).any(|back| self.loses(i - 2 * back, i - 2 * back + 1))
     }
 
-    /// Lose all that a macro's call can write. False if we can't tell what that is.
+    /// Whether the word at `i` is lost, and surely a type of its own. Then nothing that stays has a value of it.
+    /// An alias, or a constant, can also be another name for something that stays.
+    fn loses_type(&self, i: usize) -> bool {
+        let (items, name) = (self.items, word(&self.items[i]));
+        if !self.loses_path_to(i) {
+            return false;
+        }
+        let path = before_in_path(items, i);
+        let imported = self.imported(name).filter(|_| path.is_empty());
+        let (from, source) = imported.or_else(|| Some((*path.last()?, name))).unwrap_or(("crate", name));
+        if get(self.missing, from).is_some() {
+            return self.rules.types(from, self.missing).is_sure(source);
+        }
+        let is_std = |library: &&str| ["std", "core", "alloc"].contains(library) || self.paths.is_own(library);
+        self.paths.is_own(from) && self.heard.crates.iter().all(is_std) && self.heard.types.is_sure(source)
+    }
+
+    /// Whether something here is lost that could be another name for a number's type.
+    fn hides_bare(&self, start: usize, end: usize) -> bool {
+        (start..end).any(|i| self.loses_path_to(i) && !self.loses_type(i))
+    }
+
+    /// Whether a number could turn out to be of a type that is named here.
+    fn could_be_bare(&self, start: usize, end: usize) -> bool {
+        self.items[start..end].iter().any(|t| t.is_in(&FALLBACK) || t.is_word() && self.heard.types.aliases.contains(word(t)))
+    }
+
+    fn loses_path(&self, path: &[&str]) -> bool {
+        let before = |at: usize| path[..at].iter().rev().copied().collect::<Vec<_>>();
+        path.iter().enumerate().any(|(at, name)| {
+            self.loses_name(name, &before(at))
+                && !(self.is_own_module(name, &before(at)) && (path.get(at + 1).is_some_and(|next| *next != "as") || self.opens(path.last().unwrap_or(name))))
+        })
+    }
+
+    /// Whether this file has a path that begins with this name, so that an import of it brings in a module.
+    fn opens(&self, name: &str) -> bool {
+        (0..self.items.len())
+            .any(|i| self.items[i].is(name) && is(self.items, i + 1, "::") && !is(self.items, i + 2, "<") && !(i > 0 && self.items[i - 1].is_in(&["::", "."])))
+    }
+
+    /// Whether a word in a path is a module of this crate, and not something that was lost and has the same name.
+    fn is_own_module(&self, name: &str, path: &[&str]) -> bool {
+        let is_lost_here = || self.lost.names.contains(name) || self.lost.imports.get(self.file).is_some_and(|each| each.names.contains(name));
+        self.within == 0 && self.paths.leads_to_module(self.file, path, name, &self.lost.modules) && !is_lost_here()
+    }
+
+    /// Whether a call of this macro at `call` can only mean the one in this file.
+    fn is_sure(&self, name: &str, call: usize) -> bool {
+        self.read.iter().find(|(file, _)| *file == self.file).is_some_and(|(_, items)| sure(items, name, call, false).is_some())
+    }
+
+    /// Whether a call of a macro of this name, which this crate has, could also mean one that another crate brings in.
+    fn is_theirs_too(&self, name: &str) -> bool {
+        if !self.heard.macros.contains(name) {
+            return false;
+        }
+        let gives = |items: &Vec<Token>| items.windows(3).any(|w| w[0].is("macro_rules") && w[2].is(name));
+        self.imported(name).is_some_and(|(from, source)| source == name && !self.paths.is_own(from))
+            || self.heard.crates.iter().any(|library| !self.paths.is_own(library) && self.rules.of(library, self.missing).iter().any(gives))
+    }
+
     /// Lose what a call of a macro of this crate writes, as if it stood here.
     fn lose_made(&mut self, path: &[&str], name: &str, given: &[Token], call: &Item, in_impl: bool) -> bool {
-        let is_rules = |items: &[Token], i: usize| items[i].is("macro_rules") && items.get(i + 2).is_some_and(|t| t.is(name)) && i + 3 < items.len();
+        // `use crate::__call as call;`
+        let imported = self.imported(name).filter(|(_, source)| path.is_empty() && source != &name);
+        let is_rules =
+            |items: &[Token], i: usize, name: &str| items[i].is("macro_rules") && items.get(i + 2).is_some_and(|t| t.is(name)) && i + 3 < items.len();
+        // The import can be another file's, and then a macro of this name counts too.
+        // So does another crate's, if the import doesn't rename it.
+        let is_here_too = imported.is_some() && self.heard.macros.contains(name);
+        let too = is_here_too.then_some(name);
+        let (path, name) = match imported {
+            Some((from, source)) if self.paths.is_own(from) => (&[][..], source),
+            Some((from, source)) => (&[from][..], source),
+            None => (path, name),
+        };
         let of = |items: &[Token], home: &str| -> Vec<Option<Vec<Token>>> {
-            (0..items.len()).filter(|&i| is_rules(items, i)).map(|i| expanded(&arms(items, i + 3)?, given, home)).collect()
+            let is_one = |i: &usize| is_rules(items, *i, name) || home == "crate" && too.is_some_and(|name| is_rules(items, *i, name));
+            self.rules.places(items).iter().copied().filter(is_one).map(|i| expanded(&arms(items, i + 3)?, given, home)).collect()
         };
         let is_ours = path.last().is_none_or(|head| self.paths.is_own(head));
-        let mut all: Vec<_> = self.read.iter().filter(|_| is_ours).flat_map(|(_, items)| of(items, "crate")).collect();
-        if all.is_empty() {
+        let (here, elsewhere): (Vec<_>, Vec<_>) = self.read.iter().filter(|_| is_ours || too.is_some()).partition(|(file, _)| *file == self.file);
+        let [here, elsewhere] = [here, elsewhere].map(|files| files.into_iter().flat_map(|(_, items)| of(items, "crate")).collect::<Vec<_>>());
+        // Two files can each have one of that name. If it could be either, we lose what both write.
+        let is_from_here = !here.is_empty() && here.iter().all(Option::is_some);
+        let outer = if self.within == 0 { call.at } else { self.call };
+        let is_sure = is_from_here && imported.is_none() && !elsewhere.is_empty() && self.is_sure(name, outer);
+        let is_theirs_too = path.is_empty() && self.is_theirs_too(name) && !(is_from_here && self.is_sure(name, outer));
+        let elsewhere = if is_sure { vec![] } else { elsewhere };
+        let mut all: Vec<_> = here.into_iter().chain(elsewhere.into_iter().filter(|made| !is_from_here || made.is_some())).collect();
+        if is_theirs_too {
+            // Which one it is, we can't tell.
+            return false;
+        }
+        if all.is_empty() || !is_ours {
             // `other::call!`, or `use other::call;` first.
-            let imported = || {
-                let uses = |items: &'a [Token]| {
-                    (0..items.len())
-                        .filter(|&i| items[i].is("use"))
-                        .flat_map(|i| parts(items, i + 1, (i..items.len()).find(|&j| items[j].is(";")).unwrap_or(items.len())))
-                        .collect::<Vec<_>>()
-                };
-                let part = self.read.iter().flat_map(|(_, items)| uses(items)).find(|part| part.name == name && !part.path.iter().any(|t| t.is("as")))?;
-                part.path.iter().find(|t| t.is_word()).map(|t| word(t))
-            };
-            if let Some(library) = path.last().copied().or_else(imported) {
-                all = self.rules.of(library, self.missing).iter().flat_map(|items| of(items, library)).collect();
+            if let Some(library) = path.last().copied().or_else(|| Some(self.imported(name)?.0)) {
+                let theirs: Vec<_> = self.rules.of(library, self.missing).iter().flat_map(|items| of(items, library)).collect();
+                all.extend(if theirs.is_empty() && !all.is_empty() { vec![None] } else { theirs });
+            }
+            // Or `#[macro_use] extern crate other;`.
+            if all.is_empty() && path.is_empty() {
+                let brought: BTreeSet<&str> = self.read.iter().flat_map(|(_, items)| with_macros(items)).collect();
+                all = brought
+                    .iter()
+                    .flat_map(|library| self.rules.of(library, self.missing).iter().flat_map(|items| of(items, library)).collect::<Vec<_>>())
+                    .collect();
             }
         }
         let made: Option<Vec<Vec<Token>>> = all.into_iter().collect();
-        let Some(made) = made.filter(|made| !made.is_empty() && self.within < 20) else { return false };
+        let Some(made) = made.filter(|made| !made.is_empty() && self.within < DEEPEST) else { return false };
 
         let before = self.lost.clone();
         for items in &made {
@@ -934,6 +1412,7 @@ impl<'a> Walk<'a> {
                 quiet: &quiet(items),
                 wide: &BTreeMap::new(),
                 of: self.of.clone(),
+                call: outer,
                 within: self.within + 1,
                 lost: std::mem::take(&mut self.lost),
                 cuts: vec![],
@@ -951,6 +1430,7 @@ impl<'a> Walk<'a> {
         self.cut(call.first, call.end);
         true
     }
+    /// Lose all that a macro's call can write. False if we can't tell what that is.
     fn lose_written(&mut self, call: &Item, in_impl: bool) -> bool {
         let items = self.items;
         let Some(bang) = (call.at + 1..call.end).find(|&i| items[i].is("!")).filter(|bang| bang + 1 < call.end) else { return false };
@@ -959,6 +1439,9 @@ impl<'a> Walk<'a> {
             return true;
         }
         let name = word(&items[bang - 1]);
+        if self.is_theirs_too(name) && !self.is_sure(name, if self.within == 0 { call.at } else { self.call }) {
+            return false;
+        }
         // It can also be a macro of the missing crate, which had nothing of ours to call.
         let from_there = || {
             let sources = get(self.missing, before_in_path(items, bang - 1).last().unwrap_or(&""))?;
@@ -1041,8 +1524,15 @@ impl<'a> Walk<'a> {
 
     /// Whether a value of the type at this token never turns into another type by itself, as a reference or a `Box` can.
     fn stays_itself(&self, at: usize) -> bool {
-        let named = |kind: &str| (1..self.items.len()).any(|i| self.items[i - 1].is(kind) && self.items[i].text == self.items[at].text);
-        self.items[at].is_in(&["[", "str", "String", "Vec"]) || named("struct") || named("enum")
+        // A `&str` or a `&[T]` is as far as a reference can turn. A `&mut` can still become a `&`.
+        if self.items[at].is("&") {
+            let to = at + 1 + usize::from(self.items.get(at + 1).is_some_and(|t| t.text.starts_with('\'')));
+            let is_array = || (to..closing(self.items, to)).any(|i| self.items[i].is(";")); // a `&[T; 4]` becomes a `&[T]`
+            return self.items.get(to).is_some_and(|t| t.is("str") || t.is("[") && !is_array());
+        }
+        let name = &self.items[at].text;
+        let defines = |items: &[Token]| (1..items.len()).any(|i| items[i].text == *name && items[i - 1].is_in(&["struct", "enum"]));
+        self.items[at].is_in(&["[", "str", "String", "Vec"]) || self.read.iter().any(|(_, items)| defines(items))
     }
 
     /// Whether Rattle refuses a place from the token `start` up to `end`.
@@ -1054,6 +1544,11 @@ impl<'a> Walk<'a> {
         self.refused.iter().any(|(file, at)| file == self.file && within.contains(at))
     }
 
+    /// Whether another crate could see this item, as far as its own words say.
+    fn is_public(&self, item: &Item) -> bool {
+        (item.start..item.at).any(|i| self.items[i].is("pub") && !is(self.items, i + 1, "(") || self.items[i].is("$"))
+    }
+
     /// Lose an item's own name, and cut it.
     fn lose(&mut self, item: &Item, owner: Option<&str>) -> Result<(), Stop> {
         let Some(name) = item.name else { return self.stop(item, "Rox can't tell the name of an item here") };
@@ -1061,11 +1556,16 @@ impl<'a> Walk<'a> {
         if item.kind == "trait" {
             // A call that stayed could find another method of the same name.
             let methods = members(self.items, item);
-            self.lost.traits.entry(name.clone()).or_default().extend(methods);
+            if self.is_public(item) {
+                self.lost.traits.entry(name.clone()).or_default().extend(methods);
+            } else {
+                self.lost.inside.methods.extend(methods);
+            }
         }
         match (&self.of, owner) {
             (Some(of), Some("type")) => {
-                self.lost.own_methods.insert((of.clone(), name));
+                let to = if self.is_public(item) { &mut self.lost.own_methods } else { &mut self.lost.inside.own_methods };
+                to.insert((of.clone(), name));
             }
             (_, Some(_)) => {
                 self.lost.methods.insert(name);
@@ -1083,6 +1583,9 @@ impl<'a> Walk<'a> {
             match item.kind {
                 "" => continue,
                 "use" => {
+                    if self.hidden && !(item.start..item.at).any(|i| items[i].is("pub")) {
+                        continue;
+                    }
                     self.a_use(item)?;
                     continue;
                 }
@@ -1101,7 +1604,8 @@ impl<'a> Walk<'a> {
                     continue;
                 }
                 "macro_rules" => {
-                    if let Some(name) = item.name.filter(|_| self.within > 0 || self.loses(item.at, item.end + 1)) {
+                    // What Rattle refuses in it is in all that it writes.
+                    if let Some(name) = item.name.filter(|_| self.refuses(item.at, item.end + 1) || self.loses(item.at, item.end + 1)) {
                         self.lost.macros.insert(items[name].text.clone());
                     }
                     continue;
@@ -1138,6 +1642,15 @@ impl<'a> Walk<'a> {
                     }
                 }
                 "mod" => {
+                    if self.within > 0 {
+                        let hidden = std::mem::replace(&mut self.hidden, true);
+                        if let Some(block) = item.block {
+                            self.all(split(items, block + 1, item.end), None)?;
+                        }
+                        self.hidden = hidden;
+                        self.lose(item, None)?;
+                        continue;
+                    }
                     if gone {
                         return self.stop(item, "an attribute here changes a whole module");
                     }
@@ -1148,15 +1661,16 @@ impl<'a> Walk<'a> {
                 "fn" => {
                     let header = item.at..item.block.unwrap_or(item.end);
                     // `loop {}` can't be `impl Iterator`, so such a function goes with its body.
+                    let rewrites = item.attributes.iter().any(|&(at, end)| self.is_only_for_the_body(at, end));
                     let hides_type = header.clone().find(|&i| items[i].is("->")).is_some_and(|i| items[i..header.end].iter().any(|t| t.is("impl")));
-                    if gone || self.loses(header.start, header.end) || hides_type && self.loses(header.end, item.end) {
+                    if gone || self.loses(header.start, header.end) || hides_type && (rewrites || self.loses(header.end, item.end)) {
                         if owner == Some("trait") {
                             return Ok(true);
                         }
 
                         self.lose(item, owner)?;
                     } else if let (Some(block), Some(name)) = (item.block, item.name)
-                        && self.loses(block, item.end)
+                        && (rewrites || self.loses(block, item.end))
                     {
                         self.asides.push(items[name].start);
                     }
@@ -1256,18 +1770,44 @@ impl<'a> Walk<'a> {
                     path.push(word(token));
                 }
             }
+            // If its type or what the trait gets goes too, nothing that stays could have used this impl.
+            let matters = self.settled && !(parameters + 1..bounds).any(|i| self.loses_type(i));
+            let of_generic: BTreeSet<&str> = generic.iter().copied().collect();
+            let gets = (parameters + 1..split_at).find(|&i| items[i].is("<")).map_or(split_at, |i| i + 1);
+            let names = [(of, bounds), (gets, split_at)].map(|(start, end)| self.lost.given.type_at(items, start, end, &of_generic));
             if self.loses_path(&path)
                 || (!self.refuses(item.first, item.end + 1) || self.within > 0 && self.loses(item.at, block))
                     && path.last().is_some_and(|last| BY_ARGUMENT.contains(last))
             {
-                return Ok(());
+                // A bare `5` could turn into what another `From` takes, in ways that don't name `From`. Then the type goes, as below.
+                let is_number =
+                    matters && !self.loses_path(&path) && (self.could_be_bare(parameters + 1, split_at) || self.hides_bare(parameters + 1, split_at));
+                if matters && !self.loses_path(&path) {
+                    // `TryFrom` comes with `From`, and not the other way around.
+                    let from = usize::from(path.last() == Some(&"TryFrom"));
+                    let [this, gets] = names.clone();
+                    for (by, into) in &[("From", "Into"), ("TryFrom", "TryInto")][from..] {
+                        self.lost.gone.insert((by.to_string(), this.clone(), gets.clone()));
+                        self.lost.gone.insert((into.to_string(), gets.clone(), this.clone()));
+                    }
+                    // `X::from(5)` could take another one.
+                    let end = (of..bounds).find(|&i| items[i].is("<")).unwrap_or(bounds);
+                    for by in &["from", "try_from"][from..] {
+                        self.lost.own_methods.insert((word(&items[end - 1]).to_string(), by.to_string()));
+                    }
+                }
+                if !is_number {
+                    return Ok(());
+                }
             }
             let is_std = |(name, _): &&(&str, &[&str])| path.last() == Some(name) && !self.own.contains_key(*name);
             let stays = |name: &str| (parameters + 1..split_at).any(|i| items[i].is(name) && is(items, i + 1, "<") && self.stays_itself(i + 2));
             let operates = OPERATORS.iter().find(is_std).filter(|(name, _)| stays(name));
             if let Some((_, methods)) = operates.or(BY_METHOD.iter().find(is_std))
-                && !items[item.at..block].iter().any(|t| t.is_in(&FALLBACK))
+                && !self.could_be_bare(item.at, block)
+                && (!self.hides_bare(parameters + 1, split_at) || self.loses(of, bounds))
             {
+                self.lost.gone.extend(path.last().filter(|_| matters).map(|name| (name.to_string(), names[0].clone(), names[1].clone())));
                 // `Type::default()` names the type, unless it is something like `<&Type>::default()`.
                 let end = (of..bounds).find(|&i| items[i].is("<")).unwrap_or(bounds);
                 let named = Some(word(&items[end - 1]))
@@ -1285,9 +1825,17 @@ impl<'a> Walk<'a> {
                 && self.own.contains_key(name)
                 && !self.paths.can_do.contains(name)
                 && !self.paths.bounds.contains(name)
-                && !items[item.at..block].iter().any(|t| t.is_in(&FALLBACK))
+                && !self.could_be_bare(item.at, block)
             {
+                if matters && self.hides_bare(parameters + 1, bounds) {
+                    // `tag(5)` with `T: Mark` could take another type.
+                    let name = name.to_string();
+                    self.lost.traits.insert(name.clone(), self.own[&name].clone());
+                    self.lost.names.insert(name);
+                    return Ok(());
+                }
                 self.lost.for_others.insert(name.to_string());
+                self.lost.gone.extend(matters.then(|| (name.to_string(), names[0].clone(), names[1].clone())));
                 return Ok(());
             }
             trait_path = Some(path);
@@ -1298,6 +1846,17 @@ impl<'a> Walk<'a> {
         // Without this impl, a call on its type could mean something else. So all that names the type goes too.
         if !self.loses(of, bounds) {
             let own = trait_path.as_deref().and_then(|path| self.own.get_key_value(self.own_trait(path)?));
+            // The type can go by another name here, and the impl is then of what stays under its own.
+            let is_alias = (of..bounds.max(of)).any(|i| items[i].is_word() && self.heard.types.aliases.contains(word(&items[i])));
+            if let Some(by) = trait_path.as_deref().and_then(|path| path.last()).filter(|_| is_alias) {
+                let pairs = [("From", "Into"), ("TryFrom", "TryInto")];
+                let also = pairs.iter().filter(|(from, _)| from == by).map(|(_, into)| *into);
+                self.lost.gone.extend([*by].into_iter().chain(also).map(|by| (by.to_string(), "*".to_string(), "*".to_string())));
+                if let Some((name, methods)) = own {
+                    self.lost.names.insert(name.clone());
+                    self.lost.traits.insert(name.clone(), methods.clone());
+                }
+            }
             let types = items[of..bounds.max(of)].iter().filter(|t| t.is_word() && is_upper(&t.text) && !t.is_in(&generic));
             // Its first name is the one that it is of. Another in it would take along more than it has to.
             let (here, elsewhere): (Vec<String>, Vec<String>) = types.take(1).map(|t| word(t).to_string()).partition(|name| self.is_from_here(name));
@@ -1315,6 +1874,23 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Where a `use` gets this name from: the first word of its path, and the name that it has there.
+    fn imported(&self, name: &str) -> Option<(&'a str, &'a str)> {
+        // This file's own import comes first.
+        let of = |is_here: bool| self.heard.uses.iter().filter(move |(file, _)| (*file == self.file) == is_here).find_map(|(_, uses)| uses.get(name));
+        of(true).or_else(|| of(false)).copied()
+    }
+
+    /// Whether an attribute leaves all but the body of its function as it is.
+    fn is_only_for_the_body(&self, at: usize, end: usize) -> bool {
+        let path: Vec<&str> = self.items[at + 2..end].iter().take_while(|t| t.is_word() || t.is("::")).filter(|t| t.is_word()).map(word).collect();
+        ONLY_THE_BODY.iter().any(|(name, from)| match path[..] {
+            [one] => one == *name && self.imported(name) == Some((from, name)),
+            [first, .., last] => first == *from && last == *name,
+            [] => false,
+        })
     }
 
     /// Cut what a missing derive needs. Returns whether an attribute could change the item itself.
@@ -1336,6 +1912,7 @@ impl<'a> Walk<'a> {
                     }
                 }
                 "cfg_attr" => gone |= self.loses(at + 2, end),
+                _ if item.kind == "fn" && item.block.is_some() && self.is_only_for_the_body(at, end) => self.cut(at, end),
                 other => {
                     let is_macro = !KNOWN.contains(&other) && !is_help(at);
                     gone |= is_macro;
@@ -1359,12 +1936,32 @@ impl<'a> Walk<'a> {
         gone
     }
 
+    /// The methods that go with a refused import from `std`, which are none for what isn't a trait. None at all if Rox can't tell them.
+    fn lacks(&self, words: &[&str]) -> Option<&'static [&'static str]> {
+        // `extern crate std;` and then `use self::std::..`.
+        let words = if words.first() == Some(&"self") && !self.is_own_module("std", &[]) { &words[1..] } else { words };
+        let words = &words[..words.iter().position(|w| *w == "as").unwrap_or(words.len())];
+        let [head, second, ..] = words else { return None };
+        let source = words.last()?;
+        if !STD.contains(head) || *source == "self" {
+            return None;
+        }
+        let known = if *second == "os" { &OS_TRAITS[..] } else { &LACKING[..] }.iter().find(|(name, _)| name == source).map(|(_, methods)| *methods);
+        known.or_else(|| (!STD_TRAITS.contains(source) && !source.ends_with("Ext")).then_some(&[]))
+    }
+
     fn a_use(&mut self, item: &Item) -> Result<(), Stop> {
         let items = self.items;
         let parts = parts(items, item.at + 1, item.end);
+        // It can also refuse a word before the braces, and then all that is in them.
+        let mut refused: Vec<bool> = parts.iter().map(|part| self.within == 0 && self.refuses(part.start, part.end)).collect();
+        if self.within == 0 && !refused.contains(&true) && self.refuses(item.at, item.end) {
+            refused.fill(true);
+        }
         let mut going = vec![];
-        for part in &parts {
+        for (part, is_refused) in parts.iter().zip(refused) {
             let words: Vec<&str> = part.path.iter().filter(|t| t.is_word()).map(|t| word(t)).collect();
+            let whole: Vec<&str> = words.iter().copied().chain((part.name == "*").then_some("*")).collect();
             if let Some((known, sources)) = words.first().and_then(|first| get(self.known, first).zip(get(self.missing, first))) {
                 if part.name == "*" {
                     let Some(names) = known.brought.as_ref().filter(|_| !sources.is_empty()) else {
@@ -1382,7 +1979,7 @@ impl<'a> Walk<'a> {
                 } else if is_upper(source) && !known.is_no_trait(&words, source) && !sources.is_empty() {
                     return self.stop(item, format!("Rox can't find `{source}` in `{}`", words[0]));
                 }
-            } else if self.refuses(part.start, part.end)
+            } else if (is_refused || self.within > 0)
                 && matches!(words[..], ["std" | "core" | "alloc", module, name, ..] if NO_TRAITS.contains(&module) && !YET_TRAITS.contains(&name) && name != "self")
                 && (part.name != "*" || words[1] == "arch")
             {
@@ -1391,11 +1988,13 @@ impl<'a> Walk<'a> {
                     let names = items.iter().filter(|t| t.is_word() && PROCESSOR.iter().any(|start| t.text.starts_with(start)));
                     self.lose_import(item, &names.map(|t| word(t).to_string()).collect::<Vec<_>>(), &BTreeSet::new());
                 }
+            } else if let Some(methods) = self.lacks(&words).filter(|_| is_refused && part.name != "*") {
+                self.lose_import(item, &[], &methods.iter().map(|m| m.to_string()).collect());
             } else if self.within > 0 {
                 if part.name == "*" {
                     return self.stop(item, "a macro here brings in any name");
                 }
-            } else if words.is_empty() || !self.loses_path(&words) && !words.iter().any(|name| self.lost.macros.contains(*name)) {
+            } else if words.is_empty() || !self.loses_path(&whole) && !words.iter().any(|name| self.lost.macros.contains(*name)) {
                 continue;
             }
             going.push((part.start, part.end));
@@ -1406,7 +2005,7 @@ impl<'a> Walk<'a> {
         if going.len() == parts.len() && !parts.is_empty() {
             self.cut(item.first, item.end);
         } else {
-            for (start, end) in going {
+            for (start, end) in emptied(items, item.at + 1, item.end, &going) {
                 self.cut(start, if is(items, end, ",") { end } else { end - 1 });
             }
         }
