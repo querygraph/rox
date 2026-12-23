@@ -7,5 +7,14 @@
   "description": "Ask whether a Rust function is safe, whether it can panic, and whether it keeps its rules.",
   "version": "0.1.0",
   "private": true,
-  "files": ["tool"]
+  "files": [
+    "tool"
+  ],
+  "settings": {
+    "rox.ends": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also ask which functions always end. This takes a few more builds."
+    }
+  }
 }

@@ -24,7 +24,8 @@ It was written on 2026-12-22 from Rox's code and from Vox 0.7.2. Vox's owner has
 | **Requires** | `[@@vox.requires valid]` | `//@ panics only when high < low` | A condition on the caller. See the difference below. |
 | **Ensures** | `[@@vox.ensures correct]` | `//@ ensures result <= 100` | True of each result that is returned |
 | **Invariant** | `[@@vox.invariant counted]` | `//@ invariant low <= high` | True each time the loop's condition is tested |
-| **Approval** | A SHA-256 of the typed rule and every definition it uses | None yet | A digest of all that a person must read. It is kept outside the project. |
+| **Ending** | AnTT checks that the generated definitions end. Callbacks and tasks are assumed to. | Only on request, with `--ends` | Say so whenever a claim leaves it out |
+| **Approval** | A SHA-256 of the typed rule and every definition it uses | A SHA-256 of the signature, the rules and the fields of each struct that they lead to | A digest of all that a person must read. It is kept outside the project. |
 | **Outside** | Listed per module | `not confirmed`, with the reason | Listed, with a reason |
 | **Reuse** | Same inputs, same evidence | Same files and same Rattle, same answer | A key over everything that could change the answer |
 
@@ -35,7 +36,7 @@ Both editors show one of these five, with these icons.
 | Verdict | Means | Vox | Rox |
 |---|---|---|---|
 | `proved` | The function meets its rule, or is safe and never panics if it has none | Verified | safe, never panics, or only when its rule says |
-| `partial` | Something was proved, but not all that a reader may expect | No direct claim | safe, may panic |
+| `partial` | Something was proved, but not all that a reader may expect | No direct claim | safe, may panic, or safe if the functions set aside are |
 | `refuted` | A concrete input breaks it | V110 | None yet. Rox has no counterexamples. |
 | `open` | Rox or Vox couldn't prove it. The code may still be right. | V302 | not proved safe, or a rule isn't proved |
 | `unknown` | There is no verdict, because the code is unsupported or a tool failed | V201, V401, V501 | not confirmed |
@@ -51,16 +52,17 @@ An approved rule that has changed (V306 in Vox) is not a sixth verdict. The proo
 
 ## One editor, two adapters
 
-`editors/core` has everything about VS Code that isn't about a language: the links above functions, the results view, snapshots, stale results, cancelling, approvals and comparing rules. It must never mention a language or a tool, and a test checks that. Each extension is a manifest and an adapter with these parts:
+`editors/core` has everything about VS Code that isn't about a language: the links above functions, the results view, snapshots, stale results, cancelling, approvals and comparing rules. It must never mention a language or a tool, and a test checks that. `core/manifest.js` makes most of `package.json`. Each extension is a short `manifest.json` and an adapter with these parts:
 
 | Part | Job |
 |---|---|
 | `id`, `name`, `extension` | Prefix commands and settings, and choose files |
-| `outline(text, file)` | Find the functions. It starts no proof. |
-| `capture(file, outline, read)` | Say which files make up the snapshot |
-| `check(request)` | Run the tool, with progress and a way to cancel |
-| `read(report, snapshot, name)` | Check the report, then give each function a verdict, a sentence and rows for the view |
-| `rule(result, name)` | Give what has to be read, and its digest, or nothing |
+| `outline({file, text, options, signal})` | Find the functions. It starts no proof. |
+| `capture({file, outline})` | Say which files make up the snapshot |
+| `check({snapshot, id, options, signal, progress})` | Run the tool, with progress and a way to cancel |
+| `read(report, snapshot, id)` | Check the report, then give each function a verdict, a sentence and rows for the view |
+| `rule(result, id)` | Give what has to be read, and its digest, or nothing |
+| `commands({register, options, log, window, current})` | Add the tool's own commands, such as opening a proof. It can be left out. |
 
 Vox's checks of its own report, such as both kernels and no axioms, stay in Vox's adapter. The core shows only what an adapter's `read` accepted.
 
@@ -73,5 +75,5 @@ Vox's checks of its own report, such as both kernels and no axioms, stay in Vox'
 
 ## What each could take from the other
 
-- **Rox from Vox:** approvals that cover every definition a rule depends on, counterexamples, `--only`, a worker that stays up between checks, and an offline image in the VSIX.
+- **Rox from Vox:** counterexamples, `--only`, a worker that stays up between checks, and an offline image in the VSIX.
 - **Vox from Rox:** what a function does without any rule, the verdict on every function at once, and a cache that also keeps failures, so that asking again about code that fails is quick.

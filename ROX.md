@@ -1,6 +1,6 @@
 # Rox handoff
 
-Written 2026-12-22 for a new session that starts in `~/src/rox`. The session that wrote it has gone back to Vox.
+Updated 2026-12-22, by the session that took over Rox from the one that works on Vox.
 
 ## The goal, in the user's words
 
@@ -12,32 +12,38 @@ It grew out of this question:
 
 The user then said to run the experiment in `~/src/rox`, chose the name ("Rox it is", over Rax and Rux), and said yes to building `rox check`. They also set the goal as a Stop hook in the old session, which meant: keep working through the milestones without pausing to ask what to do next.
 
+The user added two requests on 2026-12-22:
+
+> I'd like the VSIX extensions for Rox and Vox be DRY and share common architecture as much as possible
+
+> also for Rox and Vox -- can we conceptualize common approaches and keep them aligned?
+
+[COMMON.md](COMMON.md) answers the second, and `editors/core` the first. Vox's repository belongs to another session, so nothing there has been changed. **Vox doesn't use the core yet.**
+
 ## Where it stands
 
-Milestone 1 works. Milestone 2 works on the cases tried so far. The start of milestone 4 works on one tiny package. There is no VS Code extension yet. Everything is local: **no remote, nothing pushed or published**, and nobody has asked for that yet.
+All five milestones work on the cases below. Everything is local: **no remote, nothing pushed or published**, and nobody has asked for that yet.
 
 | Works, seen against real Rattle | Evidence |
 |---|---|
-| Safe, never panics, may panic, with the line and reason | `tests/files/panics.rs`, 16 functions |
-| Callers of a function that may panic are flagged too | `caller` in the same file |
-| `//@ panics only when`, `//@ ensures`, `//@ invariant` | `tests/files/rules.rs`, 4 of 5 rules proved; the fifth is false on purpose and is rejected |
-| Two files with `mod` and `crate::`, through a Cargo.toml | `tests/files/package` |
-| 17 unit tests, no container needed | `python3 -m unittest discover -s tests` |
+| Safe, never panics, may panic, with the line and reason | `tools/confirm.py` compares every file in `tests/files` with `tests/expected.json` |
+| Rules on functions, methods, modules, signed numbers and loops | `tests/files/rules.rs` and `tests/files/rules/` |
+| Setting aside a function that Rattle can't read, and checking the rest | `tests/files/aside.rs`, with callers that go wrong only after the call |
+| Which functions always end, with `--ends` | `tests/files/ends.rs` |
+| Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
+| Real crates | `tools/trial.py --crates`. RESULTS.md has the table. |
+| The packaged extension in a real VS Code | `editors/vscode/test_host.py` |
 
-**Not checked since the rewrite.** The whole-crate and rules code replaced the first version just before this handoff. These ran only on the first version:
-
-- the 20 functions of `safe/src/functions.rs`, which gave 20 safe and 15 never panic
-- `tests/files/refused.rs` and `tests/files/unsound.rs`
-- the 27 sample programs. `results/programs.txt` is the first version's output: 150 functions, all safe, 59 never panic, 80 may, 11 not confirmed
+`python3 -m unittest discover -s tests` and `python3 editors/vscode/build.py` run the tests that need no container.
 
 ## Do this next
 
-1. **Rerun those three.** `tools/trial.py FOLDER` runs the 27 programs, writes JSON to `results/programs/`, takes about 9 minutes and has to run in the background. It was written for the first version's report, so check that it still reads the fields. The 11 not confirmed came from closures and pattern parameters. The new design should settle them, since it marks functions one at a time and never touches a closure.
-2. **Finish rules.** Try them on methods, in a module, on signed numbers, with two loops in one function (we don't know if a record may leave a loop out), and on a rule that AnTT refuses to type. Document the syntax in README.md. It isn't there yet.
-3. **Real crates.** `~/.cargo/registry/src` has small ones with few dependencies: `fnv`, `strsim`, `hex`-like code, `itoa`, `semver`, `heck`, `percent-encoding`, `equivalent`, `either`. Count what Rattle accepts and what stops the rest. Expect `cfg`: a marked `.rt` file can have only `cfg(test)`, so Rox falls back to the plain file and reports "not confirmed". Resolving each `cfg` in the private copy would fix that.
-4. **Speed.** A check takes 10 to 30 seconds, because each round is a build of 5 to 9 seconds. An idea: remember which functions lost their promise last time, and build that copy beside the fresh one. If the fresh one's failures lead to the same set, one round is enough. Cache reports by content.
-5. **VS Code extension.** Vox's is in `~/src/vox/editors/vscode`. Its view, snapshots and rule approvals can be shared, but its `protocol.js` expects Vox's reports. Build on `rox check --json`. Show Verify above each function, the reason at its line, and Review the rule when a `//@` line changes. Vox's host tests show how to test in a real VS Code.
-6. **More to prove.** `reverse` and `gcd` need a measure to be proved to finish. Reports don't cover termination yet.
+1. **Offer the core to Vox.** Show its session COMMON.md and `editors/core`. Its adapter would wrap `protocol.js`, `proofs.js`, `runner.js` and `portable.js`. Its `V306` flow, where Vox itself compares the digest, has to fit `rule()`. Decide where the core lives.
+2. **Counterexamples.** An open goal often names its condition, such as `high < low`. Running the function on such an input would turn "may panic" into "panics on `midpoint(1, 0)`".
+3. **Speed.** The same text is answered from `~/.cache/rox` in about a second. New text still takes one build of 5 to 15 seconds a round. Predict the functions that lose their promise from the last check, and build that copy beside the fresh one.
+4. **Setup.** The extension needs the `rox-lab` container, which takes a Rattle that was hours in the building. Vox ships an offline image, and Rox could too.
+5. **Sizes for recursion.** `--ends` can't take a measure for a function that calls itself.
+6. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix.
 
 ## How it works
 
@@ -48,6 +54,11 @@ bin/rox → rox/cli.py → crate.py   find the crate's files
                        source.py  find functions, loops, attributes; map positions back
                        rattle.py  run Bazel in the container, read its errors
                        explain.py turn a goal into a sentence
+                       conditions.py settle each cfg for the marked copy
+                       memory.py  remember answers by content
+                       together.py  check many crates in shared builds
+editors/core           the editor, with nothing about a language
+editors/vscode         the Rust adapter, the VSIX and its tests
 ```
 
 Two crates are built each time. One is the author's files as they are, which decides "safe". The other is a private `.rt` copy with `#[never_panics]` on each function, or the clause that its rule gives.
@@ -58,7 +69,13 @@ Two crates are built each time. One is the author's files as they are, which dec
 
 - A `.rs` file can't hold a contract or a mark. A `.rt` file with `#![dialect(Rust)]` can, and is otherwise the same language, but it has no `cfg` except `cfg(test)`.
 - Mark functions one at a time. The crate-wide `#![never_panics]` also marks closures, whose clauses need the body rewritten, and refuses pattern parameters.
-- `#![total(derives)]` covers derived impls. There is no `never_panics(derives)`. `#[partial]` on a type opts it out.
+- `#![total(derives)]` covers derived impls, and `#[partial]` opts a type out. But a type with no derive takes no mark, and one that holds itself then needs a size for its drop. So Rox falls back to `#[never_panics]` on each type with a derive. That mark in turn refuses a type with a macro's derive, such as `Debug`.
+- A record of invariants must name each loop. A loop without one gets `λ now. ⊤`.
+- A measure sees through references, so it has no `.now` after a variable.
+- Constants that call another crate's `const fn` need `const_eval = True` in the build file.
+- A `.rt` file has no `core::`, no `alloc::` and no `#![no_std]`. Rox writes `std ::` in the marked copy.
+- Bazel doesn't cache a step that fails, and each of Rattle's steps repeats an error that stops it.
+- A function whose body is `loop {}` promises its callers nothing, and Rattle still checks what they do after the call.
 - `main` takes `#[never_panics]`, but no clause about panics. A trait's impl takes no clauses at all.
 - `println!` may panic, because writing the output may fail. Rox says so in one line.
 - The default tactic needs `proofs/Lib.antt`. Invariants go in `proofs/Invariants.antt`, and a loop is named after its label, its `for` variable or the first variable of its condition.
@@ -69,6 +86,7 @@ Two crates are built each time. One is the author's files as they are, which dec
 ### Known gaps
 
 - `source.py` isn't a Rust parser. It decides what to list and where to mark. A mistake there should make Rattle refuse the copy, but a function made by a macro isn't listed at all.
+- `conditions.py` copies Rattle's table of `cfg` values. If a newer Rattle changes it, the marked copy could differ from the plain one.
 - "Safe" comes from the untouched files, and "never panics" from the marked copy. An older edition's drop order could differ between the two.
 - Two functions of one name in one place, `#[path]` modules and workspaces are untested.
 

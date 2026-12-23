@@ -26,6 +26,7 @@ class Conditions(unittest.TestCase):
     def test_names(self):
         self.assertEqual(as_module('#![no_std] extern crate alloc; use core::fmt; fn f(x: ::core::u8) { a::core::b(); alloc::vec![] }', True).split(),
                          'use std ::fmt; fn f(x: ::std ::u8) { a::core::b(); std ::vec![] }'.split())
+        self.assertEqual(as_module('#[rustfmt::skip] mod a;', False).split(), ['mod', 'a;'])
         self.assertEqual(as_module('mod core; use core::x;', False), 'mod core; use core::x;')
 
 

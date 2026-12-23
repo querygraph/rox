@@ -5,6 +5,8 @@ Each sentence keeps to what the goal states. An expression that doesn't read as 
 
 import re
 
+from . import rattle
+
 BITS = {'2 ^ 8': 'u8', '2 ^ 16': 'u16', '2 ^ 32': 'u32', '2 ^ 64': 'u64', '2 ^ 128': 'u128', 'address_space target': 'usize'}
 OPERATIONS = {'add': 'addition', 'sub': 'subtraction', 'mul': 'multiplication', 'neg': 'negation'}
 
@@ -89,6 +91,17 @@ def panic(goal, callee, ruled=lambda last: None):
     return f'`{kind}` may panic, as far as Rox can tell'
 
 
+def ending(goal, callee):
+    """Why a function may not end."""
+    if match := goal.name.endswith('-smaller'):
+        return 'Rox can\'t prove that the loop\'s measure falls on each turn. Say what does with `//@ decreases`, and what else holds with `//@ invariant`'
+    if re.search(r'-(init|preserved)$', goal.name):
+        return rule(goal)
+    name = goal.name.removesuffix('-ends')
+    called = re.match(r'\(+(\S+?)-total_if ', goal.text.split(' → ')[-1])
+    return f'calls `{(called and callee(called[1])) or re.split("!", name)[-1].split("-")[0]}`, which may not end'
+
+
 def refusal(message):
     """Why AnTT can't read a rule."""
     if match := re.fullmatch(r'expected type `(ℕ|ℤ)`, but this has type `(ℕ|ℤ)`', message):
@@ -98,16 +111,23 @@ def refusal(message):
     return f'AnTT can\'t read this rule: {message}'
 
 
+def unread(message):
+    """Why Rattle has no answer about a function's body."""
+    return f'Rattle can\'t check this yet: {message}'
+
+
 def safety(goal):
     match = re.fullmatch(r'(.*?)-requires(?:-.*)?', goal.name)
     if match:
         return f'`{match[1]}` has a condition for safe use that isn\'t proved'
+    if goal.text == rattle.BY_HAND:
+        return 'the unsafe code here needs a proof written by hand'
     return f'a step here isn\'t proved safe ({goal.name})'
 
 
 def rule(goal):
     """Why a rule isn't proved."""
-    if match := re.search(r'loop-(\w+)-(init|preserved)', goal.name):
-        when = 'when the loop starts' if match[2] == 'init' else 'after each turn of the loop'
+    if match := re.search(r'-(init|preserved)$', goal.name):
+        when = 'when the loop starts' if match[1] == 'init' else 'after each turn of the loop'
         return f'Rox can\'t prove that the invariant holds {when}'
     return 'Rox can\'t prove this rule'

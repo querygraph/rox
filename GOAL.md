@@ -15,10 +15,10 @@ Build Rox as a practical version of Rust with proofs from Rattle.
 
 1. **`rox check FILE.rs`.** For each function: is it safe, can it panic, and where and why.
 2. **Rules beside the code.** A one-line rule, such as "panics only when `high < low`", kept where `rustc` ignores it. Rox puts it in the private copy. A caller is then checked against the rule.
-3. **VS Code.** Verify above each function, the reason at its line, and Review the rule, sharing what it can with Vox.
+3. **VS Code.** Verify above each function, the reason at its line, and Review the rule, on a core that Vox can share.
 4. **Real projects.** Files with `mod` and `use crate::`, then a Cargo package with no outside dependencies. Say exactly what stops the rest.
 5. **More to prove.** Loops that always end, loop invariants and full contracts.
 
 ## Now
 
-Milestone 1 works. Milestone 2 works on its first cases, and milestone 4 on one tiny package. [ROX.md](ROX.md) has the details and what to do next.
+Each milestone works on its test files, and milestone 4 on some real crates. [ROX.md](ROX.md) has the evidence, the gaps and what to do next. [COMMON.md](COMMON.md) has what Rox shares with Vox.

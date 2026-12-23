@@ -8,7 +8,7 @@ import json, pathlib, sys, time
 root = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root))
 from rox import crate, memory, rattle
-from rox.together import check_all
+from rox.together import check_all, saying
 
 if sys.argv[1] == '--crates':
     paths, out = [pathlib.Path(p) for p in sys.argv[2:]], root / 'results/crates'
@@ -31,7 +31,7 @@ for path in paths:
     except (OSError, ValueError) as error:
         print(f'{path.name}: {error}')
 totals = {}
-for name, report in zip(names, check_all(found, memory.remembering())):
+for name, report in zip(names, check_all(found, saying(memory.remembering(), start))):
     if isinstance(report, Exception):
         print(f'{name}: {type(report).__name__}: {str(report)[-300:]}')
         continue
@@ -39,7 +39,7 @@ for name, report in zip(names, check_all(found, memory.remembering())):
     (out / f'{name}.json').write_text(json.dumps(data, indent=1, ensure_ascii=False) + '\n')
     functions = data['functions']
     count = lambda key, value: sum(f[key] == value for f in functions)
-    counts = {'functions': len(functions), 'safe': count('safe', 'yes'), 'never': count('panics', 'never'), 'may': count('panics', 'may'),
+    counts = {'functions': len(functions), 'safe': count('safe', 'yes'), 'safe if': count('safe', 'yes, if'), 'never': count('panics', 'never'), 'may': count('panics', 'may'),
               'unknown': count('panics', 'unknown'), 'builds': data['builds']}
     totals = {key: totals.get(key, 0) + n for key, n in counts.items()}
     print(f'{name}: ' + ', '.join(f'{n} {key}' for key, n in counts.items()), data['notes'],

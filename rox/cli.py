@@ -16,6 +16,11 @@ def label(verdict):
         return '✗', 'not proved safe'
     if verdict.safe == 'unknown':
         return '?', 'not confirmed'
+    mark, words = _panics(verdict)
+    return ('!', words.replace('safe', 'safe if those set aside are', 1)) if verdict.safe == 'yes, if' else (mark, words)
+
+
+def _panics(verdict):
     if any(rule.proved == 'no' for rule in verdict.rules):
         return '✗', 'safe, but a rule isn\'t proved'
     if verdict.panics == 'may':
@@ -24,12 +29,13 @@ def label(verdict):
         return '?', 'safe, panics not confirmed'
     if verdict.panics != 'never':
         return '✓', 'safe, ' + next(r.text for r in verdict.rules if r.text.startswith('panics'))
-    return '✓', 'safe, never panics' + (' if its type parameters\' methods don\'t' if verdict.assumes_type_parameters else '')
+    return '✓', 'safe, never panics' + {'yes': ', always ends', 'no': ', may not end'}.get(verdict.ends, '') + (' if its type parameters\' methods don\'t' if verdict.assumes_type_parameters else '')
 
 
 def settled(verdict):
     """Whether everything that Rox asks of a function is proved."""
-    return verdict.safe == 'yes' and verdict.panics in ('never', 'only when its rule says') and all(r.proved == 'yes' for r in verdict.rules)
+    return verdict.safe == 'yes' and verdict.panics in ('never', 'only when its rule says') and all(r.proved in ('yes', 'not asked') for r in verdict.rules) \
+        and verdict.ends in ('yes', 'not asked')
 
 
 def show(report, texts, shown, seconds):
@@ -61,10 +67,11 @@ def show(report, texts, shown, seconds):
         print(note)
     count = len(shown)
     safe = sum(v.safe == 'yes' for v in shown)
+    supposed = sum(v.safe == 'yes, if' for v in shown)
     never = sum(v.panics == 'never' for v in shown)
     rules = [r for v in shown for r in v.rules]
-    print(f'{count} function{"s" * (count != 1)}: {safe} safe, {never} never panic{"s" * (never == 1)}'
-          + (f', {sum(r.proved == "yes" for r in rules)} of {len(rules)} rules proved' if rules else '') + f'. {seconds:.0f} seconds.')
+    print(f'{count} function{"s" * (count != 1)}: {safe} safe, ' + (f'{supposed} safe if those set aside are, ' if supposed else '') + f'{never} never panic{"s" * (never == 1)}'
+          + (f', {sum(r.proved == "yes" for r in rules)} of {sum(r.proved != "not asked" for r in rules)} rules proved' if rules else '') + f'. {seconds:.0f} seconds.')
     print('This covers Rattle\'s build of the code, and not rustc\'s. Running out of stack or memory isn\'t covered.')
 
 
@@ -89,6 +96,7 @@ def main():
     command.add_argument('path', type=pathlib.Path, help='an .rs file, or a folder with a src/lib.rs or src/main.rs')
     command.add_argument('--json', action='store_true', help='print a report for other tools')
     command.add_argument('--fresh', action='store_true', help='prove everything again, even what Rox remembers')
+    command.add_argument('--ends', action='store_true', help='also say which functions always end, which takes longer')
     command.add_argument('--progress', action='store_true', help='print a JSON line on standard error before each build')
     listing = commands.add_parser('functions', help='list the functions of a file, for an editor')
     listing.add_argument('path', type=pathlib.Path)
@@ -106,7 +114,7 @@ def main():
         rattle.start()
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         build = rattle.build if options.fresh else memory.remembering()
-        report = check(crate, telling(build) if options.progress else build)
+        report = check(crate, telling(build) if options.progress else build, options.ends)
     except (OSError, ValueError, rattle.Unavailable) as error:
         print(f'rox: {error}', file=sys.stderr)
         return 2

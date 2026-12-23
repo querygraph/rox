@@ -197,8 +197,10 @@ def _has_types(head):
 
 @dataclass(frozen=True)
 class Loop:
-    name: str  # what Rattle calls it, without the `loop-`
+    name: str  # what Rattle calls it
     start: int
+    kind: str = ''  # while, for or loop
+    condition: str = ''  # a `while`'s, if it isn't a `while let`
 
 
 def loops(text, function):
@@ -214,8 +216,11 @@ def loops(text, function):
         label = items[i - 2] if i > 1 and items[i - 1].text == ':' and items[i - 2].kind == 'lifetime' else None
         stop = next((t.start for t in items[i:] if t.text in ('in', '{')), function.end)
         words = [t.text for t in items[i + 1:] if t.start < stop and t.kind == 'word' and t.text not in ('let', 'mut', 'ref', 'Some', 'Ok')]
-        name = label.text[1:] if label else words[0] if words else ''
-        found.append(Loop(name, label.start if label else token.start))
+        name = label.text[1:] if label else 'loop-' + words[0] if words else ''
+        condition = ''
+        if token.text == 'while' and items[i + 1].text != 'let' and (block := body_or_end(items, i + 1)) is not None:
+            condition = text[items[i + 1].start:items[block].start].strip()
+        found.append(Loop(name, label.start if label else token.start, token.text, condition))
     return found
 
 

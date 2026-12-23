@@ -130,6 +130,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show Verify links above functions. No proof starts until you ask for one."
+        },
+        "rox.ends": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also ask which functions always end. This takes a few more builds."
         }
       }
     }

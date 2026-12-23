@@ -1,4 +1,40 @@
 {
+ "aside.rs": [
+  "aside.rs joined: safe unknown, panics unknown",
+  "  line 5: Rattle can't check this yet: `Vec<Cow<&[u8], Vec<u8, Global>>, Global>` has no method `join` in scope",
+  "aside.rs first: safe no, panics unknown",
+  "  line 9: `get_unchecked` has a condition for safe use that isn't proved",
+  "aside.rs unsafe_after: safe no, panics unknown",
+  "  line 14: `get_unchecked` has a condition for safe use that isn't proved",
+  "aside.rs panics_after: safe yes, if, panics may",
+  "  line 18: calls `joined`, which may panic",
+  "  line 19: the subtraction may go below zero, when `value < 1`",
+  "aside.rs wrong_after: safe yes, if, panics may",
+  "  rule 22 no: ensures result == 7",
+  "  line 22: Rox can't prove this rule",
+  "  line 24: calls `joined`, which may panic",
+  "aside.rs calls_none: safe yes, if, panics never",
+  "set aside: aside.rs joined",
+  "set aside: aside.rs first",
+  "set aside: aside.rs unsafe_after",
+  "This assumes that `joined`, `first` and `unsafe_after` are safe, which Rox couldn't confirm."
+ ],
+ "ends.rs": [
+  "ends.rs gcd: safe yes, panics never, ends yes",
+  "ends.rs count: safe yes, panics never, ends yes",
+  "ends.rs calls_count: safe yes, panics never, ends yes",
+  "ends.rs sum: safe yes, panics never, ends yes",
+  "ends.rs told: safe yes, panics never, ends yes",
+  "  rule 34 yes: decreases left",
+  "ends.rs forever: safe yes, panics never, ends no",
+  "  line 45: may not end: Rox can't prove that the loop's measure falls on each turn. Say what does with `//@ decreases`, and what else holds with `//@ invariant`",
+  "ends.rs calls_forever: safe yes, panics never, ends no",
+  "  line 52: may not end: calls `forever`, which may not end",
+  "ends.rs untold: safe yes, panics never, ends no",
+  "  line 56: may not end: say what falls on each turn of this loop, as in `//@ decreases high - low`, and give it a label",
+  "ends.rs itself: safe yes, panics never, ends no",
+  "  line 59: may not end: it may call itself without end"
+ ],
  "package/Cargo.toml": [
   "lib.rs twice: safe yes, panics may",
   "  line 4: the addition may overflow",
@@ -43,7 +79,8 @@
  ],
  "refused.rs": [
   "refused.rs fine: safe unknown, panics unknown",
-  "stopped at refused.rs 1: nothing named `serde` is in scope"
+  "stopped at refused.rs 1: nothing named `serde` is in scope",
+  "Rattle gives no verdict on this crate, so nothing else in it is confirmed."
  ],
  "rules/false_invariant.rs": [
   "false_invariant.rs at_start: safe yes, panics never",
@@ -88,6 +125,13 @@
   "  rule 30 yes: invariant left <= 7 || left == start",
   "stopped at refused_type.rs 10: Rox can only compare and add numbers here"
  ],
+ "rules/several.rs": [
+  "several.rs split: safe yes, panics only when its rule says",
+  "  rule 3 yes: panics only when a == 0",
+  "  rule 4 yes: panics only when b == 0",
+  "  rule 5 yes: ensures a == 1 ==> result == 100 / 1 / 1 || b != 1",
+  "  rule 6 yes: ensures result <= 100"
+ ],
  "rules/signed.rs": [
   "signed.rs add: safe yes, panics only when its rule says",
   "  rule 3 yes: panics only when a + b > i32::MAX || a + b < i32::MIN",
@@ -121,7 +165,8 @@
  "unsound.rs": [
   "unsound.rs first: safe no, panics unknown",
   "  line 2: `get_unchecked` has a condition for safe use that isn't proved",
-  "unsound.rs fine: safe unknown, panics unknown",
-  "Rattle gives no verdict on a crate with an open safety question, so the rest isn't confirmed."
+  "unsound.rs fine: safe yes, if, panics never",
+  "set aside: unsound.rs first",
+  "This assumes that `first` is safe, which Rox couldn't confirm."
  ]
 }

@@ -8,6 +8,7 @@ check again, now with its callers warned. We stop at the first build that proves
 from dataclasses import asdict, dataclass, field
 import bisect
 import hashlib
+import re
 
 from . import explain, rattle, rules as rule_book
 from .conditions import as_module, settled
@@ -22,7 +23,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.{crate}.crate.given use {given}
 from RattleGenerated.Prelude use
-    false, length, pos, true, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌, ◌+ℤ◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌↔◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ⊤
+    false, length, pos, true, ◌%◌, ◌*◌, ◌*ℤ◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌↔◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ⊤
 '''
 
 
@@ -37,7 +38,7 @@ class Reason:
 class RuleVerdict:
     line: int
     text: str
-    proved: str = 'unknown'  # yes, no or unknown
+    proved: str = 'unknown'  # yes, no, unknown, or not asked for a `decreases` without `ends`
 
 
 @dataclass
@@ -46,11 +47,12 @@ class Verdict:
     name: str
     line: int
     end_line: int
-    safe: str = 'unknown'  # yes, no or unknown
+    safe: str = 'unknown'  # yes, yes if the functions set aside are, no, or unknown
     panics: str = 'unknown'  # never, only when its rule says, may, or unknown
     reasons: list = field(default_factory=list)
     rules: list = field(default_factory=list)
     id: str = ''  # its name, with `#2` and so on after the first of that name in a file
+    ends: str = 'not asked'  # or yes, no or unknown
     promise: dict | None = None  # what a person approves
     # Rattle assumes that the methods of a type parameter don't panic.
     assumes_type_parameters: bool = False
@@ -70,6 +72,7 @@ class Report:
     functions: list
     refused: list  # places that Rattle or Rox can't read
     notes: list
+    aside: list = field(default_factory=list)  # functions that every other answer takes to be safe
     builds: int = 0
 
     def data(self):
@@ -117,6 +120,13 @@ def _types(text):
     return found
 
 
+def _list(names):
+    names = [f'`{name}`' for name in dict.fromkeys(names)]
+    if len(names) > 4:
+        names[3:] = [f'{len(names) - 3} others']
+    return names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+
+
 def ids(functions):
     seen, found = {}, []
     for function in functions:
@@ -136,8 +146,9 @@ def outline(crate, name):
             'folder': str(crate.folder), 'file': name, 'files': sorted(crate.files)}
 
 
-def check(crate, build=rattle.build):
-    return _Check(crate, build).run()
+def check(crate, build=rattle.build, ends=False):
+    """The report on a crate. With `ends`, also say which functions always return, which takes a few more builds."""
+    return _Check(crate, build).run(ends)
 
 
 class _Check:
@@ -148,12 +159,16 @@ class _Check:
         self.open = set()  # functions that may panic
         self.dropped = set()  # rules that aren't proved
         self.const_eval = False
+        self.aside = set()  # functions whose bodies Rattle can't prove safe or can't read
+        self.ending = set()  # functions that have to end, once we know which never panic
+        self.fields = {}
         self.each_type = False  # whether each type is marked for its derives, and not the crate
         self.partial = set()  # types whose derives we ask nothing of
         self.unmarked = set()  # functions that Rattle takes only without a mark
         self.plain = set()  # files that Rattle takes only without marks
         self.report = Report(str(crate.folder), {name: hashlib.sha256(text.encode()).hexdigest() for name, text in crate.files.items()}, [], [], [])
         fields = rule_book.structs({name: file.text for name, file in self.files.items()})
+        self.fields = fields
         for name, file in self.files.items():
             found, wrong = rule_book.read(file.text, file.functions, fields)
             self.report.refused += [Place(name, line, message) for line, message in wrong]
@@ -161,7 +176,7 @@ class _Check:
                 key = name, function
                 self.rules[key] = found[function]
                 self.verdicts[key] = Verdict(name, function.name, file.line(function.start), file.line(function.end - 1),
-                                             rules=[RuleVerdict(r.line, r.text) for r in found[function]], id=id,
+                                             rules=[RuleVerdict(r.line, r.text, 'not asked' if r.kind == 'decreases' else 'unknown') for r in found[function]], id=id,
                                              promise=rule_book.promise(file.text, function, found[function], fields),
                                              assumes_type_parameters=function.generic)
         self.names = {self._module(name) + f.rattle: key for key in self.verdicts for name, f in [key] if f.rattle}
@@ -173,21 +188,25 @@ class _Check:
             return ''
         return ''.join(part + '-' for part in marked_name(name, '')[:-3].split('/'))
 
-    def run(self):
+    def run(self, ends=False):
         if any(self.files[name].plain != text for name, text in self.crate.files.items()):
             self.report.notes.append('Test code was left out.')
         key = 'c' + hashlib.sha256(f'{self.crate.folder}/{self.crate.root}'.encode()).hexdigest()[:12]
         plain, self.marked = key + '_safe', key + '_calm'
-        package = rattle.Package(self.crate.root, {n: f.plain for n, f in self.files.items()}, self.crate.edition, self.crate.features)
-        results = self.build({plain: package, self.marked: self._marked_package()})
-        self.report.builds = 1
-        if any('const_eval' in problem.message for problem in results[plain].problems):
-            # Its constants run another crate's functions. That costs time, so we ask only when it is needed.
-            package.const_eval = self.const_eval = True
-            results = self.build({plain: package, self.marked: self._marked_package()})
-            self.report.builds += 1
-        if not self._safety(results[plain]):
-            return self.report
+        results = self._build(plain, self.marked)
+        while not results[plain].proved:
+            if any('const_eval' in problem.message for problem in results[plain].problems) and not self.const_eval:
+                # Its constants run another crate's functions. That costs time, so we ask only when it is needed.
+                self.const_eval = True
+            elif not self._set_aside(results[plain].problems):
+                return self.report
+            results = self._build(plain, self.marked)
+        for key, verdict in self.verdicts.items():
+            if not self._is_aside(key):
+                verdict.safe = 'yes, if' if self.aside else 'yes'
+        if self.aside:
+            self.report.aside = [{'file': key[0], 'id': self.verdicts[key].id} for key in self.verdicts if key in self.aside]
+            self.report.notes.append(f'This assumes that {_list([each['id'] for each in self.report.aside])} {"is" if len(self.aside) == 1 else "are"} safe, which Rox couldn\'t confirm.')
         result = results[self.marked]
         while not result.proved:
             before = self._taken_back(), self.each_type
@@ -195,34 +214,118 @@ class _Check:
             if stuck or before == (self._taken_back(), self.each_type):
                 self.report.notes.append('Rox couldn\'t confirm the rest: ' + (stuck or 'Rattle failed without saying where.'))
                 break
-            result = self.build({self.marked: self._marked_package()})[self.marked]
-            self.report.builds += 1
+            result = self._build(self.marked)[self.marked]
         self._conclude(result.proved)
+        if ends and result.proved:
+            self._find_ending()
         return self.report
+
+    def _find_ending(self):
+        """Ask each function that has to be free of panics to end too, and take back what isn't proved."""
+        self.ending = {key for key, v in self.verdicts.items() if v.panics == 'never' and not any(r.kind == 'panics' for r in self.rules[key])}
+        asked = set(self.ending)
+        for key, verdict in self.verdicts.items():
+            verdict.ends = 'unknown'
+        while self.ending:
+            before = len(self.ending)
+            result = self._build(self.marked)[self.marked]
+            if result.proved:
+                break
+            for problem in result.problems:
+                self._learn_ending(problem)
+            if before == len(self.ending):
+                self.report.notes.append('Rox couldn\'t find out which functions end.')
+                return
+        for key in asked:
+            verdict = self.verdicts[key]
+            verdict.ends = 'yes' if key in self.ending else 'no'
+            for rule, shown in zip(self.rules[key], verdict.rules):
+                if rule.kind == 'decreases':
+                    shown.proved = verdict.ends
+
+    def _learn_ending(self, problem):
+        if problem.file == 'proofs/Invariants.antt':
+            key = self.invariant_lines.get(problem.line)
+            for each in [key] if key else set(self.invariant_lines.values()):
+                self._not_ending(each, Reason(self.verdicts[each].line, explain.refusal(problem.message)))
+        elif problem.file in self.copies:
+            file, copy = self.copies[problem.file]
+            key = file.name, file.owner(copy.original(problem.line, problem.column))
+            if key[1]:
+                for reason in [Reason(g.line, explain.ending(g, self._callee)) for g in problem.goals] or [
+                        Reason(problem.line, 'it may call itself without end' if 'recursive' in problem.message else problem.message)]:
+                    self._not_ending(key, reason)
+
+    def _not_ending(self, key, reason):
+        self.ending.discard(key)
+        self._explain(key, Reason(reason.line, 'may not end: ' + reason.message, reason.goal))
+
+    def _measures(self, key):
+        """The measure of each loop of a function that has to end, or None if a loop has none."""
+        file, found = self.files[key[0]], {}
+        for loop in loops_in(file.text, key[1]):
+            if loop.kind == 'for':
+                continue
+            given = next((r.clause for r in self.rules[key] if r.kind == 'decreases' and r.loop == loop.name), None)
+            given = given or rule_book.likely_measure(loop, file.text, key[1], self.fields)
+            if not given or not loop.name:
+                self._not_ending(key, Reason(file.line(loop.start), 'say what falls on each turn of this loop, as in `//@ decreases high - low`' + ('' if loop.name else ', and give it a label')))
+                return None
+            found[loop.name] = given
+        return found
 
     def _taken_back(self):
         return sum(map(len, (self.open, self.dropped, self.partial, self.unmarked, self.plain)))
 
-    def _safety(self, result):
-        """Whether the author's own files are proved to have no undefined behavior."""
-        if result.proved:
-            for verdict in self.verdicts.values():
-                verdict.safe = 'yes'
-            return True
-        for problem in result.problems:
+    def _build(self, *names):
+        self.report.builds += 1
+        return self.build({name: self._marked_package() if name == self.marked else self._plain_package() for name in names})
+
+    def _is_aside(self, key):
+        """Whether a function, or one that it is inside, is set aside."""
+        return any(name == key[0] and f.start <= key[1].start and key[1].end <= f.end for name, f in self.aside)
+
+    def _without_aside(self, file, text):
+        """The text with the body of each function that is set aside left empty, and what goes in its place.
+
+        A body that never returns fits any type, and promises its callers nothing. So what is proved about them
+        holds for the real body too, if that is safe.
+        """
+        marks = []
+        for name, function in self.aside:
+            if name == file.name and not any(n == name and f.start < function.start and function.end <= f.end for n, f in self.aside):
+                inside = slice(function.body + 1, function.end - 1)
+                text = text[:inside.start] + re.sub(r'[^\n]', ' ', text[inside]) + text[inside.stop:]
+                marks.append((inside.start, ' loop {} '))
+        return text, marks
+
+    def _plain_package(self):
+        self.plain_copies = {file.name: Copy(*self._without_aside(file, file.plain)) for file in self.files.values()}
+        return rattle.Package(self.crate.root, {name: copy.text for name, copy in self.plain_copies.items()}, self.crate.edition,
+                              self.crate.features, const_eval=self.const_eval)
+
+    def _set_aside(self, problems):
+        """Set aside each function with a problem in its body. If there is none, say what stopped us, and return False."""
+        before, stops = len(self.aside), []
+        for problem in problems:
             name = problem.file.removeprefix('src/')
             file = self.files.get(name)
-            function = file and file.owner(file.starts[problem.line - 1] + problem.column - 1)
-            if problem.goals and function:
-                verdict = self.verdicts[name, function]
-                verdict.safe = 'no'
-                verdict.reasons += [Reason(g.line, explain.safety(g), g.text) for g in problem.goals]
+            offset = file and self.plain_copies[name].original(problem.line, problem.column)
+            function = file and file.owner(offset)
+            if function and (name, function) not in self.aside and (problem.goals or offset > function.body):
+                self.aside.add((name, function))
+            if function and (problem.goals or offset > function.body):
+                key = name, function
+                if problem.goals:
+                    self.verdicts[key].safe = 'no'
+                for reason in [Reason(g.line, explain.safety(g), g.text) for g in problem.goals] or [Reason(problem.line, explain.unread(problem.message))]:
+                    self._explain(key, reason)
             else:
-                place = Place(name, problem.line, problem.message)
-                if place not in self.report.refused:
-                    self.report.refused.append(place)
-        if any(v.safe == 'no' for v in self.verdicts.values()):
-            self.report.notes.append('Rattle gives no verdict on a crate with an open safety question, so the rest isn\'t confirmed.')
+                stops.append(Place(name, problem.line, problem.message))
+        if len(self.aside) > before:
+            return True
+        self.report.refused += [place for i, place in enumerate(stops) if place not in stops[:i]]
+        self.report.notes.append('Rattle gives no verdict on this crate, so nothing else in it is confirmed.')
         return False
 
     def _marked_package(self):
@@ -232,30 +335,35 @@ class _Check:
         root_is_plain = self.crate.root in self.plain
         for name, file in self.files.items():
             if name in self.plain:
-                files[name] = file.plain
+                files[name] = Copy(*self._without_aside(file, file.plain)).text
                 continue
             root = name == self.crate.root
             marks = [(0, (ROOT + (DERIVES if not self.each_type else '') if root else '') + DIALECT)]
             # The crate's mark is taken back from a type, and a type's own is left out.
             word = '#[never_panics] ' if self.each_type else '#[partial] '
+            text, bodies = self._without_aside(file, file.text)
+            marks += bodies
             marks += [(at, word) for at in file.types if ((name, at) in self.partial) != self.each_type]
             for function in file.functions:
                 key = name, function
+                if self._is_aside(key):
+                    continue
                 kept = [r for r in self.rules[key] if (key, r) not in self.dropped]
+                measures = self._measures(key) if key in self.ending else None
                 clauses = [f'ensures {{ {r.clause} }} ' for r in kept if r.kind == 'ensures']
                 if key not in self.open | self.unmarked:
                     limits = [r.clause for r in kept if r.kind == 'panics']
                     if limits:
                         clauses.insert(0, f'panics_only_if {{ {" ⊎ ".join(limits)} }} ')
                     else:
-                        marks.append((function.start, '#[never_panics] '))
+                        marks.append((function.start, '#[total] ' if key in self.ending else '#[never_panics] '))
                 if clauses:
                     marks.append((function.body, ''.join(clauses)))
                 loops = [r for r in kept if r.kind == 'invariant']
-                if loops:
-                    given.append((key, self._module(name) + function.rattle, loops))
+                if loops or measures:
+                    given.append((key, self._module(name) + function.rattle, loops, measures or {}))
             target = marked_name(name, self.crate.root)
-            copy = Copy(file.text, marks)
+            copy = Copy(text, marks)
             self.copies['src/' + target] = file, copy
             files[target] = copy.text
         return rattle.Package(self.crate.root if root_is_plain else 'lib.rt', files, self.crate.edition, self.crate.features,
@@ -266,15 +374,16 @@ class _Check:
         self.invariant_lines = {}
         if not given:
             return ''
-        text = INVARIANTS.format(crate=self.marked, given=', '.join(name + '-given' for _, name, _ in given))
-        for key, name, loops in given:
+        text = INVARIANTS.format(crate=self.marked, given=', '.join(name + '-given' for _, name, _, _ in given))
+        for key, name, loops, measures in given:
             # Rattle wants each loop named. One without an invariant gets one that says nothing.
             by_loop = {loop.name: ['⊤'] for loop in loops_in(self.files[key[0]].text, key[1]) if loop.name}
             for rule in loops:
                 if by_loop[rule.loop] == ['⊤']:
                     by_loop[rule.loop] = []
                 by_loop[rule.loop].append(rule.clause)
-            fields = ' '.join(f'loop-{loop} = λ now. {" × ".join(clauses)};' for loop, clauses in by_loop.items())
+            fields = ' '.join(f'{loop} = λ now. {" × ".join(clauses)};' for loop, clauses in by_loop.items())
+            fields += ''.join(f' {loop}-measure = λ now. {measure};' for loop, measure in measures.items())
             text += f'\nabbrev pub {name} {{𝓁}} : {name}-given {{𝓁, _}}\n{name} = record {{ {fields} }}\n'
             last = text.count('\n')
             self.invariant_lines |= {last - 1: key, last: key}
@@ -338,7 +447,7 @@ class _Check:
                 self._drop(key, ['panics'], None)
                 self._explain(key, Reason(goal.line, explain.panic(goal, self._callee, self._ruled), goal.text))
             else:
-                kind = 'invariant' if goal.name.startswith('loop-') else 'ensures'
+                kind = 'invariant' if re.search('-(init|preserved)$', goal.name) else 'ensures'
                 rules = [r for r in self.rules[key] if r.kind == kind and (key, r) not in self.dropped]
                 if not rules:
                     if any(r.kind == kind for r in self.rules[key]):
@@ -371,11 +480,15 @@ class _Check:
     def _conclude(self, proved):
         for key, verdict in self.verdicts.items():
             limited = any(r.kind == 'panics' for r in self.rules[key])
+            if self._is_aside(key):
+                continue
             if key in self.open:
                 verdict.panics = 'may'
             elif proved and key[0] not in self.plain and key not in self.unmarked:
                 verdict.panics = 'only when its rule says' if limited else 'never'
             for rule, shown in zip(self.rules[key], verdict.rules):
+                if rule.kind == 'decreases':
+                    continue
                 if (key, rule) in self.dropped:
                     shown.proved = 'no'
                 elif proved and key[0] not in self.plain:

@@ -23,6 +23,7 @@ rattle_library(
     deps = ["@rattle//library/std"],
 )
 '''
+BY_HAND = 'a proof by hand'
 TACTIC = '''from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
@@ -147,5 +148,7 @@ def problems(log, name):
                 found.append(current)
         elif mine and (match := re.match(r' +goal (\S+?)(?:, line (\d+))? : (.*)', line)):
             current.goals.append(Goal(match[1], int(match[2] or current.line), match[3]))
+        elif mine and (match := re.match(r' +by hand (\S+) : ', line)):
+            current.goals.append(Goal(match[1], current.line, BY_HAND))
     # Each of Rattle's steps repeats an error that stops it.
     return [problem for i, problem in enumerate(found) if problem not in found[:i]]

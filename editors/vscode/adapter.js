@@ -32,7 +32,7 @@ const capture = ({outline}) => ({directory: outline.folder, file: outline.file, 
 
 async function check({snapshot, options, signal, progress}) {
   const visible = Object.fromEntries(Object.entries(snapshot.files).map(([name, data]) => [path.join(snapshot.directory, name), data.toString()]))
-  return parsed(await process_.run(tool(options, ['check', '--json', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
+  return parsed(await process_.run(tool(options, ['check', ...(options.ends ? ['--ends'] : []), '--json', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
     JSON.stringify(visible), signal, line => {
       try {
         const {round} = JSON.parse(line)
@@ -42,13 +42,20 @@ async function check({snapshot, options, signal, progress}) {
 }
 
 function judge(found) {
+  if (found.safe === 'yes, if') {
+    const [verdict, sentence] = judge({...found, safe: 'yes'})
+    return [verdict === 'proved' ? 'partial' : verdict, sentence.replace('safe', 'safe if those set aside are')]
+  }
   const open = found.rules.find(rule => rule.proved === 'no')
   if (found.safe === 'no') return ['open', 'not proved safe']
   if (found.safe !== 'yes') return ['unknown', 'not confirmed']
   if (open) return ['open', 'safe, but a rule isn\'t proved']
   if (found.panics === 'may') return ['partial', 'safe, may panic']
-  if (found.panics === 'unknown' || found.rules.some(rule => rule.proved !== 'yes')) return ['unknown', 'safe, panics not confirmed']
-  if (found.panics === 'never') return ['proved', 'safe, never panics']
+  if (found.panics === 'unknown' || found.rules.some(rule => rule.proved === 'unknown')) return ['unknown', 'safe, panics not confirmed']
+  if (found.panics === 'never') {
+    if (found.ends === 'no') return ['partial', 'safe, never panics, may not end']
+    return ['proved', 'safe, never panics' + (found.ends === 'yes' ? ', always ends' : '')]
+  }
   if (found.panics === 'only when its rule says') return ['proved', 'safe, ' + found.rules.find(rule => rule.text.startsWith('panics')).text]
   throw Error('Rox gave a verdict that this extension doesn\'t know.')
 }
@@ -65,8 +72,8 @@ function read(report, snapshot) {
     const place = {file: found.file, line: found.line}
     const reasons = found.reasons.map(reason => ({label: reason.message, icon: found.safe === 'no' ? 'error' : 'warning',
       detail: 'Line ' + reason.line, tooltip: reason.goal, place: {file: found.file, line: reason.line}}))
-    const rules = found.rules.map(rule => ({label: rule.text, icon: {yes: 'pass', no: 'circle-slash', unknown: 'question'}[rule.proved],
-      detail: {yes: 'Proved', no: 'Not proved', unknown: 'Not confirmed'}[rule.proved], place: {file: found.file, line: rule.line}}))
+    const rules = found.rules.map(rule => ({label: rule.text, icon: {yes: 'pass', no: 'circle-slash', unknown: 'question', 'not asked': 'circle-outline'}[rule.proved],
+      detail: {yes: 'Proved', no: 'Not proved', unknown: 'Not confirmed', 'not asked': 'Read when rox.ends is on'}[rule.proved], place: {file: found.file, line: rule.line}}))
     const rows = [...rules, ...reasons]
     if (found.assumes_type_parameters && found.panics === 'never') {
       rows.push({label: 'Its type parameters\' methods don\'t panic', icon: 'info', detail: 'Assumed'})
@@ -83,11 +90,14 @@ function read(report, snapshot) {
   const stopped = report.refused.map(item => ({label: item.message, icon: 'error', detail: item.file + ' · ' + item.line, place: {file: item.file, line: item.line}}))
   const rows = [
     ...(stopped.length ? [{label: 'Rox stopped here', icon: 'error', children: stopped, open: true}] : []),
+    ...(report.aside?.length ? [{label: 'Set aside', icon: 'eye-closed', open: true, children: report.functions
+      .filter(f => report.aside.some(a => a.file === f.file && a.id === f.id)).map(f => ({label: f.name, icon: 'question', detail: 'Taken to be safe', place: {file: f.file, line: f.line}}))}] : []),
     {label: 'Every function in this crate', icon: 'symbol-function', children: others},
     ...report.notes.map(note => ({label: note, icon: 'info', tooltip: note})),
     {label: 'What this covers', icon: 'info', detail: '', children: [
       {label: 'Rattle\'s build of the code', icon: 'info', detail: 'Not rustc\'s'},
-      {label: 'Stack, memory and endless loops', icon: 'eye-closed', detail: 'Not covered'},
+      {label: 'Stack and memory', icon: 'eye-closed', detail: 'Not covered'},
+      ...(report.functions.some(f => f.ends !== 'not asked') ? [] : [{label: 'Endless loops', icon: 'eye-closed', detail: 'Covered when rox.ends is on'}]),
       {label: 'Rattle is a research preview', icon: 'info', detail: 'It has known holes'}]}]
   return {functions, problems, rows}
 }

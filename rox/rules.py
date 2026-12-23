@@ -3,6 +3,7 @@
     //@ panics only when high < low
     //@ ensures result <= 100
     //@ invariant low <= high            (above a loop)
+    //@ decreases high - low             (above a loop, to prove that it ends)
 
 An expression looks like Rust, but its numbers are exact, so nothing in it overflows. We translate it into
 AnTT by its types, and refuse what we can't translate exactly.
@@ -27,7 +28,7 @@ class Unreadable(Exception):
 
 @dataclass(frozen=True)
 class Rule:
-    kind: str  # panics, ensures or invariant
+    kind: str  # panics, ensures, invariant or decreases
     text: str  # as the author wrote it
     line: int
     clause: str  # in AnTT
@@ -150,17 +151,20 @@ def read(text, found, fields):
                 parameters, returns = _signature(text, function)
                 scope = Scope(kind, parameters, returns, fields, {})
                 rules[function].append(Rule(kind, body, line, proposition(m[1], scope)))
-            elif m := re.fullmatch(r'invariant\s+(.+)', body):
+            elif m := re.fullmatch(r'(?:invariant|decreases)\s+(.+)', body):
+                kind = body.split()[0]
                 function, loop = next(((f, l) for f in found for l in loops(text, f) if l.start == following), (None, None))
                 if loop is None:
-                    raise Unreadable('there is no loop right below this invariant')
-                if not function.rattle or not loop.name:
-                    raise Unreadable('Rox can\'t name this loop for Rattle')
+                    raise Unreadable('there is no loop right below this rule')
+                if not loop.name:
+                    raise Unreadable('give this loop a label, as in `\'search: loop`, so that Rox can name it')
+                if not function.rattle:
+                    raise Unreadable('Rox can\'t name this function for Rattle')
                 parameters, returns = _signature(text, function)
-                scope = Scope('invariant', parameters, returns, fields, _locals(text, function))
-                rules[function].append(Rule('invariant', body, line, proposition(m[1], scope), loop.name))
+                scope = Scope(kind, parameters, returns, fields, _locals(text, function))
+                rules[function].append(Rule(kind, body, line, (proposition if kind == 'invariant' else measure)(m[1], scope), loop.name))
             else:
-                raise Unreadable('a rule starts with `panics only when`, `ensures` or `invariant`')
+                raise Unreadable('a rule starts with `panics only when`, `ensures`, `invariant` or `decreases`')
         except Unreadable as error:
             wrong.append((line, str(error)))
     return rules, wrong
@@ -171,7 +175,7 @@ def promise(text, function, rules, fields):
 
     It has the signature, the rules and the fields of each struct that they lead to. The digest changes if any does.
     """
-    seen = [rule.text for rule in rules if rule.kind != 'invariant']
+    seen = [rule.text for rule in rules if rule.kind in ('panics', 'ensures')]
     if not seen:
         return None
     signature = [t.text for t in tokens(text) if function.start <= t.start < function.body]
@@ -196,8 +200,34 @@ def _next(code, at):
 WORDS = re.compile(r'\s*(?:(\d[\d_]*)(?:[ui](?:8|16|32|64|128|size))?\b|(\w+)|(==>|==|!=|<=|>=|&&|\|\||::|[-+*/%<>!().]))')
 
 
+def measure(text, scope):
+    """A number that falls on each turn of a loop, in AnTT. Its subtraction stops at zero."""
+    return _read(text, scope, _Reader.number)
+
+
+def likely_measure(loop, text, function, fields):
+    """What falls on each turn, going by a `while`'s condition, or None. Rattle has to prove it, so a bad guess claims nothing."""
+    parameters, returns = _signature(text, function)
+    scope = Scope('decreases', parameters, returns, fields, _locals(text, function))
+    for part in loop.condition.split('&&'):
+        match = re.fullmatch(r'\s*([^<>=!|]+?)\s*(<=|>=|<|>|!=)\s*([^<>=!|]+?)\s*', part)
+        if not match:
+            continue
+        left, sign, right = match.groups()
+        guess = {'<': f'{right} - {left}', '<=': f'{right} + 1 - {left}', '>': f'{left} - {right}', '>=': f'{left} + 1 - {right}', '!=': left}[sign]
+        try:
+            return measure(guess, scope)
+        except Unreadable:
+            continue
+    return None
+
+
 def proposition(text, scope):
     """A rule's expression, in AnTT."""
+    return _read(text, scope, _Reader.prop)
+
+
+def _read(text, scope, as_kind):
     items, at = [], 0
     while text[at:].strip():
         match = WORDS.match(text, at)
@@ -206,7 +236,7 @@ def proposition(text, scope):
         items.append(match[1].replace('_', '') if match[1] else match[2] or match[3])
         at = match.end()
     reader = _Reader(items, scope)
-    value = reader.prop(reader.implication())
+    value = as_kind(reader, reader.implication())
     if reader.items:
         raise Unreadable(f'Rox doesn\'t expect `{reader.items[0]}` there')
     return value
@@ -231,6 +261,11 @@ class _Reader:
         if value.type == 'bool':
             return f'({value.text} ≡ true)'
         raise Unreadable('this is a value, and a rule needs a condition')
+
+    def number(self, value):
+        if value.type in ('nat', 'literal'):
+            return value.text
+        raise Unreadable('`decreases` needs an unsigned number')
 
     def implication(self):
         left = self.either()
@@ -286,7 +321,7 @@ class _Reader:
         left = self.product()
         while sign := self.take('+', '-'):
             left, right = self.numbers(left, self.product())
-            if sign == '-' and left.type != 'int':
+            if sign == '-' and left.type != 'int' and self.scope.kind != 'decreases':
                 raise Unreadable('an unsigned subtraction could go below zero, so move that part to the other side as an addition')
             left = Value(f'({left.text} {sign}{"ℤ" if left.type == "int" else ""} {right.text})', left.type)
         return left
@@ -362,7 +397,7 @@ class _Reader:
             raise Unreadable(f'Rox doesn\'t know `{word}::{limit}`')
         if word == 'result' and self.scope.kind == 'ensures' and word not in self.scope.parameters:
             return self.typed('result', self.scope.returns, '')
-        if self.scope.kind == 'invariant':
+        if self.scope.kind in ('invariant', 'decreases'):
             # A variable may hide a parameter of its name, and we can't see that.
             type = self.scope.locals.get(word) or self.scope.parameters.get(word) or 'usize'
             return self.typed(f'now.{word}', type, 'old')
@@ -374,7 +409,9 @@ class _Reader:
         return self.typed(word, type, 'old')
 
     def typed(self, text, type, changing):
-        """A value of a Rust type, seen through its references."""
+        """A value of a Rust type, seen through its references. A measure already sees what they point to."""
+        if self.scope.kind == 'decreases':
+            return Value(text, _number(type.replace('&mut ', '').replace('&', '')))
         while type.startswith('&'):
             if type.startswith('&mut '):
                 if not changing:
@@ -382,8 +419,8 @@ class _Reader:
                 text, type = f'{text}.{changing}', type[5:]
             else:
                 text, type = f'{text}.now', type[1:]
-        if type in UNSIGNED:
-            return Value(text, 'nat')
-        if type in SIGNED:
-            return Value(text, 'int')
-        return Value(text, type)
+        return Value(text, _number(type))
+
+
+def _number(type):
+    return 'nat' if type in UNSIGNED else 'int' if type in SIGNED else type

@@ -119,6 +119,8 @@ def as_module(text, is_root):
         words = [t.text for t in items[i:i + 5]]
         if is_root and words == ['#', '!', '[', 'no_std', ']']:
             blanks.append((token.start, items[i + 4].end))
+        elif words[:2] == ['#', '['] and words[2] in ('rustfmt', 'clippy', 'diagnostic', 'miri') and words[3:4] == ['::']:
+            blanks.append((token.start, items[closing(items, i + 1)].end))  # a `.rt` file has no attributes for other tools
         elif words[:2] == ['extern', 'crate'] and words[2:4] in (['core', ';'], ['alloc', ';'], ['std', ';']):
             blanks.append((token.start, items[i + 3].end))
         elif token.text in ('core', 'alloc') and words[1:2] == ['::'] and token.text not in own:

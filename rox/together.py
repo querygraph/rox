@@ -5,7 +5,9 @@ running waits for a build, one build proves all that they asked for, and Rattle'
 Each crate keeps its own rounds and its own answer, as if it had been checked alone.
 """
 
+import sys
 import threading
+import time
 
 from . import rattle
 from .check import check
@@ -47,13 +49,21 @@ class _Rounds:
         self.changed.notify_all()
 
 
-def check_all(crates, build=rattle.build):
-    """The report of each crate, or the exception that stopped its check, in the same order."""
+def saying(build, start):
+    """A `build` that says on standard error what each round asks for."""
+    def said(crates):
+        print(f'{time.time() - start:.0f}s: proving {len(crates)} copies', file=sys.stderr, flush=True)
+        return build(crates)
+    return said
+
+
+def check_all(crates, build=rattle.build, ends=None):
+    """The report of each crate, or the exception that stopped its check, in the same order. `ends` says which to ask that of."""
     rounds, found = _Rounds(build, len(crates)), [None] * len(crates)
 
     def one(i):
         try:
-            found[i] = check(crates[i], rounds.ask)
+            found[i] = check(crates[i], rounds.ask, bool(ends and ends[i]))
         except Exception as error:
             found[i] = error
         finally:

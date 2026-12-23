@@ -44,7 +44,7 @@ class Source(unittest.TestCase):
 
     def test_loops(self):
         text = "fn a() { while low < high { for &x in xs { } } 'scan: loop { } while let Some(y) = z { } }"
-        self.assertEqual([l.name for l in loops(text, functions(text)[0])], ['low', 'x', 'scan', 'y'])
+        self.assertEqual([l.name for l in loops(text, functions(text)[0])], ['loop-low', 'loop-x', 'scan', 'loop-y'])
 
     def test_positions(self):
         text = 'one two\nthree four'

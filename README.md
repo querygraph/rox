@@ -1,6 +1,6 @@
 # Rox
 
-Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.com/querygraph/vox) is to OxCaml. [GOAL.md](GOAL.md) says where it is going.
+Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.com/querygraph/vox) is to OxCaml, and [COMMON.md](COMMON.md) has the ideas that they share. [GOAL.md](GOAL.md) says where it is going.
 
 ```
 $ bin/rox check bank.rs
@@ -10,7 +10,7 @@ $ bin/rox check bank.rs
   ✓ swap_ends  safe, never panics
 ```
 
-You don't change the file or write a proof. A check takes 10 to 30 seconds for a small file. `--json` prints a report for other tools. The exit status is 0 if every function is proved safe and never panics, 1 if not, and 2 if the file couldn't be checked.
+You don't change the file or write a proof. The first check of a small file takes 10 to 30 seconds, and asking again about the same text takes about a second. `--fresh` proves everything again. `--json` prints a report for other tools. The exit status is 0 if every function is proved safe and never panics, 1 if not, and 2 if the file couldn't be checked.
 
 ## What the words mean
 
@@ -20,8 +20,42 @@ You don't change the file or write a proof. A check takes 10 to 30 seconds for a
 | never panics | Rattle also proved that it can't panic, along with everything it calls |
 | may panic | Rox couldn't prove that it doesn't. The line may still be fine. |
 | not confirmed | No build passed, so Rox claims nothing |
+| safe if those set aside are | Rattle couldn't read or prove some other function. Rox took it to be safe and checked the rest. |
 
-A generic function's "never panics" assumes the same of its type parameters' methods. None of this covers running out of stack or memory, or functions that never return. The proof is about Rattle's build of the code, not `rustc`'s, and Rattle is a research preview with known holes.
+A generic function's "never panics" assumes the same of its type parameters' methods. None of this covers running out of stack or memory. Functions that never return are covered only by `--ends`. The proof is about Rattle's build of the code, not `rustc`'s, and Rattle is a research preview with known holes.
+
+## Rules
+
+Write a rule in a comment right above a function or a loop. `rustc` ignores it.
+
+```rust
+//@ panics only when account.balance + amount > u64::MAX
+//@ ensures new(account).balance == old(account).balance + amount
+pub fn deposit(account: &mut Account, amount: u64) {
+    account.balance += amount;
+}
+```
+
+| Rule | Goes above | Says |
+|---|---|---|
+| `//@ panics only when C` | a function | If `C` is false, it doesn't panic. Rox then checks each caller against `C`. |
+| `//@ ensures C` | a function | `C` holds whenever it returns |
+| `//@ invariant C` | a loop | `C` holds each time the loop's condition is tested |
+| `//@ decreases N` | a loop | `N` falls on each turn, so the loop ends. Only `--ends` reads it. |
+
+A condition looks like Rust, but its numbers are exact, so `a + b` never overflows.
+
+- It can use `&&`, `||`, `!`, `==>`, comparisons, `+`, `-`, `*`, `u8::MAX` and its like, fields and `.len()`. An unsigned number can be divided by one that you write out.
+- `result` is what the function returns. For a `&mut` parameter, say `old(x)` or `new(x)` in `ensures`.
+- An unsigned subtraction isn't allowed, because it could go below zero. Write `a + b == c` in place of `a == c - b`.
+- In an invariant, Rox takes a variable for `usize` unless its `let` gives a type, as in `let mut n: i32 = 0`.
+- With `--ends`, Rox also says which functions always end. It guesses what falls on each turn from a `while`'s condition, so many loops need no rule. In `decreases`, an unsigned subtraction stops at zero.
+- Several rules of one kind above a function: each `ensures` must hold, and a panic has to meet one of the `panics only when`.
+- A method in `impl Trait for T` can't have a rule, because Rattle takes none there.
+
+## VS Code
+
+`python3 editors/vscode/build.py` makes `_build/rox-0.1.0.vsix`, which `code --install-extension` installs. Click **Verify** above a function. You can approve a rule once you have read it, and Rox tells you if it changes.
 
 ## Setup
 
@@ -41,7 +75,12 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 | `rox/rattle.py` | Runs Rattle in the container and reads its errors |
 | `rox/crate.py` | Finds a crate's files |
 | `rox/rules.py` | Reads the rules in `//@` comments |
+| `rox/conditions.py` | Settles each `cfg` for the marked copy |
 | `rox/check.py` | Repeats the check until a build passes |
+| `rox/memory.py` | Remembers answers by content |
+| `rox/together.py` | Checks many crates in shared builds |
+| `editors/core` | The editor, without anything about Rust |
+| `editors/vscode` | The Rust adapter and the VSIX |
 | `rox/explain.py` | Turns an open goal into a sentence |
 
-`python3 -m unittest discover -s tests` runs the tests that need no container. [RESULTS.md](RESULTS.md) has the first experiment.
+`python3 -m unittest discover -s tests` runs the tests that need no container, `tools/confirm.py` compares `tests/files` with saved verdicts from real Rattle, and `editors/vscode/test_host.py` tries the VSIX in VS Code. [RESULTS.md](RESULTS.md) has the first experiment.
