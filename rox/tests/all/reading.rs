@@ -527,3 +527,38 @@ fn a_function_that_turns_itself_off() {
     let code = "trait T { fn f(&self) { panic!() } } impl T for A { fn f(&self) { #![cfg(windows)] } }";
     assert_eq!(string(&settled(&text(code), &[], &Default::default())), code);
 }
+
+#[test]
+fn both_copies_are_about_the_c_library_that_cargo_builds_for() {
+    let code =
+        "#[cfg(target_env = \"gnu\")] pub fn a() {}\n#[cfg(not(target_env = \"gnu\"))] pub fn a() { gone() }\npub fn b() -> bool { cfg!(target_env = \"\") }";
+    let seen = std::sync::Mutex::new(vec![]);
+    let build = |crates: &rox::rattle::Crates| {
+        seen.lock().unwrap().extend(crates.values().flat_map(|each| each.files.values().cloned()));
+        Ok(crates.keys().map(|name| (name.clone(), crate::yes())).collect())
+    };
+    let top = crate::Folder::default();
+    let made = |code: &str| std::sync::Arc::new(rox::krate::find(&top.write("src/lib.rs", code), &Default::default()).unwrap());
+    let report = rox::check::check(made(code), &build, false, false).unwrap();
+    assert!(report.refused.is_empty() && report.functions.len() == 2, "{:?}", report.refused);
+    assert_eq!(report.target, "x86_64-unknown-linux-gnu");
+    let first = std::mem::take(&mut *seen.lock().unwrap());
+    assert!(first.len() > 1 && first.iter().all(|text| !text.contains("target_env") && !text.contains("gone") && text.contains("false")), "{first:?}");
+
+    // A macro can read a `cfg` in its own way.
+    let report = rox::check::check(
+        made("macro_rules! own { ($($t:tt)*) => { $($t)* } }\nown! { a, #[cfg(target_env = \"gnu\")] b }\npub fn c() {}"),
+        &build,
+        false,
+        false,
+    )
+    .unwrap();
+    assert!(report.refused.is_empty());
+    let then = std::mem::take(&mut *seen.lock().unwrap());
+    assert!(then[0].contains("own! { a, #[cfg(target_abi = \"\"   )] b }"), "{}", then[0]);
+    let report = rox::check::check(made("own! { #[cfg(any(target_env = \"musl\", target_env = \"\"))] b }\npub fn c() {}"), &build, false, false).unwrap();
+    assert_eq!(report.refused.iter().map(|place| place.line).collect::<Vec<_>>(), [1], "that has no room for a name");
+    // A variable of that name is nothing special.
+    let report = rox::check::check(made("pub fn d() { let target_env = \"gnu\"; let _ = target_env; }"), &build, false, false).unwrap();
+    assert!(report.refused.is_empty());
+}

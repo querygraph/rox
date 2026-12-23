@@ -4,8 +4,7 @@
 //! What a script finds out depends on the `rustc` that is here.
 
 use crate::Unavailable;
-use crate::cargo::TARGET;
-use crate::conditions::around;
+use crate::conditions::{TARGET, around};
 use crate::source::{Text, Token, closing, line_ends, on_one_line, says, text, tokens};
 use serde_json::Value;
 use std::collections::BTreeMap;

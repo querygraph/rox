@@ -174,7 +174,7 @@ impl Workshop<'_> {
             "format": "roxified-1",
             "original": {"name": name, "version": version, "source": of_lock("source"), "checksum": of_lock("checksum")},
             "rox": env!("CARGO_PKG_VERSION"), "rattle": grotto_prover::told("rattle"), "prover": grotto_prover::told("id"),
-            "features": self.each.features, "target": cargo::TARGET, "changes": changes.collect::<Vec<_>>(),
+            "features": self.each.features, "target": crate::conditions::TARGET, "changes": changes.collect::<Vec<_>>(),
         })
     }
 

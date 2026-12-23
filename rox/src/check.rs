@@ -4,7 +4,7 @@
 //! never to panic, or to panic only when its rule says so. A function that breaks its promise loses it, and we
 //! check again, now with its callers warned. We stop at the first build that proves all that is still promised.
 
-use crate::conditions::{settled, unwrapped};
+use crate::conditions::{asks_env, settled, unwrapped};
 use crate::expand::macro_at;
 use crate::explain;
 use crate::file::{File, ids};
@@ -179,6 +179,13 @@ impl Check {
         let (mut entries, mut firsts) = (vec![], vec![]);
         for (i, file) in files.iter().enumerate() {
             firsts.push(entries.len());
+            let kept = settled(&file.plain, &of.features, of.wrappers());
+            let items = tokens(&kept);
+            report.refused.extend(asks_env(&items).map(|at| Place {
+                file: file.name.clone(),
+                line: file.line(items[at].start),
+                message: "Rox can't tell what this `cfg` leads to, and Rattle has another `target_env` than Cargo.".to_string(),
+            }));
             let (found, wrong) = rules::read(&file.text, &file.functions, &fields);
             report.refused.extend(wrong.into_iter().map(|(line, message)| Place { file: file.name.clone(), line, message }));
             for ((function, id), rules) in file.functions.iter().zip(ids(&file.functions)).zip(found) {
@@ -929,7 +936,7 @@ impl Check {
         let (made, marks) = {
             let (plain, features) = (&self.files[file].plain, &self.of.features);
             let has_set = features.iter().any(|f| f.starts_with(SET));
-            let kept = if has_set || self.settled.contains(&file) {
+            let kept = if has_set || self.settled.contains(&file) || asks_env(&tokens(plain)).is_some() {
                 settled(plain, features, self.of.wrappers())
             } else {
                 without_off_modules(plain, features, self.of.wrappers())

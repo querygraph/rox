@@ -1,6 +1,7 @@
 //! Settle each `cfg` in a file as Rattle does, for the marked copy, which can hold only `cfg(test)`.
 //!
-//! The values are the ones in Rattle's compiler/syntax/expand/src/conditions.rt. What is left out becomes
+//! The values are the ones in Rattle's compiler/syntax/expand/src/conditions.rt, but for `target_env`. That is empty there, and Cargo
+//! builds with `gnu`. So a file that asks for it is settled in both copies. What is left out becomes
 //! spaces, so every line and column stays where it was. A `cfg` whose reach Rox can't tell stays, and then
 //! Rattle refuses the copy. The author's own files, which decide what is safe, keep every `cfg`.
 
@@ -11,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 fn values(name: &str) -> &'static [&'static str] {
     match name {
         "panic" => &["abort"],
-        "target_abi" | "target_env" => &[""],
+        "target_abi" => &[""],
+        "target_env" => &["gnu"],
         "target_arch" => &["x86_64"],
         "target_endian" => &["little"],
         "target_family" => &["unix"],
@@ -24,7 +26,7 @@ fn values(name: &str) -> &'static [&'static str] {
 }
 
 /// The system that these values are for. It isn't the one that Rox runs on.
-pub const TARGET: &str = "x86_64-unknown-linux";
+pub const TARGET: &str = "x86_64-unknown-linux-gnu";
 
 const ITEMS: [&str; 16] =
     ["fn", "mod", "struct", "enum", "union", "use", "impl", "static", "const", "unsafe", "extern", "trait", "type", "macro_rules", "let", "async"];
@@ -302,6 +304,15 @@ pub fn unwrapped(text: &[char], hands_on: &BTreeMap<String, bool>) -> Text {
     made
 }
 
+/// Where a `cfg` asks for `target_env`, for which Rattle has another value than we do.
+pub fn asks_env(items: &[Token]) -> Option<usize> {
+    (1..items.len()).find(|&i| asks_env_at(items, i))
+}
+
+fn asks_env_at(items: &[Token], i: usize) -> bool {
+    says(items, i, &["target_env", "="]) && items[i - 1].is_in(&["(", ","]) && items.get(i + 2).is_some_and(|t| t.text.starts_with('"'))
+}
+
 /// The text without the parts whose `cfg` doesn't hold.
 pub fn settled(text: &[char], features: &[String], wrappers: &BTreeSet<String>) -> Text {
     let items = tokens(text);
@@ -423,7 +434,27 @@ pub fn settled(text: &[char], features: &[String], wrappers: &BTreeSet<String>) 
         i += 1;
     }
     without_empty_repetitions(&mut made);
+    env_as_abi(&mut made);
     made
+}
+
+/// What still asks for `target_env` is in a macro's call or its body, where only the macro says what becomes of it. Rattle would read it
+/// with another value. So it asks for `target_abi`, which Rattle takes to be empty as `rustc` does: `""` in place of `"gnu"`, and any other
+/// name as it is, which then doesn't hold either. It has as many tokens and characters as before.
+fn env_as_abi(made: &mut [char]) {
+    let items = tokens(made);
+    for at in (0..items.len()).filter(|&i| items[i].is_in(&["cfg", "cfg_attr"]) && says(&items, i + 1, &["("])) {
+        for i in at + 2..closing(&items, at + 1).min(items.len()) {
+            let Some(value) = items.get(i + 2).filter(|_| asks_env_at(&items, i)) else { continue };
+            if value.is("\"\"") {
+                continue; // this doesn't hold, and has no room for a name
+            }
+            made[items[i].start..items[i].end].copy_from_slice(&['t', 'a', 'r', 'g', 'e', 't', '_', 'a', 'b', 'i']);
+            if value.is("\"gnu\"") {
+                made[value.start..value.end].copy_from_slice(&['"', '"', ' ', ' ', ' ']);
+            }
+        }
+    }
 }
 
 /// In a macro, `$( #[cfg(off)] $item )*` leaves `$( )*`, which Rust doesn't take.

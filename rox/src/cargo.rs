@@ -3,14 +3,13 @@
 //! This writes nothing in the project, uses no network, and runs no build script.
 
 use crate::Unavailable;
+use crate::conditions::TARGET;
 use crate::krate::resolve;
 use crate::scripts::{SET, Said};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-pub const TARGET: &str = "x86_64-unknown-linux-gnu"; // what Rattle builds for
 
 #[derive(Debug)]
 pub struct Found {
