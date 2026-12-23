@@ -51,6 +51,19 @@ Until later on 2026-12-22, Rox stopped at an item outside a function's body that
 
 For `semver`, Rattle's message is that a constant takes more steps than its limit. Small copies of that constant show the cause: with the cast alone, Rattle says that "no proof can be generated yet for a cast from a number to a pointer". So a higher limit isn't expected to help.
 
+## 22 more crates, most of which use others
+
+Measured on 2026-12-22, the same way. The first run led to five fixes in Rox, and the second has them.
+
+| | Functions | Safe | Safe if those set aside are | Never panic | May panic | No answer about panics |
+|---|---|---|---|---|---|---|
+| Before | 702 | 122 | 256 | 191 | 147 | 364 |
+| After | 702 | 122 | 292 | 240 | 155 | 307 |
+
+The fixes: `cfg_if!` is settled, and so is a `cfg` on a statement. An attribute before `#[cfg(test)]` goes with the test. Rattle's numbered goals, such as `drop-a-allowed-2`, are understood. A type with no derive, but with a field whose drop may panic, no longer stops the check. They changed `anstyle-parse`, `crc32fast`, `pem`, `rustc_version`, `rustc-hash` and `want`, and none of the other crates here or above.
+
+Five are safe whole: `crc32fast`, `pem`, `rustc-hash`, `oorandom` and, if two functions of `try-lock` are, `want`. Three give nothing: `castaway` needs a procedural macro, `matchers` needs `regex-automata`, and `thread_local` has a constant that depends on a generic parameter. `bit-set`, `block-buffer`, `crypto-common` and `num-iter` give little, because of what they use. The second run took 481 seconds, and the first 351. It made 72 builds, and the first 66. Nobody has looked into the rest of the difference.
+
 ## A crate that uses others
 
 A project of four functions that uses `strsim`, `percent-encoding` and `scopeguard` took 158 seconds the first time, and 106 once crates that don't use each other shared builds. All four functions are safe if the parts set aside in those crates are. A smaller one is in `tests/files/uses`.

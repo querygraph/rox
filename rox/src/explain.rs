@@ -51,9 +51,14 @@ fn when(text: Option<String>, say: impl Fn(&str) -> String) -> String {
     text.map(|t| format!(", when `{}`", say(&t))).unwrap_or_default()
 }
 
+/// Whether a goal is that a step may not panic. Rattle numbers those that would have the same name.
+pub fn is_panic(goal: &Goal) -> bool {
+    re!(r"-allowed(-\d+)?$").is_match(&goal.name)
+}
+
 /// Why a function may panic.
 pub fn panic(goal: &Goal, callee: Callee, ruled: Ruled) -> String {
-    let name = goal.name.strip_suffix("-allowed").unwrap_or(&goal.name);
+    let name = goal.name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-').strip_suffix("-allowed").unwrap_or(&goal.name);
     let premise = goal.text.split(" → ").next().unwrap_or_default();
     let step = name.rsplit('!').next().unwrap_or_default();
     let of_macro = re!(r"^(\w+)!").captures(name);

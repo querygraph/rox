@@ -1,6 +1,6 @@
 # Rox handoff
 
-Updated 2026-12-22. Last done: the port to Rust, guessing the next rounds, and leaving out items that Rattle can't read.
+Updated 2026-12-22. Last done: the prover's file is public and `rox setup` downloads it, and 22 more crates led to five fixes.
 
 ## The goal, in the user's words
 
@@ -64,7 +64,7 @@ The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` h
 5. **Speed.** The same text is answered from `~/.cache/rox` in under 0.1 seconds. A change to `rattle.rs` drops those answers. New text takes one build of 4 to 6 seconds a round. `foresight.rs` keeps what each round took back, and builds the copies that would follow beside the first, so most edits need one or two builds. On a first check, it reads from the code who calls a function that has just lost its promise. It doesn't guess which functions lose theirs in the first round: a guess has to match that whole set exactly, and that turns on details such as `a / 2` and `a / b`. Functions that a macro writes aren't foreseen, because a check only learns of them on the way, and neither are the rounds of `--ends`.
 6. **Setup.** `rox setup` downloads the prover's file, 158 MB, from `querygraph.github.io/rox`. That works on this Mac. Nobody has tried it on another machine, or on an Apple chip.
 7. **Sizes for recursion.** `--ends` can't take a measure for a function that calls itself.
-8. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix. Trying crates that nobody has fitted Rox to finds the most: 20 of them led to four fixes.
+8. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix. Trying crates that nobody has fitted Rox to finds the most: 20 of them led to four fixes, and 22 more to five.
 
 ## How it works
 

@@ -264,6 +264,18 @@ pub fn says(items: &[Token], at: usize, words: &[&str]) -> bool {
     words.iter().enumerate().all(|(i, word)| items.get(at + i).is_some_and(|t| t.is(word)))
 }
 
+/// Where what belongs to the item at `at` begins: its other attributes, and the comments before them. Nothing may be left without its item.
+pub fn before(items: &[Token], mut at: usize) -> usize {
+    while at > 0 && items[at - 1].is("]") {
+        let Some(open) = (0..at).rev().find(|&i| items[i].is("[") && closing(items, i) == at - 1) else { break };
+        if open == 0 || !items[open - 1].is("#") {
+            break;
+        }
+        at = open - 1;
+    }
+    at.checked_sub(1).map_or(0, |last| items[last].end)
+}
+
 /// Blank out each item under `#[cfg(test)]` or `#[test]`, and keep every line where it was.
 pub fn without_tests(text: &[char]) -> Text {
     let items = tokens(text);
@@ -275,7 +287,7 @@ pub fn without_tests(text: &[char]) -> Text {
             if items[end].is("{") {
                 end = closing(&items, end);
             }
-            blank(&mut cut, items[i].start..items[end].end);
+            blank(&mut cut, before(&items, i)..items[end].end);
             i = end;
         }
         i += 1;

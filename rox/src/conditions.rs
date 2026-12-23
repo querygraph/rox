@@ -4,7 +4,7 @@
 //! spaces, so every line and column stays where it was. A `cfg` whose reach Rox can't tell stays, and then
 //! Rattle refuses the copy. The author's own files, which decide what is safe, keep every `cfg`.
 
-use crate::source::{Kind, Text, Token, blank, body_or_end, closing, says, tokens};
+use crate::source::{Kind, Text, Token, before, blank, body_or_end, closing, says, tokens};
 
 fn values(name: &str) -> &'static [&'static str] {
     match name {
@@ -57,6 +57,22 @@ fn holds(words: &mut &[Token], features: &[String]) -> Option<bool> {
     Some(["true", "unix", "debug_assertions"].contains(&name))
 }
 
+/// The end of a statement such as `f(x);`. None for what a comma or a bracket ends, such as a field, an argument or an arm of a `match`.
+fn statement(items: &[Token], mut at: usize) -> Option<usize> {
+    if !items[at].is_word() || items[at].is_in(&["if", "match", "while", "for", "loop", "unsafe", "return", "break", "continue"]) {
+        return None;
+    }
+    loop {
+        match items.get(at)?.text.as_str() {
+            ";" => return Some(at),
+            "(" | "[" | "{" => at = closing(items, at),
+            "," | ")" | "]" | "}" | "=>" | ":" => return None,
+            _ => {}
+        }
+        at += 1;
+    }
+}
+
 /// The index of the last token of the item or statement at `at`, or None if we can't tell.
 fn reach(items: &[Token], mut at: usize) -> Option<usize> {
     let start = at;
@@ -69,7 +85,7 @@ fn reach(items: &[Token], mut at: usize) -> Option<usize> {
         return Some(closing(items, at));
     }
     if !first.is_in(&ITEMS) && !(call && at == start) {
-        return None; // such as a field, an argument or an arm of a `match`
+        return statement(items, at);
     }
     if first.is_in(&["let", "use", "static", "const", "type"]) && !second.is_in(&["fn", "unsafe", "extern", "async"]) {
         let mut end = at;
@@ -82,23 +98,60 @@ fn reach(items: &[Token], mut at: usize) -> Option<usize> {
     Some(if items[end].is("{") { closing(items, end) } else { end })
 }
 
-/// Where what belongs to the item at `at` begins: its other attributes, and the comments before them. Nothing may be left without its item.
-fn before(items: &[Token], mut at: usize) -> usize {
-    while at > 0 && items[at - 1].is("]") {
-        let Some(open) = (0..at).rev().find(|&i| items[i].is("[") && closing(items, i) == at - 1) else { break };
-        if open == 0 || !items[open - 1].is("#") {
-            break;
+/// For `cfg_if! { if #[cfg(..)] { .. } else if .. else { .. } }` at `at`, the braces of the part that it stands for, or None if we can't tell.
+/// Nothing holds if the two are the same.
+fn chosen(items: &[Token], at: usize, features: &[String]) -> Option<(usize, usize)> {
+    let (mut i, end) = (at + 3, closing(items, at + 2));
+    let mut found = None;
+    loop {
+        let mut is_on = true;
+        if says(items, i, &["if", "#", "[", "cfg", "("]) {
+            let close = closing(items, i + 2);
+            let mut words = &items[i + 5..close];
+            is_on = holds(&mut words, features).filter(|_| words.len() == 1 || words.len() == 2 && words[0].is(","))?;
+            i = close + 1;
+        } else if i == at + 3 {
+            return None;
         }
-        at = open - 1;
+        if !says(items, i, &["{"]) {
+            return None;
+        }
+        let close = closing(items, i);
+        found = found.or(is_on.then_some((i, close)));
+        i = close + 1;
+        if i == end {
+            return Some(found.unwrap_or((end, end)));
+        }
+        if !says(items, i, &["else"]) {
+            return None;
+        }
+        i += 1;
     }
-    at.checked_sub(1).map_or(0, |last| items[last].end)
 }
 
 /// The text without the parts whose `cfg` doesn't hold.
 pub fn settled(text: &[char], features: &[String]) -> Text {
     let items = tokens(text);
+    // The macro of that name, unless the file has its own.
+    let own = (0..items.len()).any(|i| says(&items, i, &["macro_rules", "!", "cfg_if"]));
     let (mut made, mut i) = (text.to_vec(), 0);
+    let mut given = 0;
     while i < items.len() {
+        if !own
+            && says(&items, i, &["cfg_if", "!", "{"])
+            && let Some((open, close)) = chosen(&items, i, features)
+        {
+            let end = closing(&items, i + 2);
+            let first = if says(&items, i.saturating_sub(2), &["cfg_if", "::"]) { i - 2 } else { i };
+            blank(&mut made, items[first].start..items[open].end);
+            blank(&mut made, items[close].start..items[end].end);
+            i = if open == close { end } else { open } + 1;
+            continue;
+        }
+        // A macro may read a `cfg` in what it is given in its own way, so that stays.
+        if items[i].is_word() && !items[i].is("macro_rules") && says(&items, i + 1, &["!"]) && items.get(i + 2).is_some_and(|t| t.is_in(&["(", "[", "{"])) {
+            given = given.max(closing(&items, i + 2));
+        }
         let inner = says(&items, i, &["#", "!"]);
         if says(&items, i, &["cfg", "!", "("]) && !(i > 0 && items[i - 1].is("::")) {
             let end = closing(&items, i + 2);
@@ -112,7 +165,7 @@ pub fn settled(text: &[char], features: &[String]) -> Text {
             continue;
         }
         let opening = i + 1 + usize::from(inner);
-        if !items[i].is("#") || !says(&items, opening, &["["]) || !items.get(opening + 1).is_some_and(|t| t.is_in(&["cfg", "cfg_attr"])) {
+        if i < given || !items[i].is("#") || !says(&items, opening, &["["]) || !items.get(opening + 1).is_some_and(|t| t.is_in(&["cfg", "cfg_attr"])) {
             i += 1;
             continue;
         }

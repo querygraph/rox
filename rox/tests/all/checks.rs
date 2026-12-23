@@ -216,7 +216,7 @@ fn two_derives_of_one_type() {
     // If that doesn't settle it, Rox stops instead of asking the same again.
     let goal = with_goal(problem("`T-impl-Clone-clone` has goals", "src/lib.rt", 2, 1), "clone-allowed", 2, "p");
     let never = report("\n#[derive(Clone)] struct T(u8);\nfn f() {}\n", false, |_| yes(), |_| no(vec![goal.clone(), goal.clone()]));
-    assert_eq!((panics(&never), never.builds), (vec!["unknown"], 2));
+    assert_eq!((panics(&never), never.builds), (vec!["unknown"], 3));
 }
 
 /// Rattle can fail on one crate without saying where. That costs the others in the same build nothing.
@@ -239,4 +239,27 @@ fn a_module_named_by_a_keyword() {
     let root = folder.write("lib.rs", "mod r#impl;");
     let found = rox::krate::find(&root, &Default::default()).unwrap();
     assert_eq!(found.files.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["lib.rs", "impl.rs"]);
+}
+
+/// Rattle numbers the goals of one function that would have the same name.
+#[test]
+fn a_goal_with_a_number() {
+    let answer = |text: &str| {
+        let goal = with_goal(problem("goals", "src/lib.rt", 1, 17), "drop-a-allowed-2", 1, "p");
+        if text.contains("#[never_panics] fn f") { no(vec![goal]) } else { yes() }
+    };
+    let found = report("fn f() {}\nfn g() {}\n", false, |_| yes(), answer);
+    assert_eq!(panics(&found), ["may", "never"]);
+    assert!(!found.functions[0].reasons[0].message.contains("allowed"));
+}
+
+/// A type with no derive can't be exempted, so Rox marks the others one by one.
+#[test]
+fn a_field_whose_drop_may_panic() {
+    let goal = with_goal(problem("`T-impl-Drop-drop` has goals", "src/lib.rt", 2, 1), "drop-value-a-allowed", 2, "p");
+    let answer = |text: &str| if text.contains("#![total(derives)]") { no(vec![goal.clone()]) } else { yes() };
+    let found = report("\nstruct T { a: A }\nfn f() {}\n", false, |_| yes(), answer);
+    assert_eq!((panics(&found), found.builds), (vec!["never"], 2));
+    let never = report("\nstruct T { a: A }\nfn f() {}\n", false, |_| yes(), |_| no(vec![goal.clone()]));
+    assert_eq!((panics(&never), never.builds), (vec!["unknown"], 2));
 }

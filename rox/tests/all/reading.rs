@@ -133,11 +133,43 @@ fn conditions_in_code() {
 }
 
 #[test]
+fn conditions_on_statements() {
+    let code = "fn f() { a(1); #[cfg(windows)] self.b(x, (y >> 3) as u8); #[cfg(windows)] z = S { a: 1 }; #[cfg(unix)] c(); d() }";
+    assert_eq!(settle(code, &[]), "fn f() { a(1); c(); d() }");
+    for code in
+        ["f(#[cfg(windows)] a, b);", "match x { #[cfg(windows)] A => b, _ => c }", "S { #[cfg(windows)] a: 1 };", "fn f() { #[cfg(windows)] if a {} b(); }"]
+    {
+        assert_eq!(settle(code, &[]), code);
+    }
+}
+
+#[test]
+fn the_macro_cfg_if() {
+    let three = |a: &str| {
+        format!("cfg_if::cfg_if! {{ if #[cfg({a})] {{ fn a() {{}} }} else if #[cfg(feature = \"x\")] {{ fn b() {{}} }} else {{ fn c() {{}} }} }} fn d() {{}}")
+    };
+    assert_eq!(settle(&three("unix"), &[]), "fn a() {} fn d() {}");
+    assert_eq!(settle(&three("windows"), &["x"]), "fn b() {} fn d() {}");
+    assert_eq!(settle(&three("windows"), &[]), "fn c() {} fn d() {}");
+    assert_eq!(settle("cfg_if! { if #[cfg(windows)] { fn a() {} } } fn d() {}", &[]), "fn d() {}");
+    assert_eq!(settle("cfg_if! { if #[cfg(unix)] { cfg_if! { if #[cfg(windows)] { a } else { #[cfg(windows)] fn b() {} fn c() {} } } } }", &[]), "fn c() {}");
+    for code in [
+        three("version(\"1\")"),
+        "macro_rules! cfg_if { () => {} } cfg_if! { if #[cfg(unix)] { a } }".to_string(),
+        "cfg_if! { a }".to_string(),
+        "cfg_if! {".to_string(),
+    ] {
+        assert_eq!(settle(&code, &[]), code);
+    }
+}
+
+#[test]
 fn conditions_that_stay() {
     for code in [
         "struct A { #[cfg(windows)] x: u8, y: u8 }",
         "macro_rules! m { ($w:literal) => { #[cfg(target_os = $w)] fn a() {} } }",
         "m!(u8 #[cfg(unix)]);",
+        "m! { #[cfg(windows)] fn a() {} #[cfg(windows)] b c; }",
         "#![cfg(windows)] fn a() {}",
         "#[cfg(version(\"1.2\"))] fn a() {}",
         "#[cfg(",

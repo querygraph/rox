@@ -993,9 +993,11 @@ impl Check {
             self.learn_refusal(problem, file, offset, owner);
             return None;
         }
-        let Some(key) = owner else { return if self.exempt(file, offset) { None } else { stuck } };
+        let Some(key) = owner else {
+            return if self.exempt(file, offset) || self.mark_each_type() { None } else { stuck };
+        };
         for goal in &problem.goals {
-            if goal.name.ends_with("-allowed") {
+            if explain::is_panic(goal) {
                 self.open.insert(key);
                 self.drop_rules(key, &[Kind::Panics], None);
                 let message = explain::panic(goal, &|name| self.callee(name), &|name| self.ruled(name));
@@ -1032,10 +1034,8 @@ impl Check {
             if self.exempt(file, offset) {
                 return;
             }
-            if !self.built_each_type {
-                // A type with no derives can't be exempted. One that holds itself has a drop that isn't known to end.
-                self.each_type = true;
-                return self.partial.clear();
+            if self.mark_each_type() {
+                return;
             }
         }
         // Such as a `cfg`, which only an `.rs` file can use.
@@ -1044,6 +1044,16 @@ impl Check {
         if !self.report.notes.iter().any(|each| each.starts_with(&note)) {
             self.note(format!("{note} (line {}).", problem.line));
         }
+    }
+
+    /// Mark each type that has a derive, and no longer the crate. That covers every type, and one with no derive can't be exempted,
+    /// such as one that holds itself, or one with a field whose drop may panic. False if the last copy was like that.
+    fn mark_each_type(&mut self) -> bool {
+        if !self.built_each_type && !self.each_type {
+            self.each_type = true;
+            self.partial.clear();
+        }
+        !self.built_each_type
     }
 
     /// Ask nothing of the derives of the type at an offset, or just below it. False if the last copy didn't either.
