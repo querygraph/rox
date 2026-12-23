@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files for Rox</title>
+<style>
+:root { color-scheme: light dark }
+body { font: 17px/1.55 system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1.2rem }
+h1 { font-size: 1.7rem } h2 { font-size: 1.15rem; margin-top: 2rem }
+code, pre { font: 0.88em/1.5 ui-monospace, monospace; overflow-wrap: anywhere } pre { padding: .8rem; border: 1px solid #8886; border-radius: 6px; white-space: pre-wrap }
+</style>
+<h1>Files for Rox</h1>
+<p>Rox proves things about ordinary Rust: which functions are safe, and which never panic. It uses <a href="https://github.com/anthropics/rattle">Rattle</a> and AnTT for the proofs, and runs them in Docker. Rox itself isn't published yet. This page has the file that it needs.</p>
+<h2>The prover</h2>
+<p>This is Rattle with its proved library and its logic, 158 MB in two parts. <code>rox setup</code> downloads and checks it. By hand:</p>
+<pre>curl -fO https://querygraph.github.io/rox/rox-rattle-b7665f92a83a8442.tar.zst.1
+curl -fO https://querygraph.github.io/rox/rox-rattle-b7665f92a83a8442.tar.zst.2
+mkdir -p ~/.cache/rox
+cat rox-rattle-b7665f92a83a8442.tar.zst.1 rox-rattle-b7665f92a83a8442.tar.zst.2 &gt; ~/.cache/rox/rox-rattle-b7665f92a83a8442.tar.zst</pre>
+<p>SHA-256 of the whole: <code>61271a2f4dd96f98f664ed7c5f99656b859fc3d1ad75fe636ee6a3796291854f</code></p>
+<ul><li><a href="rox-rattle-b7665f92a83a8442.tar.zst.1">Part 1</a></li><li><a href="rox-rattle-b7665f92a83a8442.tar.zst.2">Part 2</a></li></ul>
+<p>It is for x86-64. On an Apple chip, Docker would have to emulate that, which hasn't been tried.</p>
+<h2>What a proof covers</h2>
+<p>Rattle's build of the code, and not <code>rustc</code>'s. Running out of stack or memory isn't covered. Rattle is a research preview with known holes. Neither Rox nor this file is an official release of Rattle.</p>
+<h2>Licences and sources</h2>
+<ul>
+<li>Rattle and AnTT, built from <a href="https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56">commit 3237c1496</a>: <a href="licenses/rattle-LICENSE.txt">Apache 2.0</a>, with the notices of <a href="licenses/rattle-NOTICE.txt">Rattle</a>, <a href="licenses/rattle-compiler-NOTICE.txt">its compiler</a> and <a href="licenses/antt-NOTICE.txt">AnTT</a>.</li>
+<li>BusyBox 1.37.0, as Alpine Linux 3.24.2 builds it: <a href="licenses/busybox-LICENSE.txt">GPL 2</a>. Here are its <a href="source/busybox-1.37.0.tar.bz2">source</a> and <a href="source/alpine-busybox-1.37.0-r31.tar.gz">Alpine's patches and build recipe</a>.</li>
+<li>musl 1.2.6: <a href="licenses/musl-COPYRIGHT.txt">MIT</a>, with its <a href="source/musl-1.2.6.tar.gz">source</a>.</li>
+</ul>
+</html>
