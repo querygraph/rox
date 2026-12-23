@@ -62,7 +62,7 @@ Measured on 2026-12-22, the same way. The first run led to five fixes in Rox, an
 
 The fixes: `cfg_if!` is settled, and so is a `cfg` on a statement. An attribute before `#[cfg(test)]` goes with the test. Rattle's numbered goals, such as `drop-a-allowed-2`, are understood. A type with no derive, but with a field whose drop may panic, no longer stops the check. They changed `anstyle-parse`, `crc32fast`, `pem`, `rustc_version`, `rustc-hash` and `want`, and none of the other crates here or above.
 
-Five are safe whole: `crc32fast`, `pem`, `rustc-hash`, `oorandom` and, if two functions of `try-lock` are, `want`. Three give nothing: `castaway` needs a procedural macro, `matchers` needs `regex-automata`, and `thread_local` has a constant that depends on a generic parameter. `bit-set`, `block-buffer`, `crypto-common` and `num-iter` give little, because of what they use. The second run took 481 seconds, and the first 351. It made 72 builds, and the first 66. Nobody has looked into the rest of the difference.
+Four are safe whole: `crc32fast`, `pem`, `rustc-hash` and `oorandom`. All of `want` is safe if two functions of `try-lock` are. Three give nothing: `castaway` needs a procedural macro, `matchers` needs `regex-automata`, and `thread_local` has a constant that depends on a generic parameter. `bit-set`, `block-buffer`, `crypto-common` and `num-iter` give little, because of what they use. The second run took 481 seconds, and the first 351. It made 72 builds, and the first 66. Nobody has looked into the rest of the difference.
 
 ## A crate that uses others
 
