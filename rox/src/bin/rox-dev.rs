@@ -4,15 +4,16 @@
 //!     rox-dev confirm --accept    save what Rattle says now, and print what that changes, to be read before a commit
 //!     rox-dev trial PATH..        run many crates or files at once, and summarize what Rox says
 //!     rox-dev samples FOLDER      the same with Rattle's sample programs, copied to FOLDER as ordinary Rust
+//!     rox-dev copies LIST FOLDER  run `rox roxify` for each NAME VERSION in a file, and keep the copies and their reports in FOLDER. It goes on where it stopped.
 //!     rox-dev pack                make the file that has Rattle in it, with the container of tools/lab.sh
 //!
-//! With `--fresh`, the first four prove everything again.
+//! With `--fresh`, the first five prove everything again.
 
 use rox::krate::{Crate, find};
 use rox::rattle::{Crates, say};
 use rox::report::Report;
 use rox::rules::sha256;
-use rox::{Unavailable, at, check, cli, memory, rattle, rounds};
+use rox::{Unavailable, at, check, cli, memory, rattle, rounds, roxify};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,8 +37,9 @@ fn main() -> std::process::ExitCode {
         Some("confirm") => confirm(has("--accept"), has("--fresh")),
         Some("trial") => trial(&paths, "crates", has("--fresh")),
         Some("samples") if paths.len() == 1 => trial(&samples(&paths[0])?, "programs", has("--fresh")),
+        Some("copies") if paths.len() == 2 => copies(&paths[0], &paths[1], has("--fresh")),
         Some("pack") => pack(),
-        _ => Err(stuck("say confirm, trial PATH.., samples FOLDER or pack")),
+        _ => Err(stuck("say confirm, trial PATH.., samples FOLDER, copies LIST FOLDER or pack")),
     });
     match done {
         Ok(true) => 0.into(),
@@ -213,6 +215,72 @@ fn trial(paths: &[PathBuf], kind: &str, fresh: bool) -> Done<bool> {
         println!("{name}: {} {:?} {stops:?}", told(&counts), report.notes);
     }
     println!("all: {}. {:.0} seconds.", told(&totals), start.elapsed().as_secs_f64());
+    Ok(true)
+}
+
+const TOGETHER: usize = 8; // crates that share builds
+
+/// A project that uses one crate with its default features. Cargo downloads what it needs.
+fn project_with(name: &str, version: &str, folder: &Path) -> Done<PathBuf> {
+    let project = folder.join("projects").join(format!("{name}-{version}"));
+    if !project.join("Cargo.lock").exists() {
+        std::fs::create_dir_all(project.join("src")).map_err(at(&project))?;
+        let plain = version.split('+').next().unwrap_or(version);
+        let about = format!("[package]\nname = \"uses-one\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\n{name} = \"={plain}\"\n");
+        std::fs::write(project.join("Cargo.toml"), about).map_err(at(&project))?;
+        std::fs::write(project.join("src/lib.rs"), "").map_err(at(&project))?;
+        output(Command::new("cargo").args(["fetch", "--quiet"]).current_dir(&project), &[])?;
+    }
+    Ok(project)
+}
+
+/// Copy many crates, and keep a line of JSON about each in results.jsonl. A crate that is in there isn't tried again.
+fn copies(list: &Path, folder: &Path, fresh: bool) -> Done<bool> {
+    rattle::start()?;
+    std::fs::create_dir_all(folder.join("reports")).map_err(at(folder))?;
+    let place = folder.join("results.jsonl");
+    let done: Vec<Value> = std::fs::read_to_string(&place).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let words = std::fs::read_to_string(list).map_err(at(list))?;
+    let all = words.lines().filter_map(|l| l.split_whitespace().next().zip(l.split_whitespace().nth(1)));
+    let left: Vec<(&str, &str)> = all.filter(|(n, v)| !done.iter().any(|d| d["name"] == *n && d["version"] == *v)).collect();
+    let build = |crates: &Crates| if fresh { rattle::build(crates) } else { memory::build(crates) };
+    let one = |name: &str, version: &str, ask: &rattle::Build| -> Done<Value> {
+        let project = project_with(name, version, folder)?;
+        let made = roxify::roxify(name, &project, ask)?;
+        let kept = format!("reports/{name}-{version}.json");
+        std::fs::write(folder.join(&kept), pretty(&made.now)?).map_err(at(folder))?;
+        let counts = |report: &Report| {
+            let count = |is: &dyn Fn(&rox::report::Verdict) -> bool| report.functions.iter().filter(|v| is(v)).count();
+            json!({
+                "functions": report.functions.len(), "safe": count(&|v| v.safe == "yes"), "safe_if": count(&|v| v.safe == "yes, if"),
+                "never": count(&|v| v.panics == "never"), "may": count(&|v| v.panics == "may"),
+            })
+        };
+        let stop = made.now.refused.first().map(|p| format!("{}:{} {}", p.file, p.line, p.message));
+        Ok(json!({"before": counts(&made.before), "now": counts(&made.now), "changed": made.changes.len(), "stop": stop, "copy": made.folder, "report": kept}))
+    };
+    let start = Instant::now();
+    for group in left.chunks(TOGETHER) {
+        let jobs = group.iter().map(|(name, version)| {
+            let one = &one;
+            move |ask: &rattle::Build| one(name, version, ask)
+        });
+        let mut answers = rounds::run(jobs.collect(), &build);
+        for ((name, version), answer) in group.iter().zip(&mut answers) {
+            // A crate that takes too long stops those that shared its build, so each of them gets a try of its own.
+            if answer.as_ref().is_err_and(|why| why.0.contains("didn't finish") || why.0.contains("The prover stopped")) {
+                *answer = one(name, version, &build);
+            }
+            let mut line = match answer {
+                Ok(line) => line.clone(),
+                Err(why) => json!({"error": why.0}),
+            };
+            (line["name"], line["version"]) = (json!(name), json!(version));
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&place).map_err(at(&place))?;
+            writeln!(file, "{line}").map_err(at(&place))?;
+        }
+        say(&format!("{:.0}s: {}", start.elapsed().as_secs_f64(), group.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")));
+    }
     Ok(true)
 }
 

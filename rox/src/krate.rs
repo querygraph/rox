@@ -1,7 +1,7 @@
 //! Find the files that a crate is made of.
 
 use crate::source::{Text, get, put, says, string, text, tokens};
-use crate::{Unavailable, at, cargo};
+use crate::{Unavailable, at, cargo, conditions};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -225,7 +225,8 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
             Some(shown) => text(shown),
             None => text(&read_text(path)?),
         };
-        let inside = modules(&found);
+        // A module whose `cfg` is off has a file that isn't built, such as one for Windows.
+        let inside = modules(&conditions::settled(&found, &made.features));
         made.files.push((name, found));
         for module in inside {
             let folder = children.join(&module);

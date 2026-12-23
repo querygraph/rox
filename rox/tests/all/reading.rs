@@ -309,3 +309,16 @@ fn an_outline_has_places_in_bytes_and_ids_that_differ() {
         assert_eq!((part("nameBytes"), part("bytes")), ("f", "fn f() {}"));
     }
 }
+
+/// A file that isn't built for this target isn't part of the crate.
+#[test]
+fn modules_for_other_targets() {
+    let folder = crate::Folder::default();
+    let root = folder.write("src/lib.rs", "#[cfg(windows)]\nmod other;\ncfg_if::cfg_if! { if #[cfg(unix)] { mod ours; } else { mod theirs; } }\nmod plain;\n");
+    for name in ["other", "ours", "theirs", "plain"] {
+        folder.write(&format!("src/{name}.rs"), "");
+    }
+    folder.write("Cargo.toml", "[package]\nname = \"a\"\nedition = \"2024\"\n");
+    let names: Vec<String> = rox::krate::find(&root, &Default::default()).unwrap().files.into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["lib.rs", "ours.rs", "plain.rs"]);
+}

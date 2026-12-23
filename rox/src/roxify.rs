@@ -20,6 +20,7 @@ pub const FOLDER: &str = "roxified";
 pub const RECORD: &str = "ROXIFIED.md";
 /// The same for programs, such as a registry.
 pub const ABOUT: &str = "roxified.json";
+const NOTE: &str = "\n// `rox roxify` changed this file. ROXIFIED.md says where.\n";
 /// How often to remove what Rattle can't read and check again.
 const ROUNDS: usize = 20;
 /// Cargo's own records of the original, which aren't true of the copy.
@@ -113,7 +114,8 @@ pub fn checked(from: &[char], own: &[String]) -> (Text, Vec<usize>) {
 pub fn lenient(from: &[char], is_root: bool) -> Text {
     let (items, mut made) = (tokens(from), from.to_vec());
     for i in 0..items.len() {
-        if says(&items, i, &["#", "!", "[", "deny", "("]) {
+        let is_name = |word: &str| says(&items, i, &["#", "!", "[", word, "="]); // Cargo gives these anyway
+        if says(&items, i, &["#", "!", "[", "deny", "("]) || is_name("crate_name") || is_name("crate_type") {
             blank(&mut made, items[i].start..items[closing(&items, i + 2)].end);
         }
     }
@@ -262,6 +264,15 @@ struct Draft {
 }
 
 impl Draft {
+    /// Say in each file that changed that it did, as some licences ask. The note is there before a check, so that a report is about these very files.
+    fn note(&mut self) {
+        for ((_, file), change) in self.files.iter_mut().zip(&self.changes) {
+            if change.is_real() && !string(file).ends_with(NOTE) {
+                file.extend(NOTE.chars());
+            }
+        }
+    }
+
     /// How many methods went for the default of their trait. Nobody loses those.
     fn overrides(&self) -> usize {
         self.changes.iter().flat_map(|c| &c.removed).filter(|r| r.has_default).count()
@@ -282,6 +293,7 @@ impl Draft {
                 any = true;
             }
         }
+        self.note();
         any
     }
 }
@@ -408,7 +420,9 @@ pub fn roxify(name: &str, path: &Path, build: &Build) -> Result<Made, Unavailabl
     let draft = |texts: Vec<(Text, Vec<usize>)>| {
         let (files, changes) =
             original.files.iter().zip(texts).map(|((n, _), (t, lines))| ((n.clone(), t), Change { file: n.clone(), checked: lines, removed: vec![] })).unzip();
-        Draft { files, changes }
+        let mut draft = Draft { files, changes };
+        draft.note();
+        draft
     };
     let (first, second) = (draft(first), draft(second));
     let job = |files: &[(String, Text)]| {
@@ -419,8 +433,9 @@ pub fn roxify(name: &str, path: &Path, build: &Build) -> Result<Made, Unavailabl
     let (Some(before), Some(after)) = (reports.next(), reports.next()) else { return Err(no("Rox lost a report.".to_string())) };
     let (before, after) = (before?, after?);
     // Change only what gains something.
-    let mut best = if answers(&after) > answers(&before) { (second, after) } else { (first.clone(), before.clone()) };
-    let mut next = best.clone();
+    // What stops the changed copy is what to remove, even if the changes alone gained nothing.
+    let mut next = (second, after);
+    let mut best = if answers(&next.1) > answers(&before) { next.clone() } else { (first.clone(), before.clone()) };
     for _ in 0..ROUNDS {
         let places: Vec<Place> = next.1.refused.iter().chain(&next.1.left_out).cloned().collect();
         if !next.0.remove(&places) {
@@ -490,11 +505,7 @@ fn write(from: &Path, to: &Path, files: &[(String, Text)], source: &Path, change
     for (name, made) in files {
         let place = krate::resolve(&source.join(name));
         let place = place.strip_prefix(&from).map_err(|_| Unavailable(format!("{name} is outside its crate's folder.")))?;
-        let mut made = string(made);
-        if changes.iter().any(|c| c.file == *name && c.is_real()) {
-            made.push_str("\n// `rox roxify` changed this file. ROXIFIED.md says where.\n");
-        }
-        save(&to.join(place), &made)?;
+        save(&to.join(place), &string(made))?;
     }
     save(&to.join(RECORD), &record(changes))
 }

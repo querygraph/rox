@@ -30,7 +30,7 @@ The core and COMMON.md live here. The Vox session owns Vox's adapter and a hashe
 
 ## Where it stands
 
-All five milestones work on the cases below. `rox/` is a Rust crate with two programs: `rox`, and `rox-dev` for those who work on it. The source is public at [querygraph/rox](https://github.com/querygraph/rox), under Apache 2.0 as Vox is, and the prover's file is public too. The section on publishing says what isn't.
+All five milestones work on the cases below. `rox/` is a Rust crate with two programs: `rox`, and `rox-dev` for those who work on it. `rox-dev copies LIST FOLDER` runs `rox roxify` for many published crates. The source is public at [querygraph/rox](https://github.com/querygraph/rox), under Apache 2.0 as Vox is, and the prover's file is public too. The section on publishing says what isn't.
 
 | Works, seen against real Rattle | Evidence |
 |---|---|

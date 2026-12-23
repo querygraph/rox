@@ -49,6 +49,7 @@ fn warnings_stay_quiet() {
         string(&lenient(&text("#![deny(warnings)]\nfn a() {}"), true)).split_whitespace().collect::<Vec<_>>().join(" "),
         "#![allow(warnings)] fn a() {}"
     );
+    assert_eq!(string(&lenient(&text("#![crate_name = \"a\"]\nfn a() {}"), false)).trim(), "fn a() {}");
     assert_eq!(string(&lenient(&text("#![no_std]"), false)), "#![no_std]");
 }
 
