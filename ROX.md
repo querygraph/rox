@@ -1,6 +1,6 @@
 # Rox handoff
 
-Updated 2026-12-22, by the session that took over Rox from the one that works on Vox.
+Updated 2026-12-22. Last done: the port to Rust, guessing the next rounds, and leaving out items that Rattle can't read.
 
 ## The goal, in the user's words
 
@@ -107,6 +107,7 @@ Two crates are built each time. One is the author's files as they are, which dec
 
 ### About this machine
 
+- `rox-dev confirm --accept` saves every verdict that changed, and not only the one that you came for. Read all that it prints before you commit.
 - The shell here is zsh, and `set -e` didn't stop a script there. Chain a commit to its checks with `&&`.
 
 ### Known gaps

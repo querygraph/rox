@@ -191,3 +191,12 @@ fn two_checks_that_use_one_name_get_their_own_answers() {
     assert_eq!(rounds::run(["a", "b", "a"].map(job).into(), &build), ["a", "b", "a"]);
     assert_eq!(sizes.into_inner().unwrap(), [2], "the same crate is built once");
 }
+
+/// Rox says that it left something out only if it did.
+#[test]
+fn a_refusal_that_nothing_gets_past() {
+    let refuse = |_: &str| no(vec![problem("nothing named `other` is in scope", "src/file.rs", 1, 5)]);
+    let report = report("use other::Thing;\nfn f() {}\n", false, refuse, |_| yes());
+    assert_eq!((report.builds, report.refused.len(), safe(&report)), (1, 1, vec!["unknown"]));
+    assert!(!report.notes.iter().any(|note| note.contains("left that out")), "{:?}", report.notes);
+}

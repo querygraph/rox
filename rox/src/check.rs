@@ -387,10 +387,11 @@ impl Check {
 
     /// Leave out the items that Rattle refuses at these places, with what needs them. False if we can't, or if that is nothing new.
     fn leave_out_items(&mut self, places: Vec<(String, usize)>, stops: &[Place]) -> bool {
-        let (before, known) = (self.cuts.clone(), self.unread.len());
+        let count = |cuts: &Cuts| cuts.iter().map(|(_, cuts)| cuts.iter().map(|(start, end)| end - start).sum::<usize>()).sum::<usize>();
+        let (before, known) = (count(&self.cuts), self.unread.len());
         self.unread.extend(places);
         let done = self.leave_out("an item that Rattle can't read");
-        if done.is_ok() && self.cuts != before {
+        if done.is_ok() && count(&self.cuts) > before {
             for stop in stops {
                 self.note(format!(
                     "Rattle can't read {} line {}: {}. Rox left that out with what needs it, and checked the rest.",
