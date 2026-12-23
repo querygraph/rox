@@ -30,7 +30,7 @@ The core and COMMON.md live here. The Vox session owns Vox's adapter and a hashe
 
 ## Where it stands
 
-All five milestones work on the cases below. `rox/` is a Rust crate with two programs: `rox`, and `rox-dev` for those who work on it. Everything is local: **no remote, nothing pushed or published**, and nobody has asked for that yet.
+All five milestones work on the cases below. `rox/` is a Rust crate with two programs: `rox`, and `rox-dev` for those who work on it. The source is local: **this repository has no remote and isn't published**, and nobody has asked for that yet. The prover's file is public, as the section on publishing says.
 
 | Works, seen against real Rattle | Evidence |
 |---|---|
@@ -43,7 +43,7 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 | A verdict goes stale when `Cargo.toml`, `Cargo.lock` or a crate in a nearby folder changes | `editors/vscode/test/host.js` |
 | What needs a crate that Rattle can't read, such as `serde`, is left out, and the rest is checked | `rox/src/without.rs`, `rox/tests/all/without.rs`, `tests/files/uses/part` |
 | An item that Rattle can't read, such as an `impl` for `str`, is left out with all that could then mean something else | `rox/src/without.rs`, `tests/files/left_out.rs`, and `glob`, `heck` and `semver` |
-| A check without Bazel or a network, from one 160 MB file | `rox-dev pack`, `rox/src/rattle.rs` |
+| A check without Bazel or a network, from one 158 MB file | `rox-dev pack`, `rox/src/rattle.rs` |
 | Which functions always end, with `--ends` | `tests/files/ends.rs` |
 | Rattle's 27 sample programs | `results/programs/`: 150 functions, all safe, 70 never panic, 80 may, 0 not confirmed |
 | Real crates | `rox-dev trial`. RESULTS.md has the table. |
@@ -62,7 +62,7 @@ The VSIX has a program in it now, so it is for one platform. Only `darwin-x64` h
 3. **Leave out less.** `rox/src/without.rs` compares words, so a common name that is lost takes others with it. It stops at `use other::*`, and at a macro that writes items with a missing crate.
 4. **More examples.** `--examples` skips generic functions, types with private fields, and any crate with something set aside. It doesn't yet try to break a rule.
 5. **Speed.** The same text is answered from `~/.cache/rox` in under 0.1 seconds. A change to `rattle.rs` drops those answers. New text takes one build of 4 to 6 seconds a round. `foresight.rs` keeps what each round took back, and builds the copies that would follow beside the first, so most edits need one or two builds. On a first check, it reads from the code who calls a function that has just lost its promise. It doesn't guess which functions lose theirs in the first round: a guess has to match that whole set exactly, and that turns on details such as `a / 2` and `a / b`. Functions that a macro writes aren't foreseen, because a check only learns of them on the way, and neither are the rounds of `--ends`.
-6. **Setup.** `rox-dev pack` makes one 160 MB file with all of Rattle that a check needs. It isn't published, which needs the user's yes. Nobody has tried it on another machine, or on an Apple chip. Rox doesn't fetch it by itself.
+6. **Setup.** `rox setup` downloads the prover's file, 158 MB, from `querygraph.github.io/rox`. That works on this Mac. Nobody has tried it on another machine, or on an Apple chip.
 7. **Sizes for recursion.** `--ends` can't take a measure for a function that calls itself.
 8. **What stops the other crates**, in RESULTS.md. Most of it is Rattle's to fix. Trying crates that nobody has fitted Rox to finds the most: 20 of them led to four fixes.
 
@@ -123,6 +123,12 @@ Two crates are built each time. One is the author's files as they are, which dec
 `rox-rattle-ID` runs the proofs, and Rox makes it from the packed file. It holds nothing that can't be made again. `rox-lab` is only for `rox-dev pack` and the first experiments. It has Bazel and a built Rattle, and its volume `rox-lab-cache` holds Rattle's library proofs, so don't delete that. The Docker disk is almost full, with about 6 GB left on 2026-12-22, so look at `docker exec rox-lab df -h /` before adding to it.
 
 Colima shares only some folders of this Mac, and `~/src/rox` isn't one, so files are copied in. Changing that needs a Colima restart, which would interrupt other work.
+
+## Publishing
+
+On 2026-12-22 the user was asked whether and where to publish the prover's file, and answered "querygraph.github.io/rox" and "to publish files". So the public repository `querygraph/rox` has one branch, `gh-pages`, with the file in two parts, a page, the licences, and the sources of BusyBox and musl. It has none of Rox's source, and neither the program nor the VSIX. Those still need the user's yes.
+
+To publish a new file: run `rox-dev pack`, rebuild Rox, try it with `ROX_SITE=file://FOLDER rox setup`, then add the new parts to that branch and update its page. Keep the old parts, since a Rox that is out there asks for its own. If `BASE` in `rox-dev.rs` changes, the sources there have to change with it. Commit with GitHub's no-reply address.
 
 ## Constraints
 

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -183,15 +183,68 @@ pub fn start() -> Result<(), Unavailable> {
     Ok(())
 }
 
+/// Whether a file is the one that this Rox was made with.
+fn is_ours(place: &Path) -> Result<bool, Unavailable> {
+    let mut digest = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(place).map_err(at(place))?, &mut digest).map_err(at(place))?;
+    Ok(digest.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() == told("sha256"))
+}
+
+/// Download the prover's file, unless it is here, and have Docker ready to use it. ROX_SITE can name another place to get it from.
+pub fn setup() -> Result<(), Unavailable> {
+    if !exists("image", &image())? && prover_file().is_none() {
+        let site = std::env::var("ROX_SITE").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| told("site").to_string());
+        let folder = cache();
+        std::fs::create_dir_all(&folder).map_err(at(&folder))?;
+        let partial = folder.join(format!("{}.{}", told("file"), unique()));
+        let done = download(&site, &partial).and_then(|()| match is_ours(&partial)? {
+            true => std::fs::rename(&partial, folder.join(told("file"))).map_err(at(&partial)),
+            false => Err(Unavailable(format!("What {site} gave isn't the file that this Rox was made with."))),
+        });
+        if done.is_err() {
+            let _ = std::fs::remove_file(&partial);
+        }
+        done?;
+    }
+    start()
+}
+
+/// Put the parts one after the other into a file. `curl` comes with macOS, Windows and most of Linux.
+fn download(site: &str, to: &Path) -> Result<(), Unavailable> {
+    let mut whole = std::fs::File::create(to).map_err(at(to))?;
+    for part in PROVER["parts"].as_array().into_iter().flatten().filter_map(|p| p.as_str()) {
+        let from = format!("{}/{part}", site.trim_end_matches('/'));
+        say(&format!("Downloading {from}"));
+        let piece = to.with_extension("part");
+        let done = Command::new("curl")
+            .args(["--fail", "--location", "--silent", "--show-error", "--retry", "3", "--output"])
+            .arg(&piece)
+            .arg(&from)
+            .stdin(Stdio::null())
+            .status();
+        match done {
+            Ok(status) if status.success() => {
+                let copied = std::fs::File::open(&piece).and_then(|mut piece| std::io::copy(&mut piece, &mut whole));
+                let _ = std::fs::remove_file(&piece);
+                copied.map_err(at(to))?;
+            }
+            Ok(_) => return Err(Unavailable(format!("{from} can't be downloaded."))),
+            Err(_) => return Err(Unavailable("`rox setup` needs `curl`.".to_string())),
+        }
+    }
+    whole.flush().map_err(at(to))
+}
+
 fn import() -> Result<(), Unavailable> {
     ran(&["info", "--format", "{{.ServerVersion}}"], "Docker isn't running.")?;
     let Some(place) = prover_file() else {
-        return Err(Unavailable(format!("Rox needs {}, which has Rattle in it. Put it in ~/.cache/rox, or set ROX_RATTLE to its path.", told("file"))));
+        return Err(Unavailable(format!(
+            "Rox needs {}, which has Rattle in it. `rox setup` downloads it, 158 MB. Or put it in ~/.cache/rox, or set ROX_RATTLE to its path.",
+            told("file")
+        )));
     };
     let open = || std::fs::File::open(&place).map_err(at(&place));
-    let mut digest = Sha256::new();
-    std::io::copy(&mut open()?, &mut digest).map_err(at(&place))?;
-    if digest.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() != told("sha256") {
+    if !is_ours(&place)? {
         return Err(Unavailable(format!("{} isn't the file that this Rox was made with, or it is damaged.", place.display())));
     }
     let path = "ENV PATH=/usr/sbin:/usr/bin:/sbin:/bin";
@@ -365,7 +418,7 @@ fn packed(made: &Made, tops: &BTreeMap<String, Arc<Place>>, mark: &str, jobs: u6
         let mut entry = tar::Header::new_gnu();
         entry.set_size(content.len() as u64);
         entry.set_mode(0o644);
-        archive.append_data(&mut entry, path, content.as_bytes()).map_err(at(std::path::Path::new(path)))
+        archive.append_data(&mut entry, path, content.as_bytes()).map_err(at(Path::new(path)))
     };
     for place in made.values() {
         for (path, content) in place.files()? {
@@ -385,7 +438,7 @@ fn packed(made: &Made, tops: &BTreeMap<String, Arc<Place>>, mark: &str, jobs: u6
     lines += "find /rattle/new -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} +\n";
     add("run", &lines)?;
     add("one", ONE)?;
-    archive.into_inner().map_err(at(std::path::Path::new("run")))
+    archive.into_inner().map_err(at(Path::new("run")))
 }
 
 fn end_of(text: &str) -> String {

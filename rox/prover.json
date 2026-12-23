@@ -1,8 +1,13 @@
 {
- "id": "8d27adf4487eeefd",
- "file": "rox-rattle-8d27adf4487eeefd.tar.zst",
- "sha256": "2253686529d886d1b7d13842dee310af060708e56f810779bd9d12ad667dca88",
- "bytes": 160276015,
+ "id": "b7665f92a83a8442",
+ "file": "rox-rattle-b7665f92a83a8442.tar.zst",
+ "site": "https://querygraph.github.io/rox/",
+ "parts": [
+  "rox-rattle-b7665f92a83a8442.tar.zst.1",
+  "rox-rattle-b7665f92a83a8442.tar.zst.2"
+ ],
+ "sha256": "61271a2f4dd96f98f664ed7c5f99656b859fc3d1ad75fe636ee6a3796291854f",
+ "bytes": 157945951,
  "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
  "program": "bazel-out/k8-fastbuild/bin/external/rattle+/rattle",
  "environment": {

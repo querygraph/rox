@@ -13,6 +13,7 @@ use std::time::Instant;
 
 const HELP: &str = "Prove things about ordinary Rust, using Rattle and AnTT.
 
+rox setup            download Rattle, once, and have Docker unpack it
 rox check PATH       say which functions are safe, and which can panic
 rox functions PATH   list the functions of a file, for an editor
 
@@ -48,7 +49,8 @@ impl Options {
         let allowed: &[&str] = match options.command.as_str() {
             "check" => &["--ends", "--examples", "--fresh", "--json", "--progress", "--visible"],
             "functions" => &["--visible"],
-            "" => return Err("Say `check` or `functions`.".to_string()),
+            "setup" => &[],
+            "" => return Err("Say `setup`, `check` or `functions`.".to_string()),
             other => return Err(format!("Rox has no command `{other}`.")),
         };
         while let Some(word) = words.next() {
@@ -58,13 +60,13 @@ impl Options {
                 options.approved = Some(file.into());
             } else if word == "--approved" && options.command == "check" {
                 options.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
-            } else if word.starts_with('-') || options.path.is_some() {
+            } else if word.starts_with('-') || options.path.is_some() || options.command == "setup" {
                 return Err(format!("Rox doesn't expect `{word}` there."));
             } else {
                 options.path = Some(word.into());
             }
         }
-        if options.path.is_none() { Err("Say which file or folder.".to_string()) } else { Ok(options) }
+        if options.path.is_none() && options.command != "setup" { Err("Say which file or folder.".to_string()) } else { Ok(options) }
     }
 
     fn has(&self, switch: &str) -> bool {
@@ -116,6 +118,12 @@ pub fn stop_with_us() -> Result<(), Unavailable> {
 
 fn run(options: &Options) -> Result<u8, Unavailable> {
     let start = Instant::now();
+    if options.command == "setup" {
+        stop_with_us()?;
+        rattle::setup()?;
+        say("Rox is ready.");
+        return Ok(0);
+    }
     let visible: Visible = if options.has("--visible") {
         serde_json::from_reader(std::io::stdin()).map_err(|error| Unavailable(format!("--visible: {error}")))?
     } else {

@@ -285,6 +285,20 @@ impl Actions {
 /// It writes _build/rox-rattle-ID.tar.zst, and rox/prover.json, which says which file this Rox belongs to. The file has
 /// the compiler, which is one static program, the compiled standard library, the checked logic with its sources,
 /// the licenses, and Alpine's shell. Its ID is a hash of all of that, so the same files give the same ID.
+/// The system below Rattle, of which we take a shell with its tools, and the library that it needs. tools/licenses has their terms.
+const BASE: &str = "alpine@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6";
+/// Where people get the file, in parts that GitHub takes.
+const SITE: &str = "https://querygraph.github.io/rox/";
+const PART: usize = 90_000_000;
+
+/// Whether we take this from the base. Each of a shell's tools is a link to busybox.
+fn is_needed(path: &str, link: &str) -> bool {
+    link == "/bin/busybox"
+        || ["bin", "sbin", "usr", "usr/bin", "usr/sbin", "lib", "tmp", "bin/busybox"].contains(&path)
+        || path.starts_with("lib/ld-musl")
+        || path.starts_with("lib/libc.musl")
+}
+
 fn pack() -> Done<bool> {
     let build = format!(
         "load(\"@rattle//bazel:rules.bzl\", \"rattle_library\")\nrattle_library(name = \"{SAMPLE}\", const_eval = True, root = \"src/lib.rs\", srcs = [\"src/lib.rs\"], proofs = [], deps = [\"@rattle//library/std\"])\n"
@@ -311,26 +325,30 @@ fn pack() -> Done<bool> {
     let names = inputs.iter().cloned().collect::<Vec<_>>().join("\n");
     let files = lab(&format!("cd \"$(bazel info execution_root 2>/dev/null)\" && {tar} -T -"), names.as_bytes())?;
     let notices = lab(&format!("cd /src/rattle && {tar} LICENSE NOTICE rattle/NOTICE antt/NOTICE.md"), &[])?;
-    let made = docker(&["create", "--platform", "linux/amd64", "alpine:latest"])?;
+    let made = docker(&["create", "--platform", "linux/amd64", BASE])?;
     let alpine = String::from_utf8_lossy(&made).trim().to_string();
     let base = docker(&["export", &alpine]);
+    let mut terms = tar::Builder::new(vec![]);
+    terms.append_dir_all("base", root().join("tools/licenses")).map_err(stuck)?;
+    let terms = terms.into_inner().map_err(stuck)?;
     docker(&["rm", &alpine])?;
 
     let (mut about, mut packed) = (Vec::new(), tar::Builder::new(vec![]));
-    for (prefix, archive) in [("", base?), ("rattle/", files), ("licenses/", notices)] {
+    for (prefix, archive) in [("", base?), ("rattle/", files), ("licenses/", notices), ("licenses/", terms)] {
         for entry in tar::Archive::new(archive.as_slice()).entries().map_err(stuck)? {
             let mut entry = entry.map_err(stuck)?;
             let path = entry.path().map_err(stuck)?.to_string_lossy().trim_end_matches('/').to_string();
-            let machine = ["dev", "proc", "sys", "etc/hosts", "etc/hostname", "etc/resolv.conf", "etc/mtab", ".dockerenv"];
-            if prefix.is_empty() && machine.iter().any(|name| path.starts_with(name)) {
-                continue;
-            }
             let (mut header, path, mut content) = (entry.header().clone(), format!("{prefix}{path}"), vec![]);
             let kind = header.entry_type();
             let link = entry.link_name().map_err(stuck)?.map(|l| l.to_string_lossy().into_owned()).unwrap_or_default();
+            if prefix.is_empty() && !is_needed(&path, &link) {
+                continue;
+            }
             let link = if kind.is_hard_link() { format!("{prefix}{link}") } else { link };
             entry.read_to_end(&mut content).map_err(stuck)?;
             header.set_mtime(0);
+            header.set_uid(0);
+            header.set_gid(0);
             about.extend(format!("{path} {} {link} {}\n", header.mode().map_err(stuck)?, sha256(&content)).into_bytes());
             if link.is_empty() {
                 packed.append_data(&mut header, &path, content.as_slice()).map_err(stuck)?;
@@ -344,8 +362,15 @@ fn pack() -> Done<bool> {
     std::fs::create_dir_all(root().join("_build")).map_err(stuck)?;
     let small = output(Command::new("zstd").args(["-19", "-T0", "-q", "-c"]), &packed.into_inner().map_err(stuck)?)?;
     std::fs::write(&place, &small).map_err(at(&place))?;
+    let name = place.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut parts = vec![];
+    for (i, part) in small.chunks(PART).enumerate() {
+        parts.push(format!("{name}.{}", i + 1));
+        let place = root().join("_build").join(&parts[i]);
+        std::fs::write(&place, part).map_err(at(&place))?;
+    }
     let described = json!({
-        "id": id, "file": place.file_name().unwrap_or_default().to_string_lossy(), "sha256": sha256(&small), "bytes": small.len(),
+        "id": id, "file": name, "site": SITE, "parts": parts, "sha256": sha256(&small), "bytes": small.len(),
         "rattle": String::from_utf8_lossy(&commit).trim(), "program": words["typing"][0], "environment": environment, "steps": words, "sample": SAMPLE,
     });
     let prover = root().join("rox/prover.json");

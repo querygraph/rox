@@ -62,9 +62,9 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 
 ## Setup
 
-You need Docker, a Rust toolchain to build Rox with `cargo install --path rox`, and one file, `rox-rattle-ID.tar.zst`, with `ID` as in `rox/prover.json`. It is 160 MB and has [Rattle](https://github.com/anthropics/rattle), its proved library and its logic. Put it in `~/.cache/rox`, or set `ROX_RATTLE` to its path. The first check unpacks it into Docker, which takes under a minute and 1.6 GB. After that, a check needs no network, and the prover has none.
+You need Docker, and a Rust toolchain to build Rox with `cargo install --path rox`. Then run `rox setup` once. It downloads one file of 158 MB from [querygraph.github.io/rox](https://querygraph.github.io/rox/), checks it, and has Docker unpack it, which takes 1.4 GB. The file has [Rattle](https://github.com/anthropics/rattle), its proved library and its logic. After that, a check needs no network, and the prover has none. To use a copy that you have, put it in `~/.cache/rox`, or set `ROX_RATTLE` to its path. `ROX_SITE` names another place to download from.
 
-The file isn't published anywhere yet. To make it, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `cargo run --release --bin rox-dev pack` in `rox/`, which also needs `zstd`. The prover is for x86-64. On an Apple chip, Docker would have to emulate that, which hasn't been tried.
+To make the file yourself, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `cargo run --release --bin rox-dev pack` in `rox/`, which also needs `zstd`. The prover is for x86-64. On an Apple chip, Docker would have to emulate that, which hasn't been tried.
 
 ## Limits
 
