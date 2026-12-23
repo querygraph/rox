@@ -99,7 +99,7 @@ The copy is of the exact version that your project uses, in `roxified/slab`. Rox
 
 - An unchecked operation, such as `get_unchecked`, becomes a checked one. Where the original has undefined behavior, the copy panics.
 - A method that Rattle doesn't let a type have its own version of, such as `clone_from`, goes, and its trait's default does the work.
-- If nothing else helps, Rox removes a method, a function, an `impl` or a macro's call that Rattle can't read. It does that only if more functions get an answer than are lost. Code that needs what was removed doesn't build, or could in rare cases find another method, so run your tests. An `impl Drop` or `!Send` never goes.
+- If nothing else helps, Rox removes a method, a function, an `impl` or a macro's call that Rattle can't read. It does that only if more functions get an answer than are lost. Code that needs what was removed doesn't build, or could in rare cases find another method, so run your tests. An `impl Drop` or `!Send` never goes, and nor does a macro call that may write anything but an `impl`.
 - `rustc` has to be able to build the copy. Checking that runs the build scripts of the crate and of what it uses.
 - `ROXIFIED.md` in the copy lists each change. `roxified.json` has the same for programs. Rox only copies a crate with a licence that it knows to allow changes, and the licence files stay.
 

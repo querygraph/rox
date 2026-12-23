@@ -282,11 +282,11 @@ impl Draft {
     fn remove(&mut self, places: &[Place]) -> bool {
         let mut any = false;
         let words: Vec<Vec<Token>> = self.files.iter().map(|(_, t)| tokens(t)).collect();
-        let drops: Vec<String> = words.iter().flat_map(|w| macros_that_drop(w)).collect();
+        let may_go = only_impls(&words);
         for place in places {
             let Some(at) = self.files.iter().position(|(n, _)| *n == place.file) else { continue };
             let (file, change) = (&mut self.files[at].1, &mut self.changes[at]);
-            if let Some((part, mut removed)) = removable(file, place, &drops) {
+            if let Some((part, mut removed)) = removable(file, place, &may_go) {
                 blank(file, part);
                 removed.why = place.message.clone();
                 change.removed.push(removed);
@@ -298,10 +298,21 @@ impl Draft {
     }
 }
 
-/// The macros that may write an `impl Drop`. Without one, a value would quietly stop doing what it does at its end.
-fn macros_that_drop(items: &[Token]) -> Vec<String> {
-    let rules = (0..items.len()).filter(|&i| says(items, i, &["macro_rules", "!"]) && i + 3 < items.len());
-    rules.filter(|&i| items[i + 3..closing(items, i + 3)].iter().any(|t| t.is("Drop"))).map(|i| items[i + 2].text.clone()).collect()
+/// Words of an item that others may name. Without it, code that uses the copy might not build, or a value would quietly stop doing what it does
+/// at its end.
+const NEEDED: [&str; 12] = ["Drop", "pub", "mod", "use", "extern", "macro_rules", "struct", "enum", "union", "static", "trait", "include"];
+
+/// The macros of a crate that write nothing but impls, as far as their rules show. Only a call of one of these may go.
+pub fn only_impls(files: &[Vec<Token>]) -> Vec<String> {
+    let rules = files.iter().flat_map(|items| {
+        let starts = (0..items.len()).filter(|&i| says(items, i, &["macro_rules", "!"]) && i + 3 < items.len());
+        starts.map(|i| (items[i + 2].text.as_str(), &items[i + 3..closing(items, i + 3)]))
+    });
+    let all: Vec<(&str, &[Token])> = rules.collect();
+    // One that calls another of the crate's macros may write what that one does.
+    let calls = |body: &[Token], own: &str| body.windows(2).any(|t| t[1].is("!") && t[0].text != own && all.iter().any(|(name, _)| t[0].is(name)));
+    let is_fine = |(name, body): &(&str, &[Token])| body.iter().any(|t| t.is("impl")) && !body.iter().any(|t| t.is_in(&NEEDED)) && !calls(body, name);
+    all.iter().filter(|(name, _)| all.iter().filter(|(other, _)| other == name).all(is_fine)).map(|(name, _)| name.to_string()).collect()
 }
 
 /// The method that a line is in.
@@ -316,7 +327,7 @@ fn method(from: &[char], line: usize, has_default: bool) -> Option<Part> {
 
 /// The least that can go for a place that Rattle can't read: a method, if its trait has a default for it or it has no trait, or the
 /// `impl`, or a macro's call in place of an item.
-pub fn removable(from: &[char], place: &Place, drops: &[String]) -> Option<Part> {
+pub fn removable(from: &[char], place: &Place, may_go: &[String]) -> Option<Part> {
     if place.message.starts_with("delete this override") {
         return method(from, place.line, true);
     }
@@ -353,7 +364,7 @@ pub fn removable(from: &[char], place: &Place, drops: &[String]) -> Option<Part>
         if line_of(items[last].end) >= line {
             let head = &items[i..end];
             let is_kept = head.iter().any(|t| t.is("Drop")) || is_impl && says(head, if items[i].is("unsafe") { 2 } else { 1 }, &["!"]);
-            let is_kept = is_kept || is_call.is_some_and(|n| drops.contains(&items[i + n - 1].text));
+            let is_kept = is_kept || is_call.is_some_and(|n| !may_go.contains(&items[i + n - 1].text) || items[i + n..last].iter().any(|t| t.is_in(&NEEDED)));
             let words = string(&from[items[i].start..items[end].start]).split_whitespace().collect::<Vec<_>>().join(" ");
             // `for` names a type after a trait. In `for<'a>` it doesn't.
             let has_trait = head.windows(2).any(|t| t[0].is("for") && !t[1].is("<"));

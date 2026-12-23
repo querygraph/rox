@@ -1,5 +1,5 @@
 use rox::report::Place;
-use rox::roxify::{checked, is_open, lenient, removable};
+use rox::roxify::{checked, is_open, lenient, only_impls, removable};
 use rox::source::{string, text};
 
 fn twin(code: &str) -> String {
@@ -56,7 +56,7 @@ fn warnings_stay_quiet() {
 /// What goes for a problem at a line.
 fn gone(code: &str, line: usize, message: &str) -> Option<String> {
     let place = Place { file: "lib.rs".into(), line, message: message.into() };
-    removable(&text(code), &place, &["dropping".to_string()]).map(|(part, _)| string(&text(code)[part]).trim().to_string())
+    removable(&text(code), &place, &["list".to_string()]).map(|(part, _)| string(&text(code)[part]).trim().to_string())
 }
 
 #[test]
@@ -78,8 +78,26 @@ fn the_least_that_can_go() {
 /// Without a `Drop`, a value would quietly stop doing what it does at its end. Without `!Send`, threads could share it.
 #[test]
 fn what_never_goes() {
-    for code in ["impl Drop for S { fn drop(&mut self) {} }", "impl !Send for S {}", "dropping!(S);", "unsafe impl<T> Drop for S<T> { fn drop(&mut self) {} }"]
-    {
+    for code in [
+        "impl Drop for S { fn drop(&mut self) {} }",
+        "impl !Send for S {}",
+        "dropping!(S);",
+        "list!(pub struct A);",
+        "unsafe impl<T> Drop for S<T> { fn drop(&mut self) {} }",
+    ] {
         assert_eq!(gone(code, 1, "x"), None, "{code}");
     }
+}
+
+/// `serde` writes most of what it exports with `crate_root!()`. A copy without that call builds, and is of no use to anybody.
+#[test]
+fn a_macro_that_may_go_writes_only_impls() {
+    let code = "macro_rules! ours { ($t:ty) => { impl Index<$t> for S { fn index(&self) -> &u8 { panic!() } } } }
+        macro_rules! dropping { ($t:ty) => { impl Drop for $t {} } }
+        macro_rules! crate_root { () => { mod a; pub use a::*; impl T for u8 {} } }
+        macro_rules! through { ($t:ty) => { impl T for $t {} crate_root!(); } }
+        macro_rules! nothing { () => { fn f() {} } }
+        macro_rules! twice { () => { impl T for u8 {} } }";
+    let files = [code, "macro_rules! twice { () => { pub struct A; } }"].map(|code| rox::source::tokens(&text(code)));
+    assert_eq!(only_impls(&files), ["ours"]);
 }
