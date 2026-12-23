@@ -58,13 +58,84 @@ pub struct Rule {
 
 #[derive(Clone, Debug)]
 struct Value {
+    /// Nothing for a prop.
     text: String,
     /// nat, int, prop, literal, or a Rust type
     of: String,
+    /// What has to hold for each index in it to be in range.
+    in_range: Vec<String>,
+    prop: Option<Prop>,
 }
 
 fn value(text: impl Into<String>, of: &str) -> Value {
-    Value { text: text.into(), of: of.to_string() }
+    Value { text: text.into(), of: of.to_string(), in_range: vec![], prop: None }
+}
+
+fn claim(prop: Prop) -> Value {
+    Value { prop: Some(prop), ..value("", "prop") }
+}
+
+/// A condition, before it is written in AnTT.
+#[derive(Clone, Debug)]
+enum Prop {
+    Is(String, Vec<String>),
+    Not(Box<Prop>),
+    /// Its sign is `×`, `⊎`, `→` or `↔`.
+    Join(Box<Prop>, &'static str, Box<Prop>),
+    /// For all numbers with this name, if the sign is `→`, and for some, if it is `×`.
+    Each(String, &'static str, Box<Prop>),
+}
+
+impl Prop {
+    fn join(self, sign: &'static str, right: Prop) -> Prop {
+        Prop::Join(Box::new(self), sign, Box::new(right))
+    }
+
+    /// In AnTT. An element past the end has no value in Rust, and some value in AnTT. So a comparison with one counts as false where that makes
+    /// the rule say more, and as true elsewhere. Then no rule is proved because of such an element. `known` is what the rest of the rule has said already.
+    fn written(&self, says_more_if_false: bool, known: &[String]) -> Read<String> {
+        Ok(match self {
+            Prop::Is(text, in_range) => {
+                let sign = if says_more_if_false { "×" } else { "→" };
+                in_range.iter().rev().filter(|each| !known.contains(each)).fold(text.clone(), |text, each| format!("({each} {sign} {text})"))
+            }
+            Prop::Not(inner) => format!("(¬ {})", inner.written(!says_more_if_false, known)?),
+            Prop::Join(left, sign, right) => {
+                let ways = |side: &Prop| Ok((side.written(true, known)?, side.written(false, known)?));
+                if *sign == "↔" {
+                    let ((left, other_left), (right, other_right)) = (ways(left)?, ways(right)?);
+                    if left != other_left || right != other_right {
+                        return refuse("Rox can't compare two conditions that read elements. Say it with `==>`");
+                    }
+                    return Ok(format!("({left} ↔ {right})"));
+                }
+                let of_left = says_more_if_false != (*sign == "→");
+                let more = if *sign == "⊎" { vec![] } else { left.facts(of_left, known) };
+                let of_left = left.written(of_left, known)?;
+                format!("({of_left} {sign} {})", right.written(says_more_if_false, &[known, &more].concat())?)
+            }
+            Prop::Each(name, sign, inner) => format!("(({name} : ℕ) {sign} {})", inner.written(says_more_if_false, known)?),
+        })
+    }
+
+    /// What surely holds if it does, once it is written like that.
+    fn facts(&self, says_more_if_false: bool, known: &[String]) -> Vec<String> {
+        match self {
+            Prop::Is(text, in_range) if says_more_if_false || in_range.iter().all(|each| known.contains(each)) => {
+                [std::slice::from_ref(text), in_range.as_slice()].concat()
+            }
+            Prop::Join(left, "×", right) => [left.facts(says_more_if_false, known), right.facts(says_more_if_false, known)].concat(),
+            _ => vec![],
+        }
+    }
+}
+
+/// The type of the elements of a slice, an array or a `Vec`.
+fn element(of: &str) -> Option<&str> {
+    if let Some(inner) = of.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        return Some(inner.rsplit_once(';').map_or(inner, |(inner, _)| inner).trim());
+    }
+    Some(of.strip_prefix("Vec")?.trim_start().strip_prefix('<')?.strip_suffix('>')?.trim())
 }
 
 /// What a name means in a rule.
@@ -343,7 +414,7 @@ fn measure(text: &str, scope: &Scope) -> Read<String> {
 
 /// A rule's expression, in AnTT.
 fn proposition(text: &str, scope: &Scope) -> Read<String> {
-    parse(text, scope, prop)
+    parse(text, scope, condition)
 }
 
 /// What falls on each turn, going by a `while`'s condition, or None. Rattle has to prove it, so a bad guess claims nothing.
@@ -366,7 +437,7 @@ pub fn likely_measure(a_loop: &Loop, text: &[char], function: &Function, fields:
 
 fn parse(text: &str, scope: &Scope, as_kind: fn(&Value) -> Read<String>) -> Read<String> {
     static WORDS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*(?:(\d[\d_]*)(?:[ui](?:8|16|32|64|128|size))?\b|(\w+)|(==>|==|!=|<=|>=|&&|\|\||::|[-+*/%<>!().]))").unwrap());
+        LazyLock::new(|| Regex::new(r"^\s*(?:(\d[\d_]*)(?:[ui](?:8|16|32|64|128|size))?\b|(\w+)|(==>|==|!=|<=|>=|&&|\|\||::|[-+*/%<>!().,|\[\]]))").unwrap());
     let (mut items, mut rest) = (vec![], text);
     while !rest.trim().is_empty() {
         let Some(found) = WORDS.captures(rest) else { return refuse(format!("Rox can't read `{}`", rest.trim())) };
@@ -376,7 +447,7 @@ fn parse(text: &str, scope: &Scope, as_kind: fn(&Value) -> Read<String>) -> Read
         });
         rest = &rest[found[0].len()..];
     }
-    let mut reader = Reader { items: items.into(), scope };
+    let mut reader = Reader { items: items.into(), scope, each: vec![] };
     let value = reader.implication()?;
     let made = as_kind(&value)?;
     match reader.items.front() {
@@ -390,6 +461,8 @@ const COMPARISONS: [&str; 6] = ["==", "!=", "<", "<=", ">", ">="];
 struct Reader<'a> {
     items: std::collections::VecDeque<String>,
     scope: &'a Scope<'a>,
+    /// The names that a `forall` or an `exists` around this place gives.
+    each: Vec<String>,
 }
 
 fn z(value: &Value) -> &'static str {
@@ -409,8 +482,30 @@ impl Reader<'_> {
         self.items.pop_front().unwrap_or_default()
     }
 
-    fn joined(&self, left: &Value, sign: &str, right: &Value) -> Read<Value> {
-        Ok(value(format!("({} {sign} {})", prop(left)?, prop(right)?), "prop"))
+    /// `|i, j|` and a condition on them, which goes on as far as it can.
+    fn for_each(&mut self, sign: &'static str) -> Read<Value> {
+        self.expect("|")?;
+        let mut names = vec![];
+        loop {
+            let name = self.word();
+            if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
+                return refuse("name what this is about, as in `forall|i| i < v.len() ==> v[i] > 0`");
+            }
+            names.push(name);
+            if self.take(&[","]).is_none() {
+                break;
+            }
+        }
+        self.expect("|")?;
+        let around = self.each.len();
+        self.each.extend(names.iter().cloned());
+        let inner = self.implication()?;
+        self.each.truncate(around);
+        Ok(claim(names.iter().rev().fold(prop(&inner)?, |inner, name| Prop::Each(each(name), sign, Box::new(inner)))))
+    }
+
+    fn joined(&self, left: &Value, sign: &'static str, right: &Value) -> Read<Value> {
+        Ok(claim(prop(left)?.join(sign, prop(right)?)))
     }
 
     fn implication(&mut self) -> Read<Value> {
@@ -453,8 +548,9 @@ impl Reader<'_> {
         let logical = |v: &Value| v.of == "prop" || v.of == "bool";
         if logical(&left) && logical(&right) && (sign == "==" || sign == "!=") {
             let same = self.joined(&left, "↔", &right)?;
-            return Ok(if sign == "==" { same } else { value(format!("(¬ {})", same.text), "prop") });
+            return Ok(if sign == "==" { same } else { claim(Prop::Not(Box::new(prop(&same)?))) });
         }
+        let in_range = [left.in_range.clone(), right.in_range.clone()].concat();
         let (left, right) = numbers(left, right)?;
         let text = match sign.as_str() {
             "==" => format!("({} ≡ {})", left.text, right.text),
@@ -464,7 +560,7 @@ impl Reader<'_> {
             ">" => format!("({} <{} {})", right.text, z(&left), left.text),
             _ => format!("({} ≤{} {})", right.text, z(&left), left.text),
         };
-        Ok(value(text, "prop"))
+        Ok(claim(Prop::Is(text, in_range)))
     }
 
     fn sum(&mut self) -> Read<Value> {
@@ -474,7 +570,7 @@ impl Reader<'_> {
             if sign == "-" && l.of != "int" && self.scope.kind != Kind::Decreases {
                 return refuse("an unsigned subtraction could go below zero, so move that part to the other side as an addition");
             }
-            left = value(format!("({} {sign}{} {})", l.text, z(&l), right.text), &l.of);
+            left = Value { in_range: [l.in_range.clone(), right.in_range].concat(), ..value(format!("({} {sign}{} {})", l.text, z(&l), right.text), &l.of) };
         }
         Ok(left)
     }
@@ -485,9 +581,9 @@ impl Reader<'_> {
             let right = self.unary()?;
             if sign == "*" {
                 let (l, right) = numbers(left, right)?;
-                left = value(format!("({} *{} {})", l.text, z(&l), right.text), &l.of);
+                left = Value { in_range: [l.in_range.clone(), right.in_range].concat(), ..value(format!("({} *{} {})", l.text, z(&l), right.text), &l.of) };
             } else if (left.of == "nat" || left.of == "literal") && right.of == "literal" && right.text.chars().any(|c| c != '0') {
-                left = value(format!("({} {sign} {})", left.text, right.text), "nat");
+                left = Value { in_range: left.in_range, ..value(format!("({} {sign} {})", left.text, right.text), "nat") };
             } else {
                 return refuse("Rox can only divide an unsigned number by a number that you write out");
             }
@@ -498,12 +594,12 @@ impl Reader<'_> {
     fn unary(&mut self) -> Read<Value> {
         if self.take(&["!"]).is_some() {
             let inner = self.unary()?;
-            return Ok(value(format!("(¬ {})", prop(&inner)?), "prop"));
+            return Ok(claim(Prop::Not(Box::new(prop(&inner)?))));
         }
         if self.take(&["-"]).is_some() {
             let inner = self.unary()?;
             return match inner.of.as_str() {
-                "int" => Ok(value(format!("((pos 0) -ℤ {})", inner.text), "int")),
+                "int" => Ok(Value { in_range: inner.in_range, ..value(format!("((pos 0) -ℤ {})", inner.text), "int") }),
                 "literal" => Ok(value(format!("((pos 0) -ℤ (pos {}))", inner.text), "int")),
                 _ => refuse("an unsigned number has no negative"),
             };
@@ -520,9 +616,17 @@ impl Reader<'_> {
             return refuse("the rule ends too early");
         } else {
             let word = self.word();
-            self.atom(&word)?
+            match (word.as_str(), self.items.front().map(String::as_str)) {
+                ("forall", Some("|")) => return self.for_each("→"),
+                ("exists", Some("|")) => return self.for_each("×"),
+                _ => self.atom(&word)?,
+            }
         };
-        while self.take(&["."]).is_some() {
+        while let Some(next) = self.take(&[".", "["]) {
+            if next == "[" {
+                found = self.element(&found)?;
+                continue;
+            }
             static MANY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\[|Vec\b|str$|String$)").unwrap());
             let name = self.word();
             if name == "len" && self.take(&["("]).is_some() {
@@ -535,16 +639,40 @@ impl Reader<'_> {
                 let Some(of) = get(self.scope.structs, &found.of).and_then(|fields| get(fields, &name)) else {
                     return refuse(format!("Rox doesn't know the field `{name}` of `{}`", found.of));
                 };
-                found = self.typed(format!("{}.{name}", found.text), of, "")?;
+                found = Value { in_range: found.in_range, ..self.typed(format!("{}.{name}", found.text), of, "")? };
             }
         }
         Ok(found)
+    }
+
+    /// `v[i]`, after its `[`.
+    fn element(&mut self, list: &Value) -> Read<Value> {
+        let index = self.sum()?;
+        self.expect("]")?;
+        if self.scope.kind == Kind::Decreases {
+            return refuse("`decreases` can't read an element");
+        }
+        let Some(of) = element(&list.of) else { return refuse("Rox can read an element only of a slice, an array or a `Vec`") };
+        if !["nat", "literal"].contains(&index.of.as_str()) {
+            return refuse("an index is an unsigned number");
+        }
+        let otherwise = match number(of) {
+            "nat" => "0",
+            "int" => "(pos 0)",
+            "bool" => "false",
+            _ => return refuse(format!("Rox can read an element that is a number or a `bool`, and this is `{of}`")),
+        };
+        let in_range = [list.in_range.clone(), index.in_range, vec![format!("({} < (length {}))", index.text, list.text)]].concat();
+        Ok(Value { in_range, ..value(format!("(get_or {} {} {otherwise})", list.text, index.text), number(of)) })
     }
 
     fn atom(&mut self, word: &str) -> Read<Value> {
         let scope = self.scope;
         if word.chars().all(char::is_numeric) {
             return Ok(value(word, "literal"));
+        }
+        if self.each.iter().any(|name| name == word) {
+            return Ok(value(each(word), "nat"));
         }
         if word == "true" || word == "false" {
             return Ok(value(word, "bool"));
@@ -606,12 +734,21 @@ impl Reader<'_> {
     }
 }
 
-fn prop(value: &Value) -> Read<String> {
-    match value.of.as_str() {
-        "prop" => Ok(value.text.clone()),
-        "bool" => Ok(format!("({} ≡ true)", value.text)),
+/// A name that no variable of the author's can have.
+fn each(name: &str) -> String {
+    format!("{name}-each")
+}
+
+fn prop(value: &Value) -> Read<Prop> {
+    match (&value.prop, value.of.as_str()) {
+        (Some(prop), _) => Ok(prop.clone()),
+        (None, "bool") => Ok(Prop::Is(format!("({} ≡ true)", value.text), value.in_range.clone())),
         _ => refuse("this is a value, and a rule needs a condition"),
     }
+}
+
+fn condition(value: &Value) -> Read<String> {
+    prop(value)?.written(true, &[])
 }
 
 fn measured(value: &Value) -> Read<String> {
@@ -632,7 +769,7 @@ fn numbers(left: Value, right: Value) -> Read<(Value, Value)> {
         let lift = |v: Value| if is(&v, "literal") { value(format!("(pos {})", v.text), "int") } else { v };
         return Ok((lift(left), lift(right)));
     }
-    Ok((value(left.text, "nat"), value(right.text, "nat")))
+    Ok((Value { of: "nat".to_string(), ..left }, Value { of: "nat".to_string(), ..right }))
 }
 
 fn number(of: &str) -> &str {

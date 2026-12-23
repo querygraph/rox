@@ -26,6 +26,16 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 ";
 
+/// The same with what is known of lists by their elements. It is slower, and costs other code its proofs, so only a crate whose rules read elements gets it.
+const BY_ELEMENT: &str = "from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use elements
+
+pub ruleset default_tactic = (with_elements, elements)
+";
+
 /// One crate. It is proved only if each step says so and all that it uses is proved.
 const ONE: &str = r#"cd /rattle/work/$1 && touch . && [ ! -e proved ] || exit 0
 for each in $(cat needs); do [ -e ../$each/proved ] || { echo "error: a crate that this one uses is not proved" > log; exit 0; }; done
@@ -61,6 +71,8 @@ pub struct Package {
     pub invariants: String,
     /// Whether its constants run another crate's functions.
     pub const_eval: bool,
+    /// Whether its rules read elements.
+    pub by_element: bool,
     /// Each crate that it uses, by name.
     pub uses: BTreeMap<String, Arc<Package>>,
     /// Its name, if that isn't the one that it is asked for by.
@@ -71,8 +83,26 @@ impl Package {
     /// A hash of all that is in it.
     pub fn digest(&self) -> String {
         let uses: BTreeMap<_, _> = self.uses.iter().map(|(name, each)| (name, each.digest())).collect();
-        let all = json!([self.root, self.files, self.edition, self.features, self.invariants, self.const_eval, uses, self.called]);
+        let mut all = vec![
+            json!(self.root),
+            json!(self.files),
+            json!(self.edition),
+            json!(self.features),
+            json!(self.invariants),
+            json!(self.const_eval),
+            json!(uses),
+            json!(self.called),
+        ];
+        all.extend(self.by_element.then_some(json!(BY_ELEMENT)));
+        let all = json!(all);
+
         sha256(canonical(&all).as_bytes())
+    }
+}
+
+impl Package {
+    fn tactic(&self) -> String {
+        if self.by_element { BY_ELEMENT } else { TACTIC }.to_string()
     }
 }
 
@@ -285,7 +315,8 @@ pub fn place(name: &str, package: &Arc<Package>, made: &mut Made) -> Result<Arc<
         uses,
         hash: "THIS".to_string(),
     };
-    let about = json!([told("id"), TACTIC, ONE, name, package.digest(), one.uses.iter().map(|(n, u)| [n, &u.hash]).collect::<Vec<_>>(), one.steps()?]);
+    let about =
+        json!([told("id"), package.tactic(), ONE, name, package.digest(), one.uses.iter().map(|(n, u)| [n, &u.hash]).collect::<Vec<_>>(), one.steps()?]);
     one.hash = sha256(canonical(&about).as_bytes())[..24].to_string();
     Ok(made.entry(one.hash.clone()).or_insert_with(|| Arc::new(one)).clone())
 }
@@ -393,7 +424,8 @@ impl Place {
 
     fn files(&self) -> Result<Vec<(String, String)>, Unavailable> {
         let mut found: Vec<(String, String)> = self.package.files.iter().map(|(path, text)| (beside_src(path), text.clone())).collect();
-        found.push(("proofs/Lib.antt".to_string(), TACTIC.to_string()));
+        found.push(("proofs/Lib.antt".to_string(), self.package.tactic()));
+
         if !self.package.invariants.is_empty() {
             found.push(("proofs/Invariants.antt".to_string(), self.package.invariants.replace("THIS_CRATE", &self.name)));
         }

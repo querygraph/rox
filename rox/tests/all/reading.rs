@@ -225,6 +225,34 @@ fn rules_in_antt() {
     }
 }
 
+/// `v[i]` past the end makes a rule say more, on whichever side it is. So nothing is proved because of it.
+#[test]
+fn elements_in_rules() {
+    let (v, i) = ("(length v.now)", "i-each");
+    let at = |i: &str| format!("(get_or v.now {i} 0)");
+    for (rule, expected) in [
+        ("v[0] == 1", format!("((0 < {v}) × ({} ≡ 1))", at("0"))),
+        ("!(v[0] == 1)", format!("(¬ ((0 < {v}) → ({} ≡ 1)))", at("0"))),
+        ("1 < v[0] + 1", format!("((0 < {v}) × (1 < ({} + 1)))", at("0"))),
+        ("n < v.len() && v[n] == 1", format!("((n < {v}) × ({} ≡ 1))", at("n"))),
+        ("n < v.len() || v[n] == 1", format!("((n < {v}) ⊎ ((n < {v}) × ({} ≡ 1)))", at("n"))),
+        // The left side doesn't say that `n` is in range, so the right side has to.
+        ("v[n] == 1 ==> v[n] == 2", format!("(((n < {v}) → ({} ≡ 1)) → ((n < {v}) × ({} ≡ 2)))", at("n"), at("n"))),
+        ("!(v[n] == 1 ==> v[n] == 2)", format!("(¬ (((n < {v}) × ({} ≡ 1)) → ({} ≡ 2)))", at("n"), at("n"))),
+        ("forall|i| i < v.len() ==> v[i] <= n", format!("(({i} : ℕ) → (({i} < {v}) → ({} ≤ n)))", at(i))),
+        ("forall|i| i < n ==> v[i] <= n", format!("(({i} : ℕ) → (({i} < n) → (({i} < {v}) × ({} ≤ n))))", at(i))),
+        ("exists|i| i < v.len() && v[i] == n", format!("(({i} : ℕ) × (({i} < {v}) × ({} ≡ n)))", at(i))),
+        ("forall|i, j| i < j ==> n > i", format!("(({i} : ℕ) → ((j-each : ℕ) → (({i} < j-each) → ({i} < n))))")),
+        ("b[0] && n > 0", "(((0 < (length b.now)) × ((get_or b.now 0 false) ≡ true)) × (0 < n))".to_string()),
+    ] {
+        assert_eq!(one(&format!("ensures {rule}"), "v: &[u8], n: usize, b: &[bool; 4]", "u8"), expected, "{rule}");
+    }
+    for rule in ["v[n] == 1 == (n == 1)", "v[0..1] == 1", "p[0] == 1", "n[0] == 1", "forall|| n == 1", "(forall|i| i < n) && i < n", "v[n - 1] == 1"] {
+        let found = one(&format!("ensures {rule}"), "v: &[u8], n: usize, p: &[P]", "u8");
+        assert!(!found.contains(['≡', '<', '×']), "{rule}: {found}");
+    }
+}
+
 #[test]
 fn rules_that_we_refuse() {
     for (rule, signature) in [

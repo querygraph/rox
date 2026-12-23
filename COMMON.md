@@ -47,7 +47,7 @@ An approved rule that has changed (V306 in Vox) is not a sixth verdict. The proo
 ## Differences that should stay
 
 - **Rules are written differently.** Vox names a predicate that is ordinary OxCaml, so it can also be run and tested. Rox writes an expression in a comment, because Rust has no place for a clause that `rustc` accepts without a macro crate. Both read as code and neither needs AnTT.
-- **A failed condition means something else.** Breaking Vox's `requires` leaves the function unspecified. Breaking Rox's `panics only when` makes it panic, which is defined. Rox's own `requires` is only for an `unsafe fn`, where a failed condition is undefined behavior. So Rox doesn't call it `requires`.
+- **A failed condition means something else.** Breaking Vox's `requires` leaves the function unspecified. Breaking Rox's `panics only when` makes it panic, which is defined. So Rox doesn't call it `requires`. It keeps that word for an `unsafe fn`, where a failed condition is undefined behavior.
 - **The unit of work differs.** Vox proves the selection. Rox checks the crate and shows each function.
 - **The evidence differs.** Vox replays its proof with two AnTT kernels and shows the generated AnTT. Rox relies on Rattle's build, and has no proof file to open yet. The editor names the evidence and doesn't suggest that they are equal.
 

@@ -1,6 +1,8 @@
 # Rox handoff
 
-Updated 2026-12-22. Last done: `rox roxify` makes a copy of a crate that Rattle can check. Rox also follows `#[path]`, skips files for other targets, and leaves out what needs `core::arch`. The editors are in TypeScript. Next: the commonest stops among the 100 most downloaded crates (`rox-dev copies`), which are macros that write items with a missing crate, and procedural macros. The source is public, under Apache 2.0.
+Updated 2026-12-23. Last done: `//@ requires` on an `unsafe fn`, and `forall`, `exists` and `v[i]` in rules. Next: prove a sorted search (`contains` in `tests/files/each.rs`), and keep the other invariants of a function when one fails, since now all go. Then check real projects that use Tokio: a lost method name, such as `Connection::new`, seems to count for every type, which would explain why most of `mini-redis` goes unchecked (`rox/src/without.rs`).
+
+Before that: `rox roxify` makes a copy of a crate that Rattle can check. Rox also follows `#[path]`, skips files for other targets, and leaves out what needs `core::arch`. The editors are in TypeScript. Next: the commonest stops among the 100 most downloaded crates (`rox-dev copies`), which are macros that write items with a missing crate, and procedural macros. The source is public, under Apache 2.0.
 
 ## The goal, in the user's words
 
@@ -36,6 +38,8 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 |---|---|
 | Safe, never panics, may panic, with the line and reason | `rox-dev confirm` compares every file in `tests/files` with `tests/expected.json` |
 | Rules on functions, methods, modules, signed numbers and loops | `tests/files/rules.rs` and `tests/files/rules/` |
+| What an `unsafe fn` requires, checked at each call, also in another crate. The first safety copy has no rules, and a second has them if there is a `requires` or if safety isn't proved without them. | `tests/files/requires.rs`, `tests/files/uses/app` |
+| Rules about all elements or some, proved for filling, searching and finding the largest | `tests/files/each.rs`, `elements_in_rules` in `rox/tests/all/reading.rs` |
 | Setting aside a function that Rattle can't read, and checking the rest | `tests/files/aside.rs`, with callers that go wrong only after the call |
 | An input that panics, with `--examples`, found by running the code under limits | `rox/src/examples.rs`, `rox/tests/all/examples.rs` |
 | Functions that a macro writes, and an `unsafe impl` of `Send` or `Sync`, are set aside by name | `tests/files/made.rs`, `percent-encoding`, `scopeguard` |

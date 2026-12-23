@@ -49,6 +49,8 @@ pub fn deposit(account: &mut Account, amount: u64) {
 A condition looks like Rust, but its numbers are exact, so `a + b` never overflows.
 
 - It can use `&&`, `||`, `!`, `==>`, comparisons, `+`, `-`, `*`, `u8::MAX` and its like, fields and `.len()`. An unsigned number can be divided by one that you write out.
+- `forall|i| C` says `C` for all whole numbers `i` from 0, and `exists|i| C` for at least one, as in `forall|i| i < v.len() ==> v[i] <= result`. `C` goes on as far as it can, so put brackets around the whole to end it sooner.
+- `v[i]` is an element of a slice, an array or a `Vec`, if that is a number or a `bool`. Nothing is proved by reading past the end: there, a comparison counts as whichever makes the rule harder to prove.
 - `result` is what the function returns. For a `&mut` parameter, say `old(x)` or `new(x)` in `ensures`.
 - `requires` is only for an `unsafe fn`. Safe code may call any other function with any value, so say when that one panics. What `ensures` and `invariant` say can help to prove that a call is safe. Code that Rox doesn't check has to meet `C` too, and nobody tells it.
 - An unsigned subtraction isn't allowed, because it could go below zero. Write `a + b == c` in place of `a == c - b`.

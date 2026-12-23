@@ -22,6 +22,8 @@ use std::sync::Arc;
 
 const DIALECT: &str = "#![dialect(Rust)] ";
 const ROOT: &str = "#![targets(\"x86_64-linux\")] ";
+/// What reads an element in a rule, and where it comes from.
+const ELEMENT: &str = "get_or";
 const PROOF: &str = "proofs/Invariants.antt";
 /// The rules that can show that code is safe.
 const OF_SAFETY: [Kind; 3] = [Kind::Requires, Kind::Ensures, Kind::Invariant];
@@ -792,7 +794,8 @@ impl Check {
 
     fn package(&self, root: &str, files: BTreeMap<String, String>, invariants: String) -> Package {
         let (edition, features) = (self.of.edition.clone(), self.of.features.clone());
-        Package { root: root.to_string(), files, edition, features, invariants, const_eval: self.const_eval, ..Package::default() }
+        let by_element = invariants.contains(ELEMENT) || files.values().any(|text| text.contains(&format!("use {ELEMENT} }}")));
+        Package { root: root.to_string(), files, edition, features, invariants, const_eval: self.const_eval, by_element, ..Package::default() }
     }
 
     fn plain_package(&mut self) -> Package {
@@ -1031,6 +1034,9 @@ impl Check {
                     marks.extend(self.required(key));
                 }
             }
+            if marks.iter().any(|(_, words)| words.contains(ELEMENT)) {
+                marks.push((made.len(), format!("\nghost {{ from native.List use {ELEMENT} }};\n")));
+            }
             let (target, copy) = (self.of.marked_name(&name), Copy::new(&without_paths(&made), marks));
             files.insert(target.clone(), string(&copy.text));
             copies.push((format!("src/{target}"), (file, copy)));
@@ -1089,6 +1095,12 @@ impl Check {
         }
         let names: Vec<String> = given.iter().map(|g| format!("{}-given", g.name)).collect();
         let mut made = INVARIANTS.replace("GIVEN", &names.join(", "));
+        if given.iter().flat_map(|g| &g.invariants).any(|(_, clause)| clause.contains("-each")) {
+            made += "from RattleGenerated.Prelude use ℕ\n";
+        }
+        if given.iter().flat_map(|g| &g.invariants).any(|(_, clause)| clause.contains(ELEMENT)) {
+            made += &format!("from native.List use {ELEMENT}\n");
+        }
         for Given { of, name, invariants, measures } in given {
             let Entry { file, function, .. } = &self.entries[*of];
             // Rattle wants each loop named. One without an invariant gets one that says nothing.
