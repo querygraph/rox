@@ -39,6 +39,7 @@ Since then:
 - Rox is surer which type a name means (`loses_type`): a file that has the type itself means that one, two types of one name are both lost if each file that has one lost it, and `use Kind::*` only gives variants.
 - A bridge such as `impl<A: other::Alloc> Alloc for A` goes without taking `Alloc` along, if nothing here can have a value of a type with the other trait (`bridge.rs`). The conditions are strict: only the bridge names that library, no third crate names it or the trait, and it gives the trait only to its own types, pointers to them, or types that this crate never names.
 - With these, functions with an answer went from 53 to 221 of 457 in `bytes`, 22 to 63 of 68 in `slab`, 35 to 80 of 107 in `once_cell`, 0 to 85 of 137 in `either`, and 546 to 554 of 3,083 in `tokio`. `hashbrown` as published has 173 of 691. A copy with its own small `Allocator` trait has 609 of 697, since Rattle has no type without a fixed size, such as `NonNull<[u8]>`.
+- An `Index` by a range, such as `impl Index<Range<usize>> for Map`, goes without its type, if the type is the crate's own and has no `Deref`: `map[2..5]` then has no meaning, and can't get another. `K::eq(..)` with a parameter `K` means the trait of its bound, whatever other types lose. On top of the changed `hashbrown`, `indexmap` has 344 of 642 functions with an answer. The rest mostly needs its `Slice`, which has no fixed size.
 
 Before that: when the invariants of a function fail together, `trial.rs` finds which hold, and `num-traits` as published has 107 of 108 functions "safe if".
 

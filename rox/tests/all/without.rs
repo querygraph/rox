@@ -1028,3 +1028,51 @@ fn one_of_two_types_stays() {
     assert_eq!(of("pub struct Part(more::B);"), Ok(()));
     assert_eq!(of("pub struct Part(u8);"), Ok(()));
 }
+
+/// What is left out of one file, in which each `part` is lost.
+fn after(code: &str) -> Result<Lost, String> {
+    let code = text(code);
+    without_from(&[("lib.rs", &code[..])], &[("more".to_string(), vec![])], &[], Lost::default(), &|_| vec![]).map(|found| found.lost).map_err(|stop| stop.why)
+}
+
+/// `map[2..5]` has no meaning without its impl. So the type can stay, unless the index could turn into another, or go on to another type.
+#[test]
+fn an_index_by_a_range() {
+    let of = |index: &str, more: &str| {
+        let code = format!(
+            "pub struct Map<K>(K); impl<K> std::ops::Index<{index}> for Map<K> {{ type Output = more::Part; fn index(&self, i: {index}) -> &more::Part {{ loop {{}} }} }} {more} fn f() {{}}"
+        );
+        after(&code).is_ok_and(|lost| !lost.names.contains("Map") && !lost.imports.values().any(|each| each.items.contains("Map")))
+    };
+    for range in ["std::ops::Range<usize>", "std::ops::RangeFull", "(std::ops::Bound<usize>, std::ops::Bound<usize>)"] {
+        assert!(of(range, ""), "{range}");
+    }
+    // A bare number, or a reference, can turn into another index.
+    for index in ["usize", "&str", "std::ops::Range<i32>"] {
+        assert!(!of(index, ""), "{index}");
+    }
+    assert!(!of("std::ops::RangeFull", "impl<K> std::ops::Deref for Map<K> { type Target = [u8]; fn deref(&self) -> &[u8] { &[] } }"));
+    // Another type named `RangeFull`.
+    assert!(!of("RangeFull", "struct RangeFull;"));
+    // Only some of its values have it.
+    let some = "pub struct Map<K>(K); impl std::ops::Index<std::ops::RangeFull> for Map<u8> { type Output = more::Part; fn index(&self, i: std::ops::RangeFull) -> &more::Part { loop {} } }";
+    assert!(after(some).is_ok_and(|lost| lost.imports.values().any(|each| each.items.contains("Map"))));
+}
+
+/// `K::eq` with a parameter `K` means the trait of its bound, whatever other types lose.
+#[test]
+fn a_method_of_a_bound() {
+    let of = |call: &str, more: &str| {
+        let code = format!(
+            "pub struct Own; impl PartialEq<[u8]> for Own {{ fn eq(&self, o: &[u8]) -> bool {{ true }} }} fn same<K: Eq>(a: &K, b: &K) -> bool {{ {call} }} {more}"
+        );
+        let code = text(&code);
+        let refused = [("lib.rs".to_string(), "pub struct Own; impl P".len())];
+        let found = without_from(&[("lib.rs", &code[..])], &[], &refused, Lost::default(), &|_| vec![]).unwrap();
+        found.asides.is_empty()
+    };
+    assert!(of("K::eq(a, b)", ""));
+    assert!(!of("a.eq(b)", ""));
+    assert!(!of("K::eq(a, b)", "struct K;"));
+    assert!(!of("K::eq(a, b)", "trait Mine { fn eq(&self, o: &Self) -> bool; }"));
+}

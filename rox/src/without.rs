@@ -50,6 +50,9 @@ const BY_METHOD: [(&str, &[&str]); 6] = [
     ("IntoIterator", &["into_iter"]), ("FromIterator", &["from_iter"]), ("Extend", &["extend"]), ("Default", &["default"]),
     ("AsRef", &["as_ref"]), ("AsMut", &["as_mut"]),
 ];
+/// All the words that a type of the ranges of `std` can have. A bare number, or a reference, never turns into one.
+const RANGES: [&str; 13] =
+    ["Range", "RangeFrom", "RangeFull", "RangeInclusive", "RangeTo", "RangeToInclusive", "Bound", "usize", "ops", "core", "std", "::", ","];
 /// Those of them that take no `self`.
 const STATIC: [&str; 2] = ["from_iter", "default"];
 /// What a bare number is if nothing else decides. Without an impl for these, it could become what another impl is for.
@@ -1350,12 +1353,20 @@ impl<'a> Walk<'a> {
         let is_sure =
             is_plain && !(i > 2 && items[i - 3].is("$")) && !(i > 3 && items[i - 3].is("::") && !(items[i - 4].is_word() && !is_upper(word(&items[i - 4]))));
         let sure = is_sure.then_some(of);
-        self.lost.methods.contains(name)
-            || self.lost.given.loses(&self.lost.needed, sure, name)
+        (self.lost.methods.contains(name) || self.lost.given.loses(&self.lost.needed, sure, name)) && !self.is_of_a_bound(of, name)
             || self.lost.traits.values().any(|methods| methods.contains(name))
             || self.imports().any(|each| each.methods.contains(name))
             || self.lost.inside.methods.contains(name)
             || self.lost.own_methods.iter().chain(&self.lost.inside.own_methods).any(|(owner, method)| method == name && (!is_plain || owner == of))
+    }
+
+    /// Whether `of::name` is `T::eq` or the like, with a parameter `T`. That always means the trait of its bound, whatever types lose it.
+    fn is_of_a_bound(&self, of: &str, name: &str) -> bool {
+        let is_known = |from: &&str| ["std", "core", "alloc"].contains(from) || self.paths.is_own(from) || is_upper(from) && self.heard.types.has(from);
+        let is_parameter =
+            || is_upper(of) && of != "Self" && !self.heard.types.has(of) && self.imported(of).is_none() && self.heard.crates.iter().all(is_known);
+        let is_std = OPERATORS.iter().chain(&BY_METHOD).any(|(_, methods)| methods.contains(&name));
+        is_std && is_parameter() && !self.own.values().any(|methods| methods.contains(name))
     }
 
     /// Whether the word at `i` comes right after the name of another crate, which has no methods, as in `other::name`.
@@ -2022,6 +2033,12 @@ impl<'a> Walk<'a> {
                 }
                 return Ok(());
             }
+            if ["Index", "IndexMut"].iter().any(|name| path.last() == Some(name) && !self.own.contains_key(*name))
+                && self.is_index_by_range(parameters + 1, split_at, bounds, &of_generic)
+            {
+                self.lost.gone.extend(path.last().filter(|_| matters).map(|name| (name.to_string(), names[0].clone(), names[1].clone())));
+                return Ok(());
+            }
             // Nothing here can have a value of such a type, so nothing here could have used this impl. Another crate could.
             if (self.is_never_made(of, bounds) || self.is_bridge_for_others(item, of, bounds, &generic))
                 && let Some(name) = self.own_trait(&path)
@@ -2083,6 +2100,33 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether this is an `Index` by a range, for all values of a type of this file that doesn't hand on an index to another type.
+    /// Without it, `a[2..5]` has no meaning. An impl for some of the values, such as `Many<u8>`, could have settled which type a value has.
+    fn is_index_by_range(&self, start: usize, split_at: usize, bounds: usize, generic: &BTreeSet<&str>) -> bool {
+        let items = self.items;
+        let Some(open) = (start..split_at).find(|&i| items[i].is("<")) else { return false };
+        let is_range = |t: &Token| t.is_in(&RANGES) && !self.heard.types.made.contains_key(&t.text) || t.is_in(&["<", ">", "(", ")"]);
+        let name = word(&items[split_at + 1]);
+        let is_open = items[split_at + 2..bounds].iter().all(|t| t.is_in(&["<", ">", ","]) || t.text.starts_with('\'') || generic.contains(word(t)));
+        let is_deref = |items: &[Token]| items.windows(3).any(|w| w[0].is_in(&["Deref", "DerefMut"]) && w[1].is("for") && w[2].is(name));
+        // `Deref for $name` could be for this type as well.
+        let is_unclear = |items: &[Token]| items.windows(3).any(|w| w[0].is_in(&["Deref", "DerefMut"]) && w[1].is("for") && !w[2].is_word());
+        // `usize` alone is no range.
+        let has_range = || items[open + 1..split_at].iter().any(|t| t.text.starts_with("Range") || t.is("Bound"));
+        let is_own = || self.heard.types_in.get(self.file).is_some_and(|here| here.is_sure(name)) || self.is_own_type(name);
+        let hands_on = || self.read.iter().any(|(_, items)| is_deref(items) || is_unclear(items));
+        items[open + 1..split_at].iter().all(is_range) && has_range() && is_open && is_own() && !hands_on()
+    }
+
+    /// Whether this name means a type of this crate here, whatever other crates have.
+    fn is_own_type(&self, name: &str) -> bool {
+        let types = &self.heard.types;
+        match self.imported(name) {
+            None => types.is_sure(name),
+            Some((from, source)) => self.paths.is_own(from) && source == name && types.made.contains_key(name) && !types.other.contains(name),
+        }
     }
 
     /// Whether an impl is a bridge from a lost trait of another crate, and nothing here can have a value of a type that has that trait.
