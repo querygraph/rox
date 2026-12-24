@@ -43,6 +43,8 @@ export async function run() {
   assert.equal(await title('first'), '$(verified-filled) Toy: yes', 'a write of the same text dropped the verdict')
   await fs.writeFile(file, doc.getText() + 'fourth = yes\n')
   await until(async () => /Verify first/.test(await title('first')), 'a stale verdict stayed')
+  // VS Code can miss a write, which isn't the core's doing. So ask it to read the file again.
+  await execute('workbench.action.files.revert')
   await until(() => doc.getText().includes('fourth'), 'the editor did not read the file again')
 
   await check('second')

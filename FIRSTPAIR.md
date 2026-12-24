@@ -41,4 +41,5 @@ Then commit and push what that changed in First Pair, which deploys it. Compare 
 
 ## Published editions
 
+- **0.2.1-44452d2c**, 2026-12-23: sends readers to the latest release instead of naming one, and warns about 0.2.0. It has 21 pages. First Pair published it in [43f16e5](https://github.com/firstpair/firstpair/commit/43f16e5). The public PDF and EPUB matched the build.
 - **0.2.0-7c151140**, 2026-12-23: the first edition, with [Rox 0.2.0](https://github.com/querygraph/rox/releases/tag/v0.2.0). It has 21 pages and 15 chapters. First Pair published it in [d50aeee](https://github.com/firstpair/firstpair/commit/d50aeee). The public PDF and EPUB matched the build.
