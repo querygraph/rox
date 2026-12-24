@@ -93,7 +93,7 @@ To make the VSIX yourself, run `npm ci` in `editors` and then `node editors/vsco
 You need Docker and a Rust toolchain. Install Rox, and then run `rox setup` once:
 
 ```
-cargo install --git https://github.com/querygraph/rox --tag v0.2.1 rox
+cargo install --git https://github.com/querygraph/rox rox
 rox setup
 ```
 

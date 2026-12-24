@@ -75,22 +75,26 @@ The prover works on x86-64 processors. On a Mac with an Apple chip, Docker has t
 
 ## With VS Code
 
-Download the VSIX for your machine from [the latest release](https://github.com/querygraph/rox/releases/latest):
+Download the VSIX for your machine from [the latest release](https://github.com/querygraph/rox/releases/latest). Its name ends in one of these:
 
 | File | For |
 |---|---|
-| `rox-0.2.1-darwin-x64.vsix` | Intel Macs |
-| `rox-0.2.1-linux-x64.vsix` | x86-64 Linux |
-| `rox-0.2.1-darwin-arm64.vsix` | Apple chips: experimental, untested |
+| `darwin-x64.vsix` | Intel Macs |
+| `linux-x64.vsix` | x86-64 Linux |
+| `darwin-arm64.vsix` | Apple chips: experimental, untested |
 
 In VS Code, open the Extensions view, choose **Install from VSIX…** in its **…** menu, and pick the file. The `rox` command is inside, so there is nothing more to install.
+
+If you already have Rox, get the latest version the same way. Version 0.2.0 can say "safe" or "never panics" when that is wrong, so check again what it told you.
 
 ## With only the command
 
 ```sh
-cargo install --git https://github.com/querygraph/rox --tag v0.2.1 rox
+cargo install --git https://github.com/querygraph/rox rox
 rox setup
 ```
+
+The first line builds the latest source. Run it again with `--force` to update.
 
 `rox setup` downloads the prover once, 158 MB, and checks that it is the right file. Docker unpacks it. Then Rox has it prove one small function, to see whether that works on your machine. From then on, checking a file needs no network.
 
