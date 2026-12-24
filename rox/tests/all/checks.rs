@@ -402,3 +402,15 @@ fn a_borrow_that_a_header_is_blamed_for() {
     let always = |text: &str| if text.contains("fn a") { no(vec![problem("a borrowed value doesn't live long enough", "src/file.rs", 1, 17)]) } else { yes() };
     assert_eq!(safe(&report(code, false, always, |_| yes())), ["unknown", "yes, if"]);
 }
+
+/// A name that Rattle keeps for itself costs its own file the marks, and no type its derives.
+#[test]
+fn a_name_that_rattle_keeps_for_itself() {
+    let answer = |text: &str| {
+        let is_marked = text.contains("#![total(derives)]") || text.contains("#[never_panics]");
+        if is_marked { no(vec![problem("`ensures` is a keyword in a `.rt` file, so it can't be a name", "src/lib.rt", 2, 4)]) } else { yes() }
+    };
+    let found = report("#[derive(Clone)] struct T;\ntrait R { fn ensures(); }\nfn f() {}\n", false, |_| yes(), answer);
+    assert_eq!((safe(&found), found.builds), (vec!["yes"], 2));
+    assert!(found.notes.iter().any(|note| note.contains("`ensures` is a keyword")), "{:?}", found.notes);
+}

@@ -1555,6 +1555,10 @@ impl Check {
     /// Learn from code that Rattle refused before it proved anything.
     fn learn_refusal(&mut self, problem: &Problem, file: usize, offset: usize, owner: Option<usize>) {
         let of_cfg = problem.message.contains("cfg");
+        // A word of Rattle's own used as a name, which no mark on a type could help.
+        if problem.message.contains("is a keyword in a `.rt` file") {
+            return self.no_marks(file, problem);
+        }
         if let Some(key) = owner {
             let kept = (0..self.entries[key].rules.len()).any(|i| !self.dropped.contains(&(key, i)));
             if offset <= self.entries[key].function.body && kept {

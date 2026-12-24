@@ -169,7 +169,7 @@ Two crates are built each time. One is the author's files as they are, which dec
 
 - A `.rs` file can't hold a contract or a mark. A `.rt` file with `#![dialect(Rust)]` can, and is otherwise the same language, but it has no `cfg` except `cfg(test)`.
 - Mark functions one at a time. The crate-wide `#![never_panics]` also marks closures, whose clauses need the body rewritten, and refuses pattern parameters.
-- `#![total(derives)]` covers derived impls, and `#[partial]` opts a type out. But a type with no derive takes no mark, and one that holds itself then needs a size for its drop. So Rox falls back to `#[never_panics]` on each type with a derive. That mark in turn refuses a type with a macro's derive, such as `Debug`.
+- `#![total(derives)]` covers derived impls, and `#[partial]` opts a type out. But a type with no derive takes no mark, and one that holds itself then needs a size for its drop. So Rox falls back to `#[never_panics]` on each type with a derive. That mark in turn refuses a type with a macro's derive, such as `Debug`. A type marked with both `#[partial]` and `#[never_panics]` is refused in the same way, so a type that holds itself still loses its `==`. A name that is a keyword of Rattle, such as a trait's `ensures`, no longer sets off that fallback: in Sail's `sail-plan-core` it had cost 88 types their `==`, and 208 functions in place of 168 of 266 now never panic.
 - A record of invariants must name each loop. A loop without one gets `λ now. ⊤`.
 - A measure sees through references, so it has no `.now` after a variable.
 - Constants that call another crate's `const fn` need `const_eval = True` in the build file.
