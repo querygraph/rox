@@ -7,6 +7,7 @@ use crate::rules::sha256;
 use crate::scripts::SET;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -94,6 +95,7 @@ pub struct Report {
     /// The same for each file that a build script wrote and an `include!` brought in. They aren't part of the crate as it is published.
     #[serde(skip_serializing_if = "Map::is_empty")]
     pub generated: Map<String, Value>,
+    pub uses: BTreeSet<Used>,
     pub functions: Vec<Verdict>,
     /// Places that Rattle or Rox can't read.
     pub refused: Vec<Place>,
@@ -105,6 +107,20 @@ pub struct Report {
     #[serde(skip)]
     pub left_out: Vec<Place>,
     pub builds: usize,
+}
+
+/// A crate that the checked one uses, itself or through others. An answer holds with the crates that are listed, and may not with others.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct Used {
+    pub name: String,
+    pub version: String,
+    /// `crates.io`, `registry` for another one, `git`, or `path` for a folder. Not where that is, which can be private.
+    pub source: &'static str,
+    /// Whether its folder has the record of `rox roxify`. Without one, a crate from elsewhere than crates.io can be changed all the same.
+    pub changed: bool,
+    /// What the lock file has for its archive. A folder and a git repository have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<String>,
 }
 
 /// The SHA-256 of this program, or nothing if it can't read itself.
@@ -127,6 +143,7 @@ impl Report {
             program: program(),
             workspace: Map::new(),
             generated: Map::new(),
+            uses: BTreeSet::new(),
             functions: vec![],
             refused: vec![],
             notes: vec![],

@@ -191,6 +191,7 @@ impl Check {
         let fields = rules::structs(files.iter().map(|f| f.text.as_slice()));
         let mut report = Report::new(of.folder.to_string_lossy().into_owned(), &of.features, digests(of.texts()));
         report.generated = digests(&of.generated);
+        report.uses = of.packages();
         let (mut entries, mut firsts) = (vec![], vec![]);
         for (i, file) in files.iter().enumerate() {
             firsts.push(entries.len());

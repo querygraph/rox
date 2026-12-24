@@ -4,9 +4,10 @@ use crate::{Folder, no, panics, problem, safe, yes};
 use rox::cargo::uses_others;
 use rox::check::{check, digests};
 use rox::file::outline;
-use rox::krate::{Visible, find, named};
+use rox::krate::{Crate, Visible, find, named};
 use rox::rattle::{Crates, place};
 use rox::source::get;
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -222,4 +223,33 @@ fn a_crate_can_be_named_and_is_as_the_project_uses_it() {
     let beside: Vec<&str> = found.beside_only(of).map(|(name, _)| name.as_str()).collect();
     assert!(beside.contains(&"../Cargo.toml") && beside.contains(&"../Cargo.lock"), "{beside:?}");
     assert!(!beside.iter().any(|name| name.contains("low")), "{beside:?}");
+}
+
+/// Answers can hold only with a changed copy of another crate, so a report lists what the checked one uses.
+#[test]
+fn a_report_lists_the_crates_below() {
+    let top = Folder::default();
+    let sum = "ab".repeat(32);
+    top.write("app/vendor/far/src/lib.rs", "pub fn a() {}");
+    top.write("app/vendor/far/Cargo.toml", "[package]\nname = \"far\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    top.write("app/vendor/far/.cargo-checksum.json", &format!("{{\"files\": {{}}, \"package\": \"{sum}\"}}"));
+    top.write("app/.cargo/config.toml", "[source.crates-io]\nreplace-with = \"here\"\n[source.here]\ndirectory = \"vendor\"\n");
+    package(&top, "low", "pub fn a() {}", "");
+    top.write("low/ROXIFIED.md", "");
+    package(&top, "middle", "pub fn a() {}", LOW);
+    let app = package(&top, "app", "pub fn a() {}", "far = \"0.1\"\nmiddle = { path = \"../middle\" }");
+    lock(&app);
+    let found = Arc::new(find(&app, &Default::default()).unwrap());
+    let uses = |of: &Arc<Crate>| {
+        let build = |crates: &Crates| Ok(crates.keys().map(|name| (name.clone(), yes())).collect());
+        let report = serde_json::to_value(check(of.clone(), &build, false, false).unwrap()).unwrap();
+        report["uses"].clone()
+    };
+    let low = json!({"name": "low", "version": "0.1.0", "source": "path", "changed": true});
+    let far = json!({"name": "far", "version": "0.1.0", "source": "crates.io", "changed": false, "checksum": sum});
+    let middle = json!({"name": "middle", "version": "0.1.0", "source": "path", "changed": false});
+    assert_eq!(uses(&found), json!([far, low, middle]));
+    let all = found.closure();
+    assert_eq!(uses(named(&all, "middle", |c| &c.name).unwrap()), json!([low]), "only its own, and not the project's");
+    assert_eq!(uses(named(&all, "low", |c| &c.name).unwrap()), json!([]));
 }

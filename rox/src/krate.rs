@@ -4,6 +4,7 @@ use crate::conditions::{settled, unwrapped};
 use crate::expand::{laid_out, opened};
 use crate::needing;
 use crate::pinned::written_out;
+use crate::report::Used;
 use crate::scripts::{self, included};
 use crate::source::{Text, Token, before, blank, closing, first_word, get, is_import, put, says, string, text, tokens};
 use crate::without::parts;
@@ -32,6 +33,8 @@ pub struct Crate {
     pub features: Vec<String>,
     /// With its version, if it is a dependency.
     pub name: String,
+    /// Which one it is and where it comes from, if it is a dependency.
+    pub package: Option<Used>,
     /// The name that code uses for it, if it is a dependency.
     pub library: String,
     /// The other crates that it uses, by the name that it has for each.
@@ -153,6 +156,18 @@ impl Crate {
             }
         }
         found
+    }
+
+    /// What a report says of each crate in `closure`. Two that differ only in where they come from are both there.
+    pub fn packages(&self) -> BTreeSet<Used> {
+        let (mut seen, mut waiting): (Vec<&Arc<Crate>>, Vec<_>) = (vec![], self.uses.iter().map(|(_, c)| c).collect());
+        while let Some(each) = waiting.pop() {
+            if !seen.iter().any(|c| Arc::ptr_eq(c, each)) {
+                waiting.extend(each.uses.iter().map(|(_, c)| c));
+                seen.push(each);
+            }
+        }
+        seen.into_iter().filter_map(|c| c.package.clone()).collect()
     }
 
     /// What is beside this project, without the files of one crate that it uses.
@@ -358,7 +373,7 @@ fn used(i: usize, all: &[cargo::Found], visible: &Visible, made: &mut Vec<(usize
         return Ok(there.clone());
     }
     let found = &all[i];
-    let about = Crate { name: found.name.clone(), unread: found.unread.clone(), ..Crate::default() };
+    let about = Crate { name: found.name.clone(), package: Some(found.package.clone()), unread: found.unread.clone(), ..Crate::default() };
     let made_one = if let Some(root) = &found.root {
         let mut one = Crate {
             edition: found.edition.clone(),
@@ -367,6 +382,7 @@ fn used(i: usize, all: &[cargo::Found], visible: &Visible, made: &mut Vec<(usize
             out: found.said.as_ref().map(|said| said.out.clone()),
             library: found.library.clone().unwrap_or_default(),
             name: about.name,
+            package: about.package,
             unread: about.unread,
             ..placed(root)
         };

@@ -5,6 +5,7 @@
 use crate::Unavailable;
 use crate::conditions::TARGET;
 use crate::krate::resolve;
+use crate::report::Used;
 use crate::scripts::{SET, Said};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ use std::process::Command;
 #[derive(Debug)]
 pub struct Found {
     pub name: String,
+    pub package: Used,
     pub library: Option<String>,
     pub root: Option<PathBuf>,
     pub edition: String,
@@ -67,7 +69,9 @@ pub fn packages(manifest: &Path, said: &BTreeMap<String, Said>) -> Result<(Vec<F
     let data: Value = serde_json::from_slice(&done.stdout).map_err(|_| odd())?;
     let packages = data["packages"].as_array().ok_or_else(odd)?;
     let top = packages.iter().find(|p| resolve(Path::new(text(&p["manifest_path"]))) == resolve(manifest)).ok_or_else(odd)?;
-    let mut graph = Graph { data: &data, said, found: vec![], ids: vec![], libraries: vec![] };
+    let lock = std::fs::read_to_string(Path::new(text(&data["workspace_root"])).join("Cargo.lock")).unwrap_or_default();
+    let lock = lock.parse().map_err(|_| odd())?;
+    let mut graph = Graph { data: &data, said, lock, found: vec![], ids: vec![], libraries: vec![] };
     graph.visit(text(&top["id"])).ok_or_else(odd)?;
     Ok((graph.found, PathBuf::from(text(&data["workspace_root"]))))
 }
@@ -80,8 +84,19 @@ fn list(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
+/// Where a package comes from, without its address.
+fn kind(source: &str) -> &'static str {
+    match source {
+        "" => "path",
+        "registry+https://github.com/rust-lang/crates.io-index" | "sparse+https://index.crates.io/" => "crates.io",
+        _ if source.starts_with("git+") => "git",
+        _ => "registry",
+    }
+}
+
 struct Graph<'a> {
     data: &'a Value,
+    lock: toml::Table,
     said: &'a BTreeMap<String, Said>,
     found: Vec<Found>,
     /// The id of each one in `found`.
@@ -91,6 +106,14 @@ struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
+    /// What the lock file has for the archive of a package.
+    fn checksum(&self, package: &Value) -> Option<String> {
+        let mut all = self.lock.get("package")?.as_array()?.iter();
+        let is_it = |each: &toml::Value, key: &str| each.get(key).and_then(|v| v.as_str()) == package[key].as_str();
+        let found = all.find(|each| ["name", "version", "source"].iter().all(|key| is_it(each, key)))?;
+        Some(found.get("checksum")?.as_str()?.to_string())
+    }
+
     fn visit(&mut self, id: &'a str) -> Option<usize> {
         if let Some(there) = self.ids.iter().position(|i| *i == id) {
             return Some(there);
@@ -101,7 +124,15 @@ impl<'a> Graph<'a> {
         // The last target of a kind, as there is only one library.
         let target = |kind: &str| list(&package["targets"]).filter(|t| list(&t["kind"]).any(|k| k == kind)).last();
         let folder = Path::new(text(&package["manifest_path"])).parent()?.to_path_buf();
-        let copy = if folder.join(crate::roxify::RECORD).exists() { " (roxified)" } else { "" };
+        let changed = folder.join(crate::roxify::RECORD).exists();
+        let copy = if changed { " (roxified)" } else { "" };
+        let about = Used {
+            name: text(&package["name"]).to_string(),
+            version: text(&package["version"]).to_string(),
+            source: kind(text(&package["source"])),
+            changed,
+            checksum: self.checksum(package),
+        };
         let name = format!("{} {}{copy}", text(&package["name"]), text(&package["version"]));
         let library = target("lib").or(target("rlib"));
         let mut unread = String::new();
@@ -131,6 +162,7 @@ impl<'a> Graph<'a> {
         self.ids.push(id);
         self.found.push(Found {
             name: name.clone(),
+            package: about,
             library: called,
             root: library.map(|l| PathBuf::from(text(&l["src_path"]))),
             edition: text(&package["edition"]).to_string(),
