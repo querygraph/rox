@@ -343,8 +343,31 @@ fn derived_for(items: &[Token], at: usize) -> Option<usize> {
     Some(kind + 1).filter(|&i| i < items.len())
 }
 
+/// Whether the macro around the impl at `at` can be given the name of a lost trait.
+fn can_be_given(files: &[&[Token]], items: &[Token], at: usize, end: usize, gone: &Gone) -> bool {
+    let around = (0..at).filter(|&i| says(items, i, &["macro_rules", "!"]) && i + 3 < items.len() && closing(items, i + 3) > at);
+    // Another crate can call an exported one. The words before a macro include its attributes.
+    let is_exported = |i: usize| items[..i].iter().rev().take_while(|t| !t.is_in(&[";", "}"])).any(|t| t.is("macro_export"));
+    // `[<As $name>]` puts a name together.
+    let is_glued = (at..end).any(|i| items[i].is("[") && is(items, i + 1, "<"));
+    let around: Vec<usize> = around.collect();
+    if around.is_empty() || is_glued || around.into_iter().any(is_exported) || gone.iter().any(|(name, ..)| name == "$") {
+        return true;
+    }
+    let words = given(files, items, at);
+    gone.iter().any(|(name, ..)| words.contains(name))
+}
+
 /// The types that lack the trait of this impl once others lack what is `gone`. `None` if it needs none of that.
-fn lacking(items: &[Token], at: usize, end: usize, head: &Header, gone: &Gone, given: &Given) -> Option<BTreeSet<String>> {
+fn lacking(
+    items: &[Token],
+    at: usize,
+    end: usize,
+    head: &Header,
+    gone: &Gone,
+    given: &Given,
+    is_filled_with_lost: &dyn Fn() -> bool,
+) -> Option<BTreeSet<String>> {
     let of = given.type_at(items, head.type_at, head.bounds, &head.generic);
     let is_plain =
         |name: &str| items[head.type_at..head.bounds].iter().filter(|t| !t.is_in(&["&", "&&", "mut"]) && !t.text.starts_with('\'')).map(word).eq([name]);
@@ -363,8 +386,8 @@ fn lacking(items: &[Token], at: usize, end: usize, head: &Header, gone: &Gone, g
             continue;
         }
         let types = found.get_or_insert_with(BTreeSet::new);
-        // In a macro, `T: $of` can be any.
-        if items[i].is("$") {
+        // In a macro, `T: $of` can be any that its calls give.
+        if items[i].is("$") && is_filled_with_lost() {
             types.insert(ANY.to_string());
         }
         let gets = if is(items, i + 1, "<") { given.type_at(items, i + 2, end, &head.generic) } else { ANY.to_string() };
@@ -418,7 +441,7 @@ pub fn needing(files: &[&[Token]], gone: &mut Gone, of: &Given) -> Needed {
                 } else if items[at].is("impl") {
                     let Some(block) = body_or_end(items, at).filter(|&b| items[b].is("{")) else { continue };
                     let head = header(items, at, block);
-                    let Some(types) = lacking(items, at, block, &head, gone, of) else { continue };
+                    let Some(types) = lacking(items, at, block, &head, gone, of, &|| can_be_given(files, items, at, block, gone)) else { continue };
                     // A macro can be given the name of the trait or of a method.
                     let is_given = |i: usize| items[i].is("$") && (items[i - 1].is_in(&["fn", "const", ">", "impl", "::"]));
                     let is_filled = of.methods.iter().any(|(by, name)| Some(by.as_str()) == head.of_trait && name == "$");

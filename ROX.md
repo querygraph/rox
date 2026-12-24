@@ -35,6 +35,10 @@ Since then:
 - The time limit of a step counts the clock, not the work. Another prover on the same machine can make a crate such as `bytes` run out of time, and Rox then remembers that for a day. Run one at a time when the answer matters.
 - `rox setup` and **Check Setup** have the prover prove a small function. The editor can also list a whole file and open an example.
 - A run in the prover that takes over 900 seconds ends with all its processes. Before, the rest went on and kept the lock, and the wait for a turn counted too.
+- Several rules now cost less. An impl of `AsRef` or `AsMut` loses only its calls, and nothing if its type is lost anyway. A method that Rattle asks to delete, since it overrides a ready-made one, goes by itself; the answer then says that it assumes that both do the same. A macro's `T: $of` counts as a lost trait only if a call can pass one.
+- Rox is surer which type a name means (`loses_type`): a file that has the type itself means that one, two types of one name are both lost if each file that has one lost it, and `use Kind::*` only gives variants.
+- A bridge such as `impl<A: other::Alloc> Alloc for A` goes without taking `Alloc` along, if nothing here can have a value of a type with the other trait (`bridge.rs`). The conditions are strict: only the bridge names that library, no third crate names it or the trait, and it gives the trait only to its own types, pointers to them, or types that this crate never names.
+- With these, functions with an answer went from 53 to 221 of 457 in `bytes`, 22 to 63 of 68 in `slab`, 35 to 80 of 107 in `once_cell`, 0 to 85 of 137 in `either`, and 546 to 554 of 3,083 in `tokio`. `hashbrown` as published has 173 of 691. A copy with its own small `Allocator` trait has 609 of 697, since Rattle has no type without a fixed size, such as `NonNull<[u8]>`.
 
 Before that: when the invariants of a function fail together, `trial.rs` finds which hold, and `num-traits` as published has 107 of 108 functions "safe if".
 
@@ -64,7 +68,7 @@ The same day the user chose to port Rox from Python to Rust, one part at a time 
 
 The port is done, and there is no Python left here. Write tools in Rust, editor code in TypeScript, and the rest in shell. The user has since said "TypeScript everywhere, no JavaScript". VS Code loads what `tsc` makes of it, and nobody commits that.
 
-The core and COMMON.md live here. The Vox session owns Vox's adapter and a hashed copy of the core, on its branch `shared-editor`. Neither session edits the other's repository, so send changes as text or a patch.
+The core and COMMON.md live in the grotto repository, and change there by pull request. `editors/core` here is still a full copy; it should become a hashed one, as Vox has. The Vox session owns Vox's adapter. Neither session edits the other's repository, so send changes as text or a patch.
 
 ## Where it stands
 

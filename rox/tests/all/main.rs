@@ -1,6 +1,7 @@
 //! The tests that need no prover. `rox-dev confirm` asks real Rattle.
 
 mod answers;
+mod bridge;
 mod cargo;
 mod checks;
 mod examples;

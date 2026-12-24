@@ -20,6 +20,25 @@
   "This assumes that `joined`, `first` and `unsafe_after` are safe, which Rox couldn't confirm.",
   "There is unsafe code in this crate. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],
+ "chain.rs": [
+  "chain.rs low: safe yes, panics never",
+  "  rule 3 no: ensures result > 10",
+  "  line 3: Rox can't prove this rule",
+  "chain.rs near: safe yes, panics never",
+  "  rule 8 no: ensures result > 10",
+  "  line 8: Rox can't prove this rule",
+  "chain.rs far: safe yes, panics never",
+  "  rule 13 no: ensures result > 10",
+  "  line 13: Rox can't prove this rule",
+  "chain.rs relies: safe yes, panics may",
+  "  rule 18 no: panics only when false",
+  "  line 20: the subtraction may go below zero",
+  "  line 20: may divide by zero",
+  "chain.rs high: safe yes, panics never",
+  "  rule 23 yes: ensures result > 3",
+  "chain.rs good: safe yes, panics never",
+  "  rule 28 yes: ensures result > 2"
+ ],
  "each.rs": [
   "each.rs all_small: safe yes, if, panics never",
   "  rule 3 yes: ensures result ==> forall|i| i < items.len() ==> items[i] <= limit",

@@ -937,3 +937,94 @@ fn an_impl_for_a_type_that_is_never_made() {
     assert!(!of("mod fmt;", "fmt::DebugSet<'_, '_>", ""));
     assert!(!of("use std::fmt;", "fmt::DebugMap<'_, '_>", ""));
 }
+
+/// `AsRef` matters only through `as_ref`, so the type can stay without its impl.
+#[test]
+fn an_impl_of_as_ref() {
+    let found = left("struct A; §impl AsRef<str> for A { fn as_ref(&self) -> &str { x() } } fn f(a: A) {} fn g(a: A) { a.as_ref(); }").unwrap();
+    assert_eq!(found, "struct A; fn f(a: A) {} fn g(a: A) { a.as_ref(); } -g");
+}
+
+/// Rattle asks to delete a method that its trait has ready-made. It goes by itself, with each call of that name.
+#[test]
+fn an_override_goes_by_itself() {
+    let of = |code: &str, is_override: bool| {
+        let at = code.chars().position(|c| c == '§').unwrap();
+        let code = code.replace('§', "");
+        let place = ("a.rs".to_string(), at);
+        let before = Lost { overrides: is_override.then(|| place.clone()).into_iter().collect(), ..Lost::default() };
+        let found = without_from(&[("a.rs", &text(&code))], &[], &[place], before, &|_| vec![]).unwrap();
+        let has = |name: &str| {
+            let at = code.find(&format!("fn {name}(")).unwrap() + 3;
+            !found.asides.contains(&("a.rs".to_string(), at)) && !found.cuts.iter().flat_map(|(_, cuts)| cuts).any(|(from, to)| (*from..*to).contains(&at))
+        };
+        ["clone", "clone_from", "takes", "calls", "path"].into_iter().filter(|name| has(name)).collect::<Vec<_>>().join(" ")
+    };
+    let code = "struct A; impl Clone for A { fn clone(&self) -> A { A } §#[inline] fn clone_from(&mut self, o: &A) {} } \
+                fn takes(a: A) {} fn calls(a: &mut A, b: &A) { a.clone_from(b) } fn path(a: &mut A, b: &A) { Clone::clone_from(a, b) }";
+    assert_eq!(of(code, true), "clone takes");
+    // Anything else that Rattle refuses there takes the impl along, and with it the type.
+    assert_eq!(of(code, false), "");
+}
+
+/// Two modules can each have a type of one name. An impl of `==` between a slice and one of them can go once both are lost.
+#[test]
+fn two_types_of_one_name() {
+    let of = |second: &str| {
+        let one =
+            |more: &str| format!("pub struct Part<T>(more::{more}, T); impl<T> PartialEq<Part<T>> for [T] {{ fn eq(&self, o: &Part<T>) -> bool {{ true }} }}");
+        let files = [("lib.rs", "mod a; mod b; fn f() {}".to_string()), ("a.rs", one("A")), ("b.rs", second.replace("ONE", &one("B")))];
+        let texts: Vec<_> = files.iter().map(|(name, code)| (*name, text(code))).collect();
+        let texts: Vec<(&str, &[char])> = texts.iter().map(|(name, text)| (*name, text.as_slice())).collect();
+        without_from(&texts, &[("more".to_string(), vec![])], &[], Lost::default(), &|_| vec![])
+            .map(|found| found.cuts.iter().filter(|(_, cuts)| !cuts.is_empty()).count())
+            .map_err(|stop| stop.why)
+    };
+    assert_eq!(of("ONE"), Ok(2));
+    // The other stays, but this file surely means its own.
+    assert_eq!(of("pub struct Part<T>(T);"), Ok(1));
+    // Here the name can stand for something else.
+    assert!(of("ONE pub type Part = u8;").is_err());
+}
+
+/// `use Kind::*` gives variants, so it can't hide what a lost type is. `use other::*` could.
+#[test]
+fn a_star_of_an_enum() {
+    let of = |from: &str| {
+        let code = text(&format!(
+            "use {from}::*; enum Kind {{ A }} struct Many(more::Lost); impl<const N: usize> TryFrom<Many> for [u8; N] {{ type Error = Many; fn try_from(m: Many) -> Result<[u8; N], Many> {{ Err(m) }} }} fn f() {{}}"
+        ));
+        without_from(&[("lib.rs", &code[..])], &[("more".to_string(), vec![])], &[], Lost::default(), &|_| vec![]).map(|_| ()).map_err(|stop| stop.why)
+    };
+    assert_eq!(of("Kind"), Ok(()));
+    assert!(of("other").is_err());
+}
+
+/// A file that has a type of its own means that one, even if another file has the standard library's by the same name.
+#[test]
+fn a_type_of_this_very_file() {
+    let of = |file: &str| {
+        let texts =
+            [("lib.rs", text("mod a; mod b; fn f(p: &P) { p.as_ref(); }")), ("a.rs", text(file)), ("b.rs", text("use std::net::Stream; fn g(s: &Stream) {}"))];
+        let texts: Vec<(&str, &[char])> = texts.iter().map(|(name, text)| (*name, text.as_slice())).collect();
+        let found = without_from(&texts, &[("more".to_string(), vec![])], &[], Lost::default(), &|_| vec![]).unwrap();
+        found.lost.methods.contains("as_ref")
+    };
+    let one = "pub struct Stream(more::Lost); impl AsRef<Stream> for Stream { fn as_ref(&self) -> &Stream { self } }";
+    assert!(!of(one));
+    assert!(of(&format!("#[cfg(windows)] use std::net::Stream; {one}")));
+}
+
+/// A third file means one of two types by a name, and only one of them is lost.
+#[test]
+fn one_of_two_types_stays() {
+    let of = |second: &str| {
+        let third = "use crate::b::Part; impl PartialEq<Part> for [u8] { fn eq(&self, o: &Part) -> bool { true } }";
+        let files = [("lib.rs", "mod a; mod b; mod c; fn f() {}"), ("a.rs", "pub struct Part(more::A);"), ("b.rs", second), ("c.rs", third)]
+            .map(|(name, code)| (name, text(code)));
+        let files: Vec<(&str, &[char])> = files.iter().map(|(name, text)| (*name, text.as_slice())).collect();
+        without_from(&files, &[("more".to_string(), vec![])], &[], Lost::default(), &|_| vec![]).map(|_| ()).map_err(|stop| stop.why)
+    };
+    assert_eq!(of("pub struct Part(more::B);"), Ok(()));
+    assert_eq!(of("pub struct Part(u8);"), Ok(()));
+}

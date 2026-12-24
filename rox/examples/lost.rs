@@ -38,7 +38,7 @@ fn main() {
             Some((file.to_string(), start + text[start..].iter().take_while(|c| c.is_whitespace()).count() + 4))
         })
         .collect();
-    match without_from(&files, &missing, &refused, Lost::default(), &|name| rox::source::get(&of.uses, name).map(rox::check::own_sources).unwrap_or_default()) {
+    match without_from(&files, &missing, &refused, Lost::default(), &|name| rox::source::get(&of.uses, name).map(rox::check::sources).unwrap_or_default()) {
         Ok(found) => {
             let total: usize = files.iter().map(|(_, t)| t.len()).sum();
             let cut: usize = found.cuts.iter().flat_map(|(_, c)| c).map(|(a, b)| b - a).sum();

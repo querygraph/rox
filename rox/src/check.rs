@@ -108,6 +108,8 @@ pub struct Check {
     settled: BTreeSet<usize>,
     /// Each place outside a body that Rattle can't read, by its file and offset.
     unread: Vec<(String, usize)>,
+    /// Those of them where Rattle asks to delete a method, since its trait has one ready-made.
+    overrides: BTreeSet<(String, usize)>,
     /// The plain copy that Rattle took, and the marked one if it did.
     proved: Option<[Arc<Package>; 2]>,
     files: Vec<File>,
@@ -166,6 +168,11 @@ pub struct Check {
 
 type Copies = Vec<(String, (usize, Copy))>;
 type Verdictless = BTreeMap<String, Arc<Package>>;
+/// How Rattle asks to delete a method, since its trait has one ready-made that nothing may replace.
+const OVERRIDE: &str = "delete this override";
+/// How a note begins that says what the rest then assumes.
+const OVERRIDES: &str = "This also assumes that a method does the same as the ready-made one that it replaces: ";
+
 const PLAIN: usize = 0;
 const MARKED: usize = 1;
 
@@ -221,6 +228,7 @@ impl Check {
             absent: vec![],
             settled: BTreeSet::new(),
             unread: vec![],
+            overrides: BTreeSet::new(),
             proved: None,
             open: BTreeSet::new(),
             dropped: BTreeSet::new(),
@@ -385,7 +393,25 @@ impl Check {
         }
         let are = if found.len() == 1 { "is" } else { "are" };
         self.note(format!("This assumes that {} {are} safe, which Rox couldn't confirm.", list(found.iter().map(|each| &each.id))));
+        self.say_overrides();
         self.report.aside = found;
+    }
+
+    /// Code can reach an override without a call by its name, as `sum` goes through `fold`. Rattle goes by the ready-made method there.
+    fn say_overrides(&mut self) {
+        let own = self.overrides.iter().filter_map(|(file, at)| {
+            let entries = self.entries.iter().filter(|e| self.files[e.file].name == *file && e.function.end > *at);
+            entries.min_by_key(|e| e.function.end).map(|e| e.verdict.id.clone())
+        });
+        let names: BTreeSet<String> = own.collect();
+        let of_others = self.others.iter().filter(|(_, each)| each.report.notes.iter().any(|note| note.starts_with(OVERRIDES))).map(|(name, _)| name.clone());
+        let of_others: Vec<String> = of_others.collect();
+        if !names.is_empty() {
+            self.note(format!("{OVERRIDES}{}.", list(names)));
+        }
+        if !of_others.is_empty() {
+            self.note(format!("{OVERRIDES}some in {}.", list(of_others)));
+        }
     }
 
     /// Check the crates that this one uses, those that don't use each other at once. False if we can't go on.
@@ -481,7 +507,7 @@ impl Check {
 
     /// Work out afresh what to leave out. If we can't, say where and why, and change nothing.
     fn leave_out(&mut self, names: &str) -> Result<(), (Place, String)> {
-        let mut before = Lost { given: self.of.gives().into(), ..Lost::default() };
+        let mut before = Lost { given: self.of.gives().into(), overrides: self.overrides.clone(), ..Lost::default() };
         for lost in self.uses().iter().filter_map(|c| c.lost.as_ref()).map(Lost::passed_on) {
             before.methods.extend(lost.methods);
             for (name, methods) in lost.traits {
@@ -500,7 +526,7 @@ impl Check {
         // A macro can name a module, so we look in every file that is there, and not only in those we know of.
         let missing: Vec<(String, Vec<Source>)> = self.absent.iter().map(|(name, each)| (name.clone(), sources(each))).collect();
         let files: Vec<(&str, &[char])> = self.files.iter().map(|f| (f.name.as_str(), f.text.as_slice())).collect();
-        let others = |name: &str| get(&self.of.uses, name).map(own_sources).unwrap_or_default();
+        let others = |name: &str| get(&self.of.uses, name).map(sources).unwrap_or_default();
         let all = self.of.closure();
         let found = loop {
             // A type that lost a trait can lack those that need it in any crate, and `needing` adds these.
@@ -1015,6 +1041,9 @@ impl Check {
                 .is_some_and(|file| self.set_macro_aside(file, offset, problem) || self.set_callers_aside(file, offset, problem) || self.unshare(file, offset))
             {
                 let stop = Place { file: name.clone(), line: problem.line, message: problem.message.clone() };
+                if file.is_some() && problem.message.starts_with(OVERRIDE) {
+                    self.overrides.insert((name.clone(), offset));
+                }
                 places.extend(file.map(|_| (name, offset)));
                 if !stops.contains(&stop) {
                     stops.push(stop);
@@ -1592,16 +1621,7 @@ pub fn digests<'a>(files: impl IntoIterator<Item = &'a (String, Text)>) -> serde
     files.into_iter().map(|(name, text)| (name.clone(), json!(sha256(string(text).as_bytes())))).collect()
 }
 
-/// The Rust files of a crate alone, without its tests.
-pub fn own_sources(of: &Arc<Crate>) -> Vec<Source> {
-    let mut found = vec![];
-    if !of.folder.as_os_str().is_empty() {
-        add_sources(&of.folder, &of.library, true, &mut found);
-    }
-    found
-}
-
-/// The same with those of the crates that it uses, which come after.
+/// The files of a crate, after the name of its library. Those of the crates that it uses come after.
 pub fn sources(of: &Arc<Crate>) -> Vec<Source> {
     let mut found = vec![];
     for one in [of.clone()].into_iter().chain(of.closure()).filter(|c| !c.folder.as_os_str().is_empty()) {

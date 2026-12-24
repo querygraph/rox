@@ -432,3 +432,21 @@ fn what_else_a_call_can_mean() {
     assert!(asides(kept, lost, "use below::*; macro_rules! al { ($a:ident = $b:ty) => { type $a = $b; } } al!(Kept = W<A>); fn f() -> u8 { Kept::k() }"));
     assert!(!asides(kept, lost, "use below::*; fn g(w: W<A>) {} fn f() -> u8 { Kept::k() }"));
 }
+
+/// `$t` in a macro's bound can only be what the calls give, unless another crate can call the macro or it puts names together.
+#[test]
+fn a_bound_that_a_macro_is_given() {
+    let of = |lead: &str, bound: &str, given: &str| {
+        let code = text(&format!("{lead} macro_rules! m {{ ($o:ident) => {{ impl<T: {bound}> Via for W<T> {{ fn k(&self) {{}} }} }} }} m!({given});"));
+        let (items, mut gone): (Vec<Token>, _) = (tokens(&code), Gone::from([lost("Own", "A")]));
+        needing(&[&items], &mut gone, &Given::new([code.as_slice()].into_iter(), [].into_iter()));
+        gone.iter().any(|(name, ..)| name == "Via")
+    };
+    assert!(of("", "$o", "Own"));
+    assert!(!of("", "$o", "Two"));
+    assert!(!of("", "a::$o", "Two"));
+    assert!(of("#[macro_export]", "$o", "Two"));
+    assert!(of("", "[<O $o>]", "wn"));
+    // Through another macro.
+    assert!(of("macro_rules! all { ($n:ident) => { m!($n); } } all!(Own);", "$o", "Two"));
+}

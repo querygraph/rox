@@ -6,6 +6,7 @@
 //! keeps its header and is set aside. We compare words and not meanings, so we lose too much rather than too little.
 //! Where a name could be lost without a word that shows it, such as in `use other::*`, we stop.
 
+use crate::bridge;
 use crate::expand::{arms, expanded, sure};
 use crate::needing::{Given, Gone, Needed, needing};
 use crate::roxify::only_impls;
@@ -44,8 +45,11 @@ const OPERATORS: [(&str, &[&str]); 22] = [
     ("BitXorAssign", &["bitxor_assign"]), ("ShlAssign", &["shl_assign"]), ("ShrAssign", &["shr_assign"]),
 ];
 /// Traits that only a call of these methods could take from another type. Whatever else needs the impl has no meaning without it.
-const BY_METHOD: [(&str, &[&str]); 4] =
-    [("IntoIterator", &["into_iter"]), ("FromIterator", &["from_iter"]), ("Extend", &["extend"]), ("Default", &["default"])];
+#[rustfmt::skip]
+const BY_METHOD: [(&str, &[&str]); 6] = [
+    ("IntoIterator", &["into_iter"]), ("FromIterator", &["from_iter"]), ("Extend", &["extend"]), ("Default", &["default"]),
+    ("AsRef", &["as_ref"]), ("AsMut", &["as_mut"]),
+];
 /// Those of them that take no `self`.
 const STATIC: [&str; 2] = ["from_iter", "default"];
 /// What a bare number is if nothing else decides. Without an impl for these, it could become what another impl is for.
@@ -93,6 +97,8 @@ pub struct Lost {
     pub for_others: BTreeSet<String>,
     /// The modules that go, with the file that declares each.
     pub modules: BTreeSet<(String, String)>,
+    /// The places where Rattle asks to delete a method, since its trait has one ready-made. Each can go by itself.
+    pub overrides: BTreeSet<(String, usize)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1088,6 +1094,8 @@ struct Heard<'a> {
     crates: BTreeSet<&'a str>,
     /// How often these files define a `struct`, `enum` or `union` of a name, and the other names that they give to types.
     types: Kinds,
+    /// The same for each file by itself.
+    types_in: BTreeMap<&'a str, Kinds>,
     /// All words in these files that `FROM_ONE_CALL` has, with how often each is there.
     said: BTreeMap<&'a str, usize>,
 }
@@ -1186,7 +1194,15 @@ impl<'a> Heard<'a> {
         for token in read.iter().flat_map(|(_, items)| items.iter()).filter(asked) {
             *said.entry(token.text.as_str()).or_default() += 1;
         }
-        Heard { types, said, uses: read.iter().map(|(file, items)| (*file, uses(items))).collect(), macros: macros.collect(), crates: crates.collect() }
+        let types_in = read.iter().map(|(file, items)| (*file, Kinds::of(&[items]))).collect();
+        Heard {
+            types,
+            types_in,
+            said,
+            uses: read.iter().map(|(file, items)| (*file, uses(items))).collect(),
+            macros: macros.collect(),
+            crates: crates.collect(),
+        }
     }
 }
 
@@ -1381,6 +1397,13 @@ impl<'a> Walk<'a> {
         is_end && (0..=before_in_path(self.items, i).len()).any(|back| self.loses(i - 2 * back, i - 2 * back + 1))
     }
 
+    /// Whether this name is only ever a type of its own, and each file that defines one of that name has lost it.
+    fn loses_each(&self, name: &str) -> bool {
+        let defines = |items: &[Token]| items.windows(2).any(|w| w[0].is_in(&["struct", "enum", "union"]) && w[1].is_word() && word(&w[1]) == name);
+        let mut here = self.read.iter().filter(|(_, items)| defines(items)).peekable();
+        here.peek().is_some() && !self.heard.types.other.contains(name) && here.all(|(file, _)| self.loses_name_in(file, name, &[]))
+    }
+
     /// Whether the word at `i` is lost, and surely a type of its own. Then nothing that stays has a value of it.
     /// An alias, or a constant, can also be another name for something that stays.
     fn loses_type(&self, i: usize) -> bool {
@@ -1389,13 +1412,21 @@ impl<'a> Walk<'a> {
             return false;
         }
         let path = before_in_path(items, i);
+        // `use Kind::*` only gives the variants of an enum.
+        let is_enum = |name: &str| is_upper(name) && self.heard.types.has(name);
+        let is_known = |from: &&str| ["std", "core", "alloc"].contains(from) || self.paths.is_own(from) || is_enum(from);
+        // Where this file has the type itself, it doesn't matter what others mean by the name.
+        let brings = self.heard.uses.iter().any(|(file, uses)| *file == self.file && uses.contains_key(name));
+        let has = || self.heard.types_in.get(self.file).is_some_and(|here| here.is_sure(name));
+        if self.within == 0 && path.is_empty() && !brings && has() {
+            return self.heard.crates.iter().all(is_known);
+        }
         let imported = self.imported(name).filter(|_| path.is_empty());
         let (from, source) = imported.or_else(|| Some((*path.last()?, name))).unwrap_or(("crate", name));
         if get(self.missing, from).is_some() {
             return self.rules.types(from, self.missing).is_sure(source);
         }
-        let is_std = |library: &&str| ["std", "core", "alloc"].contains(library) || self.paths.is_own(library);
-        self.paths.is_own(from) && self.heard.crates.iter().all(is_std) && self.heard.types.is_sure(source)
+        self.paths.is_own(from) && self.heard.crates.iter().all(is_known) && (self.heard.types.is_sure(source) || self.loses_each(source))
     }
 
     /// Whether something here is lost that could be another name for a number's type.
@@ -1698,6 +1729,13 @@ impl<'a> Walk<'a> {
         self.refused.iter().any(|(file, at)| file == self.file && within.contains(at))
     }
 
+    /// Whether all that Rattle refuses in the head of this method is that it overrides a ready-made one.
+    fn is_override(&self, item: &Item, end: usize) -> bool {
+        let within = self.items[item.first].start..self.items.get(end).map_or(usize::MAX, |t| t.start);
+        let mut here = self.refused.iter().filter(|(file, at)| file == self.file && within.contains(at)).peekable();
+        self.within == 0 && here.peek().is_some() && here.all(|place| self.lost.overrides.contains(place))
+    }
+
     /// Whether another crate could see this item, as far as its own words say.
     fn is_public(&self, item: &Item) -> bool {
         (item.start..item.at).any(|i| self.items[i].is("pub") && !is(self.items, i + 1, "(") || self.items[i].is("$"))
@@ -1819,7 +1857,13 @@ impl<'a> Walk<'a> {
                     let hides_type = header.clone().find(|&i| items[i].is("->")).is_some_and(|i| items[i..header.end].iter().any(|t| t.is("impl")));
                     if gone || self.loses(header.start, header.end) || hides_type && (rewrites || self.loses(header.end, item.end)) {
                         if owner == Some("trait") {
-                            return Ok(true);
+                            let Some(name) = item.name.filter(|_| self.is_override(item, own_end) && !self.loses(header.start, header.end)) else {
+                                return Ok(true);
+                            };
+                            // A call by its name would now mean the ready-made one.
+                            self.lost.methods.insert(word(&items[name]).to_string());
+                            self.cut(item.first, item.end);
+                            continue;
                         }
 
                         self.lose(item, owner)?;
@@ -1964,6 +2008,10 @@ impl<'a> Walk<'a> {
                 self.lost.gone.extend(path.last().filter(|_| matters).map(|name| (name.to_string(), names[0].clone(), names[1].clone())));
                 // `Type::default()` names the type, unless it is something like `<&Type>::default()`.
                 let end = (of..bounds).find(|&i| items[i].is("<")).unwrap_or(bounds);
+                // Only a value of its type could have called one, so it no longer counts once that type is gone.
+                if !matters {
+                    return Ok(());
+                }
                 let named = Some(word(&items[end - 1]))
                     .filter(|name| end > of && is_upper(name) && !generic.contains(name) && items[of..end].iter().all(|t| t.is_word() || t.is("::")));
                 match named {
@@ -1975,7 +2023,7 @@ impl<'a> Walk<'a> {
                 return Ok(());
             }
             // Nothing here can have a value of such a type, so nothing here could have used this impl. Another crate could.
-            if self.is_never_made(of, bounds)
+            if (self.is_never_made(of, bounds) || self.is_bridge_for_others(item, of, bounds, &generic))
                 && let Some(name) = self.own_trait(&path)
             {
                 self.lost.for_others.insert(name.to_string());
@@ -2035,6 +2083,33 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether an impl is a bridge from a lost trait of another crate, and nothing here can have a value of a type that has that trait.
+    fn is_bridge_for_others(&self, item: &Item, of: usize, bounds: usize, generic: &[&str]) -> bool {
+        let (items, block) = (self.items, item.end);
+        let head = (of..block).find(|&i| items[i].is("{")).unwrap_or(block);
+        if self.within > 0 || bounds != of + 1 || !generic.contains(&items[of].text.as_str()) {
+            return false;
+        }
+        let Some((path, last)) = bridge::bound(items, item.at, head, &items[of].text) else { return false };
+        let [library, .., name] = path[..] else { return false };
+        if !self.loses_path_to(last) || ["std", "core", "alloc"].contains(&library) || self.paths.is_own(library) {
+            return false;
+        }
+        // The impl alone names the library.
+        let names_it = |(file, items): &(&str, Vec<Token>)| {
+            let is_in_it = |i: usize| *file == self.file && (item.first..=item.end).contains(&i);
+            (0..items.len()).any(|i| items[i].is(library) && !is_in_it(i))
+        };
+        if self.read.iter().any(names_it) {
+            return false;
+        }
+        let sources = |library: &str| get(self.missing, library).cloned().unwrap_or_else(|| (self.rules.others)(library));
+        let is_said = |word: &str| self.read.iter().any(|(_, items)| items.iter().any(|t| t.is(word)));
+        let others: BTreeSet<&str> = self.missing.iter().map(|(name, _)| name.as_str()).chain(self.lost.outside.keys().map(String::as_str)).collect();
+        others.iter().filter(|other| **other != library).all(|other| sources(other).iter().all(|(_, text)| bridge::names_neither(text, library, name)))
+            && bridge::keeps_to_itself(&sources(library), library, name, &is_said)
     }
 
     /// Whether the type of an impl is one that only `std` makes, by a method that this crate never names, and the impl alone names it.

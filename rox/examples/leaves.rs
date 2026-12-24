@@ -179,7 +179,7 @@ fn main() {
                         Some((on, functions_of))
                     });
                     let Some((on, functions_of)) = prepared else { continue };
-                    let others = |name: &str| rox::source::get(&of.uses, name).map(rox::check::own_sources).unwrap_or_default();
+                    let others = |name: &str| rox::source::get(&of.uses, name).map(rox::check::sources).unwrap_or_default();
                     if let Some((name, gone)) = used {
                         let sources = rox::check::sources(gone);
                         let files: Vec<(&str, &[char])> = on.iter().map(|(n, t)| (n.as_str(), t.as_slice())).collect();

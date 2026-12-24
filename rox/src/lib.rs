@@ -9,6 +9,7 @@ macro_rules! re {
 }
 
 pub mod approvals;
+pub mod bridge;
 pub mod cargo;
 pub mod check;
 pub mod cli;
