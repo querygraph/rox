@@ -1073,6 +1073,9 @@ impl Rules<'_> {
     }
 }
 
+/// Types of `std` that only one method gives. Rattle takes both for one type, so an impl for each overlaps.
+const FROM_ONE_CALL: [(&str, &str); 2] = [("DebugList", "debug_list"), ("DebugSet", "debug_set")];
+
 type Uses<'a> = BTreeMap<&'a str, (&'a str, &'a str)>;
 
 /// What the `use`s and macros of a crate say, read once.
@@ -1085,6 +1088,8 @@ struct Heard<'a> {
     crates: BTreeSet<&'a str>,
     /// How often these files define a `struct`, `enum` or `union` of a name, and the other names that they give to types.
     types: Kinds,
+    /// All words in these files that `FROM_ONE_CALL` has, with how often each is there.
+    said: BTreeMap<&'a str, usize>,
 }
 
 /// How often each name is a type of its own, and which names stand for another type or a value.
@@ -1176,7 +1181,12 @@ impl<'a> Heard<'a> {
         });
         let macros = read.iter().flat_map(|(_, items)| items.windows(3).filter(|w| w[0].is("macro_rules")).map(|w| w[2].text.as_str()));
         let types = Kinds::of(&read.iter().map(|(_, items)| items.as_slice()).collect::<Vec<_>>());
-        Heard { types, uses: read.iter().map(|(file, items)| (*file, uses(items))).collect(), macros: macros.collect(), crates: crates.collect() }
+        let mut said = BTreeMap::new();
+        let asked = |t: &&Token| FROM_ONE_CALL.iter().any(|(name, call)| t.is(name) || t.is(call));
+        for token in read.iter().flat_map(|(_, items)| items.iter()).filter(asked) {
+            *said.entry(token.text.as_str()).or_default() += 1;
+        }
+        Heard { types, said, uses: read.iter().map(|(file, items)| (*file, uses(items))).collect(), macros: macros.collect(), crates: crates.collect() }
     }
 }
 
@@ -1964,6 +1974,13 @@ impl<'a> Walk<'a> {
                 }
                 return Ok(());
             }
+            // Nothing here can have a value of such a type, so nothing here could have used this impl. Another crate could.
+            if self.is_never_made(of, bounds)
+                && let Some(name) = self.own_trait(&path)
+            {
+                self.lost.for_others.insert(name.to_string());
+                return Ok(());
+            }
             // A trait without methods can't change what a call means. All that needs this impl has no meaning without it.
             if let Some(name) = self.own_trait(&path)
                 && self.own.contains_key(name)
@@ -2018,6 +2035,19 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Whether the type of an impl is one that only `std` makes, by a method that this crate never names, and the impl alone names it.
+    fn is_never_made(&self, of: usize, end: usize) -> bool {
+        let path: Vec<&str> = self.items[of..end].iter().take_while(|t| t.is_word() || t.is("::")).filter(|t| t.is_word()).map(word).collect();
+        let said = |word: &str| self.heard.said.get(word).copied().unwrap_or(0);
+        let is_std = match path[..] {
+            [module, _] => module == "fmt" && self.imported("fmt").is_some_and(|(from, name)| ["std", "core", "alloc"].contains(&from) && name == "fmt"),
+            ["std" | "core" | "alloc", "fmt", _] => true,
+            _ => false,
+        };
+        // All ways to such a value count, since one of the two types can stand for the other.
+        is_std && FROM_ONE_CALL.iter().any(|(name, _)| path.last() == Some(name)) && FROM_ONE_CALL.iter().all(|(name, call)| said(call) == 0 && said(name) <= 1)
     }
 
     /// Where a `use` gets this name from: the first word of its path, and the name that it has there.

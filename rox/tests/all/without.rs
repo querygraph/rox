@@ -909,3 +909,31 @@ fn what_only_looks_like_a_method() {
     assert_eq!(of("struct low; fn f(a: low) { low::key(a) }"), ["f"]);
     assert_eq!(of("use other::A as low; fn f(a: low) { low::key(a) }"), ["f"]);
 }
+
+/// Rattle takes `DebugSet` and `DebugList` for one type. Without a call that gives one, nothing here could have used such an impl.
+#[test]
+fn an_impl_for_a_type_that_is_never_made() {
+    let of = |lead: &str, of: &str, more: &str| {
+        let code = format!(
+            "{lead} trait Visit {{ fn see(&self); }} impl Visit for §{of} {{ fn see(&self) {{}} }} struct A; impl Visit for A {{ fn see(&self) {{}} }} fn g(a: &A) {{ a.see() }} {more}"
+        );
+        let at = code.chars().position(|c| c == '§').unwrap();
+        let code = code.replace('§', "");
+        let found = without_from(&[("a.rs", &text(&code))], &[], &[("a.rs".to_string(), at)], Lost::default(), &|_| vec![]).unwrap();
+        let g = code.find("g(a").unwrap();
+        let stays =
+            !found.asides.contains(&("a.rs".to_string(), g)) && !found.cuts.iter().flat_map(|(_, cuts)| cuts).any(|(from, to)| (*from..*to).contains(&g));
+        // Another crate could have used it, and hears of it.
+        assert!(!stays || found.lost.passed_on().names.contains("Visit") || found.lost.for_others.contains("Visit"));
+        stays
+    };
+    assert!(of("use std::fmt;", "fmt::DebugSet<'_, '_>", ""));
+    assert!(of("", "core::fmt::DebugList<'_, '_>", ""));
+    // Either call gives what Rattle takes for this type.
+    assert!(!of("use std::fmt;", "fmt::DebugSet<'_, '_>", "fn h(f: &mut fmt::Formatter<'_>) { f.debug_set().see() }"));
+    assert!(!of("use std::fmt;", "fmt::DebugSet<'_, '_>", "fn h(f: &mut fmt::Formatter<'_>) { f.debug_list().see() }"));
+    assert!(!of("use std::fmt;", "fmt::DebugSet<'_, '_>", "fn h(d: &fmt::DebugSet<'_, '_>) { d.see() }"));
+    // Not the one of `std`.
+    assert!(!of("mod fmt;", "fmt::DebugSet<'_, '_>", ""));
+    assert!(!of("use std::fmt;", "fmt::DebugMap<'_, '_>", ""));
+}
