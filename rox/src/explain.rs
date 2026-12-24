@@ -3,6 +3,7 @@
 //! Each sentence keeps to what the goal states. An expression that doesn't read as the author's own is left out.
 
 use crate::rattle::{BY_HAND, Goal};
+use crate::report::Place;
 
 fn bits(limit: &str) -> Option<&'static str> {
     Some(match limit {
@@ -202,4 +203,15 @@ pub fn rule(goal: &Goal) -> String {
         Some(_) => "Rox can't prove that the invariant holds after each turn of the loop".to_string(),
         None => "Rox can't prove this rule".to_string(),
     }
+}
+
+/// Why nothing was left out for these places. The first of them comes first, since that is what the author can change.
+pub fn kept(stops: &[Place], why: &str, file: &str, line: usize) -> String {
+    let Some(first) = stops.first() else { return format!("Rox can't leave that out: {why} ({file} line {line}).") };
+    let more = match stops.len() - 1 {
+        0 => String::new(),
+        1 => ", and 1 more place".to_string(),
+        n => format!(", and {n} more places"),
+    };
+    format!("Rattle can't read {} line {}: {}{more}. Rox can't leave that out: {why} ({file} line {line}).", first.file, first.line, first.message)
 }

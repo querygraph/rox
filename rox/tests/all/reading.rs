@@ -1,9 +1,11 @@
 //! What Rox reads in a file: functions, conditions and rules.
 
 use rox::conditions::{as_module, libraries, settled, unwrapped, without_tests};
+use rox::explain::kept;
 use rox::file::outline;
 use rox::krate::Crate;
 use rox::krate::{Visible, find};
+use rox::report::Place;
 use rox::rules::{likely_measure, promise, read, structs};
 use rox::source::{Copy, functions, loops, string, text};
 use serde_json::Value;
@@ -574,4 +576,14 @@ fn both_copies_are_about_the_c_library_that_cargo_builds_for() {
     // A variable of that name is nothing special.
     let report = rox::check::check(made("pub fn d() { let target_env = \"gnu\"; let _ = target_env; }"), &build, false, false).unwrap();
     assert!(report.refused.is_empty());
+}
+
+#[test]
+fn what_cannot_be_left_out_is_named_first() {
+    let place = |line| Place { file: "int.rs".to_string(), line, message: "a constant that depends on a type parameter".to_string() };
+    let why = "a macro here writes items with it";
+    let one = "Rattle can't read int.rs line 7: a constant that depends on a type parameter. Rox can't leave that out: a macro here writes items with it (tuple.rs line 126).";
+    assert_eq!(kept(&[place(7)], why, "tuple.rs", 126), one);
+    assert!(kept(&[place(7), place(9)], why, "tuple.rs", 126).contains("parameter, and 1 more place. Rox can't"));
+    assert!(kept(&[place(7), place(8), place(9)], why, "tuple.rs", 126).contains("parameter, and 2 more places. Rox can't"));
 }

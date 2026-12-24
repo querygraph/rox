@@ -667,7 +667,7 @@ impl Check {
         }
         self.unread.truncate(known);
         if let Err((place, why)) = done {
-            self.note(format!("Rox can't leave that out: {why} ({} line {}).", place.file, place.line));
+            self.note(explain::kept(stops, &why, &place.file, place.line));
         } else if let Some(stop) = stops.first() {
             self.note(format!("Rox found nothing that it may leave out at {} line {}.", stop.file, stop.line));
         }
