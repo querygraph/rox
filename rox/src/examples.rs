@@ -1,7 +1,8 @@
 //! Find an input that makes a function panic, by running it.
 //!
 //! Rattle can say that a function may panic. An input shows that it does. We try small and extreme values on the
-//! functions that may panic, in a private copy that the machine's own rustc builds. Finding nothing proves nothing.
+//! functions that may panic, in a private copy that the machine's own rustc builds. If none of them panics, we try random
+//! ones, and make one that does as simple as we can (`examples/tape.rs`). Finding nothing proves nothing.
 //!
 //! This runs the author's code. So we leave out a crate that names files, the network, processes or foreign code,
 //! or that has functions Rattle couldn't confirm. Where macOS offers a sandbox, the run can't write or connect either.
@@ -20,8 +21,10 @@ use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 const CASES: usize = 80; // for each function
-const SECONDS: u64 = 3; // for each function
+const SECONDS: u64 = 3; // for each function, and again for its random inputs
 const MEMORY: usize = 256; // megabytes
+/// Goes into the copy as a module.
+const TAPE: &str = include_str!("examples/tape.rs");
 const OUTSIDE: [&str; 6] = ["fs", "net", "process", "env", "os", "thread"];
 const SANDBOX: &str = "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (literal \"/dev/null\"))";
 
@@ -123,6 +126,59 @@ pub fn values(of: &str, fields: &Structs, depth: usize) -> Option<Vec<String>> {
     Some(simplest(&parts, 24).into_iter().map(built).collect())
 }
 
+/// Code that makes a value of a type from the tape `g`, and writes its text. It knows the types that `values` does.
+fn maker(of: &str, fields: &Structs, depth: usize) -> Option<String> {
+    let of = of.replace("&mut ", "&mut~").replace(' ', "");
+    let each = |inner: &str| Some(format!("&mut |g: &mut crate::rox_tape::Tape| {}", maker(inner, fields, depth + 1)?));
+    if unsigned(&of).is_some() || signed(&of).is_some() {
+        return Some(format!("g.whole::<{of}>()"));
+    }
+    match of.as_str() {
+        "f32" | "f64" => return Some(format!("(g.float(\"{of}\") as {of})")),
+        "bool" | "char" => return Some(format!("g.{of}()")),
+        "&str" => return Some("crate::rox_tape::leak(g.str()).as_str()".to_string()),
+        "String" => return Some("{ g.text(\"String::from(\"); let made = g.str(); g.text(\")\"); made }".to_string()),
+        "()" => return Some("g.text(\"()\")".to_string()),
+        _ if depth > 2 => return None,
+        _ => {}
+    }
+    if let Some(found) = re!(r"^(&(?:mut~)?)(.*)$").captures(&of) {
+        let (sign, inner) = (found[1].replace('~', " "), &found[2]);
+        let lent = if sign == "&" { "&*" } else { "" };
+        if let Some(item) = inner.strip_prefix('[').and_then(|i| i.strip_suffix(']')).filter(|_| !inner.contains(';')) {
+            let list = each(item)?;
+            return Some(format!("{{ g.text(\"{sign}[\"); let made = g.list({list}); g.text(\"]\"); {lent}crate::rox_tape::leak_list(made) }}"));
+        }
+        return Some(format!("{{ g.text(\"{sign}\"); let made = {}; {lent}crate::rox_tape::leak(made) }}", maker(inner, fields, depth)?));
+    }
+    if let Some(found) = re!(r"^Vec<(.*)>$").captures(&of) {
+        return Some(format!("{{ g.text(\"vec![\"); let made = g.list({}); g.text(\"]\"); made }}", each(&found[1])?));
+    }
+    if let Some(found) = re!(r"^Option<(.*)>$").captures(&of) {
+        return Some(format!("g.option({})", each(&found[1])?));
+    }
+    if let Some(found) = re!(r"^\[(.*);(\d+)\]$").captures(&of) {
+        let count = found[2].parse().ok().filter(|&n: &usize| n <= 32)?;
+        return Some(format!("g.array::<_, {count}>({})", each(&found[1])?));
+    }
+    let (mut made, mut built) = (String::new(), String::new());
+    for (i, (name, each)) in get(fields, &of)?.iter().enumerate() {
+        made += &format!("g.text(\"{}{name}: \"); let made{i} = {}; ", if i > 0 { ", " } else { "" }, maker(each, fields, depth + 1)?);
+        built += &format!("{name}: made{i}, ");
+    }
+    Some(format!("{{ g.text(\"{of} {{ \"); {made}g.text(\" }}\"); {of} {{ {built} }} }}"))
+}
+
+/// Code that calls a function with values from the tape. None if we can't make one of them.
+fn random_call(name: &str, parameters: &[&str], fields: &Structs) -> Option<String> {
+    let mut code = format!("g.text(\"{name}(\"); ");
+    for (i, of) in parameters.iter().enumerate() {
+        code += &format!("{}let given{i} = {}; ", if i > 0 { "g.text(\", \"); " } else { "" }, maker(of, fields, 0)?);
+    }
+    let given: Vec<String> = (0..parameters.len()).map(|i| format!("given{i}")).collect();
+    Some(code + &format!("g.text(\")\"); g.ready(); let _ = {name}({});", given.join(", ")))
+}
+
 fn lists(of: &str, fields: &Structs, depth: usize, open: &str, close: &str) -> Option<Vec<String>> {
     let found = values(of, fields, depth + 1)?;
     let n = found.len();
@@ -149,7 +205,7 @@ pub fn simplest(choices: &[Vec<String>], limit: usize) -> Vec<Vec<String>> {
 
 /// A loop that keeps growing stops at a limit, and not when the machine is full. Kept on one line, so no line moves.
 fn limit() -> String {
-    "mod rox_limit { extern crate std; use std::{alloc::{GlobalAlloc, Layout, System}, sync::atomic::{AtomicUsize, Ordering::Relaxed}}; \
+    "mod rox_limit { extern crate std; use self::std::{alloc::{GlobalAlloc, Layout, System}, sync::atomic::{AtomicUsize, Ordering::Relaxed}}; \
      struct Limit; static USED: AtomicUsize = AtomicUsize::new(0); #[global_allocator] static LIMIT: Limit = Limit; \
      unsafe impl GlobalAlloc for Limit { unsafe fn alloc(&self, l: Layout) -> *mut u8 { unsafe { \
      if USED.fetch_add(l.size(), Relaxed).saturating_add(l.size()) > BYTES { USED.fetch_sub(l.size(), Relaxed); return std::ptr::null_mut(); } \
@@ -157,15 +213,18 @@ fn limit() -> String {
         .replace("BYTES", &(MEMORY << 20).to_string())
 }
 
-/// A test that says which call panics first, and where.
-fn test(name: &str, calls: &[String], mark: &str) -> String {
-    let tries: Vec<String> = calls.iter().enumerate().map(|(i, call)| format!("if tried({i}, &|| {{ let _ = {call}; }}) {{ return; }}")).collect();
+/// A test that says which call panics, and where: the first of the calls, or a random one that is then made simpler.
+fn test(name: &str, tried: &Tried, mark: &str) -> String {
+    let tries: Vec<String> = match tried {
+        Tried::Calls(calls) => calls.iter().enumerate().map(|(i, call)| format!("if tried({i}, &|| {{ let _ = {call}; }}) {{ return; }}")).collect(),
+        Tried::Random(code) => vec![format!("crate::rox_tape::search(\"{mark}\", &AT, &|g: &mut crate::rox_tape::Tape| {{ {code} }});")],
+    };
     let form = r#"
-#[test] fn NAME() { extern crate std; use std::panic;
+#[test] fn NAME() { extern crate std;
 static AT: std::sync::Mutex<std::string::String> = std::sync::Mutex::new(std::string::String::new());
-panic::set_hook(std::boxed::Box::new(|info| { let at = info.location().unwrap(); let mut said = std::string::ToString::to_string(info);
+std::panic::set_hook(std::boxed::Box::new(|info| { let at = info.location().unwrap(); let mut said = std::string::ToString::to_string(info);
 said = said.lines().skip(1).collect::<std::vec::Vec<_>>().join(" "); *AT.lock().unwrap() = std::format!("{}\t{}\t{}", at.file(), at.line(), said); }));
-fn tried(i: usize, call: &dyn std::ops::Fn()) -> bool { let failed = panic::catch_unwind(panic::AssertUnwindSafe(call)).is_err();
+fn tried(i: usize, call: &dyn std::ops::Fn()) -> bool { let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).is_err();
 if failed { std::println!("\nMARK\t{}\t{}", i, AT.lock().unwrap()); } failed }
 TRIES }
 "#;
@@ -224,12 +283,18 @@ fn limited(command: &mut Command, pipe: fn(&mut Child) -> Option<Box<dyn Read + 
     Some((!late && ended.is_ok_and(|status| status.success()), String::from_utf8_lossy(&out).into_owned()))
 }
 
+enum Tried {
+    Calls(Vec<String>),
+    /// Code that makes a call from a tape.
+    Random(String),
+}
+
 /// A test for one of the wanted functions.
 struct Try {
     key: usize,
     file: String,
     test: String,
-    calls: Vec<String>,
+    tried: Tried,
 }
 
 /// `files` is the crate's text without tests, and `wanted` has a key, the file and the function for each.
@@ -247,22 +312,27 @@ pub fn find(of: &Crate, files: &[(String, Text)], wanted: &[(usize, &str, &Funct
         let Some(text) = get(files, name).filter(|_| !function.generic && !function.rattle.is_empty()) else { continue };
         let (parameters, _) = signature(text, function);
         let (own, rest): (Vec<_>, Vec<_>) = parameters.iter().partition(|(name, _)| name == "self");
-        let Some(choices) = own.iter().chain(&rest).map(|(_, of)| values(of, &fields, 0)).collect::<Option<Vec<_>>>() else { continue };
+        let types: Vec<&str> = own.iter().chain(&rest).map(|(_, of)| of.as_str()).collect();
+        let Some(choices) = types.iter().map(|of| values(of, &fields, 0)).collect::<Option<Vec<_>>>() else { continue };
         let calls = simplest(&choices, CASES).iter().map(|case| format!("{}({})", function.name, case.join(", "))).collect();
-        tests.push(Try { key: *key, file: name.to_string(), test: format!("rox_try_{}", tests.len()), calls });
+        let random = random_call(&function.name, &types, &fields).filter(|_| !types.is_empty()).map(Tried::Random);
+        for tried in std::iter::once(Tried::Calls(calls)).chain(random) {
+            tests.push(Try { key: *key, file: name.to_string(), test: format!("rox_try_{}", tests.len()), tried });
+        }
     }
     let folder = Folder(std::env::temp_dir().join(format!("rox-{mark}")));
     let had_some = !tests.is_empty();
     let Some(program) = compile(of, files, &mut tests, &mark, &folder.0) else {
         return (vec![], if had_some { "Rox couldn't build this crate with rustc to look for examples.".to_string() } else { String::new() });
     };
+    let each_function: Vec<&[Try]> = tests.chunk_by(|a, b| a.key == b.key).collect();
     let (next, found) = (AtomicUsize::new(0), Mutex::new(vec![]));
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
-                while let Some(each) = tests.get(next.fetch_add(1, Relaxed)) {
-                    if let Some(example) = attempt(each, of, &program, &mark, &folder.0) {
-                        found.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((each.key, example));
+                while let Some(tests) = each_function.get(next.fetch_add(1, Relaxed)) {
+                    if let Some(example) = tests.iter().find_map(|each| attempt(each, of, &program, &mark, &folder.0)) {
+                        found.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((tests[0].key, example));
                     }
                 }
             });
@@ -280,11 +350,16 @@ fn attempt(each: &Try, of: &Crate, program: &Path, mark: &str, folder: &Path) ->
     command.args(["--nocapture", "--test-threads=1", "--exact", &(module(&each.file, &of.root) + &each.test)]);
     command.current_dir(folder).env_clear().stdout(Stdio::piped()).stderr(Stdio::null());
     let (_, out) = limited(&mut command, |child| child.stdout.take().map(|o| Box::new(o) as _), SECONDS, 1 << 20)?;
-    let line = out.lines().find_map(|line| line.strip_prefix(mark)?.strip_prefix('\t'))?;
-    let found = re!(r"^(\d+)\t(.*)\t(\d+)\t(.*)$").captures(line)?;
+    // The last one is the simplest.
+    let line = out.lines().filter_map(|line| line.strip_prefix(mark)?.strip_prefix('\t')).next_back()?;
+    let found = re!(r"^([^\t]*)\t([^\t]*)\t(\d+)\t(.*)$").captures(line)?;
+    let call = match &each.tried {
+        Tried::Calls(calls) => calls.get(found[1].parse::<usize>().ok()?)?.clone(),
+        Tried::Random(_) => found[1].strip_prefix('=')?.to_string(),
+    };
     let own = Path::new(&found[2]).strip_prefix(folder).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let line = if own.is_empty() { 0 } else { found[3].parse().ok()? };
-    Some(Example { call: each.calls.get(found[1].parse::<usize>().ok()?)?.clone(), file: own, line, message: found[4].to_string() })
+    Some(Example { call, file: own, line, message: found[4].to_string() })
 }
 
 /// The module that a file is, as rustc's tests name it.
@@ -307,12 +382,12 @@ fn compile(of: &Crate, files: &[(String, Text)], tests: &mut Vec<Try>, mark: &st
         for (name, text) in files {
             let mut text = string(text).trim_end_matches('\n').to_string() + "\n";
             if *name == of.root {
-                text += &limit();
+                text += &format!("{}mod rox_tape {{\n{TAPE}}}\n", limit());
             }
             for each in tests.iter().filter(|t| t.file == *name) {
                 let start = text.matches('\n').count() + 1;
-                text += &test(&each.test, &each.calls, mark);
-                lines.push((each.key, folder.join(name), start, text.matches('\n').count() + 1));
+                text += &test(&each.test, &each.tried, mark);
+                lines.push((each.test.clone(), folder.join(name), start, text.matches('\n').count() + 1));
             }
             let path = folder.join(name);
             std::fs::create_dir_all(path.parent()?).ok()?;
@@ -333,13 +408,13 @@ fn compile(of: &Crate, files: &[(String, Text)], tests: &mut Vec<Try>, mark: &st
         for line in said.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()) {
             for span in line["spans"].as_array().into_iter().flatten() {
                 let (file, at) = (Path::new(span["file_name"].as_str().unwrap_or_default()), span["line_start"].as_u64().unwrap_or(0) as usize);
-                wrong.extend(lines.iter().filter(|(_, path, start, end)| path == file && *start <= at && at <= *end).map(|(key, ..)| *key));
+                wrong.extend(lines.iter().filter(|(_, path, start, end)| path == file && *start <= at && at <= *end).map(|(test, ..)| test.clone()));
             }
         }
         if wrong.is_empty() {
             return None;
         }
-        tests.retain(|t| !wrong.contains(&t.key));
+        tests.retain(|t| !wrong.contains(&t.test));
     }
     None
 }

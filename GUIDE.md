@@ -148,7 +148,7 @@ first.rs
 This covers Rattle's build of the code, and not rustc's. Running out of stack or memory isn't covered.
 ```
 
-This **runs your code**, on small and extreme values, so Rox does it only if you ask. It also refuses if the crate isn't proved safe, or if it names files, the network or other programs. In VS Code, turn on the setting `rox.examples`.
+This **runs your code**, on small, extreme and random values, so Rox does it only if you ask. It also refuses if the crate isn't proved safe, or if it names files, the network or other programs. In VS Code, turn on the setting `rox.examples`.
 
 If Rox finds no input, that proves nothing. It tries a few values, and not all of them.
 

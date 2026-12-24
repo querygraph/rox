@@ -24,7 +24,7 @@ PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
 
 Options of `rox check`:
   --ends            also say which functions always end, which takes longer
-  --examples        also run the functions that may panic, on small and extreme values, to find an input that shows it
+  --examples        also run the functions that may panic, on small, extreme and random values, to find an input that shows it
   --crate NAME      check a crate that the project at PATH uses, as that project uses it. NAME can have a version
   --approved FILE   also fail if a rule isn't the one that was approved, going by a file that the editor exported
   --json            print a report for other tools
