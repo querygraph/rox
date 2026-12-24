@@ -1,6 +1,7 @@
 //! Find the files that a crate is made of.
 
 use crate::conditions::{settled, unwrapped};
+use crate::cow::with_clone;
 use crate::expand::{laid_out, opened};
 use crate::needing;
 use crate::pinned::written_out;
@@ -440,7 +441,7 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
                 seen = macros.files.len();
                 made.files[at].1 = {
                     let on = |(name, text): &(String, Text)| (name.clone(), settled(text, &made.features, macros.wrappers()));
-                    written_out(&opened(&made.files[at].1, &macros.files.iter().map(on).collect::<Vec<_>>()))
+                    with_clone(&written_out(&opened(&made.files[at].1, &macros.files.iter().map(on).collect::<Vec<_>>())))
                 };
                 // A module whose `cfg` is off has a file that isn't built, such as one for Windows.
                 inside = modules(&unwrapped(&settled(&made.files[at].1, &made.features, macros.wrappers()), macros.hands_on()));

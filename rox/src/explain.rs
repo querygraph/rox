@@ -205,6 +205,18 @@ pub fn rule(goal: &Goal) -> String {
     }
 }
 
+/// Why there is no answer at all. An answer about a crate is remembered, but Rattle may have to prove it again for one that uses it, and that can
+/// take longer than it may now.
+pub fn failure(why: String, minutes: u32) -> String {
+    if !why.contains("error: a crate that this one uses is not proved") {
+        return why;
+    }
+    format!(
+        "Rattle has to prove a crate that this one uses again, and couldn't. It may need more than the {minutes} minutes that one step could take. Try `--minutes {}`.",
+        5 * minutes
+    )
+}
+
 /// Why nothing was left out for these places. The first of them comes first, since that is what the author can change.
 pub fn kept(stops: &[Place], why: &str, file: &str, line: usize) -> String {
     let Some(first) = stops.first() else { return format!("Rox can't leave that out: {why} ({file} line {line}).") };

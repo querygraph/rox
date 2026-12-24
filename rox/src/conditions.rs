@@ -236,23 +236,49 @@ fn chosen(items: &[Token], at: usize, features: &[String]) -> Option<(usize, usi
 }
 
 /// Blank out each item under `#[cfg(test)]` or `#[test]`, and keep every line where it was.
+/// If a macro is given nothing else, it may have no rule for that, so there each item stays, with nothing in it.
 pub fn without_tests(text: &[char]) -> Text {
     let items = tokens(text);
-    let (mut cut, mut i) = (text.to_vec(), 0);
+    let (mut cut, mut found, mut i) = (text.to_vec(), vec![], 0);
     while i < items.len() {
         if says(&items, i, &["#", "[", "cfg", "(", "test", ")", "]"]) || says(&items, i, &["#", "[", "test", "]"]) {
-            let mut at = closing(&items, i + 1) + 1;
+            let rest = closing(&items, i + 1) + 1;
+            let mut at = rest;
             while at + 1 < items.len() && items[at].is("#") {
                 at = closing(&items, at + 1) + 1;
             }
             if let Some(end) = Some(at).filter(|at| at + 1 < items.len()).and_then(|at| reach(&items, at)).filter(|&end| end < items.len()) {
                 blank(&mut cut, before(&items, i)..items[end].end);
+                found.push((i, rest, at, end));
                 i = end;
             }
         }
         i += 1;
     }
+    for i in (0..items.len()).filter(|&i| items[i].is("!") && i > 0 && items[i - 1].is_word() && !items[i - 1].is("macro_rules")) {
+        let Some(open) = Some(i + 1).filter(|&o| items.get(o).is_some_and(|t| t.is_in(&["(", "[", "{"]))) else { continue };
+        let given = open + 1..closing(&items, open).min(items.len());
+        let within: Vec<_> = found.iter().filter(|(first, .., last)| given.contains(first) && given.contains(last)).collect();
+        if !within.is_empty() && within.iter().map(|(first, .., last)| last + 1 - first).sum::<usize>() == given.len() {
+            within.into_iter().for_each(|&item| hollow(text, &items, item, &mut cut));
+        }
+    }
     cut
+}
+
+/// Put a test back without its body, what it returns and its other attributes. It has its first token, the one after the attribute that makes
+/// it a test, the first after all attributes, and its last.
+fn hollow(text: &[char], items: &[Token], (first, rest, at, last): (usize, usize, usize, usize), cut: &mut [char]) {
+    let all = items[first].start..items[last].end;
+    cut[all.clone()].copy_from_slice(&text[all]);
+    if rest < at {
+        blank(cut, items[rest].start..items[at].start);
+    }
+    if let Some(open) = (at..last).find(|&i| items[i].is("{") && closing(items, i) == last) {
+        let from = (at..open).find(|&i| items[i].is("->")).unwrap_or(open);
+        blank(cut, items[from].start..items[open].start);
+        blank(cut, items[open].end..items[last].start);
+    }
 }
 
 /// Macros of other crates that hand on every attribute that they are given.

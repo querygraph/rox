@@ -154,6 +154,7 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 | `rox/src/written.rs`, `rox/src/expand.rs` | Work out what a macro's call writes |
 | `rox/src/pinned.rs` | Writes an impl for every pinned pointer out for `&mut` and `Box` |
 | `rox/src/through.rs` | Finds calls that Rattle takes through a pointer to another method than `rustc` does |
+| `rox/src/cow.rs` | Writes an impl for every `Cow<T>` with `T: Clone`, as Rattle needs it |
 | `editors/core` | The editor, without anything about Rust |
 | `editors/vscode` | The Rust adapter and the VSIX |
 | `rox/src/explain.rs` | Turns an open goal into a sentence |

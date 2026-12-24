@@ -360,7 +360,7 @@
   "lib.rs twin!::twin: safe unknown, panics unknown",
   "  line 9: Rattle can't check this yet: this has no size, so it has to be behind a reference, or in a type such as `Box`, where lib.rs line 10 uses `twin!`",
   "stopped at lib.rs 10: this has no size, so it has to be behind a reference, or in a type such as `Box`",
-  "Rox can't leave that out: a macro here writes items with it (lib.rs line 10).",
+  "Rattle can't read lib.rs line 10: this has no size, so it has to be behind a reference, or in a type such as `Box`. Rox can't leave that out: a macro here writes items with it (lib.rs line 10).",
   "Rattle gives no verdict on this crate, so nothing else in it is confirmed."
  ],
  "uses/part/Cargo.toml": [

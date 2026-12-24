@@ -1,7 +1,7 @@
 //! What Rox reads in a file: functions, conditions and rules.
 
 use rox::conditions::{as_module, libraries, settled, unwrapped, without_tests};
-use rox::explain::kept;
+use rox::explain::{failure, kept};
 use rox::file::outline;
 use rox::krate::Crate;
 use rox::krate::{Visible, find};
@@ -56,6 +56,18 @@ fn tests_are_left_out() {
     let cut = string(&without_tests(&text(code)));
     assert_eq!(names(&cut), ["a", "b"]);
     assert_eq!(lines(&cut), lines(code));
+}
+
+/// `m!()` would need a rule for nothing.
+#[test]
+fn a_macro_that_is_given_only_tests_keeps_them() {
+    let cut = |code: &str| string(&without_tests(&text(code)));
+    let code = "m!(\n #[test]\n #[ignore]\n fn a() -> Result<(), u8> { b(); }\n #[cfg(test)] mod t { fn no() {} }\n);";
+    assert_eq!(cut(code).split_whitespace().collect::<Vec<_>>().join(" "), "m!( #[test] fn a() { } #[cfg(test)] mod t { } );");
+    assert_eq!((cut(code).len(), lines(&cut(code))), (code.len(), lines(code)));
+    // Here the macro still has something, and a macro's own rules aren't a call.
+    assert_eq!(cut("m!( #[test] fn a() {} fn b() {} );").split_whitespace().collect::<String>(), "m!(fnb(){});");
+    assert_eq!(cut("macro_rules! m { #[test] fn a() {} }").split_whitespace().collect::<String>(), "macro_rules!m{}");
 }
 
 #[test]
@@ -576,6 +588,13 @@ fn both_copies_are_about_the_c_library_that_cargo_builds_for() {
     // A variable of that name is nothing special.
     let report = rox::check::check(made("pub fn d() { let target_env = \"gnu\"; let _ = target_env; }"), &build, false, false).unwrap();
     assert!(report.refused.is_empty());
+}
+
+#[test]
+fn a_crate_below_that_is_late_the_second_time() {
+    let why = "Rattle failed without naming a place in the file.\nerror: a crate that this one uses is not proved\n";
+    assert!(failure(why.to_string(), 5).ends_with("more than the 5 minutes that one step could take. Try `--minutes 25`."));
+    assert_eq!(failure("Rattle failed.".to_string(), 5), "Rattle failed.");
 }
 
 #[test]

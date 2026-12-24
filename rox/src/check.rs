@@ -5,6 +5,7 @@
 //! check again, now with its callers warned. We stop at the first build that proves all that is still promised.
 
 use crate::conditions::{asks_env, settled, unwrapped};
+use crate::cow::is_for_cow;
 use crate::expand::macro_at;
 use crate::explain;
 use crate::file::{File, ids};
@@ -176,8 +177,9 @@ const OVERRIDE: &str = "delete this override";
 /// How a note begins that says what the rest then assumes.
 const OVERRIDES: &str = "This also assumes that a method does the same as the ready-made one that it replaces: ";
 
-/// What `pinned.rs` does to an impl.
+/// What `pinned.rs` and `cow.rs` do to an impl.
 const PINNED: &str = "Rattle has no impl for every pinned pointer, so Rox checked those for `Pin<&mut T>` and `Pin<Box<T>>`.";
+const COWS: &str = "Rattle has no impl for every `Cow<T>`, so Rox checked those with `T: Clone`, and none for a `Cow<str>` or a `Cow` of a slice.";
 
 const PLAIN: usize = 0;
 const MARKED: usize = 1;
@@ -380,17 +382,25 @@ impl Check {
         Ok(())
     }
 
-    /// The functions in the impls that `pinned.rs` wrote for two pointers, where the author wrote for all.
-    fn narrower(&self) -> Vec<usize> {
+    /// The impls that Rox wrote for fewer types than the author did, as a sentence and the functions in them.
+    fn narrower(&self) -> Vec<(&'static str, Vec<usize>)> {
         let mut found = vec![];
-        for (i, file) in self.files.iter().enumerate() {
-            let items = tokens(&file.text);
-            for at in (0..items.len()).filter(|&at| items[at].is("impl")) {
-                let Some(block) = body_or_end(&items, at).filter(|&b| items[b].is("{")) else { continue };
-                if is_for_pinned(&file.text[items[at].start..items[block].start]) {
-                    let within = items[at].start..items[closing(&items, block)].end;
-                    found.extend((0..self.entries.len()).filter(|&key| self.entries[key].file == i && within.contains(&self.entries[key].function.start)));
+        for (of, is_one) in [(PINNED, is_for_pinned as fn(&[char]) -> bool), (COWS, is_for_cow)] {
+            let (mut keys, mut is_any) = (vec![], false);
+            for (i, file) in self.files.iter().enumerate() {
+                let items = tokens(&file.text);
+                for at in (0..items.len()).filter(|&at| items[at].is("impl")) {
+                    let Some(block) = body_or_end(&items, at).filter(|&b| items[b].is("{")) else { continue };
+                    if is_one(&file.text[items[at].start..items[block].start]) {
+                        let within = items[at].start..items[closing(&items, block)].end;
+                        is_any = true;
+                        keys.extend((0..self.entries.len()).filter(|&key| self.entries[key].file == i && within.contains(&self.entries[key].function.start)));
+                    }
                 }
+                is_any |= is_one(&file.text);
+            }
+            if is_any {
+                found.push((of, keys));
             }
         }
         found
@@ -414,13 +424,14 @@ impl Check {
         let narrow = self.narrower();
         for key in 0..self.entries.len() {
             if !self.is_aside(key) {
-                let is_narrow = narrow.contains(&key);
+                let is_narrow = narrow.iter().any(|(_, keys)| keys.contains(&key));
                 self.entries[key].verdict.safe = if supposes || is_narrow { "yes, if" } else { "yes" };
             }
         }
-        let names: BTreeSet<&String> = narrow.iter().filter(|key| !self.is_aside(**key)).map(|&key| &self.entries[key].verdict.id).collect();
-        if !names.is_empty() {
-            self.note(format!("{PINNED} This assumes that the same holds for the rest, in {}.", list(names)));
+        for (of, keys) in narrow {
+            let names: BTreeSet<&String> = keys.iter().filter(|key| !self.is_aside(**key)).map(|&key| &self.entries[key].verdict.id).collect();
+            let which = if names.is_empty() { "what a macro writes there".to_string() } else { list(names) };
+            self.note(format!("{of} This assumes that the same holds for the rest, in {which}."));
         }
         let written = self.written_by_macros();
         if !written.is_empty() {
@@ -857,7 +868,7 @@ impl Check {
                     self.guessed.push((asked[&name].clone(), verdict));
                 }
             } else if let Some(why) = verdict.failed {
-                return Err(Unavailable(why));
+                return Err(Unavailable(explain::failure(why, minutes())));
             } else {
                 found.insert(name, verdict);
             }

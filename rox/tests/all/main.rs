@@ -4,6 +4,7 @@ mod answers;
 mod bridge;
 mod cargo;
 mod checks;
+mod cow;
 mod examples;
 mod expand;
 mod foresight;

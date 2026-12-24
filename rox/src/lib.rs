@@ -14,6 +14,7 @@ pub mod cargo;
 pub mod check;
 pub mod cli;
 pub mod conditions;
+pub mod cow;
 pub mod examples;
 pub mod expand;
 pub mod explain;

@@ -75,6 +75,14 @@ fn a_type_that_no_call_goes_through() {
     assert_eq!(of("use std::boxed::Box as Weak;", "Weak"), ["own"]);
 }
 
+/// `cow.rs` writes `T: Clone` for `T: ?Sized + ToOwned`, and a `Cow<str>` is still no `Cow<T>` in Rattle.
+#[test]
+fn a_cow() {
+    let of = |body: &str| names(&format!("{OWN} impl<'a, T: Own + Clone> Own for Cow<'a, T> {{ fn own(&self, by: u8) -> usize {{ {body} }} }}"));
+    assert!(of("(**self).own(by)").is_empty());
+    assert_eq!(of("5"), ["own"]);
+}
+
 /// `s.ext()` has `&str` for `T` in Rattle.
 #[test]
 fn an_impl_for_all() {

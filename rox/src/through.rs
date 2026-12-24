@@ -213,7 +213,7 @@ fn split(of: &Block) -> Option<(usize, usize)> {
 
 /// The names of the methods whose call could reach another one in Rattle, in a crate with these files and in those that use it.
 pub fn unlike(files: &[&[Token]]) -> BTreeSet<String> {
-    if !files.iter().any(|items| items.iter().any(|t| t.is("Sized"))) {
+    if !files.iter().any(|items| items.iter().any(|t| t.is_in(&["Sized", "Cow"]))) {
         return BTreeSet::new();
     }
     let macros = macros(files);
@@ -265,7 +265,8 @@ pub fn unlike(files: &[&[Token]]) -> BTreeSet<String> {
             let is_open = head.iter().any(|t| t.is("$"));
             // What the macro is given can be in the header, or a macro that it calls gives it.
             let given = if *of_macro && is_open { given(files, items, each.at) } else { BTreeSet::new() };
-            if !head.iter().any(|t| t.is("Sized")) && !given.contains("Sized") {
+            // `cow.rs` leaves out the `?Sized` of a `Cow`.
+            if !["Sized", "Cow"].iter().any(|name| head.iter().any(|t| t.is(name)) || given.contains(*name)) {
                 continue;
             }
             let place = split(each);
