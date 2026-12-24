@@ -10,12 +10,13 @@ use crate::explain;
 use crate::file::{File, ids};
 use crate::foresight::{self, AHEAD, Call, Id, Taken};
 use crate::krate::{Crate, without_off_modules, without_paths};
+use crate::pinned::is_for_pinned;
 use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts, late};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
 use crate::scripts::SET;
 use crate::source::{
-    Copy, Function, Text, blank, called, calls, closing, get, last, loops, macro_around, macros, put, says, string, text, thread_impls, tokens,
+    Copy, Function, Text, blank, body_or_end, called, calls, closing, get, last, loops, macro_around, macros, put, says, string, text, thread_impls, tokens,
 };
 use crate::trial::Trial;
 use crate::without::{self, Cuts, Lost, Source};
@@ -174,6 +175,9 @@ type Verdictless = BTreeMap<String, Arc<Package>>;
 const OVERRIDE: &str = "delete this override";
 /// How a note begins that says what the rest then assumes.
 const OVERRIDES: &str = "This also assumes that a method does the same as the ready-made one that it replaces: ";
+
+/// What `pinned.rs` does to an impl.
+const PINNED: &str = "Rattle has no impl for every pinned pointer, so Rox checked those for `Pin<&mut T>` and `Pin<Box<T>>`.";
 
 const PLAIN: usize = 0;
 const MARKED: usize = 1;
@@ -375,12 +379,54 @@ impl Check {
         Ok(())
     }
 
+    /// The functions in the impls that `pinned.rs` wrote for two pointers, where the author wrote for all.
+    fn narrower(&self) -> Vec<usize> {
+        let mut found = vec![];
+        for (i, file) in self.files.iter().enumerate() {
+            let items = tokens(&file.text);
+            for at in (0..items.len()).filter(|&at| items[at].is("impl")) {
+                let Some(block) = body_or_end(&items, at).filter(|&b| items[b].is("{")) else { continue };
+                if is_for_pinned(&file.text[items[at].start..items[block].start]) {
+                    let within = items[at].start..items[closing(&items, block)].end;
+                    found.extend((0..self.entries.len()).filter(|&key| self.entries[key].file == i && within.contains(&self.entries[key].function.start)));
+                }
+            }
+        }
+        found
+    }
+
+    /// The macros of this crate that write functions with a body and are called here.
+    fn written_by_macros(&self) -> BTreeSet<String> {
+        let own: BTreeSet<String> =
+            self.files.iter().flat_map(|file| macros(&file.plain)).filter(|(_, functions)| !functions.is_empty()).map(|(name, _)| name).collect();
+        let is_called = |name: &String| {
+            self.files.iter().any(|file| {
+                let items = tokens(&file.plain);
+                (0..items.len()).any(|i| says(&items, i, &[name, "!"]))
+            })
+        };
+        own.into_iter().filter(is_called).map(|name| name + "!").collect()
+    }
+
     fn say_safe(&mut self) {
         let supposes = self.supposes();
+        let narrow = self.narrower();
         for key in 0..self.entries.len() {
             if !self.is_aside(key) {
-                self.entries[key].verdict.safe = if supposes { "yes, if" } else { "yes" };
+                let is_narrow = narrow.contains(&key);
+                self.entries[key].verdict.safe = if supposes || is_narrow { "yes, if" } else { "yes" };
             }
+        }
+        let names: BTreeSet<&String> = narrow.iter().filter(|key| !self.is_aside(**key)).map(|&key| &self.entries[key].verdict.id).collect();
+        if !names.is_empty() {
+            self.note(format!("{PINNED} This assumes that the same holds for the rest, in {}.", list(names)));
+        }
+        let written = self.written_by_macros();
+        if !written.is_empty() {
+            self.note(format!("The functions that these macros write aren't listed, and nothing is said about their panics: {}.", list(written)));
+        }
+        if self.files.iter().any(|file| tokens(&file.plain).windows(2).any(|w| w[0].is("?") && w[1].is("Sized"))) {
+            self.note("Where a type parameter has `?Sized`, this is about types with a size. In Rattle, none can be a `str`, a slice or a `dyn`.");
         }
         if !supposes {
             return;

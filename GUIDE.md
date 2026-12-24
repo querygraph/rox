@@ -79,16 +79,16 @@ Download the VSIX for your machine from [the latest release](https://github.com/
 
 | File | For |
 |---|---|
-| `rox-0.2.0-darwin-x64.vsix` | Intel Macs |
-| `rox-0.2.0-linux-x64.vsix` | x86-64 Linux |
-| `rox-0.2.0-darwin-arm64.vsix` | Apple chips: experimental, untested |
+| `rox-0.2.1-darwin-x64.vsix` | Intel Macs |
+| `rox-0.2.1-linux-x64.vsix` | x86-64 Linux |
+| `rox-0.2.1-darwin-arm64.vsix` | Apple chips: experimental, untested |
 
 In VS Code, open the Extensions view, choose **Install from VSIX…** in its **…** menu, and pick the file. The `rox` command is inside, so there is nothing more to install.
 
 ## With only the command
 
 ```sh
-cargo install --git https://github.com/querygraph/rox --tag v0.2.0 rox
+cargo install --git https://github.com/querygraph/rox --tag v0.2.1 rox
 rox setup
 ```
 

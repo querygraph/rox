@@ -111,6 +111,7 @@
   "set aside: left_out.rs str::shout",
   "Rattle can't read left_out.rs line 11: this has no size, so it has to be behind a reference, or in a type such as `Box`. Rox left that out with what needs it, and checked the rest.",
   "Rattle can't read left_out.rs line 26: not supported yet: an impl for `str` or a slice, of another crate's trait or with an associated type. Rox left that out with what needs it, and checked the rest.",
+  "Where a type parameter has `?Sized`, this is about types with a size. In Rattle, none can be a `str`, a slice or a `dyn`.",
   "This assumes that `Wrapped::deref`, `unwrap` and `str::shout` are safe, which Rox couldn't confirm."
  ],
  "made.rs": [
@@ -127,6 +128,7 @@
   "set aside: made.rs also_bad",
   "set aside: made.rs first_of!::first",
   "set aside: made.rs unsafe impl Sync for Kept",
+  "The functions that these macros write aren't listed, and nothing is said about their panics: `first_of!`.",
   "This assumes that `also_bad`, `first_of!::first` and `unsafe impl Sync for Kept` are safe, which Rox couldn't confirm.",
   "There is unsafe code in this crate. \"Safe\" holds only for a build with `overflow-checks = true`, `debug-assertions = true` and `panic = \"abort\"`, which Cargo's profiles don't set by themselves."
  ],

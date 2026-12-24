@@ -73,3 +73,12 @@ fn other_impls_stay_as_they_are() {
         assert!(!is_changed(&all.replace(from, to)), "{to}");
     }
 }
+
+/// A report says that such an impl was checked for two pointers only.
+#[test]
+fn a_written_impl_is_known() {
+    use rox::pinned::is_for_pinned;
+    let whole: Vec<char> = "use std::pin::Pin; use std::ops::DerefMut; trait Own { fn own(&self); } impl<P> Own for Pin<P> where P: DerefMut, P::Target: Own { fn own(&self) { (**self).own() } }".chars().collect();
+    assert!(!is_for_pinned(&whole));
+    assert!(is_for_pinned(&rox::pinned::written_out(&whole)));
+}

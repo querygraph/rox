@@ -2,7 +2,7 @@
   "publisher": "querygraph",
   "displayName": "Rox for Rust",
   "description": "Ask whether a Rust function is safe, whether it can panic, and whether it keeps its rules.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

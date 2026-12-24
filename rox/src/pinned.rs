@@ -221,3 +221,8 @@ fn is_of_std(items: &[Token]) -> bool {
     let brings: Vec<&[Token]> = uses.filter(|path| path.iter().any(|t| t.is("Pin"))).collect();
     !(0..items.len()).any(makes) && !brings.is_empty() && brings.iter().all(|path| path.iter().find(|t| t.is_word()).is_some_and(|t| t.is_in(&["std", "core"])))
 }
+
+/// Whether this header is of an impl that we wrote for one pointer.
+pub fn is_for_pinned(text: &[char]) -> bool {
+    tokens(text).iter().any(|t| t.is(INNER))
+}
