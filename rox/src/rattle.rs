@@ -14,9 +14,10 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-const LIMIT: u32 = 900; // seconds, once it is our turn
+const LIMIT: u32 = 900; // seconds, once it is our turn, or as long as three steps
 const KEPT: u32 = 100; // crates whose proofs stay in the container
 pub const BY_HAND: &str = "a proof by hand";
 const TACTIC: &str = "from RattleGenerated.Prelude use ThisTarget
@@ -38,12 +39,34 @@ pub ruleset default_tactic = (with_elements, elements)
 /// One crate. It is proved only if each step says so and all that it uses is proved.
 /// How long one step of a crate may take, in seconds. Some crates would take hours, and all the memory that there is.
 const STEP: u32 = 300;
+static MINUTES: AtomicU32 = AtomicU32::new(STEP / 60);
+
+/// Let a step take this long. A crate with many impls can need an hour.
+pub fn allow(minutes: u32) {
+    MINUTES.store(minutes.max(1), Relaxed);
+}
+
+pub fn minutes() -> u32 {
+    MINUTES.load(Relaxed)
+}
+
+/// Whether it is longer than usual.
+pub fn is_patient() -> bool {
+    minutes() > STEP / 60
+}
+
+/// How long all of one run may take, in seconds.
+fn limit() -> u32 {
+    LIMIT.max(3 * 60 * minutes())
+}
+
 /// What `ONE` says in the log of such a crate.
 const LATE: &str = "rox: this step took too long";
 const ONE: &str = r#"cd /rattle/work/$1 && touch . && [ ! -e proved ] || exit 0
 for each in $(cat needs); do [ -e ../$each/proved ] || { echo "error: a crate that this one uses is not proved" > log; exit 0; }; done
 find . -mindepth 1 -maxdepth 1 ! -name src ! -name proofs ! -name steps ! -name needs -exec rm -rf {} +
 result=failed
+[ -z "$END" ] || STEP='$((END - $(date +%s) + 1))' # all its steps end by then
 sed "s| bazel-out/[^ ]*/rattle | timeout $STEP&|" steps > limited
 sh -e limited > log 2>&1
 case $? in 0) result=proved;; 124|143) echo "$LATE" >> log;; esac
@@ -51,6 +74,17 @@ case $? in 0) result=proved;; 124|143) echo "$LATE" >> log;; esac
 find . -mindepth 1 -maxdepth 1 ! -name src ! -name proofs ! -name steps ! -name needs ! -name log ! -name '*.rti' ! -name '*.rtc' ! -name '*.contracts' ! -name '*.contracts.*' -exec rm -rf {} +
 rm -rf *.cache
 touch $result
+"#;
+
+/// Prove the crates in $level, some at once. They share the processors, so one can be late only because of the others.
+/// Then it gets a turn alone, if there is time. If one is late even so, the rest would be too: they are mostly copies of one crate.
+const LEVEL: &str = r#"echo $level | xargs -n1 -P$jobs sh /rattle/one
+for each in $level; do
+  [ $jobs -gt 1 ] && grep -qx "$LATE" $each/log || continue
+  [ $((end - $(date +%s))) -gt 60 ] || break
+  END=$end sh /rattle/one $each
+  ! grep -qx "$LATE" $each/log || break
+done
 "#;
 
 pub fn container() -> String {
@@ -131,6 +165,9 @@ pub struct Verdict {
     /// Whether that is because it took too long.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub late: bool,
+    /// How long a step could take.
+    #[serde(default)]
+    pub minutes: u32,
 }
 
 impl Verdict {
@@ -142,7 +179,10 @@ impl Verdict {
 
 /// Why there is no answer about a crate that took too long.
 pub fn late() -> String {
-    format!("Rattle needs more than {} minutes for one step of it. Rox tries that again after a day, or once its files change.", STEP / 60)
+    format!(
+        "Rattle needs more than {} minutes for one step of it. Rox tries that again after a day, once its files change, or with a larger `--minutes`.",
+        minutes()
+    )
 }
 
 /// What the name of a copy has in it if nobody needs its answer yet. Rattle sees the name without that and what follows.
@@ -424,11 +464,12 @@ fn packed(made: &Made, tops: &BTreeMap<String, Arc<Place>>, mark: &str, jobs: u6
             add(&format!("{}/{path}", place.hash), &content)?;
         }
     }
-    let mut lines = format!("mark={mark}\ncd /rattle/new/$mark && mkdir -p /rattle/work\n");
+    let mut lines =
+        format!("mark={mark}\njobs={jobs}\nLATE='{LATE}'\nend=$(($(date +%s) + {} - 30))\ncd /rattle/new/$mark && mkdir -p /rattle/work\n", limit());
     lines += "for each in */; do [ -e /rattle/work/$each ] || mv $each /rattle/work/; done\ncp one /rattle/one\ncd /rattle/work\n";
     for depth in 0..=made.values().map(|p| p.depth).max().unwrap_or(0) {
         let level: Vec<&str> = made.values().filter(|p| p.depth == depth).map(|p| p.hash.as_str()).collect();
-        lines += &format!("echo {} | xargs -n1 -P{jobs} sh /rattle/one\n", level.join(" "));
+        lines += &format!("level='{}'\n{LEVEL}", level.join(" "));
     }
     for (name, Place { hash, .. }) in tops.iter().map(|(name, place)| (name, &**place)) {
         lines += &format!("echo; echo \"$mark {name} $([ -e {hash}/proved ] && echo proved || echo failed)\"; cat {hash}/log\n");
@@ -436,7 +477,7 @@ fn packed(made: &Made, tops: &BTreeMap<String, Arc<Place>>, mark: &str, jobs: u6
     lines += &format!("echo; echo \"$mark\"; ls -1td */ | tail -n +{KEPT} | xargs rm -rf; rm -rf /rattle/new/$mark; ");
     lines += "find /rattle/new -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} +\n";
     add("run", &lines)?;
-    add("one", &format!("STEP={STEP}\nLATE='{LATE}'\n{ONE}"))?;
+    add("one", &format!("STEP={}\nLATE='{LATE}'\n{ONE}", 60 * minutes()))?;
     archive.into_inner().map_err(at(Path::new("run")))
 }
 
@@ -451,13 +492,15 @@ pub fn build(crates: &Crates) -> Result<Verdicts, Unavailable> {
     for (name, package) in crates {
         tops.insert(name.clone(), place(name, package, &mut made)?);
     }
-    let archive = packed(&made, &tops, &mark, jobs()?)?;
+    // A step that takes this long can also take most of the memory, so then there is only one at a time.
+    let archive = packed(&made, &tops, &mark, if is_patient() { 1 } else { jobs()? })?;
+    let limit = limit();
     let unpack = format!("mkdir -p /rattle/new/{mark} && tar -C /rattle/new/{mark} -xf -");
     let unpacked = docker(&["exec", "-i", &container(), "sh", "-c", &unpack], Some(&mut archive.as_slice()))?;
     if !unpacked.status.success() {
         return Err(Unavailable(words(&unpacked)));
     }
-    let done = stoppable(&["flock", "/rattle/lock", "timeout", &LIMIT.to_string(), "sh", &format!("/rattle/new/{mark}/run")])?;
+    let done = stoppable(&["flock", "/rattle/lock", "timeout", &limit.to_string(), "sh", &format!("/rattle/new/{mark}/run")])?;
     let log = String::from_utf8_lossy(&done.stdout);
     // What it said about each crate comes after a line with the mark, and one more mark ends it.
     let (mut parts, mut ended): (Vec<(String, bool, String)>, bool) = (vec![], false);
@@ -472,7 +515,7 @@ pub fn build(crates: &Crates) -> Result<Verdicts, Unavailable> {
     if !done.status.success() || !ended || !parts.iter().map(|(name, ..)| name).eq(tops.keys()) {
         let late = matches!(done.status.code(), Some(124 | 143));
         return Err(Unavailable(if late {
-            format!("Rattle didn't finish in {LIMIT} seconds.")
+            format!("Rattle didn't finish in {limit} seconds.")
         } else {
             format!("The prover stopped.\n{}", end_of(&words(&done)))
         }));
@@ -482,7 +525,7 @@ pub fn build(crates: &Crates) -> Result<Verdicts, Unavailable> {
         let problems = if proved { vec![] } else { problems(&said, &tops[&name].hash) };
         let late = !proved && said.lines().any(|line| line == LATE);
         let failed = (!proved && problems.is_empty()).then(|| format!("Rattle failed without naming a place in the file.\n{}", end_of(&said)));
-        found.insert(name, Verdict { proved, problems, failed, late }.explained());
+        found.insert(name, Verdict { proved, problems, failed, late, minutes: minutes() }.explained());
     }
     Ok(found)
 }
@@ -496,13 +539,25 @@ fn running() -> std::sync::MutexGuard<'static, Vec<String>> {
 
 fn stoppable(words: &[&str]) -> Result<Output, Unavailable> {
     let (pid, name) = (format!("/tmp/rox-{}", unique()), container());
+    // Someone can kill this program so that it can't call `stop`. Its end of the input then closes, and `cat` is done.
     // `timeout` only ends the first of several processes. The others would go on and hold the lock, so then all of them go.
-    let first = format!("trap : TERM; echo $$ > {pid}; \"$@\"; code=$?; case $code in 124|143) kill -TERM -$$;; esac; exit $code");
+    let first = format!(
+        "trap : TERM; echo $$ > {pid}; exec 3<&0; {{ cat <&3; rm -f {pid}; kill -TERM -$$; }} > /dev/null 2>&1 & \
+         \"$@\" < /dev/null 3<&-; code=$?; kill $!; case $code in 124|143) kill -TERM -$$;; esac; exit $code"
+    );
     running().push(pid.clone());
-    let done = docker(&[&["exec", &name, "sh", "-c", &first, "sh"], words].concat(), None);
+    let done = held(&[&["exec", "-i", &name, "sh", "-c", &first, "sh"], words].concat());
     running().retain(|p| *p != pid);
     docker(&["exec", &name, "rm", "-f", &pid], None)?;
     done
+}
+
+/// Run Docker with an input that says nothing, and that closes when Docker or this program ends.
+fn held(words: &[&str]) -> Result<Output, Unavailable> {
+    let stuck = |error: std::io::Error| Unavailable(format!("Docker doesn't answer: {error}"));
+    let mut child = Command::new("docker").args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(stuck)?;
+    let _open = child.stdin.take(); // or waiting would close it
+    child.wait_with_output().map_err(stuck)
 }
 
 /// Stop all that this process runs in the container.

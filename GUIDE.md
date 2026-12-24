@@ -573,12 +573,13 @@ With `rox check`, you can use these options:
 | `--build-scripts` | Has Cargo run the build scripts first |
 | `--json` | Prints a report for other programs |
 | `--fresh` | Proves everything again |
+| `--minutes N` | Lets each step of a proof take N minutes, and not 5 |
 
 ## If something goes wrong
 
 - **"Docker isn't running", or the prover can't start:** start Docker, and then run `rox setup` again.
 - **The first check of a project takes long:** Rox is proving the crates that you use. It remembers them.
-- **A crate that was fine now has no verdict:** each step of a proof has a time limit. A busy machine can pass it. Close what else is running, and use `--fresh`.
+- **A crate that was fine now has no verdict:** each step of a proof has a time limit. A busy machine can pass it. Close what else is running, and use `--fresh`. A crate with very many `impl`s can need more: try `--minutes 60`. That can also take 30 GB of memory.
 - **Anything else:** tell us in [an issue](https://github.com/querygraph/rox/issues), with the output of `rox check --json`. That report names your functions and their lines, so read it before you post it.
 
 # How it works

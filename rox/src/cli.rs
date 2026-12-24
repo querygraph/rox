@@ -39,6 +39,8 @@ Options of more than one:
   --fresh           `check` and `roxify`: prove everything again, even what Rox remembers
   --visible         `check` and `functions`: read a JSON object from standard input, with the text of files by full path, and use it in
                     place of what is saved
+  --minutes N       `check` and `roxify`: let Rattle take N minutes for one step, and not 5. For a crate with very many impls, which can
+                    also take 30 GB of memory
 
 Exit status: 0 if every function is proved safe, never panics beyond its rule and keeps its rules, 1 if not, which includes code that
 Rattle or Rox can't read and a file without functions in a crate that has some, and 2 if the check couldn't run.
@@ -51,6 +53,7 @@ struct Options {
     name: String,
     path: Option<PathBuf>,
     approved: Option<PathBuf>,
+    minutes: Option<u32>,
     switches: Vec<String>,
 }
 
@@ -73,6 +76,9 @@ impl Options {
                 options.approved = Some(file.into());
             } else if word == "--crate" && options.command == "check" {
                 options.name = words.next().filter(|name| !name.is_empty()).ok_or("`--crate` needs a name.")?;
+            } else if word == "--minutes" && ["check", "roxify"].contains(&options.command.as_str()) {
+                let minutes = words.next().and_then(|n| n.parse().ok()).filter(|n| (1..=600).contains(n));
+                options.minutes = Some(minutes.ok_or("`--minutes` needs a number from 1 to 600.")?);
             } else if word == "--approved" && options.command == "check" {
                 options.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
             } else if word.starts_with('-') || options.path.is_some() || options.command == "setup" {
@@ -139,6 +145,7 @@ pub fn stop_with_us() -> Result<(), Unavailable> {
 
 fn run(options: &Options) -> Result<u8, Unavailable> {
     let start = Instant::now();
+    options.minutes.into_iter().for_each(rattle::allow);
     if options.command == "setup" {
         stop_with_us()?;
         rattle::setup()?;

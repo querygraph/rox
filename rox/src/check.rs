@@ -11,7 +11,7 @@ use crate::file::{File, ids};
 use crate::foresight::{self, AHEAD, Call, Id, Taken};
 use crate::krate::{Crate, without_off_modules, without_paths};
 use crate::pinned::is_for_pinned;
-use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts, late};
+use crate::rattle::{Build, GUESS, Goal, Package, Problem, Verdicts, is_patient, late, minutes};
 use crate::report::{Aside, Place, Reason, Report, RuleVerdict, Verdict};
 use crate::rules::{self, Kind, Rule, Structs, sha256};
 use crate::scripts::SET;
@@ -427,6 +427,9 @@ impl Check {
         }
         if self.files.iter().any(|file| tokens(&file.plain).windows(2).any(|w| w[0].is("?") && w[1].is("Sized"))) {
             self.note("Where a type parameter has `?Sized`, this is about types with a size. In Rattle, none can be a `str`, a slice or a `dyn`.");
+        }
+        if is_patient() {
+            self.note(format!("Rattle could take {} minutes for one step here, and not the usual 5.", minutes()));
         }
         if !supposes {
             return;
