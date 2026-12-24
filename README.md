@@ -112,6 +112,7 @@ A crate can have several files, and it can use other crates. Rox asks Cargo for 
 - Build scripts aren't run, and Rox says so when there is one. Then a `cfg` that one sets counts as off, so Rox can look at other code than what you build. `rox check --build-scripts` has Cargo run them first, for x86-64 Linux, and checks the code that they choose. That runs code of every crate your project uses, as `cargo build` does.
 - Features are those of `cargo metadata`, which can include ones that only your tests turn on. The report from `--json` lists them, and the target that it is about.
 - `--examples` doesn't run a crate that uses others yet, and `--ends` counts a call to another crate as one that may not end.
+- Version 0.2.0 can say "safe" or "never panics" about the wrong method. If a crate has `impl<T: ?Sized + Own> Own for Box<T>`, or one for `&T` or `Rc<T>`, that does more than call the inner value, Rattle takes a call on a `Box<str>`, a slice or a `dyn` to the inner method, where `rustc` takes the outer one. The source here sets such calls aside.
 
 Test code is left out.
 
@@ -151,6 +152,8 @@ Rattle checks a function against its callees' promises, so a caller of a functio
 | `rox/src/roxify.rs` | Makes a copy of a crate that Rattle can check more of |
 | `rox/src/without.rs` | Works out what to leave out along with something that Rattle can't read |
 | `rox/src/written.rs`, `rox/src/expand.rs` | Work out what a macro's call writes |
+| `rox/src/pinned.rs` | Writes an impl for every pinned pointer out for `&mut` and `Box` |
+| `rox/src/through.rs` | Finds calls that Rattle takes through a pointer to another method than `rustc` does |
 | `editors/core` | The editor, without anything about Rust |
 | `editors/vscode` | The Rust adapter and the VSIX |
 | `rox/src/explain.rs` | Turns an open goal into a sentence |

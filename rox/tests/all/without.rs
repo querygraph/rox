@@ -1076,3 +1076,78 @@ fn a_method_of_a_bound() {
     assert!(!of("K::eq(a, b)", "struct K;"));
     assert!(!of("K::eq(a, b)", "trait Mine { fn eq(&self, o: &Self) -> bool; }"));
 }
+
+/// Whether what stands at `refused` goes alone: no trait or type goes with it, and no method.
+fn goes_alone(code: &str, refused: &str) -> bool {
+    let place = [("lib.rs".to_string(), code[..code.find(refused).unwrap()].chars().count())];
+    let code = text(code);
+    let Ok(found) = without_from(&[("lib.rs", &code[..])], &[], &place, Lost::default(), &|_| vec![]) else { return false };
+    let lost = found.lost;
+    lost.names.is_empty()
+        && lost.traits.is_empty()
+        && lost.methods.is_empty()
+        && lost.needed.is_empty()
+        && lost.imports.values().all(|each| each.items.is_empty())
+}
+
+/// Without `v[i]` of its own, a type goes on to what it derefs to.
+#[test]
+fn an_index_of_what_it_derefs_to() {
+    let of = |head: &str, body: &str| {
+        let code = format!(
+            "pub struct Few<A>(A); impl<A> std::ops::Deref for Few<A> {{ type Target = [A]; fn deref(&self) -> &[A] {{ &[] }} }} {head} {{ type Output = I::Output; fn index(&self, by: I) -> &I::Output {{ {body} }} }} fn f(v: &Few<u8>) -> u8 {{ v[0] }}"
+        );
+        goes_alone(&code, head)
+    };
+    let head = "impl<A, I: SliceIndex<[A]>> std::ops::Index<I> for Few<A>";
+    assert!(of(head, "&(**self)[by]"));
+    let by_mut = "impl<A, I: SliceIndex<[A]>> std::ops::IndexMut<I> for Few<A>";
+    for body in ["&mut (&mut **self)[by]", "&mut (**self)[by]"] {
+        assert!(of(by_mut, body), "{body}");
+    }
+    for body in ["&(**self)[0]", "&self.0[by]", "&(**self)[by + 1]", "more(); &(**self)[by]"] {
+        assert!(!of(head, body), "{body}");
+    }
+    assert!(!of("impl<I: SliceIndex<[u8]>> std::ops::Index<I> for Few<u8>", "&(**self)[by]"));
+}
+
+/// Rattle has no `Box<CStr>`, and a call on a `Path` has no meaning without the impl, if no other trait has a method of that name.
+#[test]
+fn an_impl_for_a_type_of_std_without_a_size() {
+    let of = |head: &str, more: &str| {
+        let code = format!(
+            "use std::path::Path; use std::ffi::{{CStr, OsStr}}; pub trait Ser {{ fn ser(&self) -> u8; }} impl<T: ?Sized + Ser> Ser for &T {{ fn ser(&self) -> u8 {{ (**self).ser() }} }} {head} {{ fn ser(&self) -> u8 {{ 1 }} }} {more} fn f(a: u8) {{}}"
+        );
+        goes_alone(&code, head)
+    };
+    for by in ["Path", "CStr", "OsStr", "Box<CStr>", "Box<OsStr>"] {
+        assert!(of(&format!("impl Ser for {by}"), ""), "{by}");
+    }
+    assert!(of("impl Ser for Path", "trait Two { fn two(&self) -> u8; } impl Two for &Path { fn two(&self) -> u8 { 2 } }"));
+    // Another way to write an impl of the same trait.
+    assert!(of("impl Ser for Path", "macro_rules! m { (<$($t:tt)+) => { impl <$($t)+ { fn ser(&self) -> u8 { 2 } } } } m!(<T> Ser for Vec<T>);"));
+    for more in [
+        "trait Two { fn ser(&self) -> u8; } impl Two for &Path { fn ser(&self) -> u8 { 2 } }",
+        "trait Two { fn ser(&self) -> u8; } impl<T> Two for T { fn ser(&self) -> u8 { 2 } }",
+        "mod own { pub struct Path; }",
+    ] {
+        assert!(!of("impl Ser for Path", more), "{more}");
+    }
+    assert!(!of("impl Ser for Box<Path>", ""));
+    assert!(!of("impl Ser for String", ""));
+}
+
+/// `{}` has no meaning without the impl, and `x.fmt(f)` goes on to the method that it calls.
+#[test]
+fn a_dyn_that_shows_itself_by_its_trait() {
+    let of = |body: &str, more: &str| {
+        let head = "impl std::fmt::Display for dyn Own + '_";
+        goes_alone(
+            &format!("pub trait Own {{ fn fmt(&self, f: &mut F) -> R; }} {head} {{ fn fmt(&self, f: &mut F) -> R {{ {body} }} }} {more} fn f(a: u8) {{}}"),
+            head,
+        )
+    };
+    assert!(of("Own::fmt(self, f)", ""));
+    assert!(!of("more(self, f)", ""));
+    assert!(!of("Own::fmt(self, f)", "trait Two { fn to_string(&self) -> String; }"));
+}

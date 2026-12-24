@@ -52,7 +52,7 @@ fn all_of(items: &[Token], block: usize) -> impl Iterator<Item = String> {
 }
 
 /// If what is at `at` stands in a macro, the words that any call of that macro is given, also through other macros.
-fn given(files: &[&[Token]], items: &[Token], at: usize) -> BTreeSet<String> {
+pub fn given(files: &[&[Token]], items: &[Token], at: usize) -> BTreeSet<String> {
     let rules = |items: &[Token]| -> Vec<(usize, usize)> {
         let starts = (0..items.len()).filter(|&i| says(items, i, &["macro_rules", "!"]) && i + 3 < items.len());
         starts.map(|i| (i, closing(items, i + 3))).collect()
@@ -78,7 +78,7 @@ fn given(files: &[&[Token]], items: &[Token], at: usize) -> BTreeSet<String> {
 }
 
 /// A type or a name that we can't tell.
-const ANY: &str = "*";
+pub const ANY: &str = "*";
 /// What `std` gives every type that has some other trait.
 const FOR_ALL: [&str; 13] =
     ["borrow", "borrow_mut", "by_ref", "clone", "clone_from", "clone_into", "into", "into_future", "into_iter", "to_owned", "to_string", "try_into", "type_id"];
@@ -88,6 +88,10 @@ const AROUND: &str = "+";
 const OF_AROUND: [&str; 9] = ["as_mut", "as_ref", "default", "deref", "deref_mut", "extend", "from", "from_iter", "iter"];
 /// What the traits of `std` have without `self`.
 const STATIC: [&str; 6] = ["default", "from", "from_iter", "from_str", "try_from", "type_id"];
+
+/// Types of `std` without a size or a `Deref`. In Rattle, no type parameter can be one of them, nor a `dyn`, so a blanket impl never is for one.
+pub const NO_SIZE: [&str; 3] = ["CStr", "OsStr", "Path"];
+pub const DYN: &str = "dyn";
 
 /// A trait that a type has lost: its name, the type's, and that of what the trait gets, as in `From<u8>`.
 pub type Gone = BTreeSet<(String, String, String)>;
@@ -295,6 +299,17 @@ impl Given {
         if generic.contains(name) || self.aliases.contains(name) { ANY.to_string() } else { name.to_string() }
     }
 
+    /// Whether another trait than `by` could give this type of `std` a method of this name. It can't get one in any other way.
+    fn has_other_trait(&self, of: &str, name: &str, by: &str) -> bool {
+        let others: BTreeSet<&str> =
+            self.methods.iter().filter(|(each, method)| each != by && (method == name || method == "$")).map(|(each, _)| each.as_str()).collect();
+        let is_for = |to: &str| [of, ANY, "$"].contains(&to);
+        // A macro can write an impl whose trait we can't tell.
+        let is_unclear = || self.own.contains_key(&(ANY.to_string(), name.to_string()));
+        others.iter().any(|each| is_of_std(each))
+            || !others.is_empty() && (is_unclear() || self.impls.keys().any(|(each, to)| is_for(to) && (each == "$" || others.contains(each.as_str()))))
+    }
+
     /// Whether a value of this type could find a method of this name elsewhere than in one impl of `of_trait`, or than in one of its own.
     fn has_another(&self, of: &str, name: &str, of_trait: Option<&str>) -> bool {
         let count = |by: &str, of: &str| self.impls.get(&(by.to_string(), of.to_string())).copied().unwrap_or(0);
@@ -392,6 +407,9 @@ fn lacking(
         }
         let gets = if is(items, i + 1, "<") { given.type_at(items, i + 2, end, &head.generic) } else { ANY.to_string() };
         for (_, by, with) in gone.iter().filter(|(name, ..)| name == word(&items[i])) {
+            if by == DYN || NO_SIZE.contains(&by.as_str()) && !given.types.contains(by) {
+                continue;
+            }
             if gets == ANY || with == ANY || gets == *with {
                 let is_itself = head.generic.contains(subject) && is_plain(subject);
                 let is_own = given.others.iter().chain(&given.methods).any(|(own, _)| own == word(&items[i])) && !is_of_std(word(&items[i]));
@@ -429,6 +447,14 @@ pub fn needing(files: &[&[Token]], gone: &mut Gone, of: &Given) -> Needed {
     let mut found = BTreeSet::new();
     let of_any = |name: String| (ANY.to_string(), name);
     let any = |name: &str| (name.to_string(), ANY.to_string(), ANY.to_string());
+    for (by, each, _) in gone.iter() {
+        if NO_SIZE.contains(&each.as_str()) {
+            let names = of.methods.iter().chain(&of.others).filter(|(of, _)| of == by).map(|(_, name)| name);
+            found.extend(names.filter(|name| of.has_other_trait(each, name, by)).map(|name| (each.clone(), name.clone())));
+        } else if each == DYN && of.traits.iter().any(|by| of.methods.contains(&(by.clone(), "to_string".to_string()))) {
+            found.insert(of_any("to_string".to_string()));
+        }
+    }
     loop {
         let before = gone.len();
         for items in files {

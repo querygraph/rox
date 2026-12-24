@@ -557,3 +557,18 @@ impl Copy {
         at
     }
 }
+
+/// The parts between commas, outside of any brackets.
+pub fn between_commas(items: &[Token], start: usize, end: usize) -> Vec<(usize, usize)> {
+    let (mut found, mut depth, mut from) = (vec![], 0, start);
+    for i in start..end {
+        let is_arrow = i > start && items[i].is(">") && items[i - 1].is_in(&["-", "="]);
+        depth += i32::from(items[i].is_in(&["<", "(", "[", "{"])) - i32::from(items[i].is_in(&[">", ")", "]", "}"]) && !is_arrow);
+        if depth == 0 && items[i].is(",") {
+            found.push((from, i));
+            from = i + 1;
+        }
+    }
+    found.push((from, end));
+    found.into_iter().filter(|(from, to)| from < to).collect()
+}

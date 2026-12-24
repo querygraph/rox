@@ -101,6 +101,8 @@ pub struct Check {
     present: Vec<(String, Arc<Crate>)>,
     /// The names that need one that it couldn't read, and what we leave out for them.
     lost: Option<Lost>,
+    /// The methods whose call could reach another one in Rattle. See `through.rs`.
+    unlike: BTreeSet<String>,
     cuts: Cuts,
     /// The crates that Rattle couldn't read, and what the others lost.
     absent: Vec<(String, Arc<Crate>)>,
@@ -224,6 +226,7 @@ impl Check {
             others: BTreeMap::new(),
             present: vec![],
             lost: None,
+            unlike: BTreeSet::new(),
             cuts: vec![],
             absent: vec![],
             settled: BTreeSet::new(),
@@ -452,7 +455,9 @@ impl Check {
         let (present, absent): (Vec<_>, Vec<_>) = self.of.uses.iter().cloned().partition(|(_, c)| self.others[&c.name].proved.is_some());
         self.present = present;
         self.absent = absent;
-        if !(self.absent.is_empty() && self.uses().iter().all(|c| c.lost.is_none())) && !self.leave_out_crates() {
+        self.unlike = self.of.unlike();
+        let needs_none = self.absent.is_empty() && self.uses().iter().all(|c| c.lost.is_none());
+        if !needs_none && !self.leave_out_crates() || needs_none && !self.leave_out_unlike() {
             return Ok(false);
         }
         if self.of.script {
@@ -477,6 +482,19 @@ impl Check {
             self.note(format!("Checked together with {}.", names.join(", ")));
         }
         Ok(true)
+    }
+
+    /// Leave out the calls that could reach another method in Rattle. False if we can't.
+    fn leave_out_unlike(&mut self) -> bool {
+        if self.unlike.is_empty() {
+            return true;
+        }
+        if let Err((place, why)) = self.leave_out("a call that could mean another method in Rattle") {
+            self.report.refused.push(Place { message: format!("this could call another method in Rattle, and Rox can't leave it out: {why}"), ..place });
+            self.note("So nothing here is confirmed.");
+            return false;
+        }
+        true
     }
 
     /// Leave out what needs a crate that we don't have, or what those that we have lost themselves. False if we can't.
@@ -508,6 +526,7 @@ impl Check {
     /// Work out afresh what to leave out. If we can't, say where and why, and change nothing.
     fn leave_out(&mut self, names: &str) -> Result<(), (Place, String)> {
         let mut before = Lost { given: self.of.gives().into(), overrides: self.overrides.clone(), ..Lost::default() };
+        before.needed.extend(self.unlike.iter().map(|name| (crate::needing::ANY.to_string(), name.clone())));
         for lost in self.uses().iter().filter_map(|c| c.lost.as_ref()).map(Lost::passed_on) {
             before.methods.extend(lost.methods);
             for (name, methods) in lost.traits {
@@ -558,6 +577,10 @@ impl Check {
                     named = around.and_then(|(start, end)| found.words.range(at(*start)..at(*end)).next());
                 }
                 let reason = match named {
+                    Some(((_, offset), word)) if self.unlike.contains(word) => Reason::new(
+                        self.files[*file].line(*offset),
+                        format!("`{word}` could be another method in Rattle than in `rustc`, if this is a pointer to a `str`, a slice or a `dyn`"),
+                    ),
                     Some(((_, offset), word)) => Reason::new(self.files[*file].line(*offset), format!("this needs `{word}`, which Rox left out")),
                     None => Reason::new(verdict.line, format!("this needs {names}, or something here that does")),
                 };

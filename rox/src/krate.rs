@@ -3,6 +3,7 @@
 use crate::conditions::{settled, unwrapped};
 use crate::expand::{laid_out, opened};
 use crate::needing;
+use crate::pinned::written_out;
 use crate::scripts::{self, included};
 use crate::source::{Text, Token, before, blank, closing, first_word, get, is_import, put, says, string, text, tokens};
 use crate::without::parts;
@@ -64,6 +65,13 @@ impl Crate {
     /// Its files without what their `cfg`s leave out, and without the macros around items that they only hand on.
     fn open(&self) -> &[Text] {
         self.open.get_or_init(|| self.files.iter().map(|(_, text)| unwrapped(&settled(text, &self.features, self.wrappers()), self.hands_on())).collect())
+    }
+
+    /// See `through.rs`. A crate that uses another can have values of other types, so this is about all of them.
+    pub fn unlike(&self) -> std::collections::BTreeSet<String> {
+        let below = self.closure();
+        let read: Vec<_> = below.iter().flat_map(|each| each.open()).chain(self.open()).map(|text| tokens(text)).collect();
+        crate::through::unlike(&read.iter().map(Vec::as_slice).collect::<Vec<_>>())
     }
 
     /// See `needing::needing`.
@@ -416,7 +424,7 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
                 seen = macros.files.len();
                 made.files[at].1 = {
                     let on = |(name, text): &(String, Text)| (name.clone(), settled(text, &made.features, macros.wrappers()));
-                    opened(&made.files[at].1, &macros.files.iter().map(on).collect::<Vec<_>>())
+                    written_out(&opened(&made.files[at].1, &macros.files.iter().map(on).collect::<Vec<_>>()))
                 };
                 // A module whose `cfg` is off has a file that isn't built, such as one for Windows.
                 inside = modules(&unwrapped(&settled(&made.files[at].1, &made.features, macros.wrappers()), macros.hands_on()));

@@ -8,7 +8,7 @@
 
 use crate::bridge;
 use crate::expand::{arms, expanded, sure};
-use crate::needing::{Given, Gone, Needed, needing};
+use crate::needing::{DYN, Given, Gone, NO_SIZE, Needed, needing};
 use crate::roxify::only_impls;
 use crate::source::{Kind, Text, Token, body_or_end, closing, get, is_import, tokens};
 use crate::written::{brought, projected, wrappers, written};
@@ -33,6 +33,8 @@ const ONLY_THEIR_TRAIT: [&str; 2] = ["Serialize", "Deserialize"];
 const ONLY_THE_BODY: [(&str, &str); 1] = [("instrument", "tracing")];
 /// Another type's value has to be there for one of these to matter, and then a lost name shows it.
 const BY_ARGUMENT: [&str; 2] = ["From", "TryFrom"];
+/// Rattle has a `Box<Path>`, and none of these.
+const UNBOXED: [&str; 2] = ["CStr", "OsStr"];
 /// Traits whose operators look for the exact types on both sides, and the methods that could find another impl.
 /// Without the impl, `a == b` has no meaning, unless `b` turns into another type by itself. See `stays_itself`.
 #[rustfmt::skip]
@@ -2034,9 +2036,30 @@ impl<'a> Walk<'a> {
                 return Ok(());
             }
             if ["Index", "IndexMut"].iter().any(|name| path.last() == Some(name) && !self.own.contains_key(*name))
-                && self.is_index_by_range(parameters + 1, split_at, bounds, &of_generic)
+                && (self.is_index_by_range(parameters + 1, split_at, bounds, &of_generic) || self.is_index_of_target(of, bounds, block, &of_generic))
             {
                 self.lost.gone.extend(path.last().filter(|_| matters).map(|name| (name.to_string(), names[0].clone(), names[1].clone())));
+                return Ok(());
+            }
+            if let Some(name) = self.own_trait(&path).filter(|name| self.own.contains_key(*name)) {
+                let of = &items[of..bounds];
+                // Nothing there can have such a value.
+                if matches!(of, [a, b, name, c] if a.is("Box") && b.is("<") && c.is(">") && name.is_in(&UNBOXED) && self.is_only_of_std(word(name))) {
+                    return Ok(());
+                }
+                // A call on such a value then has no meaning, unless it finds another method of that name. See `needing`.
+                let has_arguments = (parameters + 1..split_at).any(|i| items[i].is("<") && !(i + 1..split_at).all(|i| !items[i].is_word() || items[i].is("_")));
+                if let [only] = of
+                    && NO_SIZE.contains(&word(only))
+                    && self.is_only_of_std(word(only))
+                    && !has_arguments
+                {
+                    self.lost.gone.extend(matters.then(|| (name.to_string(), word(only).to_string(), "*".to_string())));
+                    return Ok(());
+                }
+            }
+            if ["Display", "Debug"].iter().any(|name| path.last() == Some(name) && !self.own.contains_key(*name)) && self.shows_a_dyn(of, block) {
+                self.lost.gone.extend(matters.then(|| (path[path.len() - 1].to_string(), DYN.to_string(), "*".to_string())));
                 return Ok(());
             }
             // Nothing here can have a value of such a type, so nothing here could have used this impl. Another crate could.
@@ -2102,6 +2125,25 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// Whether an `Index` for all values of a type of this file only indexes what the value derefs to. Without it, `v[i]` goes on there by itself.
+    fn is_index_of_target(&self, of: usize, bounds: usize, block: usize, generic: &BTreeSet<&str>) -> bool {
+        let items = self.items;
+        let is_open = items[of + 1..bounds].iter().all(|t| t.is_in(&["<", ">", ","]) || t.text.starts_with('\'') || generic.contains(word(t)));
+        let inside: Vec<Item> = split(items, block + 1, closing(items, block)).into_iter().filter(|item| item.kind != "type").collect();
+        let [only] = &inside[..] else { return false };
+        let Some(body) = only.block.filter(|_| only.kind == "fn") else { return false };
+        let texts: Vec<&str> = items[body + 1..closing(items, body)].iter().map(|t| t.text.as_str()).collect();
+        let is_shared = matches!(texts[..], ["&", "(", "*", "*", "self", ")", "[", _, "]"]);
+        let is_mut =
+            matches!(texts[..], ["&", "mut", "(", "*", "*", "self", ")", "[", _, "]"] | ["&", "mut", "(", "&", "mut", "*", "*", "self", ")", "[", _, "]"]);
+        // The index is the one that it was given, as it is.
+        let by = items[texts.len() + body - 1].text.as_str();
+        let is_given = items[only.at..body].windows(2).filter(|w| w[0].is(by) && w[1].is(":")).count() == 1;
+        let name = word(&items[of]);
+        let is_own = || self.heard.types_in.get(self.file).is_some_and(|here| here.is_sure(name)) || self.is_own_type(name);
+        is_open && (is_shared || is_mut) && is_given && is_own()
+    }
+
     /// Whether this is an `Index` by a range, for all values of a type of this file that doesn't hand on an index to another type.
     /// Without it, `a[2..5]` has no meaning. An impl for some of the values, such as `Many<u8>`, could have settled which type a value has.
     fn is_index_by_range(&self, start: usize, split_at: usize, bounds: usize, generic: &BTreeSet<&str>) -> bool {
@@ -2154,6 +2196,28 @@ impl<'a> Walk<'a> {
         let others: BTreeSet<&str> = self.missing.iter().map(|(name, _)| name.as_str()).chain(self.lost.outside.keys().map(String::as_str)).collect();
         others.iter().filter(|other| **other != library).all(|other| sources(other).iter().all(|(_, text)| bridge::names_neither(text, library, name)))
             && bridge::keeps_to_itself(&sources(library), library, name, &is_said)
+    }
+
+    /// Whether nothing but `std` can be behind this name of a type here.
+    fn is_only_of_std(&self, name: &str) -> bool {
+        let from: Vec<_> = self.heard.uses.iter().filter_map(|(_, uses)| uses.get(name)).collect();
+        let is_fine = |(from, source): &(&str, &str)| *source == name && ["std", "core", "alloc", "self", "crate", "super"].contains(from);
+        let types = &self.heard.types;
+        !types.made.contains_key(name) && !types.aliases.contains(name) && !from.is_empty() && from.into_iter().all(is_fine)
+    }
+
+    /// Whether this is `dyn Own` with a body that only calls the method of the same name of that trait, as in `Own::fmt(self, f)`.
+    /// Without the impl, a call goes on to that one, and `{}` has no meaning.
+    fn shows_a_dyn(&self, of: usize, block: usize) -> bool {
+        let items = self.items;
+        let Some(name) = items.get(of + 1).filter(|t| items[of].is("dyn") && t.is_word()).map(word) else { return false };
+        let is_plain = items[of + 2..block].iter().all(|t| t.is("+") || t.text.starts_with('\'') || t.is("_"));
+        let inside = split(items, block + 1, closing(items, block));
+        let [only] = &inside[..] else { return false };
+        let Some(body) = only.block.filter(|_| only.kind == "fn" && is(items, only.at + 1, "fmt")) else { return false };
+        let writes = &items[body + 1..closing(items, body)];
+        let calls = matches!(writes, [a, b, c, d, me, e, f, g] if a.is(name) && b.is("::") && c.is("fmt") && d.is("(") && me.is("self") && e.is(",") && f.is_word() && g.is(")"));
+        is_plain && calls && self.own.get(name).is_some_and(|methods| methods.contains("fmt"))
     }
 
     /// Whether the type of an impl is one that only `std` makes, by a method that this crate never names, and the impl alone names it.
