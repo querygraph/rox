@@ -4,7 +4,7 @@
 
 Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.com/querygraph/vox) is to OxCaml, and [COMMON.md](COMMON.md) has the ideas that they share. [GOAL.md](GOAL.md) says where it is going.
 
-**[Read The Rox Guide](https://firstpair.org/read/rox/)** · [Chapters](https://firstpair.org/read/rox/chapters/) · [PDF](https://firstpair.org/rox/pdf/) · [EPUB](https://firstpair.org/rox/epub/) · [In this checkout](GUIDE.md)
+**[Get started](https://querygraph.github.io/rox/)** · **[Read The Rox Guide](https://firstpair.org/read/rox/)** · [Chapters](https://firstpair.org/read/rox/chapters/) · [PDF](https://firstpair.org/rox/pdf/) · [EPUB](https://firstpair.org/rox/epub/) · [In this checkout](GUIDE.md)
 
 ```
 $ rox check bank.rs

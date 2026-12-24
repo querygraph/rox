@@ -111,6 +111,8 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 
 ## The guide
 
+`site/` is the page at https://querygraph.github.io/rox/, which takes a reader to a first answer. `rox/tests/all/site.rs` holds it to the version in `Cargo.toml`, the prover and the guide. To publish it, copy `site/` over the `gh-pages` branch after the release is out. **Never remove the `rox-rattle-*` files, `licenses/` or `source/` there:** `rox setup` of every released version downloads the prover from that address.
+
 [GUIDE.md](GUIDE.md) is The Rox Guide, and [FIRSTPAIR.md](FIRSTPAIR.md) says how to build and publish it. A test compares its listings with `examples/guide`, and `cargo run --release --example guide` compares what Rox prints with what the guide shows. Run both before a release.
 
 ## Do this next

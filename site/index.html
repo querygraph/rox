@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Get started with Rox · Verified Rust</title>
+  <meta name="description" content="Install Rox for VS Code or the command line, set up the prover, and find out which of your Rust functions can panic.">
+  <meta name="theme-color" content="#081c2a">
+  <link rel="canonical" href="https://querygraph.github.io/rox/">
+  <meta property="og:title" content="Get started with Rox">
+  <meta property="og:description" content="Find out which of your Rust functions can panic. Install Rox and get a first answer.">
+  <meta property="og:url" content="https://querygraph.github.io/rox/">
+  <meta property="og:image" content="https://querygraph.github.io/rox/rox-headboard.webp">
+  <meta property="og:image:alt" content="A rat with a yellow stone rides a rattlesnake across the moon over Berkeley.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="rox-mark.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#before">Skip to the setup</a>
+<header>
+  <nav class="wrap bar" aria-label="Main">
+    <a class="brand" href="./"><img src="rox-logo.svg" width="42" height="42" alt="">Rox</a>
+    <a class="wide" href="https://rattle.fast/rox">What is Rox?</a>
+    <a href="https://firstpair.org/read/rox/">Guide</a>
+    <a href="https://github.com/querygraph/rox">GitHub</a>
+  </nav>
+  <div class="wrap">
+    <img class="board" src="rox-headboard.webp" width="1800" height="600" fetchpriority="high" alt="A rat with a yellow stone rides a rattlesnake across the moon over Berkeley, while a robot, a man and an alien watch from a balcony.">
+    <div class="hero">
+      <div>
+        <p class="label">Rox 0.2.1 · macOS and Linux</p>
+        <h1>Which line can panic?</h1>
+        <p>Rox checks ordinary Rust with proofs from <a href="https://github.com/anthropics/rattle">Rattle</a>. You don’t change your code or write a proof. This page takes you to your first answer.</p>
+      </div>
+      <div class="get">
+        <a class="main" href="https://github.com/querygraph/rox/releases/download/v0.2.1/rox-0.2.1-darwin-x64.vsix">Intel Mac <small>VS Code, 2.2 MB</small></a>
+        <a href="https://github.com/querygraph/rox/releases/download/v0.2.1/rox-0.2.1-linux-x64.vsix">Linux x86-64 <small>VS Code, 2.4 MB</small></a>
+        <a href="https://github.com/querygraph/rox/releases/download/v0.2.1/rox-0.2.1-darwin-arm64.vsix">Apple chip <small>untested, 2.1 MB</small></a>
+        <p><a href="#command" class="plain">Only the command</a></p>
+      </div>
+    </div>
+  </div>
+</header>
+<div class="wrap">
+<main>
+  <nav class="index" aria-label="On this page">
+    <p class="label">Get started</p>
+    <a href="#before">Before you start</a>
+    <a href="#editor">In VS Code</a>
+    <a href="#command">With the command</a>
+    <a href="#repair">Repair a function</a>
+    <a href="#project">Your own project</a>
+    <a href="#trouble">If it doesn’t work</a>
+    <a href="#covers">What a proof covers</a>
+    <a href="#files">Files and licences</a>
+  </nav>
+  <div>
+    <section id="before">
+      <p class="label">First</p>
+      <h2>Before you start</h2>
+      <p>You need two things:</p>
+      <ul>
+        <li><strong>Docker, running.</strong> The prover works inside a container. On a Mac, install <a href="https://docs.docker.com/desktop/setup/install/mac-install/">Docker Desktop</a>. On Linux, install <a href="https://docs.docker.com/engine/install/">Docker Engine</a>.</li>
+        <li><strong>A recent Rust toolchain</strong> from <a href="https://rustup.rs/">rustup</a>. For a single file in VS Code you can do without.</li>
+      </ul>
+      <p>Type this in a terminal. If it shows both a client and a server, Docker is ready.</p>
+      <pre class="type"><code>docker version</code></pre>
+      <p>The prover is a download of 158 MB, which takes 1.4 GB of disk space once Docker unpacks it. It is made for x86-64 processors. On an Apple chip, Docker has to imitate one. <strong>Nobody has tried that yet.</strong></p>
+    </section>
+
+    <section id="editor">
+      <p class="label">One way</p>
+      <h2>In VS Code</h2>
+      <ol>
+        <li>Download the file for your machine from the top of this page. You need VS Code 1.93 or later. The <code>rox</code> command is in the file, so there is nothing more to install.</li>
+        <li>Open the Extensions view, choose <strong>Install from VSIX…</strong> in its <strong>…</strong> menu, and pick the file.</li>
+        <li>Open the Command Palette and run <strong>Rox: Check Setup</strong>. The first time, it downloads the prover. Then it proves one small function, to see whether that works on your machine.
+          <p class="see">You should see “Rox is ready.”</p></li>
+        <li>Run <strong>Rox: Open an Example</strong>. You get a file with three functions about a tank of water.</li>
+        <li>Click <strong>Rox: Verify</strong> above <code>percent</code>, and then above <code>fill</code>.
+          <p class="see"><code>percent</code> may panic, because <code>tank.level * 100</code> can overflow. <code>fill</code> gets a tick.</p></li>
+      </ol>
+      <p><strong>Rox: Verify Every Function in This File</strong> does them all at once.</p>
+    </section>
+
+    <section id="command">
+      <p class="label">The other way</p>
+      <h2>With the command</h2>
+      <p>Install Rox, and let it fetch the prover:</p>
+      <pre class="type"><code>cargo install --git https://github.com/querygraph/rox --tag v0.2.1 rox
+rox setup</code></pre>
+      <p class="see">The last line should be “Rox is ready.”</p>
+      <p>Get a file with three small functions, and check it:</p>
+      <pre class="type"><code>curl -fO https://raw.githubusercontent.com/querygraph/rox/v0.2.1/examples/guide/first.rs
+rox check first.rs</code></pre>
+      <p>The first check takes 10 to 30 seconds. You should see this:</p>
+      <pre data-guide><code>first.rs
+  ! midpoint   safe, may panic
+      line 2: the subtraction may go below zero, when `high &lt; low`
+        low + (high - low) / 2
+  ✓ swap_ends  safe, never panics
+  ! average    safe, may panic
+      line 15: the addition may overflow
+        sum += *item;
+      line 17: may divide by zero
+        sum / items.len() as u32
+3 functions: 3 safe, 1 never panics. 13 seconds.
+This covers Rattle's build of the code, and not rustc's. Running out of stack or memory isn't covered.</code></pre>
+      <p>The tick is a proof about every slice there can be. “May panic” is a question: Rox couldn’t prove that the line is fine, and says what it is missing.</p>
+    </section>
+
+    <section id="repair">
+      <p class="label">Then</p>
+      <h2>Repair a function</h2>
+      <p><code>midpoint</code> goes wrong when its two ends are swapped. Handle that case in <code>first.rs</code>:</p>
+      <pre data-guide><code>pub fn midpoint(low: usize, high: usize) -> usize {
+    if high &lt; low {
+        return high + (low - high) / 2;
+    }
+    low + (high - low) / 2
+}</code></pre>
+      <p>Run <code>rox check first.rs</code> again, or click <strong>Verify</strong>.</p>
+      <p class="see"><code>midpoint</code> is now “safe, never panics”.</p>
+      <p>You didn’t have to explain the <code>if</code>. A check that you would write anyway is often all that a proof needs.</p>
+      <p>Would you rather let it panic, and hear about the mistake? Then <a href="https://firstpair.org/read/rox/#say-when-it-panics">say when it panics</a> in a comment. Rox holds the function and its callers to that.</p>
+    </section>
+
+    <section id="project">
+      <p class="label">Next</p>
+      <h2>Your own project</h2>
+      <p>Rox downloads no crates by itself, so let Cargo do that first:</p>
+      <pre class="type"><code>cargo fetch
+rox check .</code></pre>
+      <ul>
+        <li>Rox checks the crates that you use first, so the first run can take many minutes. It remembers them.</li>
+        <li>Rattle can’t read every crate. Rox leaves out what needs such a crate, and says so. In a project with many dependencies, that can be most of the functions.</li>
+        <li>In a build script, use the exit status: 0 if every function is proved safe and never panics beyond its rules, 1 if something isn’t proved, 2 if the check couldn’t run.</li>
+      </ul>
+    </section>
+
+    <section id="trouble">
+      <p class="label">Help</p>
+      <h2>If it doesn’t work</h2>
+      <dl>
+        <dt>“there is no `docker` here”</dt>
+        <dd>Install Docker. If you just did, open a new terminal, or restart VS Code.</dd>
+        <dt>“Docker isn’t running”</dt>
+        <dd>Start Docker Desktop, or the Docker service on Linux, and wait for <code>docker version</code> to show a server. On Linux, your user also needs <a href="https://docs.docker.com/engine/install/linux-postinstall/">permission to use Docker</a>.</dd>
+        <dt>“The prover is here, but it doesn’t work on this machine”</dt>
+        <dd>The prover couldn’t prove a small function. That can happen on an Apple chip, where nobody has tried it. Please <a href="https://github.com/querygraph/rox/issues">tell us</a> which machine you have and what the rest of the message says.</dd>
+        <dt>The download fails</dt>
+        <dd>Run <code>rox setup</code> again. If your network blocks it, <a href="#by-hand">get the prover by hand</a>.</dd>
+        <dt>A check seems to hang</dt>
+        <dd>The prover does one job at a time. If another check is running, yours waits for it.</dd>
+        <dt>“not confirmed”</dt>
+        <dd>No proof passed, so Rox claims nothing about that function. Your code may still be fine.</dd>
+      </dl>
+    </section>
+
+    <section id="covers">
+      <p class="label">Before you rely on it</p>
+      <h2>What a proof covers</h2>
+      <ul>
+        <li>The proof is about Rattle’s build of your code, not <code>rustc</code>’s.</li>
+        <li>Rattle is a research preview with known holes. Take a proof as strong evidence, not as a guarantee.</li>
+        <li>Running out of stack or memory isn’t covered.</li>
+        <li>A function that never panics can still return the wrong answer. For that, <a href="https://firstpair.org/read/rox/#say-what-it-returns">write a rule</a>.</li>
+      </ul>
+      <p>In the proved build, an overflow panics, <code>debug_assert!</code> runs, and a panic ends the program. Cargo’s usual builds don’t do all three. To run what was proved, put this in your <code>Cargo.toml</code>:</p>
+      <pre class="type"><code>[profile.release]
+overflow-checks = true
+debug-assertions = true
+panic = "abort"</code></pre>
+      <p>Version 0.2.0 can say “safe” or “never panics” when that is wrong. If you have it, update, and check again what it told you.</p>
+    </section>
+
+    <section id="files">
+      <p class="label">Downloads</p>
+      <h2>Files and licences</h2>
+      <p>Rox has the <a href="https://github.com/querygraph/rox/blob/main/LICENSE">Apache 2.0 licence</a>. Its <a href="https://github.com/querygraph/rox/releases/tag/v0.2.1">release page</a> has the three VS Code files and their <a href="https://github.com/querygraph/rox/releases/download/v0.2.1/SHA256SUMS">checksums</a>.</p>
+      <details id="by-hand">
+        <summary>Get the prover by hand</summary>
+        <p>This is Rattle with its proved library and its logic, in two parts. <code>rox setup</code> does the same, and checks the result.</p>
+        <pre class="type"><code>curl -fO https://querygraph.github.io/rox/rox-rattle-b7665f92a83a8442.tar.zst.1
+curl -fO https://querygraph.github.io/rox/rox-rattle-b7665f92a83a8442.tar.zst.2
+mkdir -p ~/.cache/rox
+cat rox-rattle-b7665f92a83a8442.tar.zst.1 rox-rattle-b7665f92a83a8442.tar.zst.2 &gt; ~/.cache/rox/rox-rattle-b7665f92a83a8442.tar.zst
+rox setup</code></pre>
+        <p>SHA-256 of the whole: <code>61271a2f4dd96f98f664ed7c5f99656b859fc3d1ad75fe636ee6a3796291854f</code></p>
+        <p>From a browser: <a href="rox-rattle-b7665f92a83a8442.tar.zst.1">part 1</a>, <a href="rox-rattle-b7665f92a83a8442.tar.zst.2">part 2</a>.</p>
+      </details>
+      <h3>What is in the prover</h3>
+      <p>Neither Rox nor this file is an official release of Rattle.</p>
+      <ul>
+        <li>Rattle and AnTT, built from <a href="https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56">commit 3237c1496</a>: <a href="licenses/rattle-LICENSE.txt">Apache 2.0</a>, with the notices of <a href="licenses/rattle-NOTICE.txt">Rattle</a>, <a href="licenses/rattle-compiler-NOTICE.txt">its compiler</a> and <a href="licenses/antt-NOTICE.txt">AnTT</a>.</li>
+        <li>BusyBox 1.37.0, as Alpine Linux 3.24.2 builds it: <a href="licenses/busybox-LICENSE.txt">GPL 2</a>. Here are its <a href="source/busybox-1.37.0.tar.bz2">source</a> and <a href="source/alpine-busybox-1.37.0-r31.tar.gz">Alpine’s patches and build recipe</a>.</li>
+        <li>musl 1.2.6: <a href="licenses/musl-COPYRIGHT.txt">MIT</a>, with its <a href="source/musl-1.2.6.tar.gz">source</a>.</li>
+      </ul>
+      <p>This page’s fonts have the Open Font License: <a href="fonts/fraunces-LICENSE.txt">Fraunces</a>, <a href="fonts/dm-sans-LICENSE.txt">DM Sans</a> and <a href="fonts/plex-mono-LICENSE.txt">IBM Plex Mono</a>.</p>
+    </section>
+  </div>
+</main>
+</div>
+<footer>
+  <div class="wrap">
+    <p>Rox, by <a href="https://chiefscientist.org/">Dr. Alexy Khrabrov</a></p>
+    <a href="https://rattle.fast/rox">rattle.fast/rox</a>
+    <a href="https://firstpair.org/read/rox/">The Rox Guide</a>
+    <a href="https://den.rattle.fast/#roxies">Roxies in the den</a>
+    <a href="https://github.com/querygraph/vox">Vox, for OxCaml</a>
+  </div>
+</footer>
+</body>
+</html>
