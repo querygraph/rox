@@ -208,7 +208,7 @@ impl Check {
             report.refused.extend(wrong.into_iter().map(|(line, message)| Place { file: file.name.clone(), line, message }));
             for ((function, id), rules) in file.functions.iter().zip(ids(&file.functions)).zip(found) {
                 let asked = |r: &Rule| if r.kind == Kind::Decreases { "not asked" } else { "unknown" };
-                let shown = rules.iter().map(|r| RuleVerdict { line: r.line, text: r.text.clone(), proved: asked(r) }).collect();
+                let shown = rules.iter().map(|r| RuleVerdict { line: r.line, text: r.text.clone(), proved: asked(r), tested: None }).collect();
                 let promise = rules::promise(&file.text, function, &rules, &fields);
                 let verdict = Verdict { rules: shown, promise, ..unknown(file, function, function.name.clone(), id) };
                 entries.push(Entry { file: i, function: function.clone(), rules, verdict });
@@ -736,6 +736,18 @@ impl Check {
         let (found, note) = examples::find(&self.of, &files, &wanted);
         for (key, example) in found {
             self.entries[key].verdict.example = Some(example);
+        }
+        let open = |(key, e): (usize, &Entry)| (0..e.rules.len()).filter(|&i| e.verdict.rules[i].proved == "no").map(|i| (key, i)).collect::<Vec<_>>();
+        let open: Vec<(usize, usize)> = self.entries.iter().enumerate().filter(|(_, e)| any_values(e)).flat_map(open).collect();
+        let test = |(at, &(key, i)): (usize, &(usize, usize))| {
+            let entry = &self.entries[key];
+            (at, entry.verdict.file.as_str(), &entry.function, entry.rules[i].test.as_str())
+        };
+        let wanted: Vec<_> = open.iter().enumerate().map(test).filter(|(.., test)| !test.is_empty()).collect();
+        if !wanted.is_empty() {
+            for (at, tested) in examples::test_rules(&self.of, &files, &wanted).0 {
+                self.entries[open[at].0].verdict.rules[open[at].1].tested = Some(tested);
+            }
         }
         if !note.is_empty() {
             self.note(note);

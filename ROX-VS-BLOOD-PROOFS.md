@@ -46,7 +46,7 @@ Blood calls itself early pre-alpha, and says that its ownership checker "still a
 ## What Rox could borrow
 
 1. **Shrinking.** Done on 24 December 2026. `--examples` tried only small and extreme values. Now it goes on with random ones, and makes one that panics as simple as it can (`rox/src/examples/tape.rs`).
-2. **Rules checked at run time.** When Rox can't prove an `ensures`, it could offer to test it, and say "tested, not proved".
+2. **Rules checked at run time.** Done on 24 December 2026. If an `ensures` can't be proved, `--examples` tests it on random calls. It shows a call that breaks it, or says "tested, not proved".
 3. **Planted bugs.** Blood's library can check that a model with a bug put in on purpose is caught. Rox could break a function on purpose to show that a rule isn't too weak.
 
 Model checking needs a model written next to the code. That is a different tool, and Rox leaves it alone.

@@ -331,6 +331,13 @@ fn show(report: &Report, of: &krate::Crate, shown: &[&Verdict], seconds: f64) {
             for rule in verdict.rules.iter().filter(|r| r.proved == "callers") {
                 say(format!("      callers: {}", rule.text));
             }
+            for rule in &verdict.rules {
+                match &rule.tested {
+                    Some(examples::Tested { broken: Some(call), .. }) => say(format!("      wrong after `{call}`: {}", rule.text)),
+                    Some(examples::Tested { held: Some(n), .. }) => say(format!("      tested, not proved, on {n} random calls: {}", rule.text)),
+                    _ => {}
+                }
+            }
             for rule in verdict.rules.iter().filter(|r| r.proved == "yes" && !r.text.starts_with("panics")) {
                 say(format!("      proved: {}", rule.text));
             }

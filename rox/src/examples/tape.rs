@@ -22,6 +22,34 @@ pub struct Tape {
     next: usize,
     said: String,
     ready: bool,
+    again: bool,
+    told: bool,
+}
+
+/// Whether a condition holds, or nothing if that can't be told.
+pub type Sure = Option<bool>;
+
+pub fn number<T: std::convert::TryInto<i128>>(n: T) -> Option<i128> {
+    n.try_into().ok()
+}
+pub fn not(a: Sure) -> Sure {
+    a.map(|a| !a)
+}
+pub fn and(a: Sure, b: Sure) -> Sure {
+    if a == Some(false) || b == Some(false) { Some(false) } else { Some(a? && b?) }
+}
+pub fn or(a: Sure, b: Sure) -> Sure {
+    not(and(not(a), not(b)))
+}
+pub fn implies(a: Sure, b: Sure) -> Sure {
+    or(not(a), b)
+}
+pub fn same(a: Sure, b: Sure) -> Sure {
+    Some(a? == b?)
+}
+/// Whether it holds for all numbers, or for some. We try only the first ones, so one that differs settles it, and else nothing does.
+pub fn each(for_all: bool, holds: &dyn Fn(i128) -> Sure) -> Sure {
+    if (0..=LONGEST as i128 + 1).any(|i| holds(i) == Some(!for_all)) { Some(!for_all) } else { None }
 }
 
 pub trait Whole {
@@ -49,7 +77,22 @@ impl Tape {
         self.given.get(self.next - 1).copied().unwrap_or(0)
     }
     pub fn text(&mut self, text: &str) {
-        self.said.push_str(text);
+        if !self.again {
+            self.said.push_str(text);
+        }
+    }
+    /// Makes the same values once more, for what they were before a call.
+    pub fn again(&mut self) {
+        self.next = 0;
+        self.again = true;
+    }
+    /// What a rule says of a call that has returned.
+    pub fn holds(&mut self, rule: Sure) {
+        self.told = rule.is_some();
+        if rule == Some(false) {
+            self.ready();
+            panic!("the rule doesn't hold");
+        }
     }
     /// All values are made, so a panic from here on is the function's.
     pub fn ready(&mut self) {
@@ -173,9 +216,10 @@ struct Failure {
     at: String, // the file, the line and the message
 }
 
-fn run(tape: &[u64], at: &Mutex<String>, call: &dyn Fn(&mut Tape)) -> Option<Failure> {
-    let mut made = Tape { given: tape.to_vec(), next: 0, said: String::new(), ready: false };
+fn run(tape: &[u64], at: &Mutex<String>, call: &dyn Fn(&mut Tape), told: &mut usize) -> Option<Failure> {
+    let mut made = Tape { given: tape.to_vec(), next: 0, said: String::new(), ready: false, again: false, told: false };
     let failed = panic::catch_unwind(panic::AssertUnwindSafe(|| call(&mut made))).is_err();
+    *told += usize::from(made.told);
     if !failed || !made.ready {
         return None;
     }
@@ -197,7 +241,7 @@ fn shrink(mut best: Failure, at: &Mutex<String>, call: &dyn Fn(&mut Tape), bette
             return false;
         }
         left -= 1;
-        let Some(found) = run(&tape, at, call).filter(|found| place(&found.at) == place(&best.at)) else { return false };
+        let Some(found) = run(&tape, at, call, &mut 0).filter(|found| place(&found.at) == place(&best.at)) else { return false };
         *best = found;
         better(best);
         true
@@ -238,17 +282,19 @@ fn shrink(mut best: Failure, at: &Mutex<String>, call: &dyn Fn(&mut Tape), bette
 }
 
 pub fn search(mark: &str, at: &Mutex<String>, call: &dyn Fn(&mut Tape)) {
-    let (start, mut chance) = (Instant::now(), Chance(1));
+    let (start, mut chance, mut told) = (Instant::now(), Chance(1), 0);
     let mut tell = |found: &Failure| println!("\n{mark}\t={}\t{}", found.call, found.at);
     for _ in 0..RUNS {
         if start.elapsed() > LOOKING {
-            return;
+            break;
         }
         let tape: Vec<u64> = (0..160).map(|_| chance.number()).collect();
-        if let Some(found) = run(&tape, at, call) {
+        if let Some(found) = run(&tape, at, call, &mut told) {
             tell(&found);
             shrink(found, at, call, &mut tell);
             return;
         }
     }
+    // No call: these many inputs told something, and none of them fails.
+    println!("\n{mark}\t=\t\t{told}\t");
 }

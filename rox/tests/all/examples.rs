@@ -1,7 +1,8 @@
 //! Inputs that make a function panic, found with the real rustc and without Rattle.
 
 use crate::one_file;
-use rox::examples::{find, outside};
+use rox::examples::{find, outside, test_rules};
+use rox::rules::{read, structs};
 use rox::source::{Text, functions, text};
 
 const CODE: &str = r#"pub struct Tank { pub level: u32, pub limit: u32 }
@@ -108,4 +109,40 @@ fn random_inputs_work_without_std_and_in_every_edition() {
         assert_eq!((note.as_str(), found.len()), ("", 1), "{edition}");
         assert_eq!(found[0].1.call, "less(&[0, 0, 0, 0, 0], 0.0, 'a')", "{edition}");
     }
+}
+
+const RULES: &str = r#"pub struct Tank { pub level: u32, pub limit: u32 }
+//@ ensures result <= limit
+pub fn capped(value: u8, limit: u8) -> u8 { if value > limit && value != 200 { limit } else { value } }
+//@ ensures new(tank).level + amount == old(tank).level
+pub fn drain(tank: &mut Tank, amount: u32) { tank.level = tank.level.saturating_sub(amount); }
+//@ ensures forall|i| i < items.len() ==> items[i] <= result
+pub fn largest(items: &[u8]) -> u8 { items.first().copied().unwrap_or(0) }
+//@ ensures exists|i| i < items.len() && items[i] == result
+pub fn some(items: &[u8]) -> u8 { items.first().copied().unwrap_or(0) }
+//@ ensures result == a + b
+pub fn sum(a: u32, b: u32) -> u32 { a + b }
+//@ ensures result ==> !(a < 0) && a / 10 != 7
+pub fn whole(a: u64) -> bool { a != 3 }
+//@ ensures new(v).len() == old(v).len() + 1 && result == (a < -1000)
+pub fn put(v: &mut Vec<i32>, a: i32) -> bool { v.push(a); a < -1000 }
+"#;
+
+#[test]
+fn a_rule_is_tested_on_calls_that_return() {
+    let files: Vec<(String, Text)> = vec![("file.rs".to_string(), text(RULES))];
+    let all = functions(&files[0].1);
+    let (rules, wrong) = read(&files[0].1, &all, &structs([files[0].1.as_slice()]));
+    assert_eq!(wrong, []);
+    let wanted: Vec<_> = all.iter().enumerate().map(|(key, f)| (key, "file.rs", f, rules[key][0].test.as_str())).collect();
+    let (mut found, note) = test_rules(&one_file("/x", ""), &files, &wanted);
+    assert_eq!(note, "");
+    found.sort_by_key(|(key, _)| *key);
+    let broken: Vec<_> = found.iter().filter_map(|(key, t)| Some((all[*key].name.as_str(), t.broken.as_deref()?))).collect();
+    let expected =
+        [("capped", "capped(200, 0)"), ("drain", "drain(&mut Tank { level: 0, limit: 0 }, 1)"), ("largest", "largest(&[0, 1])"), ("whole", "whole(70)")];
+    assert_eq!(broken, expected);
+    // An `exists` that finds nothing among the first numbers settles nothing, and a call that panics says nothing.
+    let held: Vec<_> = found.iter().filter(|(_, t)| t.held.is_some_and(|n| n > 100)).map(|(key, _)| all[*key].name.as_str()).collect();
+    assert_eq!(held, ["some", "sum", "put"]);
 }

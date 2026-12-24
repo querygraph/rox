@@ -37,6 +37,15 @@ pub struct Example {
     pub message: String,
 }
 
+/// What came of trying random inputs on a function with a rule that isn't proved.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Tested {
+    /// The calls that returned, and for which the rule could be told to hold. None if one breaks it.
+    pub held: Option<usize>,
+    /// A call after which the rule doesn't hold.
+    pub broken: Option<String>,
+}
+
 /// What a crate names that could reach beyond the program, or None.
 pub fn outside(files: &[(String, Text)]) -> Option<String> {
     for (_, text) in files {
@@ -169,14 +178,34 @@ fn maker(of: &str, fields: &Structs, depth: usize) -> Option<String> {
     Some(format!("{{ g.text(\"{of} {{ \"); {made}g.text(\" }}\"); {of} {{ {built} }} }}"))
 }
 
-/// Code that calls a function with values from the tape. None if we can't make one of them.
-fn random_call(name: &str, parameters: &[&str], fields: &Structs) -> Option<String> {
-    let mut code = format!("g.text(\"{name}(\"); ");
-    for (i, of) in parameters.iter().enumerate() {
-        code += &format!("{}let given{i} = {}; ", if i > 0 { "g.text(\", \"); " } else { "" }, maker(of, fields, 0)?);
-    }
-    let given: Vec<String> = (0..parameters.len()).map(|i| format!("given{i}")).collect();
-    Some(code + &format!("g.text(\")\"); g.ready(); let _ = {name}({});", given.join(", ")))
+/// Code that makes a value from the tape for each parameter, with a name that starts like this. None if we can't make one of them.
+fn given(start: &str, parameters: &[(String, String)], fields: &Structs) -> Option<String> {
+    let each = |(i, (name, of)): (usize, &(String, String))| {
+        Some(format!("{}let {start}_{name} = {}; ", if i > 0 { "g.text(\", \"); " } else { "" }, maker(of, fields, 0)?))
+    };
+    parameters.iter().enumerate().map(each).collect()
+}
+
+/// Code that calls a function with values from the tape.
+fn random_call(name: &str, parameters: &[(String, String)], fields: &Structs) -> Option<String> {
+    let names: Vec<String> = parameters.iter().map(|(name, _)| format!("new_{name}")).collect();
+    Some(format!("g.text(\"{name}(\"); {}g.text(\")\"); g.ready(); let _ = {name}({});", given("new", parameters, fields)?, names.join(", ")))
+}
+
+/// The same, and then see whether a rule holds. A call that panics says nothing about it.
+fn random_test(name: &str, parameters: &[(String, String)], rule: &str, fields: &Structs) -> Option<String> {
+    let lent = |(name, of): &(String, String)| if of.starts_with("&mut ") { format!("&mut *new_{name}") } else { format!("new_{name}") };
+    let names: Vec<String> = parameters.iter().map(lent).collect();
+    let (new, old) = (given("new", parameters, fields)?, given("old", parameters, fields)?);
+    let call = format!("std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {name}({})))", names.join(", "));
+    Some(format!("g.text(\"{name}(\"); {new}g.text(\")\"); g.again(); {old}if let Ok(rox_result) = {call} {{ g.holds({rule}); }}"))
+}
+
+/// A function's parameters, `self` first, each with a name that can be part of another.
+fn parameters_of(text: &[char], function: &Function) -> Vec<(String, String)> {
+    let (own, rest): (Vec<_>, Vec<_>) = signature(text, function).0.into_iter().partition(|(name, _)| name == "self");
+    let plain = |name: &str| !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+    own.into_iter().chain(rest).enumerate().map(|(i, (name, of))| (if plain(&name) { name } else { format!("rox{i}") }, of)).collect()
 }
 
 fn lists(of: &str, fields: &Structs, depth: usize, open: &str, close: &str) -> Option<Vec<String>> {
@@ -297,29 +326,62 @@ struct Try {
     tried: Tried,
 }
 
+/// Why this crate can't be run here, if so.
+fn refusal(files: &[(String, Text)]) -> Option<String> {
+    if Command::new("rustc").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
+        return Some("Rox looks for examples with rustc, which isn't installed.".to_string());
+    }
+    outside(files).map(|word| format!("Rox didn't run this crate to look for examples, because it uses `{word}`."))
+}
+
 /// `files` is the crate's text without tests, and `wanted` has a key, the file and the function for each.
 ///
 /// Gives the example for each key that panicked, and a note if nothing could be tried.
 pub fn find(of: &Crate, files: &[(String, Text)], wanted: &[(usize, &str, &Function)]) -> (Vec<(usize, Example)>, String) {
-    if Command::new("rustc").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
-        return (vec![], "Rox looks for examples with rustc, which isn't installed.".to_string());
+    if let Some(why) = refusal(files) {
+        return (vec![], why);
     }
-    if let Some(word) = outside(files) {
-        return (vec![], format!("Rox didn't run this crate to look for examples, because it uses `{word}`."));
-    }
-    let (fields, mark, mut tests) = (open_structs(files), unique(), vec![]);
+    let (fields, mut tests) = (open_structs(files), vec![]);
     for (key, name, function) in wanted {
         let Some(text) = get(files, name).filter(|_| !function.generic && !function.rattle.is_empty()) else { continue };
-        let (parameters, _) = signature(text, function);
-        let (own, rest): (Vec<_>, Vec<_>) = parameters.iter().partition(|(name, _)| name == "self");
-        let types: Vec<&str> = own.iter().chain(&rest).map(|(_, of)| of.as_str()).collect();
-        let Some(choices) = types.iter().map(|of| values(of, &fields, 0)).collect::<Option<Vec<_>>>() else { continue };
+        let parameters = parameters_of(text, function);
+        let Some(choices) = parameters.iter().map(|(_, of)| values(of, &fields, 0)).collect::<Option<Vec<_>>>() else { continue };
         let calls = simplest(&choices, CASES).iter().map(|case| format!("{}({})", function.name, case.join(", "))).collect();
-        let random = random_call(&function.name, &types, &fields).filter(|_| !types.is_empty()).map(Tried::Random);
+        let random = random_call(&function.name, &parameters, &fields).filter(|_| !parameters.is_empty()).map(Tried::Random);
         for tried in std::iter::once(Tried::Calls(calls)).chain(random) {
             tests.push(Try { key: *key, file: name.to_string(), test: format!("rox_try_{}", tests.len()), tried });
         }
     }
+    let (found, note) = run_all(of, files, tests);
+    (found.into_iter().filter(|(_, example)| !example.call.is_empty()).collect(), note)
+}
+
+/// Look for a call that breaks a rule. `wanted` has a key, the file, the function and the rule's test for each.
+///
+/// Gives what came of it for each key with a rule that could be tested.
+pub fn test_rules(of: &Crate, files: &[(String, Text)], wanted: &[(usize, &str, &Function, &str)]) -> (Vec<(usize, Tested)>, String) {
+    if let Some(why) = refusal(files) {
+        return (vec![], why);
+    }
+    let (fields, mut tests) = (open_structs(files), vec![]);
+    for (key, name, function, rule) in wanted {
+        let Some(text) = get(files, name).filter(|_| !function.generic && !function.rattle.is_empty() && !rule.is_empty()) else { continue };
+        let parameters = parameters_of(text, function);
+        let Some(code) = random_test(&function.name, &parameters, rule, &fields).filter(|_| !parameters.is_empty()) else { continue };
+        tests.push(Try { key: *key, file: name.to_string(), test: format!("rox_try_{}", tests.len()), tried: Tried::Random(code) });
+    }
+    let (found, note) = run_all(of, files, tests);
+    let told = |(key, example): (usize, Example)| match example {
+        Example { call, .. } if !call.is_empty() => Some((key, Tested { held: None, broken: Some(call) })),
+        Example { line: 0, .. } => None,
+        Example { line: held, .. } => Some((key, Tested { held: Some(held), broken: None })),
+    };
+    (found.into_iter().filter_map(told).collect(), note)
+}
+
+/// Build and run the tests. Gives what the first one to say something said for each key, with no call if it found nothing.
+fn run_all(of: &Crate, files: &[(String, Text)], mut tests: Vec<Try>) -> (Vec<(usize, Example)>, String) {
+    let mark = unique();
     let folder = Folder(std::env::temp_dir().join(format!("rox-{mark}")));
     let had_some = !tests.is_empty();
     let Some(program) = compile(of, files, &mut tests, &mark, &folder.0) else {
@@ -358,7 +420,7 @@ fn attempt(each: &Try, of: &Crate, program: &Path, mark: &str, folder: &Path) ->
         Tried::Random(_) => found[1].strip_prefix('=')?.to_string(),
     };
     let own = Path::new(&found[2]).strip_prefix(folder).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let line = if own.is_empty() { 0 } else { found[3].parse().ok()? };
+    let line = if own.is_empty() && !call.is_empty() { 0 } else { found[3].parse().ok()? };
     Some(Example { call, file: own, line, message: found[4].to_string() })
 }
 

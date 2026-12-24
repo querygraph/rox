@@ -53,6 +53,8 @@ pub struct Rule {
     pub line: usize,
     /// In AnTT.
     pub clause: String,
+    /// In Rust, for an `ensures`, to test it on a call that has returned. Its helpers are in `examples/tape.rs`.
+    pub test: String,
     pub of_loop: String,
 }
 
@@ -60,6 +62,8 @@ pub struct Rule {
 struct Value {
     /// Nothing for a prop.
     text: String,
+    /// In Rust: an `i128`, a `bool`, or where a value of another type stands. It gives up with `?` where it can't tell.
+    run: String,
     /// nat, int, prop, literal, or a Rust type
     of: String,
     /// What has to hold for each index in it to be in range.
@@ -68,7 +72,13 @@ struct Value {
 }
 
 fn value(text: impl Into<String>, of: &str) -> Value {
-    Value { text: text.into(), of: of.to_string(), in_range: vec![], prop: None }
+    Value { text: text.into(), run: String::new(), of: of.to_string(), in_range: vec![], prop: None }
+}
+
+impl Value {
+    fn run(self, run: String) -> Value {
+        Value { run, ..self }
+    }
 }
 
 fn claim(prop: Prop) -> Value {
@@ -78,7 +88,8 @@ fn claim(prop: Prop) -> Value {
 /// A condition, before it is written in AnTT.
 #[derive(Clone, Debug)]
 enum Prop {
-    Is(String, Vec<String>),
+    /// Its text, what has to be in range, and a `bool` in Rust.
+    Is(String, Vec<String>, String),
     Not(Box<Prop>),
     /// Its sign is `×`, `⊎`, `→` or `↔`.
     Join(Box<Prop>, &'static str, Box<Prop>),
@@ -95,7 +106,7 @@ impl Prop {
     /// the rule say more, and as true elsewhere. Then no rule is proved because of such an element. `known` is what the rest of the rule has said already.
     fn written(&self, says_more_if_false: bool, known: &[String]) -> Read<String> {
         Ok(match self {
-            Prop::Is(text, in_range) => {
+            Prop::Is(text, in_range, _) => {
                 let sign = if says_more_if_false { "×" } else { "→" };
                 in_range.iter().rev().filter(|each| !known.contains(each)).fold(text.clone(), |text, each| format!("({each} {sign} {text})"))
             }
@@ -118,10 +129,32 @@ impl Prop {
         })
     }
 
+    /// In Rust: whether it holds, or `None` where that can't be told, as with an element past the end.
+    fn run(&self) -> String {
+        const AT: &str = "crate::rox_tape";
+        match self {
+            Prop::Is(.., run) => format!("(|| -> {AT}::Sure {{ {AT}::Sure::Some({run}) }})()"),
+            Prop::Not(inner) => format!("{AT}::not({})", inner.run()),
+            Prop::Join(left, sign, right) => {
+                let name = match *sign {
+                    "×" => "and",
+                    "⊎" => "or",
+                    "→" => "implies",
+                    _ => "same",
+                };
+                format!("{AT}::{name}({}, {})", left.run(), right.run())
+            }
+            Prop::Each(name, sign, inner) => {
+                let is_for_all = *sign == "→";
+                format!("{AT}::each({is_for_all}, &|{}: i128| {})", name.replace('-', "_"), inner.run())
+            }
+        }
+    }
+
     /// What surely holds if it does, once it is written like that.
     fn facts(&self, says_more_if_false: bool, known: &[String]) -> Vec<String> {
         match self {
-            Prop::Is(text, in_range) if says_more_if_false || in_range.iter().all(|each| known.contains(each)) => {
+            Prop::Is(text, in_range, _) if says_more_if_false || in_range.iter().all(|each| known.contains(each)) => {
                 [std::slice::from_ref(text), in_range.as_slice()].concat()
             }
             Prop::Join(left, "×", right) => [left.facts(says_more_if_false, known), right.facts(says_more_if_false, known)].concat(),
@@ -285,15 +318,15 @@ pub fn read(text: &[char], found: &[Function], fields: &Structs) -> (Vec<Vec<Rul
             continue; // inside a string
         }
         match read_one(text, &body, next(&code, end), found, fields) {
-            Ok((of, kind, clause, of_loop)) => rules[of].push(Rule { kind, text: body, line: i + 1, clause, of_loop }),
+            Ok((of, kind, clause, test, of_loop)) => rules[of].push(Rule { kind, text: body, line: i + 1, clause, test, of_loop }),
             Err(Unreadable(why)) => wrong.push((i + 1, why)),
         }
     }
     (rules, wrong)
 }
 
-/// The function that a rule is about, by its index, with the rule's kind, its clause and its loop.
-fn read_one(text: &[char], body: &str, following: Option<usize>, found: &[Function], fields: &Structs) -> Read<(usize, Kind, String, String)> {
+/// The function that a rule is about, by its index, with the rule's kind, its clause, its test and its loop.
+fn read_one(text: &[char], body: &str, following: Option<usize>, found: &[Function], fields: &Structs) -> Read<(usize, Kind, String, String, String)> {
     let one = |kind, words: &[&str]| after(body, words).map(|rest| (kind, rest));
     let above_function =
         one(Kind::Panics, &["panics", "only", "when"]).or_else(|| one(Kind::Ensures, &["ensures"])).or_else(|| one(Kind::Requires, &["requires"]));
@@ -310,7 +343,8 @@ fn read_one(text: &[char], body: &str, following: Option<usize>, found: &[Functi
         }
         let (parameters, returns) = signature(text, function);
         let scope = Scope { kind, parameters, returns, structs: fields, locals: vec![] };
-        return Ok((of, kind, proposition(expression, &scope)?, String::new()));
+        let test = if kind == Kind::Ensures { parse(expression, &scope, |value| Ok(prop(value)?.run()))? } else { String::new() };
+        return Ok((of, kind, proposition(expression, &scope)?, test, String::new()));
     }
     let Some((kind, expression)) = one(Kind::Invariant, &["invariant"]).or_else(|| one(Kind::Decreases, &["decreases"])) else {
         return refuse("a rule starts with `requires`, `panics only when`, `ensures`, `invariant` or `decreases`");
@@ -325,7 +359,7 @@ fn read_one(text: &[char], body: &str, following: Option<usize>, found: &[Functi
     }
     let scope = inside(text, &found[of], kind, fields);
     let clause = if kind == Kind::Invariant { proposition(expression, &scope)? } else { measure(expression, &scope)? };
-    Ok((of, kind, clause, a_loop.name))
+    Ok((of, kind, clause, String::new(), a_loop.name))
 }
 
 /// Whether a function is an `unsafe fn`.
@@ -560,7 +594,7 @@ impl Reader<'_> {
             ">" => format!("({} <{} {})", right.text, z(&left), left.text),
             _ => format!("({} ≤{} {})", right.text, z(&left), left.text),
         };
-        Ok(claim(Prop::Is(text, in_range)))
+        Ok(claim(Prop::Is(text, in_range, format!("{} {sign} {}", left.run, right.run))))
     }
 
     fn sum(&mut self) -> Read<Value> {
@@ -570,7 +604,11 @@ impl Reader<'_> {
             if sign == "-" && l.of != "int" && self.scope.kind != Kind::Decreases {
                 return refuse("an unsigned subtraction could go below zero, so move that part to the other side as an addition");
             }
-            left = Value { in_range: [l.in_range.clone(), right.in_range].concat(), ..value(format!("({} {sign}{} {})", l.text, z(&l), right.text), &l.of) };
+            let run = format!("{}.checked_{}({})?", l.run, if sign == "+" { "add" } else { "sub" }, right.run);
+            left = Value {
+                in_range: [l.in_range.clone(), right.in_range].concat(),
+                ..value(format!("({} {sign}{} {})", l.text, z(&l), right.text), &l.of).run(run)
+            };
         }
         Ok(left)
     }
@@ -581,9 +619,14 @@ impl Reader<'_> {
             let right = self.unary()?;
             if sign == "*" {
                 let (l, right) = numbers(left, right)?;
-                left = Value { in_range: [l.in_range.clone(), right.in_range].concat(), ..value(format!("({} *{} {})", l.text, z(&l), right.text), &l.of) };
+                let run = format!("{}.checked_mul({})?", l.run, right.run);
+                left = Value {
+                    in_range: [l.in_range.clone(), right.in_range].concat(),
+                    ..value(format!("({} *{} {})", l.text, z(&l), right.text), &l.of).run(run)
+                };
             } else if (left.of == "nat" || left.of == "literal") && right.of == "literal" && right.text.chars().any(|c| c != '0') {
-                left = Value { in_range: left.in_range, ..value(format!("({} {sign} {})", left.text, right.text), "nat") };
+                let run = format!("{}.checked_{}({})?", left.run, if sign == "/" { "div" } else { "rem" }, right.run);
+                left = Value { in_range: left.in_range, ..value(format!("({} {sign} {})", left.text, right.text), "nat").run(run) };
             } else {
                 return refuse("Rox can only divide an unsigned number by a number that you write out");
             }
@@ -598,9 +641,10 @@ impl Reader<'_> {
         }
         if self.take(&["-"]).is_some() {
             let inner = self.unary()?;
+            let run = format!("0i128.checked_sub({})?", inner.run);
             return match inner.of.as_str() {
-                "int" => Ok(Value { in_range: inner.in_range, ..value(format!("((pos 0) -ℤ {})", inner.text), "int") }),
-                "literal" => Ok(value(format!("((pos 0) -ℤ (pos {}))", inner.text), "int")),
+                "int" => Ok(Value { in_range: inner.in_range, ..value(format!("((pos 0) -ℤ {})", inner.text), "int").run(run) }),
+                "literal" => Ok(value(format!("((pos 0) -ℤ (pos {}))", inner.text), "int").run(run)),
                 _ => refuse("an unsigned number has no negative"),
             };
         }
@@ -634,12 +678,12 @@ impl Reader<'_> {
                 if !MANY.is_match(&found.of) {
                     return refuse("Rox knows `.len()` only for a slice, an array, a `Vec` or text");
                 }
-                found = value(format!("(length {})", found.text), "nat");
+                found = value(format!("(length {})", found.text), "nat").run(format!("{NUMBER}({}.len())?", found.run));
             } else {
                 let Some(of) = get(self.scope.structs, &found.of).and_then(|fields| get(fields, &name)) else {
                     return refuse(format!("Rox doesn't know the field `{name}` of `{}`", found.of));
                 };
-                found = Value { in_range: found.in_range, ..self.typed(format!("{}.{name}", found.text), of, "")? };
+                found = Value { in_range: found.in_range, ..self.typed(format!("{}.{name}", found.text), format!("{}.{name}", found.run), of, "")? };
             }
         }
         Ok(found)
@@ -663,19 +707,20 @@ impl Reader<'_> {
             _ => return refuse(format!("Rox can read an element that is a number or a `bool`, and this is `{of}`")),
         };
         let in_range = [list.in_range.clone(), index.in_range, vec![format!("({} < (length {}))", index.text, list.text)]].concat();
-        Ok(Value { in_range, ..value(format!("(get_or {} {} {otherwise})", list.text, index.text), number(of)) })
+        let run = leaf(format!("(*{}.get(usize::try_from({}).ok()?)?)", list.run, index.run), number(of));
+        Ok(Value { in_range, ..value(format!("(get_or {} {} {otherwise})", list.text, index.text), number(of)).run(run) })
     }
 
     fn atom(&mut self, word: &str) -> Read<Value> {
         let scope = self.scope;
         if word.chars().all(char::is_numeric) {
-            return Ok(value(word, "literal"));
+            return Ok(value(word, "literal").run(format!("{NUMBER}({word}u128)?")));
         }
         if self.each.iter().any(|name| name == word) {
-            return Ok(value(each(word), "nat"));
+            return Ok(value(each(word), "nat").run(each(word).replace('-', "_")));
         }
         if word == "true" || word == "false" {
-            return Ok(value(word, "bool"));
+            return Ok(value(word, "bool").run(word.to_string()));
         }
         if (word == "old" || word == "new") && self.take(&["("]).is_some() {
             let name = self.word();
@@ -686,41 +731,43 @@ impl Reader<'_> {
                 return refuse(format!("`{word}` belongs in `ensures`. Here, `{name}` is its value at the call"));
             }
             self.expect(")")?;
-            return self.typed(format!("{name}.{word}"), of, "");
+            return self.typed(format!("{name}.{word}"), format!("(*{word}_{name})"), of, "");
         }
         if let Some((bits, is_signed)) = unsigned(word).map(|b| (b, false)).or(signed(word).map(|b| (b, true))) {
             self.expect("::")?;
             let limit = self.word();
             let top = u128::MAX >> (128 - bits + u32::from(is_signed));
+            let run = format!("{NUMBER}({word}::{limit})?");
             return match (is_signed, limit.as_str()) {
-                (false, "MAX") => Ok(value(format!("({top})"), "nat")),
-                (true, "MAX") => Ok(value(format!("(pos {top})"), "int")),
-                (true, "MIN") => Ok(value(format!("((pos 0) -ℤ (pos {}))", top + 1), "int")),
+                (false, "MAX") => Ok(value(format!("({top})"), "nat").run(run)),
+                (true, "MAX") => Ok(value(format!("(pos {top})"), "int").run(run)),
+                (true, "MIN") => Ok(value(format!("((pos 0) -ℤ (pos {}))", top + 1), "int").run(run)),
                 _ => refuse(format!("Rox doesn't know `{word}::{limit}`")),
             };
         }
         if word == "result" && scope.kind == Kind::Ensures && get(&scope.parameters, word).is_none() {
-            return self.typed("result".to_string(), &scope.returns, "");
+            return self.typed("result".to_string(), "rox_result".to_string(), &scope.returns, "");
         }
         if matches!(scope.kind, Kind::Invariant | Kind::Decreases) {
             // A variable may hide a parameter of its name, and we can't see that.
             let given = |fields| get(fields, word).filter(|of: &&String| !of.is_empty());
             let of = given(&scope.locals).or(given(&scope.parameters)).map_or("usize", String::as_str);
-            return self.typed(format!("now.{word}"), of, "old");
+            return self.typed(format!("now.{word}"), String::new(), of, "old");
         }
         let Some(of) = get(&scope.parameters, word) else { return refuse(format!("`{word}` isn't a parameter")) };
         if of.starts_with("&mut ") && scope.kind == Kind::Ensures {
             return refuse(format!("say `old({word})` or `new({word})`"));
         }
-        self.typed(word.to_string(), of, "old")
+        self.typed(word.to_string(), format!("old_{word}"), of, "old")
     }
 
     /// A value of a Rust type, seen through its references. A measure already sees what they point to.
-    fn typed(&self, mut text: String, mut of: &str, changing: &str) -> Read<Value> {
+    fn typed(&self, mut text: String, mut run: String, mut of: &str, changing: &str) -> Read<Value> {
         if self.scope.kind == Kind::Decreases {
             return Ok(value(text, number(&of.replace("&mut ", "").replace('&', ""))));
         }
         while let Some(inner) = of.strip_prefix('&') {
+            run = format!("(*{run})");
             if let Some(inner) = of.strip_prefix("&mut ") {
                 if changing.is_empty() {
                     return refuse("Rox can't follow a `&mut` there");
@@ -730,8 +777,16 @@ impl Reader<'_> {
                 (text, of) = (format!("{text}.now"), inner);
             }
         }
-        Ok(value(text, number(of)))
+        Ok(value(text, number(of)).run(leaf(run, number(of))))
     }
+}
+
+/// Makes an `i128` of any whole number, if it fits.
+const NUMBER: &str = "crate::rox_tape::number";
+
+/// What stands at a place, if it is a number.
+fn leaf(place: String, of: &str) -> String {
+    if of == "nat" || of == "int" { format!("{NUMBER}({place})?") } else { place }
 }
 
 /// A name that no variable of the author's can have.
@@ -742,7 +797,7 @@ fn each(name: &str) -> String {
 fn prop(value: &Value) -> Read<Prop> {
     match (&value.prop, value.of.as_str()) {
         (Some(prop), _) => Ok(prop.clone()),
-        (None, "bool") => Ok(Prop::Is(format!("({} ≡ true)", value.text), value.in_range.clone())),
+        (None, "bool") => Ok(Prop::Is(format!("({} ≡ true)", value.text), value.in_range.clone(), value.run.clone())),
         _ => refuse("this is a value, and a rule needs a condition"),
     }
 }
@@ -766,7 +821,7 @@ fn numbers(left: Value, right: Value) -> Read<(Value, Value)> {
         if is(&left, "nat") || is(&right, "nat") {
             return refuse("this mixes signed and unsigned numbers");
         }
-        let lift = |v: Value| if is(&v, "literal") { value(format!("(pos {})", v.text), "int") } else { v };
+        let lift = |v: Value| if is(&v, "literal") { value(format!("(pos {})", v.text), "int").run(v.run) } else { v };
         return Ok((lift(left), lift(right)));
     }
     Ok((Value { of: "nat".to_string(), ..left }, Value { of: "nat".to_string(), ..right }))

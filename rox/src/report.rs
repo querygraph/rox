@@ -2,7 +2,7 @@
 
 use crate::approvals::Approval;
 use crate::conditions::TARGET;
-use crate::examples::Example;
+use crate::examples::{Example, Tested};
 use crate::rules::sha256;
 use crate::scripts::SET;
 use serde::Serialize;
@@ -29,6 +29,9 @@ pub struct RuleVerdict {
     pub text: String,
     /// yes, no, unknown, not asked for a `decreases` without `ends`, or callers for a `requires`, which each of them has to meet
     pub proved: &'static str,
+    /// What came of testing it, if it isn't proved and Rox may run the code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tested: Option<Tested>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

@@ -152,6 +152,8 @@ This **runs your code**, on small, extreme and random values, so Rox does it onl
 
 If Rox finds no input, that proves nothing. It tries a few values, and not all of them.
 
+The same switch tests an `ensures` that isn't proved, on random calls. Rox then shows a call after which the rule is wrong. If it finds none, it says "tested, not proved": the rule may be right, and Rox couldn't prove it.
+
 # Repair it
 
 There are two ways to answer "may panic". You can change the code so that it can't happen, or you can say when it happens. Start with the first.

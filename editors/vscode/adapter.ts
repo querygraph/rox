@@ -4,7 +4,7 @@ import path from 'node:path'
 import * as process_ from './core/process.ts'
 import {hash} from './core/text.ts'
 import type {Adapter, Options, Place, Problem, Question, Result, Row, Rule, Snapshot, Verdict} from './core/types.ts'
-import type {FunctionVerdict, Judged, Outline, Report} from './report.ts'
+import type {FunctionVerdict, Judged, Outline, Report, RuleVerdict} from './report.ts'
 
 function tool(options: Options, args: string[]): process_.Tool {
   const bundled = path.join(options.extension, 'tool', 'bin', 'rox')
@@ -73,6 +73,11 @@ const RULES = {
   callers: {icon: 'references', detail: 'Each caller has to meet it'},
   'not asked': {icon: 'circle-outline', detail: 'Read when rox.ends is on'}
 }
+// What came of running a function whose rule isn't proved.
+function tested({tested}: RuleVerdict): {icon?: string, detail?: string} {
+  if (tested?.broken) return {icon: 'error', detail: 'Wrong after ' + tested.broken}
+  return tested?.held ? {detail: 'Tested on ' + tested.held + ' random calls, not proved'} : {}
+}
 const LISTED = {proved: 'pass', partial: 'warning', refuted: 'error', open: 'circle-slash', unknown: 'question'}
 
 function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'>): Result<Judged> {
@@ -87,7 +92,7 @@ function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'>): Resul
     const place: Place = {file: found.file, line: found.line}
     const reasons = found.reasons.map(reason => ({label: reason.message, icon: found.safe === 'no' ? 'error' : 'warning',
       detail: 'Line ' + reason.line, tooltip: reason.goal, place: {file: found.file, line: reason.line}}))
-    const rules = found.rules.map(rule => ({label: rule.text, ...RULES[rule.proved], place: {file: found.file, line: rule.line}}))
+    const rules = found.rules.map(rule => ({label: rule.text, ...RULES[rule.proved], ...tested(rule), place: {file: found.file, line: rule.line}}))
     const shown: Row[] = found.example ? [{label: found.example.call, icon: 'debug-alt', detail: 'Ran it: ' + found.example.message,
       place: found.example.file ? {file: found.example.file, line: found.example.line!} : place}] : []
     const rows: Row[] = [...rules, ...shown, ...reasons]

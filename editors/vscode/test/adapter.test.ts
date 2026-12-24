@@ -58,3 +58,11 @@ test('package.json is up to date', () => {
   const at = (name: string) => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', name), 'utf8'))
   assert.deepEqual(at('package.json'), manifest(at('manifest.json')), 'run node build.ts --manifest')
 })
+
+test('a rule that isn\'t proved says what testing it gave', () => {
+  const rule = {line: 1, text: 'ensures result <= 9', proved: 'no'} as const
+  const detail = (tested?: {held: number | null, broken: string | null}) => read({rules: [{...rule, tested}]})!.rows[0]?.detail
+  assert.equal(detail(), 'Not proved')
+  assert.equal(detail({held: 40, broken: null}), 'Tested on 40 random calls, not proved')
+  assert.equal(detail({held: null, broken: 'f(1)'}), 'Wrong after f(1)')
+})
