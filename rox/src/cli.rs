@@ -21,6 +21,8 @@ rox roxify NAME      copy a crate that your project uses into its folder `roxifi
 
 PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
 `rox roxify NAME PATH` takes another project than the one in this folder. NAME can have a version, as in `slab@0.4.12`.
+`rox roxify --repo FROM TO` copies a whole Git repository, for crates that aren't published: what Git follows in FROM goes to a new
+folder TO, and each crate of its workspace is changed there, where it lies. TO builds as it is, and ROXIFIED.md in it says what came of each crate.
 
 Options of `rox check`:
   --ends            also say which functions always end, which takes longer
@@ -65,7 +67,7 @@ impl Options {
             "check" => &["--build-scripts", "--ends", "--examples", "--fresh", "--json", "--progress", "--visible"],
             "functions" => &["--visible"],
             "setup" => &[],
-            "roxify" => &["--build-scripts", "--fresh", "--smaller"],
+            "roxify" => &["--build-scripts", "--fresh", "--repo", "--smaller"],
             "" => return Err("Say `setup`, `check`, `functions` or `roxify`.".to_string()),
             other => return Err(format!("Rox has no command `{other}`.")),
         };
@@ -90,6 +92,7 @@ impl Options {
             }
         }
         match options.command.as_str() {
+            "roxify" if options.has("--repo") && options.path.is_none() => Err("Say which repository to copy, and where to.".to_string()),
             "roxify" if options.name.is_empty() => Err("Say which crate.".to_string()),
             "check" | "functions" if options.path.is_none() => Err("Say which file or folder.".to_string()),
             _ => Ok(options),
@@ -213,6 +216,31 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     Ok(u8::from(!(held && report.refused.is_empty() && shown.iter().all(|v| settled(v)))))
 }
 
+/// Make a copy of a repository, and say what came of each crate.
+fn copied_repo(from: &std::path::Path, to: &std::path::Path, build: &rattle::Build, may: roxify::May) -> Result<u8, Unavailable> {
+    let tell = |member: &roxify::Member| match &member.made {
+        Ok(made) => {
+            let ((before, ..), (now, ..)) = (roxify::answers(&made.before), roxify::answers(&made.now));
+            let changed = if made.changes.is_empty() { "as it was" } else { "changed" };
+            say(format!("  {}: {} functions, {before} with an answer before, {now} now, {changed}", member.path, made.now.functions.len()));
+        }
+        Err(why) => say(format!("  {}: as it was, since {}", member.path, why.lines().next().unwrap_or_default())),
+    };
+    let made = roxify::roxify_repo(from, to, build, may, &tell)?;
+    let changed = made.members.iter().filter(|m| m.made.as_ref().is_ok_and(|made| !made.changes.is_empty())).count();
+    say(format!(
+        "{} is a copy of {} at commit {}.",
+        made.folder.display(),
+        if made.origin.url.is_empty() { "the repository" } else { &made.origin.url },
+        made.origin.commit
+    ));
+    say(format!("{changed} of its {} crates changed. ROXIFIED.md there says what came of each.", made.members.len()));
+    say(
+        "The copy builds as it is, so run its tests there. To use a crate of it elsewhere, name its folder with `path`, or push the copy and name it with `git`.",
+    );
+    Ok(0)
+}
+
 /// Make a copy of a crate, and say what that gained and how to use it.
 fn copied(options: &Options) -> Result<u8, Unavailable> {
     stop_with_us()?;
@@ -220,6 +248,9 @@ fn copied(options: &Options) -> Result<u8, Unavailable> {
     let build = |crates: &rattle::Crates| if options.has("--fresh") { rattle::build(crates) } else { memory::build(crates) };
     let path = options.path.clone().unwrap_or_else(|| ".".into());
     let may = roxify::May { smaller: options.has("--smaller"), scripts: options.has("--build-scripts") };
+    if options.has("--repo") {
+        return copied_repo(std::path::Path::new(&options.name), &path, &build, may);
+    }
     let made = roxify::roxify(&options.name, &path, &build, may)?;
     let short = made.name.split(' ').next().unwrap_or_default();
     let counts = |report: &Report| {

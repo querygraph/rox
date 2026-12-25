@@ -134,6 +134,22 @@ The copy is of the exact version that your project uses, in `roxified/slab`. Rox
 
 The copy is yours, so you can go on changing it by hand and run `rox check roxified/slab`. Rox never writes over it. A procedural macro can't be copied to any use, since it runs in the compiler.
 
+### A whole repository
+
+Some projects publish no crates, and live only in a Git repository. Copy such a repository whole:
+
+```
+rox roxify --repo ../sail ../sail-roxified
+```
+
+- The new folder gets every file that Git follows, so nothing that was built and nothing that Git ignores.
+- Each crate of the workspace changes there, where it lies, by the same rules as a single copy. A crate comes after those that it uses, so it is checked against their copies.
+- A crate that gains nothing stays exactly as its authors wrote it.
+- The crates name each other by their folders, so the copy builds as it is. Run its tests there.
+- `ROXIFIED.md` at the top names the address and the commit that it is a copy of, and says what came of each crate. `roxified.json` has the same for programs. A changed crate has both files of its own too.
+
+To use a crate of the copy elsewhere, name its folder with `path`, or push the copy and name it with `git`. A procedural macro, a crate without a library and one with a licence that Rox doesn't know stay as they were.
+
 ## How it works
 
 Rattle checks a function against its callees' promises, so a caller of a function that breaks its promise looks fine at first. Rox takes the promise back from each function that breaks it, in a private copy, and checks again until one build passes.

@@ -253,3 +253,86 @@ fn a_report_lists_the_crates_below() {
     assert_eq!(uses(named(&all, "middle", |c| &c.name).unwrap()), json!([low]), "only its own, and not the project's");
     assert_eq!(uses(named(&all, "low", |c| &c.name).unwrap()), json!([]));
 }
+
+fn git(folder: &Path, words: &[&str]) {
+    let quiet = ["-c", "user.name=rox", "-c", "user.email=rox@example.invalid", "-c", "commit.gpgsign=false"];
+    assert!(Command::new("git").arg("-C").arg(folder).args(quiet).args(words).output().unwrap().status.success(), "git {words:?}");
+}
+
+/// A repository is copied whole, without what Git doesn't follow. Each crate of its workspace is checked where it lies, after those
+/// that it uses, and one that gains nothing stays as its authors wrote it.
+#[test]
+fn a_repository_is_copied_with_the_crates_of_its_workspace() {
+    let top = Folder::default();
+    let repo = top.0.join("from");
+    top.write("from/Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n[workspace.package]\nlicense = \"MIT\"\n");
+    let about = |name: &str, more: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\nlicense.workspace = true\n{more}");
+    top.write("from/crates/upper/Cargo.toml", &about("upper", "[dependencies]\nlower = { path = \"../lower\" }\n"));
+    top.write("from/crates/upper/src/lib.rs", "#![deny(missing_docs)]\n//! Upper.\n/// One more.\npub fn more(a: u8) -> u8 { lower::same(a) }\n");
+    top.write("from/crates/lower/Cargo.toml", &about("lower", ""));
+    top.write("from/crates/lower/src/lib.rs", "pub fn same(a: u8) -> u8 { a }\n");
+    top.write("from/crates/tool/Cargo.toml", &about("tool", ""));
+    top.write("from/crates/tool/src/main.rs", "fn main() {}\n");
+    top.write("from/crates/closed/Cargo.toml", "[package]\nname = \"closed\"\nversion = \"0.1.0\"\nedition = \"2021\"\nlicense = \"LicenseRef-Mine\"\n");
+    top.write("from/crates/closed/src/lib.rs", "pub fn kept() {}\n");
+    top.write("from/.gitignore", "private.txt\n");
+    top.write("from/private.txt", "not for others\n");
+    top.write("from/README.md", "A repository.\n");
+    lock(&repo);
+    git(&repo, &["init", "--quiet"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "--quiet", "-m", "first"]);
+    git(&repo, &["remote", "add", "origin", "https://someone:secret@example.invalid/a/repo.git"]);
+
+    let asked = Mutex::new(vec![]);
+    let build = |crates: &Crates| {
+        asked.lock().unwrap().extend(crates.keys().cloned());
+        Ok(crates.keys().map(|name| (name.clone(), yes())).collect())
+    };
+    let told = Mutex::new(vec![]);
+    let tell = |member: &rox::roxify::Member| told.lock().unwrap().push((member.path.clone(), member.made.as_ref().map(|_| ()).map_err(|why| why.clone())));
+    let to = top.0.join("to");
+    let made = rox::roxify::roxify_repo(&repo, &to, &build, rox::roxify::May::default(), &tell).unwrap_or_else(|stop| panic!("{}", stop.0));
+
+    assert_eq!(made.origin.url, "https://example.invalid/a/repo.git");
+    assert!(!made.origin.is_changed && made.origin.commit.len() == 40);
+    let told = told.lock().unwrap().clone();
+    let at = |path: &str| told.iter().position(|(name, _)| name == path).unwrap();
+    assert!(at("crates/lower") < at("crates/upper"), "a crate comes after what it uses: {told:?}");
+    assert_eq!(told[at("crates/tool")].1, Err("it has no library".to_string()));
+    assert!(told[at("crates/closed")].1.as_ref().is_err_and(|why| why.contains("LicenseRef-Mine")));
+    assert!(told[at("crates/upper")].1.is_ok() && told[at("crates/lower")].1.is_ok());
+
+    // The same files, but for what Git doesn't follow and our two records.
+    let names = |folder: &Path| {
+        let mut found: Vec<String> = files(folder).into_iter().map(|(path, _)| path.strip_prefix(folder).unwrap().to_string_lossy().into_owned()).collect();
+        found.retain(|name| !name.starts_with(".git/"));
+        found.sort();
+        found
+    };
+    let mut expected = names(&repo);
+    expected.retain(|name| name != "private.txt");
+    expected.extend(["ROXIFIED.md".to_string(), "roxified.json".to_string()]);
+    expected.sort();
+    assert_eq!(names(&to), expected);
+    for name in ["crates/upper/src/lib.rs", "crates/lower/src/lib.rs", "Cargo.toml"] {
+        assert_eq!(std::fs::read(to.join(name)).unwrap(), std::fs::read(repo.join(name)).unwrap(), "{name} gained nothing, so it is as it was");
+    }
+    let record = std::fs::read_to_string(to.join("ROXIFIED.md")).unwrap();
+    assert!(record.contains("https://example.invalid/a/repo.git at commit") && !record.contains("secret"), "{record}");
+    assert!(record.contains("| `crates/lower` | 1 | 1 | 1 | no |") && record.contains("- `crates/tool`: it has no library"), "{record}");
+    let about: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(to.join("roxified.json")).unwrap()).unwrap();
+    assert_eq!(about["format"], "roxified-repo-1");
+    assert_eq!(about["crates"].as_array().unwrap().len(), 4);
+
+    assert!(rox::roxify::roxify_repo(&repo, &to, &build, rox::roxify::May::default(), &tell).is_err(), "it never writes over a copy");
+}
+
+#[test]
+fn the_order_of_a_workspace() {
+    assert_eq!(rox::roxify::in_order(&[vec![1, 2], vec![2], vec![]]), [2, 1, 0]);
+    assert_eq!(rox::roxify::in_order(&[vec![1], vec![0], vec![]]), [2, 0, 1], "a circle doesn't stop it");
+    assert_eq!(rox::roxify::without_secrets("https://name:word@host/a.git"), "https://host/a.git");
+    assert_eq!(rox::roxify::without_secrets("git@host:a/b.git"), "git@host:a/b.git");
+    assert_eq!(rox::roxify::without_secrets("https://host/a@b.git"), "https://host/a@b.git");
+}

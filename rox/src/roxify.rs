@@ -138,10 +138,21 @@ struct Workshop<'a> {
     partial: &'a Path,
     each: &'a cargo::Found,
     original: &'a Crate,
+    /// Where the finished copy goes.
+    folder: &'a Path,
+    /// For a crate of a copied repository: that copy, and where it is from. Such a crate changes where it lies.
+    whole: Option<(&'a Path, &'a Origin)>,
 }
 
 impl Workshop<'_> {
     fn write(&self, draft: &Draft) -> Result<(), Unavailable> {
+        if let Some((_, origin)) = self.whole {
+            let (made, folder) = (self.original.with_files(&draft.files), &self.each.folder);
+            save_each(folder, folder, made.own_texts(), &self.original.folder)?;
+            let is_real = draft.changes.iter().any(Change::is_real);
+            let _ = std::fs::remove_file(folder.join(RECORD));
+            return if is_real { save(&folder.join(RECORD), &record(&draft.changes, &origin.said())) } else { Ok(()) };
+        }
         let to = self.partial.join("copy");
         let _ = std::fs::remove_dir_all(&to);
         write(&self.each.folder, &to, self.original.with_files(&draft.files).own_texts(), &self.original.folder, &draft.changes)
@@ -172,7 +183,10 @@ impl Workshop<'_> {
         });
         json!({
             "format": "roxified-1",
-            "original": {"name": name, "version": version, "source": of_lock("source"), "checksum": of_lock("checksum")},
+            "original": match self.whole {
+                Some((repo, origin)) => json!({"name": name, "version": version, "source": origin.source(), "path": krate::relative(&self.each.folder, repo)}),
+                None => json!({"name": name, "version": version, "source": of_lock("source"), "checksum": of_lock("checksum")}),
+            },
             "rox": env!("CARGO_PKG_VERSION"), "rattle": grotto_prover::told("rattle"), "prover": grotto_prover::told("id"),
             "features": self.each.features, "target": crate::conditions::TARGET, "changes": changes.collect::<Vec<_>>(),
         })
@@ -181,6 +195,18 @@ impl Workshop<'_> {
     /// Where `rustc` stops, when a small project uses the copy with the same features. This runs build scripts, as any build does.
     fn errors(&self, draft: &Draft) -> Result<Vec<Place>, Unavailable> {
         self.write(draft)?;
+        if let Some((repo, _)) = self.whole {
+            let done = Command::new("cargo")
+                .args(["check", "--offline", "--quiet", "--message-format=json", "--manifest-path"])
+                .arg(self.each.folder.join("Cargo.toml"))
+                .arg("--target-dir")
+                .arg(repo.join(TARGET))
+                .current_dir(repo)
+                .env("RUSTUP_AUTO_INSTALL", "0")
+                .output()
+                .map_err(|_| Unavailable("`rox roxify` needs Cargo.".to_string()))?;
+            return stops(&done, repo, &self.original.folder);
+        }
         let (name, version) = self.each.name.split_once(' ').unwrap_or((&self.each.name, "*"));
         let about = format!(
             "[package]\nname = \"try-a-copy\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n[lib]\npath = \"try.rs\"\n[dependencies.{name}]\nversion = \"={version}\"\ndefault-features = false\nfeatures = {:?}\n[patch.crates-io.{name}]\npath = \"copy\"\n",
@@ -201,30 +227,51 @@ impl Workshop<'_> {
             .env("RUSTUP_AUTO_INSTALL", "0")
             .output()
             .map_err(|_| Unavailable("`rox roxify` needs Cargo.".to_string()))?;
-        if done.status.success() {
-            return Ok(vec![]);
-        }
-        let mut found = vec![];
-        for line in String::from_utf8_lossy(&done.stdout).lines() {
-            let said: Value = serde_json::from_str(line).unwrap_or_default();
-            let message = &said["message"];
-            for span in message["spans"].as_array().into_iter().flatten().filter(|s| message["level"] == "error" && s["is_primary"] == true) {
-                // An error inside a macro counts where the macro is called.
-                let mut span = span;
-                while span["expansion"].is_object() {
-                    span = &span["expansion"]["span"];
-                }
-                let path = krate::resolve(&self.partial.join(span["file_name"].as_str().unwrap_or_default()));
-                let file = krate::relative(&path, &krate::resolve(&self.partial.join("copy").join(self.source())));
-                let line = span["line_start"].as_u64().unwrap_or_default() as usize;
-                found.push(Place { file, line, message: message["message"].as_str().unwrap_or_default().to_string() });
-            }
-        }
-        if found.is_empty() {
-            return Err(Unavailable(format!("Cargo can't build the copy.\n{}", String::from_utf8_lossy(&done.stderr).trim())));
-        }
-        Ok(found)
+        stops(&done, self.partial, &self.partial.join("copy").join(self.source()))
     }
+
+    /// Put the finished copy in its place.
+    fn finish(&self, draft: &Draft) -> Result<(), Unavailable> {
+        let no = |error: serde_json::Error| Unavailable(error.to_string());
+        if self.whole.is_some() {
+            // A crate that gained nothing stays as its authors wrote it.
+            let is_real = draft.changes.iter().any(Change::is_real);
+            let plain = Draft { files: self.original.files.clone(), changes: vec![] };
+            self.write(if is_real { draft } else { &plain })?;
+            let _ = std::fs::remove_file(self.folder.join(ABOUT));
+            return if is_real { save(&self.folder.join(ABOUT), &(serde_json::to_string_pretty(&self.about(draft)).map_err(no)? + "\n")) } else { Ok(()) };
+        }
+        self.write(draft)?;
+        save(&self.partial.join("copy").join(ABOUT), &(serde_json::to_string_pretty(&self.about(draft)).map_err(no)? + "\n"))?;
+        std::fs::rename(self.partial.join("copy"), self.folder).map_err(at(self.folder))
+    }
+}
+
+/// Where `rustc` stopped, from what Cargo printed. A file's name counts from `base`, and a place from the folder of the crate's root.
+fn stops(done: &std::process::Output, base: &Path, root: &Path) -> Result<Vec<Place>, Unavailable> {
+    if done.status.success() {
+        return Ok(vec![]);
+    }
+    let mut found = vec![];
+    for line in String::from_utf8_lossy(&done.stdout).lines() {
+        let said: Value = serde_json::from_str(line).unwrap_or_default();
+        let message = &said["message"];
+        for span in message["spans"].as_array().into_iter().flatten().filter(|s| message["level"] == "error" && s["is_primary"] == true) {
+            // An error inside a macro counts where the macro is called.
+            let mut span = span;
+            while span["expansion"].is_object() {
+                span = &span["expansion"]["span"];
+            }
+            let path = krate::resolve(&base.join(span["file_name"].as_str().unwrap_or_default()));
+            let file = krate::relative(&path, &krate::resolve(root));
+            let line = span["line_start"].as_u64().unwrap_or_default() as usize;
+            found.push(Place { file, line, message: message["message"].as_str().unwrap_or_default().to_string() });
+        }
+    }
+    if found.is_empty() {
+        return Err(Unavailable(format!("Cargo can't build the copy.\n{}", String::from_utf8_lossy(&done.stderr).trim())));
+    }
+    Ok(found)
 }
 
 /// What changed in one file, by line. Every line stays where it was.
@@ -426,6 +473,18 @@ pub fn roxify(name: &str, path: &Path, build: &Build, may: May) -> Result<Made, 
 
     let of = krate::find_with(&project, &Visible::new(), may.scripts)?;
     let original = of.closure().into_iter().find(|c| c.name == each.name).ok_or_else(|| no(format!("Rox can't find the code of {}.", each.name)))?;
+    let partial = project.join(FOLDER).join(format!(".{short}.{}", std::process::id()));
+    let place = Workshop { project: &project, partial: &partial, each, original: &original, folder: &folder, whole: None };
+    let done = improved(&place, build, may);
+    let _ = std::fs::remove_dir_all(&partial);
+    let (changes, before, now, unbuilt) = done?;
+    Ok(Made { folder, changes, before, now, unbuilt, name: each.name.clone() })
+}
+
+/// Change a crate as far as that gains answers, try it with `rustc`, and put it in its place. Gives the changes, the reports before and after, and where `rustc` stopped a copy that Rattle could check more of.
+fn improved(place: &Workshop, build: &Build, may: May) -> Result<(Vec<Change>, Report, Report, Option<Place>), Unavailable> {
+    let no = |why: String| Unavailable(why);
+    let original = place.original;
     let words: Vec<Vec<Token>> = original.files.iter().map(|(_, t)| tokens(t)).collect();
     let own: Vec<String> = words.iter().flat_map(|w| w.windows(2)).filter(|w| w[0].is("fn")).map(|w| w[1].text.clone()).collect();
     let first: Vec<(Text, Vec<usize>)> = original.files.iter().map(|(n, t)| (lenient(t, *n == original.root), vec![])).collect();
@@ -463,10 +522,8 @@ pub fn roxify(name: &str, path: &Path, build: &Build, may: May) -> Result<Made, 
             best = next.clone();
         }
     }
-    let partial = project.join(FOLDER).join(format!(".{short}.{}", std::process::id()));
     let mut unbuilt = None;
-    let place = Workshop { project: &project, partial: &partial, each, original: &original };
-    let done = (|| {
+    {
         // What `rustc` can't build is of no use, so what depends on something that went goes too.
         let mut is_changed = false;
         while best.0.changes.iter().any(Change::is_real) {
@@ -486,16 +543,11 @@ pub fn roxify(name: &str, path: &Path, build: &Build, may: May) -> Result<Made, 
                 best = (first, before.clone());
             }
         }
-        place.write(&best.0)?;
-        let said = serde_json::to_string_pretty(&place.about(&best.0)).map_err(|error| no(error.to_string()))?;
-        save(&partial.join("copy").join(ABOUT), &(said + "\n"))?;
-        std::fs::rename(partial.join("copy"), &folder).map_err(at(&folder))
-    })();
-    let _ = std::fs::remove_dir_all(&partial);
-    done?;
+        place.finish(&best.0)?;
+    }
     let (Draft { changes, .. }, now) = best;
     let changes: Vec<Change> = changes.into_iter().filter(Change::is_real).collect();
-    Ok(Made { folder, changes, before, now, unbuilt, name: each.name.clone() })
+    Ok((changes, before, now, unbuilt))
 }
 
 fn write<'a>(from: &Path, to: &Path, files: impl Iterator<Item = &'a (String, Text)>, source: &Path, changes: &[Change]) -> Result<(), Unavailable> {
@@ -515,16 +567,22 @@ fn write<'a>(from: &Path, to: &Path, files: impl Iterator<Item = &'a (String, Te
             }
         }
     }
+    save_each(from, to, files, source)?;
+    let about = to.join("Cargo.toml");
+    let text = std::fs::read_to_string(&about).map_err(at(&about))?;
+    save(&about, &with_records(&text))?;
+    save(&to.join(RECORD), &record(changes, "the published crate"))
+}
+
+/// Write each file of a crate that is at `from` into the same place below `to`. `source` is the folder of the crate's root.
+fn save_each<'a>(from: &Path, to: &Path, files: impl Iterator<Item = &'a (String, Text)>, source: &Path) -> Result<(), Unavailable> {
     let from = krate::resolve(from);
     for (name, made) in files {
         let place = krate::resolve(&source.join(name));
         let place = place.strip_prefix(&from).map_err(|_| Unavailable(format!("{name} is outside its crate's folder.")))?;
         save(&to.join(place), &string(made))?;
     }
-    let about = to.join("Cargo.toml");
-    let text = std::fs::read_to_string(&about).map_err(at(&about))?;
-    save(&about, &with_records(&text))?;
-    save(&to.join(RECORD), &record(changes))
+    Ok(())
 }
 
 /// A Cargo.toml whose `include`, if it has one, names our records too. Otherwise a package made from the copy would lose them.
@@ -541,10 +599,8 @@ fn save(place: &Path, made: &str) -> Result<(), Unavailable> {
     std::fs::write(place, made).map_err(at(place))
 }
 
-fn record(changes: &[Change]) -> String {
-    let mut made =
-        "# A changed copy\n\n`rox roxify` made this from the published crate, so that Rattle can check more of it. Its licence is that of the original.\n"
-            .to_string();
+fn record(changes: &[Change], of: &str) -> String {
+    let mut made = format!("# A changed copy\n\n`rox roxify` made this from {of}, so that Rattle can check more of it. Its licence is that of the original.\n");
     let checked: Vec<_> = changes.iter().filter(|c| !c.checked.is_empty()).map(|c| format!("- `{}` line {}\n", c.file, numbers(&c.checked))).collect();
     if !checked.is_empty() {
         made.push_str("\nThese lines had an unchecked operation, and now have a checked one. Where the original has undefined behavior, this panics.\n\n");
@@ -570,4 +626,204 @@ fn record(changes: &[Change]) -> String {
 
 pub fn numbers(lines: &[usize]) -> String {
     lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join(", ")
+}
+
+/// Where Cargo builds while a repository is copied. It goes when the copy is done.
+const TARGET: &str = "target";
+
+/// The repository that a copy is of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Origin {
+    /// Its address, without a name or password. Empty if it has none.
+    pub url: String,
+    pub commit: String,
+    /// Whether files that Git follows were changed and not committed.
+    pub is_changed: bool,
+}
+
+impl Origin {
+    fn source(&self) -> String {
+        format!("git+{}#{}", self.url, self.commit)
+    }
+
+    fn said(&self) -> String {
+        let of = if self.url.is_empty() { "a repository".to_string() } else { self.url.clone() };
+        format!("{of} at commit {}{}", self.commit, if self.is_changed { ", with changes that weren't committed" } else { "" })
+    }
+}
+
+/// An address without what comes before an `@` in `https://name:password@host/..`.
+pub fn without_secrets(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) if rest.split('/').next().is_some_and(|host| host.contains('@')) => {
+            format!("{scheme}://{}", rest.split_once('@').map_or(rest, |(_, after)| after))
+        }
+        _ => url.to_string(),
+    }
+}
+
+/// A crate of a repository's workspace, and what came of it: a copy, or why it stays as it was.
+pub struct Member {
+    pub name: String,
+    /// Its folder in the repository.
+    pub path: String,
+    pub made: Result<Made, String>,
+}
+
+pub struct Repo {
+    pub folder: PathBuf,
+    pub origin: Origin,
+    pub members: Vec<Member>,
+}
+
+/// An order in which each comes after all that it uses. `uses` has, for each, the indices of those. What uses itself in a circle comes last, as it was.
+pub fn in_order(uses: &[Vec<usize>]) -> Vec<usize> {
+    let mut found: Vec<usize> = vec![];
+    while found.len() < uses.len() {
+        let ready = (0..uses.len()).find(|i| !found.contains(i) && uses[*i].iter().all(|u| found.contains(u) || u == i));
+        match ready {
+            Some(next) => found.push(next),
+            None => found.extend((0..uses.len()).filter(|i| !found.contains(i)).collect::<Vec<_>>()),
+        }
+    }
+    found
+}
+
+fn git(folder: &Path, words: &[&str]) -> Option<Vec<u8>> {
+    let done = Command::new("git").arg("-C").arg(folder).args(words).output().ok()?;
+    done.status.success().then_some(done.stdout)
+}
+
+/// Copy a whole repository to `to`, and change each crate of its workspace there, where it lies. A crate comes after those that it
+/// uses, so that it is checked against their copies. The crates name each other by their folders, so Cargo builds the copy as it is.
+pub fn roxify_repo(from: &Path, to: &Path, build: &Build, may: May, tell: &dyn Fn(&Member)) -> Result<Repo, Unavailable> {
+    let no = |why: String| Unavailable(why);
+    let from = krate::resolve(from);
+    if to.exists() {
+        return Err(no(format!("{} is there already. Rox doesn't write over it.", to.display())));
+    }
+    let text = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_string();
+    let commit = git(&from, &["rev-parse", "HEAD"]).map(text).ok_or_else(|| no(format!("{} is no Git repository with a commit.", from.display())))?;
+    let top = git(&from, &["rev-parse", "--show-toplevel"]).map(text).unwrap_or_default();
+    if krate::resolve(Path::new(&top)) != from {
+        return Err(no(format!("{} isn't the top folder of its repository, which is {top}.", from.display())));
+    }
+    if !from.join("Cargo.lock").exists() {
+        return Err(no(format!("{} has no Cargo.lock, so Rox can't tell which versions it uses. Run `cargo generate-lockfile` there.", from.display())));
+    }
+    let origin = Origin {
+        url: without_secrets(&git(&from, &["remote", "get-url", "origin"]).map(text).unwrap_or_default()),
+        commit,
+        is_changed: git(&from, &["status", "--porcelain", "--untracked-files=no"]).is_some_and(|out| !out.is_empty()),
+    };
+    let done = (|| {
+        // Only what Git follows, so nothing that was built and nothing private that it ignores.
+        let listed = git(&from, &["ls-files", "-z"]).ok_or_else(|| no("Git can't list the files.".to_string()))?;
+        let names = String::from_utf8_lossy(&listed).split('\0').filter(|name| !name.is_empty()).map(String::from).collect::<Vec<_>>();
+        for name in names.iter().map(String::as_str).chain(["Cargo.lock"]) {
+            let (source, copy) = (from.join(name), to.join(name));
+            if source.is_file() && !copy.exists() {
+                std::fs::create_dir_all(copy.parent().unwrap_or(to)).map_err(at(&copy))?;
+                std::fs::copy(&source, &copy).map_err(at(&source))?;
+            }
+        }
+        let to = krate::resolve(to);
+        let said = Command::new("cargo")
+            .args(["metadata", "--no-deps", "--locked", "--offline", "--format-version=1"])
+            .current_dir(&to)
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .output()
+            .map_err(|_| no("`rox roxify` needs Cargo.".to_string()))?;
+        if !said.status.success() {
+            return Err(no(format!(
+                "Cargo can't read the workspace without writing or downloading. Run `cargo fetch` in the repository first.\n{}",
+                String::from_utf8_lossy(&said.stderr).trim()
+            )));
+        }
+        let data: Value = serde_json::from_slice(&said.stdout).map_err(|error| no(error.to_string()))?;
+        let packages: Vec<&Value> = data["packages"].as_array().into_iter().flatten().collect();
+        let folder_of = |package: &Value| Path::new(package["manifest_path"].as_str().unwrap_or_default()).parent().map(krate::resolve).unwrap_or_default();
+        let folders: Vec<PathBuf> = packages.iter().map(|p| folder_of(p)).collect();
+        let uses: Vec<Vec<usize>> = packages
+            .iter()
+            .map(|package| {
+                let needed = package["dependencies"].as_array().into_iter().flatten().filter(|d| d["kind"] != "dev");
+                needed.filter_map(|d| folders.iter().position(|f| d["path"].as_str().is_some_and(|path| krate::resolve(Path::new(path)) == *f))).collect()
+            })
+            .collect();
+        let mut members = vec![];
+        for i in in_order(&uses) {
+            let (package, folder) = (packages[i], &folders[i]);
+            let kinds: Vec<&str> = package["targets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|t| t["kind"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .collect();
+            let licence = package["license"].as_str().unwrap_or_default();
+            let made = if kinds.contains(&"proc-macro") {
+                Err("it is a procedural macro, which runs in the compiler".to_string())
+            } else if !kinds.iter().any(|kind| kind.ends_with("lib")) {
+                Err("it has no library".to_string())
+            } else if !is_open(licence) {
+                Err(if licence.is_empty() {
+                    "it names no licence".to_string()
+                } else {
+                    format!("it has the licence `{licence}`, and Rox can't tell that you may change it")
+                })
+            } else {
+                member(&to, folder, &origin, build, may).map_err(|stop| stop.0)
+            };
+            let member = Member { name: package["name"].as_str().unwrap_or_default().to_string(), path: krate::relative(folder, &to), made };
+            tell(&member);
+            members.push(member);
+        }
+        let _ = std::fs::remove_dir_all(to.join(TARGET));
+        save(&to.join(RECORD), &repo_record(&origin, &members))?;
+        let about = json!({
+            "format": "roxified-repo-1", "original": {"source": origin.source(), "changed": origin.is_changed},
+            "rox": env!("CARGO_PKG_VERSION"), "rattle": grotto_prover::told("rattle"), "prover": grotto_prover::told("id"), "target": crate::conditions::TARGET,
+            "crates": members.iter().map(|m| match &m.made {
+                Ok(made) => json!({"name": m.name, "path": m.path, "changed": !made.changes.is_empty(), "before": answers(&made.before), "now": answers(&made.now), "functions": made.now.functions.len()}),
+                Err(why) => json!({"name": m.name, "path": m.path, "changed": false, "why": why}),
+            }).collect::<Vec<_>>(),
+        });
+        save(&to.join(ABOUT), &(serde_json::to_string_pretty(&about).map_err(|error| no(error.to_string()))? + "\n"))?;
+        Ok(Repo { folder: to, origin: origin.clone(), members })
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_dir_all(to);
+    }
+    done
+}
+
+/// One crate of a copied repository, changed where it lies.
+fn member(repo: &Path, folder: &Path, origin: &Origin, build: &Build, may: May) -> Result<Made, Unavailable> {
+    let (found, _) = cargo::packages(&folder.join("Cargo.toml"), &Default::default())?;
+    let each = found.first().ok_or_else(|| Unavailable("Cargo said nothing about it.".to_string()))?;
+    let original = krate::find_with(folder, &Visible::new(), may.scripts)?;
+    let place = Workshop { project: repo, partial: repo, each, original: &original, folder, whole: Some((repo, origin)) };
+    let (changes, before, now, unbuilt) = improved(&place, build, may)?;
+    Ok(Made { folder: folder.to_path_buf(), changes, before, now, unbuilt, name: each.name.clone() })
+}
+
+/// What the copy of a repository is of, and what came of each crate.
+fn repo_record(origin: &Origin, members: &[Member]) -> String {
+    let mut made = format!(
+        "# A changed copy of a repository\n\n`rox roxify --repo` made this from {}, so that Rattle can check more of it. Each licence is that of the original.\n\n\
+         A crate changes only if that gains answers, and each changed crate has a ROXIFIED.md of its own. The numbers are functions with an answer about safety, of all that Rox lists.\n\n\
+         | Crate | Functions | Before | Now | Changed |\n|---|---|---|---|---|\n",
+        origin.said()
+    );
+    for (member, copy) in members.iter().filter_map(|m| Some((m, m.made.as_ref().ok()?))) {
+        let (before, now) = (answers(&copy.before).0, answers(&copy.now).0);
+        made += &format!("| `{}` | {} | {before} | {now} | {} |\n", member.path, copy.now.functions.len(), if copy.changes.is_empty() { "no" } else { "yes" });
+    }
+    let left: Vec<String> =
+        members.iter().filter_map(|m| Some(format!("- `{}`: {}\n", m.path, m.made.as_ref().err()?.lines().next().unwrap_or_default()))).collect();
+    if !left.is_empty() {
+        made += &format!("\nThese stay as they were, with no answer:\n\n{}", left.concat());
+    }
+    made
 }
