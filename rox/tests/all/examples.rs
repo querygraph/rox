@@ -69,6 +69,7 @@ pub fn name(s: &str) -> char { if s.len() > 3 { s.chars().nth(9).unwrap() } else
 pub fn both(a: Option<u16>, b: [u16; 2]) -> u16 { match a { Some(n) if n > 40 => n - b[0] - b[1], _ => 0 } }
 pub fn stuck(a: u64) -> u64 { if a == 7 || a < 90 { return 0; } if a < 100 { loop {} } if a > 200 && a < 300 { a - 300 } else { 0 } }
 pub fn vast(v: &mut Vec<u8>) { if v.len() > 6 { v[6] = 1; v.remove(7); } }
+pub fn wide(a: u128) -> u8 { if a > u64::MAX as u128 && a < u128::MAX - 5 { [0][1 + (a & 0) as usize] } else { 0 } }
 pub fn fine(a: u8, b: u8) -> u8 { a / 2 + b / 2 }
 "#;
 
@@ -88,12 +89,14 @@ fn a_random_input_that_panics_is_made_small() {
         ("name", "name(\"aaaa\")", 5),
         ("both", "both(Some(41), [42, 0])", 6),
         ("stuck", "stuck(201)", 7),
+        // Beyond 64 bits, which one number of the tape can't reach.
+        ("wide", "wide(18446744073709551616)", 9),
     ];
     for each in small {
         assert!(shown.contains(&each), "{each:?} in {shown:#?}");
     }
     let lines: Vec<_> = shown.iter().map(|(name, _, line)| (*name, *line)).collect();
-    assert_eq!(lines, [("total", 2), ("sum", 3), ("below", 4), ("name", 5), ("both", 6), ("stuck", 7), ("vast", 8)]);
+    assert_eq!(lines, [("total", 2), ("sum", 3), ("below", 4), ("name", 5), ("both", 6), ("stuck", 7), ("vast", 8), ("wide", 9)]);
 }
 
 #[test]

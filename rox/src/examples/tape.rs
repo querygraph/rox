@@ -53,13 +53,16 @@ pub fn each(for_all: bool, holds: &dyn Fn(i128) -> Sure) -> Sure {
 }
 
 pub trait Whole {
-    fn of(n: u64) -> Self;
+    /// Whether it takes two numbers of the tape, as a type of 128 bits does. The second is the upper half, so 0 keeps it small.
+    const WIDE: bool;
+    fn of(n: u128) -> Self;
     fn shown(&self) -> String;
 }
 
 macro_rules! whole {
-    ($make:expr, $($t:ident)*) => { $(impl Whole for $t {
-        fn of(n: u64) -> $t { $make(n) as $t }
+    ($make:expr, $wide:expr, $($t:ident)*) => { $(impl Whole for $t {
+        const WIDE: bool = $wide;
+        fn of(n: u128) -> $t { $make(n) as $t }
         fn shown(&self) -> String {
             if *self == <$t>::MAX { format!("{}::MAX", stringify!($t)) }
             else if *self == <$t>::MIN && *self != 0 { format!("{}::MIN", stringify!($t)) }
@@ -67,9 +70,11 @@ macro_rules! whole {
         }
     })* };
 }
-whole!(|n: u64| n, u8 u16 u32 u64 u128 usize);
+whole!(|n: u128| n, false, u8 u16 u32 u64 usize);
+whole!(|n: u128| n, true, u128);
 // 0, 1, -1, 2, -2 and so on
-whole!(|n: u64| if n % 2 == 1 { i128::from(n / 2) + 1 } else { -i128::from(n / 2) }, i8 i16 i32 i64 i128 isize);
+whole!(|n: u128| if n % 2 == 1 { ((n / 2) as i128).wrapping_add(1) } else { -((n / 2) as i128) }, false, i8 i16 i32 i64 isize);
+whole!(|n: u128| if n % 2 == 1 { ((n / 2) as i128).wrapping_add(1) } else { -((n / 2) as i128) }, true, i128);
 
 impl Tape {
     fn take(&mut self) -> u64 {
@@ -99,7 +104,9 @@ impl Tape {
         self.ready = true;
     }
     pub fn whole<T: Whole>(&mut self) -> T {
-        let made = T::of(self.take());
+        let low = u128::from(self.take());
+        let high = if T::WIDE { u128::from(self.take()) } else { 0 };
+        let made = T::of(high << 64 | low);
         self.text(&made.shown());
         made
     }
