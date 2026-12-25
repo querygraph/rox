@@ -3,6 +3,9 @@
 //!     leaves PROJECT LOG [CRATE] > leaves.jsonl
 //!
 //! LOG holds each `rustc` command of a build of the project for Linux, as `log-rustc.sh` notes them.
+//!
+//! Where `rustc` takes what is left, we also ask whether it means the same: `rustc` writes out each function with every
+//! call resolved, and a function that stays has to read the same as in the whole crate. Else the line says `differs`.
 use rox::krate::Crate;
 use rox::source::{Function, Text, functions, string};
 use rox::without::{Lost, without_from};
@@ -37,10 +40,65 @@ fn read(log: &Path) -> BTreeMap<PathBuf, Built> {
 const BY_CONSTANT: &str = "a constant needs a body that is set aside";
 const LATE: &str = "rustc took over 240 seconds";
 
-/// The first error of `rustc`, if it doesn't take these files.
-fn refused(package: &Path, built: &Built, files: &[(String, String)], gone: &str, work: &Path) -> Option<String> {
+/// What `rustc` makes of each function, with every call resolved, by its header. Or its first error, if it doesn't take these files.
+/// Nothing if it can't resolve them, as when the crates that this one uses were only checked and not built.
+fn resolved(package: &Path, built: &Built, files: &[(String, String)], gone: &str, work: &Path) -> Result<Resolved, String> {
+    run(package, built, files, gone, work, false)?;
+    // The folder of the work is in each impl's name.
+    Ok(each_function(&run(package, built, files, gone, work, true).unwrap_or_default().replace(&*work.to_string_lossy(), "")))
+}
+
+type Resolved = BTreeMap<String, String>;
+
+/// The functions in what `rustc` wrote, without the numbers that it gives to constants, which shift when something goes.
+fn each_function(text: &str) -> Resolved {
+    let (mut found, mut header) = (Resolved::new(), None::<String>);
+    let numbered = regex::Regex::new(r"alloc\d+|DefId\(\d+:\d+ ~").unwrap();
+    for line in text.lines() {
+        match &header {
+            None if line.ends_with(" {") && !line.starts_with([' ', '/']) && !line.starts_with("alloc") => header = Some(line.to_string()),
+            Some(_) if line == "}" => header = None,
+            Some(of) => *found.entry(of.clone()).or_default() += &(numbered.replace_all(line, "N").into_owned() + "\n"),
+            None => {}
+        }
+    }
+    found
+}
+
+/// A body that was set aside only panics.
+fn is_set_aside(body: &str) -> bool {
+    let mut calls = body.lines().filter(|l| l.contains(") -> ") && !l.trim_start().starts_with("drop(") && !l.trim_start().starts_with("assert("));
+    body.contains("panic") && calls.all(|l| l.contains("panic"))
+}
+
+/// The functions that stay and read otherwise than in the whole crate, each with the first line that differs. And how many
+/// read the same but for the path to a name: `rustc` writes the shortest path that it finds, and that can change when a crate goes.
+fn differing(whole: &Resolved, left: &Resolved) -> (Vec<String>, usize) {
+    let path = regex::Regex::new(r"(?:[A-Za-z_][A-Za-z0-9_]*::)+").unwrap();
+    let short = |text: &str| path.replace_all(text, "").into_owned();
+    let by_short: BTreeMap<String, &String> = whole.iter().map(|(header, body)| (short(header), body)).collect();
+    let (mut found, mut renamed) = (vec![], 0);
+    for (header, body) in left.iter().filter(|(_, body)| !is_set_aside(body)) {
+        match whole.get(header).or_else(|| by_short.get(&short(header)).copied()) {
+            Some(before) if before == body => {}
+            Some(before) if short(before) == short(body) => renamed += 1,
+            // The body of an `async fn` that was set aside: it only panics, among what every such body does.
+            Some(before) if header.contains("{closure#") && body.contains("panic") && body.len() < before.len() => {}
+            Some(before) => {
+                let at = before.lines().zip(body.lines()).find(|(a, b)| short(a) != short(b));
+                let (a, b) = at.unwrap_or(("", "another length"));
+                found.push(format!("{header}\n  whole: {}\n  left:  {}", a.trim(), b.trim()));
+            }
+            None => found.push(format!("{header}\n  not in the whole crate")),
+        }
+    }
+    (found, renamed)
+}
+
+/// What `rustc` prints, or its first error. If asked, it prints each function with every call resolved, and builds nothing.
+fn run(package: &Path, built: &Built, files: &[(String, String)], gone: &str, work: &Path, is_resolving: bool) -> Result<String, String> {
     let _ = std::fs::remove_dir_all(work);
-    let root = built.args.iter().find(|a| a.ends_with(".rs"))?;
+    let root = built.args.iter().find(|a| a.ends_with(".rs")).ok_or("no root file")?;
     let place = Path::new(root).parent().unwrap().strip_prefix(package).unwrap_or(Path::new("src"));
     std::fs::create_dir_all(work.join(place)).unwrap();
     if place != Path::new("") {
@@ -67,33 +125,37 @@ fn refused(package: &Path, built: &Built, files: &[(String, String)], gone: &str
         args.push(if arg == root { work.join(place).join(Path::new(root).file_name().unwrap()).to_string_lossy().into_owned() } else { arg.clone() });
     }
     args.extend(["--out-dir".into(), work.join("out").to_string_lossy().into_owned(), "--error-format=short".into(), "--cap-lints=allow".into()]);
+    if is_resolving {
+        args.extend(["-Zunpretty=mir".into(), "-Zmir-opt-level=0".into(), "-Ztrim-diagnostic-paths=no".into()]);
+    }
     let run = Command::new("perl")
         .args(["-e", "alarm 240; exec @ARGV", "rustc"])
         .args(args)
+        .envs(is_resolving.then_some(("RUSTC_BOOTSTRAP", "1")))
         .envs(built.env.clone())
         .env_remove("CARGO_MAKEFLAGS")
         .current_dir(package)
         .output()
         .unwrap();
     if run.status.success() {
-        return None;
+        return Ok(String::from_utf8_lossy(&run.stdout).into_owned());
     }
     let said = String::from_utf8_lossy(&run.stderr);
     let errors = said.lines().filter(|l| l.contains(": error"));
     if errors.clone().count() > 0 && errors.clone().all(|l| l.contains("error[E0080]")) {
-        return Some(BY_CONSTANT.to_string());
+        return Err(BY_CONSTANT.to_string());
     }
     if run.status.code().is_none() {
-        return Some(LATE.to_string());
+        return Err(LATE.to_string());
     }
     let first: Vec<&str> = said.lines().filter(|l| l.contains("error")).collect();
-    Some(first.join("\n").replace(&*work.to_string_lossy(), ""))
+    Err(first.join("\n").replace(&*work.to_string_lossy(), ""))
 }
 
 type Used = (String, Arc<Crate>);
 type Spot = (String, usize);
 /// The files of a crate with each `cfg` settled, and the functions in them.
-type Ready = (Vec<(String, Text)>, Vec<Vec<Function>>);
+type Ready = (Vec<(String, Text)>, Vec<Vec<Function>>, Resolved);
 
 /// The text without the cuts, and with `panic!()` for each body that is set aside. Every line stays where it was.
 fn left(text: &Text, functions: &[Function], asides: &BTreeSet<usize>, cuts: &[(usize, usize)]) -> String {
@@ -171,14 +233,17 @@ fn main() {
                             .map(|(n, t)| (n.clone(), rox::conditions::unwrapped(&rox::conditions::settled(t, &of.features, of.wrappers()), of.hands_on())))
                             .collect();
                         let plain = |files: &[(String, Text)]| files.iter().map(|(n, t)| (n.clone(), string(t))).collect::<Vec<_>>();
-                        if let Some(why) = refused(package, built, &plain(&on), "", &work) {
-                            say("", "not ours", why, 0);
-                            return None;
-                        }
+                        let whole = match resolved(package, built, &plain(&on), "", &work) {
+                            Ok(whole) => whole,
+                            Err(why) => {
+                                say("", "not ours", why, 0);
+                                return None;
+                            }
+                        };
                         let functions_of = on.iter().map(|(_, t)| functions(t)).collect();
-                        Some((on, functions_of))
+                        Some((on, functions_of, whole))
                     });
-                    let Some((on, functions_of)) = prepared else { continue };
+                    let Some((on, functions_of, whole)) = prepared else { continue };
                     let others = |name: &str| rox::source::get(&of.uses, name).map(rox::check::sources).unwrap_or_default();
                     if let Some((name, gone)) = used {
                         let sources = rox::check::sources(gone);
@@ -213,9 +278,24 @@ fn main() {
                             let count = |text: &str| text.chars().filter(|c| !c.is_whitespace()).count();
                             let size: usize = on.iter().map(|(_, t)| count(&string(t))).sum();
                             let share = 100 - (100 * made.iter().map(|(_, t)| count(t)).sum::<usize>() / size.max(1)).min(100);
-                            let Some(why) = refused(package, built, &made, name, &work) else {
-                                say(name, "ok", format!("{round}"), share);
-                                break;
+                            let why = match resolved(package, built, &made, name, &work) {
+                                Ok(left) => {
+                                    let is_compared = !whole.is_empty() && !left.is_empty();
+                                    let (other, renamed) = if is_compared { differing(whole, &left) } else { (vec![], 0) };
+                                    let shown = other.iter().take(5).cloned().collect::<Vec<_>>().join("\n");
+                                    say(
+                                        name,
+                                        if other.is_empty() { "ok" } else { "differs" },
+                                        if is_compared {
+                                            format!("{round} {} of {}, {renamed} by another path {shown}", other.len(), left.len())
+                                        } else {
+                                            format!("{round} not compared")
+                                        },
+                                        share,
+                                    );
+                                    break;
+                                }
+                                Err(why) => why,
                             };
                             let before = refusals.len() + more.len();
                             for (file, at) in spots(&why, on) {
