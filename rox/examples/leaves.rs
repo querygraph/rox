@@ -45,7 +45,13 @@ const LATE: &str = "rustc took over 240 seconds";
 fn resolved(package: &Path, built: &Built, files: &[(String, String)], gone: &str, work: &Path) -> Result<Resolved, String> {
     run(package, built, files, gone, work, false)?;
     // The folder of the work is in each impl's name.
-    Ok(each_function(&run(package, built, files, gone, work, true).unwrap_or_default().replace(&*work.to_string_lossy(), "")))
+    let said = run(package, built, files, gone, work, true).unwrap_or_default().replace(&*work.to_string_lossy(), "");
+    // To look into a difference: LEAVES_KEEP names a folder for what `rustc` wrote.
+    if let Some(keep) = std::env::var_os("LEAVES_KEEP") {
+        let name = format!("{}-{}.mir", package.file_name().unwrap_or_default().to_string_lossy(), if gone.is_empty() { "whole" } else { gone });
+        let _ = std::fs::write(Path::new(&keep).join(name), &said);
+    }
+    Ok(each_function(&said))
 }
 
 type Resolved = BTreeMap<String, String>;
@@ -67,7 +73,9 @@ fn each_function(text: &str) -> Resolved {
 
 /// A body that was set aside only panics.
 fn is_set_aside(body: &str) -> bool {
-    let mut calls = body.lines().filter(|l| l.contains(") -> ") && !l.trim_start().starts_with("drop(") && !l.trim_start().starts_with("assert("));
+    let mut calls = body
+        .lines()
+        .filter(|l| (l.contains(") -> [") || l.contains(") -> unwind")) && !l.trim_start().starts_with("drop(") && !l.trim_start().starts_with("assert("));
     body.contains("panic") && calls.all(|l| l.contains("panic"))
 }
 
