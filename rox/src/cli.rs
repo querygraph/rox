@@ -43,6 +43,8 @@ Options of more than one:
                     place of what is saved
   --minutes N       `check` and `roxify`: let Rattle take N minutes for one step, and not 5. For a crate with very many impls, which can
                     also take 30 GB of memory
+  --budget N        `check` and `roxify`: after N minutes, ask about no more of the crates that the project uses, and report on what there
+                    is. Those that are left count as crates without a verdict. Rox remembers the answers, so the next check goes further
 
 Exit status: 0 if every function is proved safe, never panics beyond its rule and keeps its rules, 1 if not, which includes code that
 Rattle or Rox can't read and a file without functions in a crate that has some, and 2 if the check couldn't run.
@@ -56,6 +58,7 @@ struct Options {
     path: Option<PathBuf>,
     approved: Option<PathBuf>,
     minutes: Option<u32>,
+    budget: Option<u32>,
     switches: Vec<String>,
 }
 
@@ -81,6 +84,9 @@ impl Options {
             } else if word == "--minutes" && ["check", "roxify"].contains(&options.command.as_str()) {
                 let minutes = words.next().and_then(|n| n.parse().ok()).filter(|n| (1..=600).contains(n));
                 options.minutes = Some(minutes.ok_or("`--minutes` needs a number from 1 to 600.")?);
+            } else if word == "--budget" && ["check", "roxify"].contains(&options.command.as_str()) {
+                let minutes = words.next().and_then(|n| n.parse().ok()).filter(|n| (1..=6000).contains(n));
+                options.budget = Some(minutes.ok_or("`--budget` needs a number of minutes from 1 to 6000.")?);
             } else if word == "--approved" && options.command == "check" {
                 options.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
             } else if word.starts_with('-') || options.path.is_some() || options.command == "setup" {
@@ -149,6 +155,7 @@ pub fn stop_with_us() -> Result<(), Unavailable> {
 fn run(options: &Options) -> Result<u8, Unavailable> {
     let start = Instant::now();
     options.minutes.into_iter().for_each(rattle::allow);
+    options.budget.into_iter().for_each(crate::check::budget);
     if options.command == "setup" {
         stop_with_us()?;
         rattle::setup()?;

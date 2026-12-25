@@ -167,7 +167,7 @@ pub struct Check {
     lays_out: bool,
     /// Whether Rattle took too long on this crate.
     is_late: bool,
-    /// What Rattle said, if it failed on this crate without naming a place in it.
+    /// Why there is no verdict on this crate, though Rattle may read it: it failed without naming a place, or its turn didn't come in time.
     broke: Option<String>,
     laid_out: Option<Arc<Crate>>,
     report: Report,
@@ -183,6 +183,40 @@ const OVERRIDES: &str = "This also assumes that a method does the same as the re
 /// What `pinned.rs` and `cow.rs` do to an impl.
 const PINNED: &str = "Rattle has no impl for every pinned pointer, so Rox checked those for `Pin<&mut T>` and `Pin<Box<T>>`.";
 const COWS: &str = "Rattle has no impl for every `Cow<T>`, so Rox checked those with `T: Clone`, and none for a `Cow<str>` or a `Cow` of a slice.";
+
+/// When the check has to stop asking about more crates, in seconds since 1970, and the minutes that it was given. 0 is never.
+static BUDGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Ask about the crates that this one uses for so many minutes from now, and then go on with what there is.
+pub fn budget(minutes: u32) {
+    BUDGET.store((now() + 60 * u64::from(minutes)) << 16 | u64::from(minutes.min(0xffff)), std::sync::atomic::Ordering::Relaxed);
+    // A check can sit in one question for a long time, behind another check or in a slow proof. So that question ends too.
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if over_budget().is_some() && ASKING.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                crate::rattle::stop();
+            }
+        }
+    });
+}
+
+/// How many checks are asking about the crates that they use. Only then does the end of the budget stop Rattle.
+static ASKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn unreached(minutes: u64) -> String {
+    format!("the {minutes} minutes of `--budget` ended before Rattle had an answer about it. Check again to go on from here")
+}
+
+/// The minutes of the budget, if they are over.
+fn over_budget() -> Option<u64> {
+    let set = BUDGET.load(std::sync::atomic::Ordering::Relaxed);
+    (set != 0 && now() >= set >> 16).then_some(set & 0xffff)
+}
 
 /// How `rattle.rs` begins what it says of a crate that failed with no place in its files.
 const NOWHERE: &str = "Rattle failed without naming a place in the file.";
@@ -487,7 +521,27 @@ impl Check {
     /// Check the crates that this one uses, those that don't use each other at once. False if we can't go on.
     fn check_others(&mut self, build: &Build) -> Result<bool, Unavailable> {
         let mut waiting: Vec<Arc<Crate>> = self.of.closure().into_iter().filter(|c| !self.others.contains_key(&c.name)).collect();
+        // Only the check that asks about other crates has some here: each of those gets the answers about the ones below it.
+        let asks = !waiting.is_empty();
+        ASKING.fetch_add(usize::from(asks), std::sync::atomic::Ordering::Relaxed);
+        let done = self.check_each(&mut waiting, build);
+        ASKING.fetch_sub(usize::from(asks), std::sync::atomic::Ordering::Relaxed);
+        done?;
+        self.settle_others()
+    }
+
+    fn check_each(&mut self, waiting: &mut Vec<Arc<Crate>>, build: &Build) -> Result<(), Unavailable> {
+        let mut waiting = std::mem::take(waiting);
         while !waiting.is_empty() {
+            // Out of time: the crates that are left count as ones without a verdict, and what Rox remembers makes the next check go further.
+            if let Some(minutes) = over_budget() {
+                for each in waiting.drain(..) {
+                    let mut without = Check::new(each, None);
+                    without.broke = Some(unreached(minutes));
+                    self.others.insert(without.of.name.clone(), Arc::new(without));
+                }
+                break;
+            }
             let names: Vec<String> = waiting.iter().map(|c| c.name.clone()).collect();
             let (ready, rest): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|c| !c.uses.iter().any(|(_, used)| names.contains(&used.name)));
             if ready.is_empty() {
@@ -504,7 +558,9 @@ impl Check {
                     let (of, others) = (checking.of.clone(), checking.others.clone());
                     checking.run_through(ask, false).or_else(|why| {
                         // Rattle can fail on one crate, as when it looks for a file of it in the wrong place. That is no reason to stop.
-                        let broke = why.0.strip_prefix(NOWHERE).map(|said| said.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_string());
+                        let first = |said: &str| said.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().trim_end_matches('.').to_string();
+                        let broke = why.0.strip_prefix(NOWHERE).map(|said| format!("Rattle failed on it: {}", first(said)));
+                        let broke = over_budget().map(unreached).or(broke);
                         if why.0 != late() && broke.is_none() {
                             return Err(why);
                         }
@@ -521,6 +577,11 @@ impl Check {
             }
             waiting = rest;
         }
+        Ok(())
+    }
+
+    /// With the answers about the crates that this one uses: leave out what needs one without a verdict. False if we can't go on.
+    fn settle_others(&mut self) -> Result<bool, Unavailable> {
         let (present, absent): (Vec<_>, Vec<_>) = self.of.uses.iter().cloned().partition(|(_, c)| self.others[&c.name].proved.is_some());
         self.present = present;
         self.absent = absent;
@@ -575,7 +636,7 @@ impl Check {
             let why = match &each.unread {
                 _ if self.others[&each.name].is_late => format!(". {}", late()),
                 _ if self.others[&each.name].broke.is_some() => {
-                    format!(", because Rattle failed on it: {}.", self.others[&each.name].broke.as_deref().unwrap_or_default().trim_end_matches('.'))
+                    format!(", because {}.", self.others[&each.name].broke.as_deref().unwrap_or_default())
                 }
                 unread if unread.is_empty() => ".".to_string(),
                 unread => format!(", because {unread}."),

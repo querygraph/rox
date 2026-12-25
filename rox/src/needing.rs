@@ -51,30 +51,76 @@ fn all_of(items: &[Token], block: usize) -> impl Iterator<Item = String> {
     (block..closing(items, block)).filter(is_one).map(|i| word(&items[i + 1]).to_string())
 }
 
-/// If what is at `at` stands in a macro, the words that any call of that macro is given, also through other macros.
-pub fn given(files: &[&[Token]], items: &[Token], at: usize) -> BTreeSet<String> {
-    let rules = |items: &[Token]| -> Vec<(usize, usize)> {
-        let starts = (0..items.len()).filter(|&i| says(items, i, &["macro_rules", "!"]) && i + 3 < items.len());
-        starts.map(|i| (i, closing(items, i + 3))).collect()
-    };
-    let mut names: BTreeSet<String> =
-        rules(items).into_iter().filter(|(from, to)| (*from..*to).contains(&at)).map(|(from, _)| word(&items[from + 2]).to_string()).collect();
-    let mut found = BTreeSet::new();
-    loop {
-        let before = names.len();
-        for items in files {
-            let rules = rules(items);
-            let is_call = |&i: &usize| names.contains(word(&items[i])) && items[i + 1].is("!") && items[i + 2].is_in(&["(", "[", "{"]);
-            let calls: Vec<usize> = (0..items.len().saturating_sub(2)).filter(is_call).collect();
-            for call in calls {
-                found.extend(items[call + 3..closing(items, call + 2)].iter().filter(|t| t.is_word()).map(|t| word(t).to_string()));
-                names.extend(rules.iter().filter(|(from, to)| (*from..*to).contains(&call)).map(|(from, _)| word(&items[from + 2]).to_string()));
+/// Where the macros of some files are, and where each is called. Reading that once saves minutes on a large project.
+pub struct Calls<'a> {
+    files: &'a [&'a [Token]],
+    /// For each file, where each `macro_rules!` starts and ends.
+    rules: Vec<Vec<(usize, usize)>>,
+    /// For each file, each call of a macro, by the macro's name.
+    calls: Vec<BTreeMap<String, Vec<usize>>>,
+    /// What the calls of some macros are given, once it was asked.
+    known: std::cell::RefCell<BTreeMap<BTreeSet<String>, BTreeSet<String>>>,
+}
+
+fn rules(items: &[Token]) -> Vec<(usize, usize)> {
+    let starts = (0..items.len()).filter(|&i| says(items, i, &["macro_rules", "!"]) && i + 3 < items.len());
+    starts.map(|i| (i, closing(items, i + 3))).collect()
+}
+
+impl<'a> Calls<'a> {
+    pub fn new(files: &'a [&'a [Token]]) -> Calls<'a> {
+        let calls = |items: &&[Token]| {
+            let mut found: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            for i in 0..items.len().saturating_sub(2) {
+                if items[i].is_word() && items[i + 1].is("!") && items[i + 2].is_in(&["(", "[", "{"]) {
+                    found.entry(word(&items[i]).to_string()).or_default().push(i);
+                }
+            }
+            found
+        };
+        Calls { files, rules: files.iter().map(|items| rules(items)).collect(), calls: files.iter().map(calls).collect(), known: Default::default() }
+    }
+
+    /// If what is at `at` stands in a macro, the words that any call of that macro is given, also through other macros.
+    pub fn given(&self, items: &[Token], at: usize) -> BTreeSet<String> {
+        let here = self.files.iter().position(|file| std::ptr::eq(*file, items));
+        let around = here.map_or_else(|| rules(items), |i| self.rules[i].clone());
+        let mut names: BTreeSet<String> =
+            around.into_iter().filter(|(from, to)| (*from..*to).contains(&at)).map(|(from, _)| word(&items[from + 2]).to_string()).collect();
+        // Most places stand in no macro.
+        if names.is_empty() {
+            return BTreeSet::new();
+        }
+        let asked = names.clone();
+        if let Some(found) = self.known.borrow().get(&asked) {
+            return found.clone();
+        }
+        let mut found = BTreeSet::new();
+        loop {
+            let before = names.len();
+            for ((items, rules), calls) in self.files.iter().zip(&self.rules).zip(&self.calls) {
+                let of: Vec<usize> = names.iter().filter_map(|name| calls.get(name)).flatten().copied().collect();
+                for call in of {
+                    found.extend(items[call + 3..closing(items, call + 2)].iter().filter(|t| t.is_word()).map(|t| word(t).to_string()));
+                    names.extend(rules.iter().filter(|(from, to)| (*from..*to).contains(&call)).map(|(from, _)| word(&items[from + 2]).to_string()));
+                }
+            }
+            if names.len() == before {
+                self.known.borrow_mut().insert(asked, found.clone());
+                return found;
             }
         }
-        if names.len() == before {
-            return found;
-        }
     }
+}
+
+/// The second of each pair whose first is `by`. The pairs are in order, so no other has to be read: a large project has very many.
+fn of_trait<'a>(pairs: &'a BTreeSet<(String, String)>, by: &'a str) -> impl Iterator<Item = &'a String> {
+    pairs.range((by.to_string(), String::new())..).take_while(move |(first, _)| first == by).map(|(_, second)| second)
+}
+
+/// The lost traits of this name. They are in order too.
+fn lost<'a>(gone: &'a Gone, name: &'a str) -> impl Iterator<Item = &'a (String, String, String)> {
+    gone.range((name.to_string(), String::new(), String::new())..).take_while(move |(first, ..)| first == name)
 }
 
 /// A type or a name that we can't tell.
@@ -359,7 +405,7 @@ fn derived_for(items: &[Token], at: usize) -> Option<usize> {
 }
 
 /// Whether the macro around the impl at `at` can be given the name of a lost trait.
-fn can_be_given(files: &[&[Token]], items: &[Token], at: usize, end: usize, gone: &Gone) -> bool {
+fn can_be_given(calls: &Calls, items: &[Token], at: usize, end: usize, gone: &Gone) -> bool {
     let around = (0..at).filter(|&i| says(items, i, &["macro_rules", "!"]) && i + 3 < items.len() && closing(items, i + 3) > at);
     // Another crate can call an exported one. The words before a macro include its attributes.
     let is_exported = |i: usize| items[..i].iter().rev().take_while(|t| !t.is_in(&[";", "}"])).any(|t| t.is("macro_export"));
@@ -369,7 +415,7 @@ fn can_be_given(files: &[&[Token]], items: &[Token], at: usize, end: usize, gone
     if around.is_empty() || is_glued || around.into_iter().any(is_exported) || gone.iter().any(|(name, ..)| name == "$") {
         return true;
     }
-    let words = given(files, items, at);
+    let words = calls.given(items, at);
     gone.iter().any(|(name, ..)| words.contains(name))
 }
 
@@ -406,13 +452,14 @@ fn lacking(
             types.insert(ANY.to_string());
         }
         let gets = if is(items, i + 1, "<") { given.type_at(items, i + 2, end, &head.generic) } else { ANY.to_string() };
-        for (_, by, with) in gone.iter().filter(|(name, ..)| name == word(&items[i])) {
+        for (_, by, with) in lost(gone, word(&items[i])) {
             if by == DYN || NO_SIZE.contains(&by.as_str()) && !given.types.contains(by) {
                 continue;
             }
             if gets == ANY || with == ANY || gets == *with {
                 let is_itself = head.generic.contains(subject) && is_plain(subject);
-                let is_own = given.others.iter().chain(&given.methods).any(|(own, _)| own == word(&items[i])) && !is_of_std(word(&items[i]));
+                let own = word(&items[i]);
+                let is_own = (of_trait(&given.others, own).next().is_some() || of_trait(&given.methods, own).next().is_some()) && !is_of_std(own);
                 if of == ANY && is_itself && !is_own {
                     types.insert(AROUND.to_string());
                 }
@@ -444,6 +491,7 @@ pub type Needed = BTreeSet<(String, String)>;
 
 /// Add to `gone` each trait that a type can lack without those that it has, and give the methods whose calls could then mean another.
 pub fn needing(files: &[&[Token]], gone: &mut Gone, of: &Given) -> Needed {
+    let calls = Calls::new(files);
     let mut found = BTreeSet::new();
     let of_any = |name: String| (ANY.to_string(), name);
     let any = |name: &str| (name.to_string(), ANY.to_string(), ANY.to_string());
@@ -461,17 +509,16 @@ pub fn needing(files: &[&[Token]], gone: &mut Gone, of: &Given) -> Needed {
             for at in 0..items.len() {
                 if items[at].is("as") && at > 0 {
                     let Some(name) = items.get(at + 1).filter(|t| t.is_word() && !t.is("_")).map(|t| word(t).to_string()) else { continue };
-                    let same: Vec<_> =
-                        gone.iter().filter(|(of, ..)| of == word(&items[at - 1])).map(|(_, by, with)| (name.clone(), by.clone(), with.clone())).collect();
+                    let same: Vec<_> = lost(gone, word(&items[at - 1])).map(|(_, by, with)| (name.clone(), by.clone(), with.clone())).collect();
                     gone.extend(same);
                 } else if items[at].is("impl") {
                     let Some(block) = body_or_end(items, at).filter(|&b| items[b].is("{")) else { continue };
                     let head = header(items, at, block);
-                    let Some(types) = lacking(items, at, block, &head, gone, of, &|| can_be_given(files, items, at, block, gone)) else { continue };
+                    let Some(types) = lacking(items, at, block, &head, gone, of, &|| can_be_given(&calls, items, at, block, gone)) else { continue };
                     // A macro can be given the name of the trait or of a method.
                     let is_given = |i: usize| items[i].is("$") && (items[i - 1].is_in(&["fn", "const", ">", "impl", "::"]));
-                    let is_filled = of.methods.iter().any(|(by, name)| Some(by.as_str()) == head.of_trait && name == "$");
-                    let words = if is_filled || (at + 1..closing(items, block)).any(is_given) { given(files, items, at) } else { BTreeSet::new() };
+                    let is_filled = head.of_trait.is_some_and(|by| of.methods.contains(&(by.to_string(), "$".to_string())));
+                    let words = if is_filled || (at + 1..closing(items, block)).any(is_given) { calls.given(items, at) } else { BTreeSet::new() };
                     if !words.is_empty() {
                         let is_one = |by: &str| Some(by) == head.of_trait || words.contains(by) || by == "$";
                         found.extend(of.methods.iter().filter(|(by, _)| is_one(by)).map(|(_, name)| of_any(name.clone())));
@@ -484,7 +531,7 @@ pub fn needing(files: &[&[Token]], gone: &mut Gone, of: &Given) -> Needed {
                     let mut names: BTreeSet<String> = methods(items, block).collect();
                     names.extend(all_of(items, block));
                     if let Some(by) = head.of_trait {
-                        names.extend(of.methods.iter().chain(&of.others).filter(|(each, _)| each == by).map(|(_, name)| name.clone()));
+                        names.extend(of_trait(&of.methods, by).chain(of_trait(&of.others, by)).cloned());
                     }
                     for each in &types {
                         let lost = names.iter().filter(|name| of.reaches(each, name) && of.has_another(each, name, head.of_trait));
@@ -503,8 +550,8 @@ pub fn needing(files: &[&[Token]], gone: &mut Gone, of: &Given) -> Needed {
                     let Some(name) = derived_for(items, at).filter(|&i| is(items, i + 1, "<")) else { continue };
                     let each = if of.aliases.contains(word(&items[name])) { ANY } else { word(&items[name]) };
                     for by in items[at + 2..closing(items, at + 1)].iter().map(word) {
-                        if gone.iter().any(|(of, ..)| of == by) {
-                            let methods = of.methods.iter().filter(|(of, _)| of == by).map(|(_, name)| name);
+                        if lost(gone, by).next().is_some() {
+                            let methods = of_trait(&of.methods, by);
                             found.extend(
                                 methods
                                     .filter(|name| of.reaches(each, name) && of.has_another(each, name, Some(by)))

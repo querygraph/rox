@@ -43,7 +43,10 @@ pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) 
     let needed: Crates = fresh.iter().filter(|(name, _)| !name.contains(GUESS)).map(|(name, package)| (name.clone(), package.clone())).collect();
     // Nobody waits for a guess alone, and one that goes wrong takes nothing else with it.
     if !needed.is_empty() {
-        let answers = build(&fresh).or_else(|why| if needed.len() < fresh.len() { build(&needed) } else { Err(why) })?;
+        let start = std::time::Instant::now();
+        let answers = build(&fresh).or_else(|why| if needed.len() < fresh.len() { build(&needed) } else { Err(why) });
+        timed(&fresh, start.elapsed().as_secs_f64(), answers.as_ref().ok());
+        let answers = answers?;
         for (name, verdict) in answers {
             if verdict.proved || verdict.late || !verdict.problems.is_empty() && verdict.problems.iter().all(|p| !p.file.is_empty() && p.line > 0) {
                 save(&places[&name], &verdict);
@@ -57,6 +60,17 @@ pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) 
 /// A `build` that asks Rattle only about what it hasn't seen.
 pub fn build(crates: &Crates) -> Result<Verdicts, Unavailable> {
     remembered(crates, &crate::rattle::build, &cache(), &version())
+}
+
+/// To see where a check's time goes: ROX_TIMES names a file that gets a line for each time Rattle is asked, with the seconds
+/// that it took, waiting for other checks included, and the crates that were late.
+fn timed(asked: &Crates, seconds: f64, answers: Option<&Verdicts>) {
+    let Some(file) = std::env::var_os("ROX_TIMES") else { return };
+    let late: Vec<&String> = answers.into_iter().flatten().filter(|(_, verdict)| verdict.late).map(|(name, _)| name).collect();
+    let line =
+        serde_json::json!({"seconds": (seconds * 10.0).round() / 10.0, "crates": asked.keys().collect::<Vec<_>>(), "late": late, "failed": answers.is_none()});
+    let written = std::fs::OpenOptions::new().create(true).append(true).open(file);
+    let _ = written.and_then(|mut file| std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes()));
 }
 
 fn load(place: &Path) -> Option<Verdict> {

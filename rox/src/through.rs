@@ -6,7 +6,7 @@
 //!
 //! An impl for each `T: ?Sized` is alike: there `s.more()` has `&str` for `T`, and not `str`. So it matters what tells the two apart, such as
 //! a constant of theirs, or their size.
-use crate::needing::given;
+use crate::needing::Calls;
 use crate::source::{Token, between_commas, body_or_end, closing, is_import, says};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -254,6 +254,7 @@ pub fn unlike(files: &[&[Token]]) -> BTreeSet<String> {
         traits.get_key_value(name).map(|(name, _)| *name).or_else(|| other_names.get(name).copied().filter(|name| traits.contains_key(name)))
     };
 
+    let calls = Calls::new(files);
     let mut found: BTreeSet<String> = BTreeSet::new();
     // The traits that say more of a type than what its methods do, if a pointer says something else than what it leads to.
     let mut telling: BTreeSet<&str> = BTreeSet::new();
@@ -264,7 +265,7 @@ pub fn unlike(files: &[&[Token]]) -> BTreeSet<String> {
             let head = &items[each.at..each.block];
             let is_open = head.iter().any(|t| t.is("$"));
             // What the macro is given can be in the header, or a macro that it calls gives it.
-            let given = if *of_macro && is_open { given(files, items, each.at) } else { BTreeSet::new() };
+            let given = if *of_macro && is_open { calls.given(items, each.at) } else { BTreeSet::new() };
             // `cow.rs` leaves out the `?Sized` of a `Cow`.
             if !["Sized", "Cow"].iter().any(|name| head.iter().any(|t| t.is(name)) || given.contains(*name)) {
                 continue;
