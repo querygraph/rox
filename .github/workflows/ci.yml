@@ -1,0 +1,33 @@
+# The checks that need no prover. `rox-dev confirm` and trying the VSIX in VS Code still run by hand.
+name: checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rox
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml names the version, and rustup installs it at the first command.
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+  editor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: editors
+      - run: node editors/vscode/build.ts
