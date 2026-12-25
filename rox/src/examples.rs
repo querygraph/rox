@@ -212,9 +212,27 @@ fn lists(of: &str, fields: &Structs, depth: usize, open: &str, close: &str) -> O
     let found = values(of, fields, depth + 1)?;
     let n = found.len();
     let twice = |i: Option<usize>| i.map_or(vec![], |i| vec![found[i].clone(); 2]);
-    let choices =
-        [vec![], found[..n.min(1)].to_vec(), found[n.min(1)..n.min(2)].to_vec(), found[..n.min(3)].to_vec(), twice(n.checked_sub(2)), twice(n.checked_sub(1))];
-    Some(choices.into_iter().map(|items| format!("{open}{}{close}", items.join(", "))).collect())
+    // A sort that forgets one half of its list needs four elements to go wrong, so two longer lists come last: one falling, one rising.
+    let mixed =
+        |len: usize, is_falling: bool| -> Vec<String> { (0..len.min(n * len)).map(|i| found[if is_falling { len - 1 - i } else { i } % n].clone()).collect() };
+    let choices = [
+        vec![],
+        found[..n.min(1)].to_vec(),
+        found[n.min(1)..n.min(2)].to_vec(),
+        found[..n.min(3)].to_vec(),
+        twice(n.checked_sub(2)),
+        twice(n.checked_sub(1)),
+        mixed(4, true),
+        mixed(5, false),
+    ];
+    let mut said: Vec<String> = vec![];
+    for items in choices {
+        let one = format!("{open}{}{close}", items.join(", "));
+        if !said.contains(&one) {
+            said.push(one);
+        }
+    }
+    Some(said)
 }
 
 /// Some of the ways to choose one from each list, those near the front of each list first.

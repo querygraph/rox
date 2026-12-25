@@ -102,7 +102,7 @@ fn a_random_input_that_panics_is_made_small() {
 #[test]
 fn random_inputs_work_without_std_and_in_every_edition() {
     const CODE: &str =
-        "#![no_std]\n#![deny(warnings)]\npub fn less(a: &[i64], b: f32, c: char) -> i64 { if a.len() == 5 && b < 5.0 && c != 'b' { a[5] } else { 0 } }\n";
+        "#![no_std]\n#![deny(warnings)]\npub fn less(a: &[i64], b: f32, c: char) -> i64 { if a.len() == 6 && b < 5.0 && c != 'b' { a[6] } else { 0 } }\n";
     for edition in ["2015", "2018", "2021", "2024"] {
         let mut of = one_file("/x", "");
         of.edition = edition.to_string();
@@ -110,7 +110,7 @@ fn random_inputs_work_without_std_and_in_every_edition() {
         let all = functions(&files[0].1);
         let (found, note) = find(&of, &files, &[(0, "file.rs", &all[0])]);
         assert_eq!((note.as_str(), found.len()), ("", 1), "{edition}");
-        assert_eq!(found[0].1.call, "less(&[0, 0, 0, 0, 0], 0.0, 'a')", "{edition}");
+        assert_eq!(found[0].1.call, "less(&[0, 0, 0, 0, 0, 0], 0.0, 'a')", "{edition}");
     }
 }
 
