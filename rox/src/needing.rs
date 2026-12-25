@@ -346,9 +346,9 @@ impl Given {
     }
 
     /// Whether another trait than `by` could give this type of `std` a method of this name. It can't get one in any other way.
-    fn has_other_trait(&self, of: &str, name: &str, by: &str) -> bool {
-        let others: BTreeSet<&str> =
-            self.methods.iter().filter(|(each, method)| each != by && (method == name || method == "$")).map(|(each, _)| each.as_str()).collect();
+    fn has_other_trait(&self, of: &str, name: &str, by: &str, traits_of: &BTreeMap<&str, Vec<&str>>) -> bool {
+        let named = [name, "$"].into_iter().filter_map(|method| traits_of.get(method)).flatten();
+        let others: BTreeSet<&str> = named.copied().filter(|each| *each != by).collect();
         let is_for = |to: &str| [of, ANY, "$"].contains(&to);
         // A macro can write an impl whose trait we can't tell.
         let is_unclear = || self.own.contains_key(&(ANY.to_string(), name.to_string()));
@@ -395,7 +395,9 @@ fn renaming(items: &[Token]) -> Vec<&str> {
 }
 
 fn is_of_std(name: &str) -> bool {
-    OF_STD.lines().any(|line| line.split_once(' ').is_some_and(|(of, _)| of == name))
+    // Read once: this is asked for every lost trait of a large project.
+    static TRAITS: std::sync::OnceLock<BTreeSet<&'static str>> = std::sync::OnceLock::new();
+    TRAITS.get_or_init(|| OF_STD.lines().filter_map(|line| line.split_once(' ')).map(|(of, _)| of).collect()).contains(name)
 }
 
 /// Where the name of the type is that this `derive` is for, if that type has parameters. Without any, it needs nothing of others.
@@ -495,18 +497,31 @@ pub fn needing(files: &[&[Token]], gone: &mut Gone, of: &Given) -> Needed {
     let mut found = BTreeSet::new();
     let of_any = |name: String| (ANY.to_string(), name);
     let any = |name: &str| (name.to_string(), ANY.to_string(), ANY.to_string());
+    // The traits that have a method of each name, made when it is first asked for. Reading all methods for each lost trait took minutes.
+    let by_method = std::cell::OnceCell::new();
+    let traits_of = || {
+        by_method.get_or_init(|| {
+            let mut found: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+            of.methods.iter().for_each(|(each, method)| found.entry(method.as_str()).or_default().push(each.as_str()));
+            found
+        })
+    };
+    let mut has_to_string = None;
     for (by, each, _) in gone.iter() {
         if NO_SIZE.contains(&each.as_str()) {
-            let names = of.methods.iter().chain(&of.others).filter(|(of, _)| of == by).map(|(_, name)| name);
-            found.extend(names.filter(|name| of.has_other_trait(each, name, by)).map(|name| (each.clone(), name.clone())));
-        } else if each == DYN && of.traits.iter().any(|by| of.methods.contains(&(by.clone(), "to_string".to_string()))) {
+            let names = of_trait(&of.methods, by).chain(of_trait(&of.others, by));
+            found.extend(names.filter(|name| of.has_other_trait(each, name, by, traits_of())).map(|name| (each.clone(), name.clone())));
+        } else if each == DYN && *has_to_string.get_or_insert_with(|| of.traits.iter().any(|by| of.methods.contains(&(by.clone(), "to_string".to_string())))) {
             found.insert(of_any("to_string".to_string()));
         }
     }
+    // The few places that matter, found once: the rounds below would read every word of a large project again and again.
+    let is_spot = |items: &[Token], at: usize| items[at].is("as") && at > 0 || items[at].is("impl") || says(items, at, &["derive", "("]);
+    let spots: Vec<Vec<usize>> = files.iter().map(|items| (0..items.len()).filter(|&at| is_spot(items, at)).collect()).collect();
     loop {
         let before = gone.len();
-        for items in files {
-            for at in 0..items.len() {
+        for (items, spots) in files.iter().zip(&spots) {
+            for &at in spots {
                 if items[at].is("as") && at > 0 {
                     let Some(name) = items.get(at + 1).filter(|t| t.is_word() && !t.is("_")).map(|t| word(t).to_string()) else { continue };
                     let same: Vec<_> = lost(gone, word(&items[at - 1])).map(|(_, by, with)| (name.clone(), by.clone(), with.clone())).collect();

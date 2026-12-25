@@ -81,7 +81,21 @@ impl Crate {
     /// See `needing::needing`.
     pub fn needing(&self, gone: &mut needing::Gone, given: &needing::Given) -> needing::Needed {
         let read: Vec<_> = self.files.iter().map(|(_, text)| tokens(text)).collect();
-        needing::needing(&read.iter().map(Vec::as_slice).collect::<Vec<_>>(), gone, given)
+        let (start, before) = (std::time::Instant::now(), gone.len());
+        let found = needing::needing(&read.iter().map(Vec::as_slice).collect::<Vec<_>>(), gone, given);
+        if std::env::var_os("ROX_TRACE").is_some() {
+            eprintln!(
+                "needing {} files={} words={} gone {}->{} found={} {:.1}s",
+                self.name,
+                read.len(),
+                read.iter().map(Vec::len).sum::<usize>(),
+                before,
+                gone.len(),
+                found.len(),
+                start.elapsed().as_secs_f64()
+            );
+        }
+        found
     }
 
     /// The same crate with calls of this macro replaced by what they write, if any can be.
