@@ -3,7 +3,7 @@
 use crate::{Folder, no, problem, with_goal, yes};
 use rox::approvals::compare;
 use rox::krate::find;
-use rox::memory::remembered;
+use rox::memory::{ANSWERS, remembered};
 use rox::rattle::{Crates, Package, Place, Verdict, place, problems};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -90,6 +90,28 @@ fn what_is_remembered() {
     let (found, seen) = asked(&[("x", late.clone(), "1"), ("x", yes(), "1")]);
     assert_eq!((&found[1], seen.len()), (&late, 1), "one that took too long isn't asked again at once");
     assert_eq!(asked(&[("x", after(4), "1"), ("x", yes(), "1")]).1.len(), 2, "but it is, if it may take longer now");
+}
+
+/// Answers were once kept under the text of all of `rattle.rs`. Those still count while that file is the same.
+#[test]
+fn an_answer_from_before_is_found() {
+    let (folder, one) = (Folder::default(), Arc::new(package("x")));
+    let old = rox::rules::sha256(format!("1\n{}\n{}", one.digest(), include_str!("../../src/rattle.rs")).as_bytes());
+    folder.write(&format!("{old}.json"), &serde_json::to_string(&yes()).unwrap());
+    let crates: Crates = [("a".to_string(), one)].into();
+    let never = |_: &Crates| panic!("it was known");
+    assert_eq!(remembered(&crates, &never, &folder.0, "1").unwrap()["a"], yes());
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 2, "and it is kept under its new name too");
+}
+
+/// A change to `rattle.rs` no longer drops the answers, so someone has to say whether it should.
+#[test]
+fn a_change_to_the_reader_is_looked_at() {
+    const SEEN: (u32, &str) = (1, "4fd2c20faf415b413cce851c2e55859fdf26320f20d19a61db6620bdc0e6462b");
+    let now = rox::rules::sha256(include_str!("../../src/rattle.rs").as_bytes());
+    let why = "rattle.rs changed. If Rox now reads Rattle's reply in another way, or keeps something else of it, raise ANSWERS in memory.rs. \
+               What Rox sends to Rattle needs nothing: it is part of the name of each answer. Then put the number and this hash here.";
+    assert_eq!((ANSWERS, now.as_str()), SEEN, "{why}");
 }
 
 /// Another tool that keeps approved rules reads the same cases.

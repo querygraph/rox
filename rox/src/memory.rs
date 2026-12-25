@@ -1,16 +1,26 @@
 //! Remember what Rattle said about a crate, so that the same files aren't proved twice.
 //!
-//! An answer is kept under a hash of everything that could change it: the crate's files, how Rox
-//! asks about them, and the exact Rattle.
+//! An answer is kept under a hash of everything that could change it: the exact Rattle, and all that Rox sends it for the crate,
+//! which is its files, those of the crates that it uses, the commands and the tactic. How Rox reads the reply isn't part of
+//! what is sent, so `ANSWERS` stands for that. A change to `rattle.rs` that only moves code keeps every answer.
 //! Only a proof, or a failure at a named place in the crate, is kept. A crash is always tried again, and a crate that took too long
 //! is tried again after a day, or if it may take longer now.
 
 use crate::Unavailable;
-use crate::rattle::{Build, Crates, GUESS, Package, Verdict, Verdicts, cache, minutes};
+use crate::rattle::{Build, Crates, GUESS, Made, Package, Verdict, Verdicts, cache, minutes, place};
 use crate::rules::sha256;
 use std::path::{Path, PathBuf};
 
+/// Raise this when Rox reads Rattle's reply in another way, or keeps something else of it. All answers are then asked again.
+pub const ANSWERS: u32 = 1;
+/// Answers from before `ANSWERS` were kept under the text of all of `rattle.rs`. They count until that file changes.
 const READER: &str = include_str!("rattle.rs");
+
+/// The file that holds the answer about a crate. Two crates with the same files, names and commands share one.
+fn kept(folder: &Path, version: &str, name: &str, package: &std::sync::Arc<Package>) -> Result<PathBuf, Unavailable> {
+    let sent = place(name, package, &mut Made::new())?;
+    Ok(folder.join(format!("{}.json", sha256(format!("{version}\n{ANSWERS}\n{}\n{}", sent.hash, package.digest()).as_bytes()))))
+}
 
 /// What identifies the Rattle in use, and the code that starts it.
 pub fn version() -> String {
@@ -19,10 +29,13 @@ pub fn version() -> String {
 
 /// Ask `build` only about what it hasn't answered. The answers are in `folder`.
 pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) -> Result<Verdicts, Unavailable> {
-    let place = |package: &Package| folder.join(format!("{}.json", sha256(format!("{version}\n{}\n{READER}", package.digest()).as_bytes())));
-    let (mut found, mut fresh) = (Verdicts::new(), Crates::new());
+    let before = |package: &Package| folder.join(format!("{}.json", sha256(format!("{version}\n{}\n{READER}", package.digest()).as_bytes())));
+    let (mut found, mut fresh, mut places) = (Verdicts::new(), Crates::new(), std::collections::BTreeMap::new());
     for (name, package) in crates {
-        match load(&place(package)) {
+        let place = kept(folder, version, name, package)?;
+        let known = load(&place).or_else(|| load(&before(package)).inspect(|verdict| save(&place, verdict)));
+        places.insert(name.clone(), place);
+        match known {
             Some(verdict) => drop(found.insert(name.clone(), verdict)),
             None => drop(fresh.insert(name.clone(), package.clone())),
         }
@@ -33,7 +46,7 @@ pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) 
         let answers = build(&fresh).or_else(|why| if needed.len() < fresh.len() { build(&needed) } else { Err(why) })?;
         for (name, verdict) in answers {
             if verdict.proved || verdict.late || !verdict.problems.is_empty() && verdict.problems.iter().all(|p| !p.file.is_empty() && p.line > 0) {
-                save(&place(&fresh[&name]), &verdict);
+                save(&places[&name], &verdict);
             }
             found.insert(name, verdict);
         }
