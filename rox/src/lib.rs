@@ -22,6 +22,7 @@ pub mod explain;
 pub mod file;
 pub mod foresight;
 pub mod krate;
+pub mod ledger;
 pub mod memory;
 pub mod needing;
 pub mod pinned;

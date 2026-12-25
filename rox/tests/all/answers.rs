@@ -155,3 +155,23 @@ fn each_crate_comes_once() {
     let direct = [c.clone(), c.clone()];
     assert_eq!(chosen(&[("a", &a), ("c", &direct)]), ["a", "c"]);
 }
+
+/// The causes of a run, with the most functions first, and without the names that make each cause one crate's.
+#[test]
+fn the_causes_of_a_run() {
+    let line = |name: &str, functions: u32, stop: Value| json!({"name": name, "before": {"functions": functions}, "now": {"functions": functions, "never": 1}, "stop": stop});
+    let needs = |crates: &str| json!(format!("a.rs:3 this needs {crates}, and Rox can't leave it out: a macro here writes items with it"));
+    let all = [
+        line("a", 10, needs("`serde` and `num-traits 0.2.19`")),
+        line("b", 30, needs("`serde`")),
+        line("c", 25, json!("lib.rs:9 nothing named `x` is in scope")),
+        line("d", 7, Value::Null),
+    ];
+    let said = rox::ledger::causes(&all.iter().map(|l| l.to_string() + "\n").collect::<String>());
+    let lines: Vec<&str> = said.lines().map(str::trim).collect();
+    assert_eq!(lines[0], "4 crates. 1 have answers: 7 functions, 1 never panic, 0 may panic, 0 safe, 0 safe if.");
+    assert_eq!(lines[1], "3 stopped, with 65 functions and no answer for any of them.");
+    assert_eq!(lines[4], "40 in   2 (a, b): something here needs a crate without a verdict, and a macro here writes items with it");
+    assert_eq!(lines[5], "25 in   1 (c): nothing named `..` is in scope");
+    assert_eq!(lines[8..], ["40 in   2 wait for serde (a, b)", "10 in   1 wait for num_traits (a)"]);
+}

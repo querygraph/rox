@@ -41,8 +41,11 @@ fn main() -> std::process::ExitCode {
         Some("copies") if paths.len() == 2 => {
             copies(&paths[0], &paths[1], has("--fresh"), roxify::May { smaller: has("--smaller"), scripts: has("--build-scripts") })
         }
+        Some("causes") if paths.len() == 1 => {
+            std::fs::read_to_string(&paths[0]).map(|results| print!("{}", rox::ledger::causes(&results))).map(|()| true).map_err(at(&paths[0]))
+        }
         Some("pack") => pack(),
-        _ => Err(stuck("say confirm, trial PATH.., samples FOLDER, copies LIST FOLDER or pack")),
+        _ => Err(stuck("say confirm, trial PATH.., samples FOLDER, copies LIST FOLDER, causes RESULTS or pack")),
     });
     match done {
         Ok(true) => 0.into(),
