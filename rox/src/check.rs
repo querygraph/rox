@@ -167,6 +167,8 @@ pub struct Check {
     lays_out: bool,
     /// Whether Rattle took too long on this crate.
     is_late: bool,
+    /// What Rattle said, if it failed on this crate without naming a place in it.
+    broke: Option<String>,
     laid_out: Option<Arc<Crate>>,
     report: Report,
 }
@@ -182,6 +184,8 @@ const OVERRIDES: &str = "This also assumes that a method does the same as the re
 const PINNED: &str = "Rattle has no impl for every pinned pointer, so Rox checked those for `Pin<&mut T>` and `Pin<Box<T>>`.";
 const COWS: &str = "Rattle has no impl for every `Cow<T>`, so Rox checked those with `T: Clone`, and none for a `Cow<str>` or a `Cow` of a slice.";
 
+/// How `rattle.rs` begins what it says of a crate that failed with no place in its files.
+const NOWHERE: &str = "Rattle failed without naming a place in the file.";
 const PLAIN: usize = 0;
 const MARKED: usize = 1;
 
@@ -223,6 +227,7 @@ impl Check {
             guessed: vec![],
             lays_out: false,
             is_late: false,
+            broke: None,
             laid_out: None,
             names: [format!("{key}_safe"), format!("{key}_calm")],
             of,
@@ -498,12 +503,14 @@ impl Check {
                     }
                     let (of, others) = (checking.of.clone(), checking.others.clone());
                     checking.run_through(ask, false).or_else(|why| {
-                        if why.0 != late() {
+                        // Rattle can fail on one crate, as when it looks for a file of it in the wrong place. That is no reason to stop.
+                        let broke = why.0.strip_prefix(NOWHERE).map(|said| said.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_string());
+                        if why.0 != late() && broke.is_none() {
                             return Err(why);
                         }
                         // The crates that use it can do without, as with one that Rattle can't read.
                         let mut without = Check::new(of, None);
-                        (without.others, without.is_late) = (others, true);
+                        (without.others, without.is_late, without.broke) = (others, broke.is_none(), broke);
                         Ok(without)
                     })
                 }
@@ -567,6 +574,9 @@ impl Check {
         for (_, each) in &absent {
             let why = match &each.unread {
                 _ if self.others[&each.name].is_late => format!(". {}", late()),
+                _ if self.others[&each.name].broke.is_some() => {
+                    format!(", because Rattle failed on it: {}.", self.others[&each.name].broke.as_deref().unwrap_or_default().trim_end_matches('.'))
+                }
                 unread if unread.is_empty() => ".".to_string(),
                 unread => format!(", because {unread}."),
             };

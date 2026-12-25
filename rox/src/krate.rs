@@ -462,15 +462,28 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
                 if child.exists() {
                     put_at(made, &child, &names);
                     add(made, &child, child.parent().unwrap_or(children), &(names + "/"), visible, macros)?;
+                } else {
+                    absent(made, &module);
                 }
             } else if let Some(child) = [children.join(format!("{module}.rs")), folder.join("mod.rs")].into_iter().find(|p| p.exists()) {
                 put_at(made, &child, &names);
                 add(made, &child, &folder, &(names + "/"), visible, macros)?;
+            } else {
+                absent(made, &module);
             }
         }
     }
     let folder = made.folder.clone();
     add(made, root, &folder, "", visible, &mut Crate { features: made.features.clone(), ..Crate::default() })
+}
+
+/// A module without a file. `rustix` has `#[cfg_attr(linux_raw, path = "..")] mod backend;`, and only its build script sets `linux_raw`.
+/// Rattle would look for the file and fail, so the crate counts as one that it can't read.
+fn absent(made: &mut Crate, module: &str) {
+    if made.unread.is_empty() {
+        let by_script = if made.script && made.out.is_none() { ", and its build script, which Rox didn't run, may say where it is" } else { "" };
+        made.unread = format!("the file of its module `{module}` isn't there{by_script}");
+    }
 }
 
 /// Only the macros that a file defines, with the attributes of each.
