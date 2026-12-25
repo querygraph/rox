@@ -54,17 +54,21 @@ fn resolved(package: &Path, built: &Built, files: &[(String, String)], gone: &st
     Ok(each_function(&said))
 }
 
-type Resolved = BTreeMap<String, String>;
+/// A macro can write several impls at one place, and those have the same header. So each header has all of its bodies.
+type Resolved = BTreeMap<String, Vec<String>>;
 
 /// The functions in what `rustc` wrote, without the numbers that it gives to constants, which shift when something goes.
 fn each_function(text: &str) -> Resolved {
     let (mut found, mut header) = (Resolved::new(), None::<String>);
-    let numbered = regex::Regex::new(r"alloc\d+|DefId\(\d+:\d+ ~").unwrap();
+    let numbered = regex::Regex::new(r"alloc\d+|DefId\(\d+:\d+ ~|\(#\d+\)").unwrap();
     for line in text.lines() {
         match &header {
-            None if line.ends_with(" {") && !line.starts_with([' ', '/']) && !line.starts_with("alloc") => header = Some(line.to_string()),
+            None if line.ends_with(" {") && !line.starts_with([' ', '/']) && !line.starts_with("alloc") => {
+                found.entry(line.to_string()).or_default().push(String::new());
+                header = Some(line.to_string());
+            }
             Some(_) if line == "}" => header = None,
-            Some(of) => *found.entry(of.clone()).or_default() += &(numbered.replace_all(line, "N").into_owned() + "\n"),
+            Some(of) => *found.get_mut(of).and_then(|all| all.last_mut()).unwrap() += &(numbered.replace_all(line, "N").into_owned() + "\n"),
             None => {}
         }
     }
@@ -82,17 +86,25 @@ fn is_set_aside(body: &str) -> bool {
 /// The functions that stay and read otherwise than in the whole crate, each with the first line that differs. And how many
 /// read the same but for the path to a name: `rustc` writes the shortest path that it finds, and that can change when a crate goes.
 fn differing(whole: &Resolved, left: &Resolved) -> (Vec<String>, usize) {
-    let path = regex::Regex::new(r"(?:[A-Za-z_][A-Za-z0-9_]*::)+").unwrap();
+    // Nor does a place in a file count: on a long line that a macro wrote, the columns shift when something goes.
+    let path = regex::Regex::new(r"(?:[A-Za-z_][A-Za-z0-9_]*::)+|:\d+:\d+: \d+:\d+").unwrap();
     let short = |text: &str| path.replace_all(text, "").into_owned();
-    let by_short: BTreeMap<String, &String> = whole.iter().map(|(header, body)| (short(header), body)).collect();
+    let mut by_short: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (header, bodies) in whole {
+        by_short.entry(short(header)).or_default().extend(bodies.iter().cloned());
+    }
     let (mut found, mut renamed) = (vec![], 0);
-    for (header, body) in left.iter().filter(|(_, body)| !is_set_aside(body)) {
-        match whole.get(header).or_else(|| by_short.get(&short(header)).copied()) {
-            Some(before) if before == body => {}
-            Some(before) if short(before) == short(body) => renamed += 1,
+    let each = left.iter().flat_map(|(header, bodies)| bodies.iter().map(move |body| (header, body)));
+    for (header, body) in each.filter(|(_, body)| !is_set_aside(body)) {
+        match by_short.get(&short(header)) {
+            Some(before) if before.contains(body) => {}
+            Some(before) if before.iter().any(|b| short(b) == short(body)) => renamed += 1,
             // The body of an `async fn` that was set aside: it only panics, among what every such body does.
-            Some(before) if header.contains("{closure#") && body.contains("panic") && body.len() < before.len() => {}
+            Some(before) if header.contains("{closure#") && body.contains("panic") && before.iter().any(|b| body.len() < b.len()) => {}
             Some(before) => {
+                // Of several, show the one that agrees longest.
+                let same = |b: &&String| b.lines().zip(body.lines()).take_while(|(a, b)| short(a) == short(b)).count();
+                let before = before.iter().max_by_key(same).unwrap();
                 let at = before.lines().zip(body.lines()).find(|(a, b)| short(a) != short(b));
                 let (a, b) = at.unwrap_or(("", "another length"));
                 found.push(format!("{header}\n  whole: {}\n  left:  {}", a.trim(), b.trim()));
