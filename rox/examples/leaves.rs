@@ -134,7 +134,9 @@ fn run(package: &Path, built: &Built, files: &[(String, String)], gone: &str, wo
     }
     args.extend(["--out-dir".into(), work.join("out").to_string_lossy().into_owned(), "--error-format=short".into(), "--cap-lints=allow".into()]);
     if is_resolving {
-        args.extend(["-Zunpretty=mir".into(), "-Zmir-opt-level=0".into(), "-Ztrim-diagnostic-paths=no".into()]);
+        // rustc adds its checks of pointers only if some crate at hand has a panic handler. A `no_std` crate can lose the one
+        // crate that brought `std`, and its functions would then differ only by those checks. So neither build gets them.
+        args.extend(["-Zunpretty=mir", "-Zmir-opt-level=0", "-Ztrim-diagnostic-paths=no", "-Zub-checks=no"].map(String::from));
     }
     let run = Command::new("perl")
         .args(["-e", "alarm 240; exec @ARGV", "rustc"])
