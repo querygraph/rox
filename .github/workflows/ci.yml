@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # The VSIX for Linux holds a program that runs on any Linux.
+      - run: rustup target add x86_64-unknown-linux-musl
+        working-directory: rox
       - run: npm ci
         working-directory: editors
       - run: node editors/vscode/build.ts
