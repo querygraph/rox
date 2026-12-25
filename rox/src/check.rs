@@ -4,6 +4,7 @@
 //! never to panic, or to panic only when its rule says so. A function that breaks its promise loses it, and we
 //! check again, now with its callers warned. We stop at the first build that proves all that is still promised.
 
+use crate::agree::{Offer, agreeing};
 use crate::conditions::{asks_env, settled, unwrapped};
 use crate::cow::is_for_cow;
 use crate::expand::macro_at;
@@ -890,10 +891,10 @@ impl Check {
 
     fn whole_package(&mut self, which: usize) -> Arc<Package> {
         let mut package = if which == MARKED { self.marked_package() } else { self.plain_package() };
-        for (name, each) in &self.present {
-            let proved = self.others[&each.name].proved.as_ref().map(|p| p[which].clone());
-            package.uses.extend(proved.map(|p| (name.clone(), p)));
-        }
+        let offers = self.present.iter().filter_map(|(name, each)| Some((name.clone(), self.others[&each.name].proved.clone()?)));
+        let offers: Vec<Offer> = offers.collect();
+        let chosen = if which == MARKED { agreeing(&offers) } else { offers.iter().map(|(_, both)| both[PLAIN].clone()).collect() };
+        package.uses.extend(offers.iter().map(|(name, _)| name.clone()).zip(chosen));
         package.called = self.of.library.clone();
         for (name, each) in &self.present {
             if *name != each.library && !each.library.is_empty() {

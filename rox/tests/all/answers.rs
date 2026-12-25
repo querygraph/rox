@@ -133,3 +133,25 @@ fn approved_rules() {
         assert_eq!(found.is_none(), case.get("refused").is_some(), "{}", case["why"]);
     }
 }
+
+/// A crate whose marks failed brings the plain copy of what it uses, so no other may bring the marked copy of that.
+#[test]
+fn each_crate_comes_once() {
+    let on = |text: &str, used: &Arc<Package>| Arc::new(Package { uses: [("c".to_string(), used.clone())].into(), ..package(text) });
+    let (c, c_marked) = (Arc::new(package("c")), Arc::new(package("c marked")));
+    let a = [on("a", &c), on("a marked", &c_marked)];
+    let (b, b_failed) = ([on("b", &c), on("b marked", &c_marked)], [on("b", &c), on("b", &c)]);
+    let chosen = |offers: &[(&str, &[Arc<Package>; 2])]| {
+        let offers: Vec<_> = offers.iter().map(|(name, both)| (name.to_string(), (*both).clone())).collect();
+        rox::agree::agreeing(&offers).iter().map(|p| p.files["lib.rt"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(chosen(&[("a", &a), ("b", &b)]), ["a marked", "b marked"]);
+    assert_eq!(chosen(&[("a", &a), ("b", &b_failed)]), ["a", "b"]);
+    assert_eq!(chosen(&[("a", &a)]), ["a marked"]);
+    // The same text in another place is the same copy.
+    let again = [on("b", &Arc::new(package("c marked"))), on("b", &Arc::new(package("c marked")))];
+    assert_eq!(chosen(&[("a", &a), ("b", &again)]), ["a marked", "b"]);
+    // And a crate that is used directly counts as well.
+    let direct = [c.clone(), c.clone()];
+    assert_eq!(chosen(&[("a", &a), ("c", &direct)]), ["a", "c"]);
+}

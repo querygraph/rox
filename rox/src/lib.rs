@@ -8,6 +8,7 @@ macro_rules! re {
     }};
 }
 
+pub mod agree;
 pub mod approvals;
 pub mod bridge;
 pub mod cargo;
