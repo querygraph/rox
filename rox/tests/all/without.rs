@@ -998,6 +998,12 @@ fn a_star_of_an_enum() {
     };
     assert_eq!(of("Kind"), Ok(()));
     assert!(of("other").is_err());
+    // In another file it gives no name here, so this file's own type is surely that.
+    let (one, two) = (text("use other::*; fn g() {}"), text("struct Many(more::Lost); impl From<Many> for u8 { fn from(m: Many) -> u8 { 1 } } fn f() {}"));
+    let apart = without_from(&[("lib.rs", &one[..]), ("b.rs", &two[..])], &[("more".to_string(), vec![])], &[], Lost::default(), &|_| vec![]);
+    assert!(apart.is_ok());
+    let both = text("use other::*; struct Many(more::Lost); impl From<Many> for u8 { fn from(m: Many) -> u8 { 1 } } fn f() {}");
+    assert!(without_from(&[("lib.rs", &both[..])], &[("more".to_string(), vec![])], &[], Lost::default(), &|_| vec![]).is_err());
 }
 
 /// A file that has a type of its own means that one, even if another file has the standard library's by the same name.

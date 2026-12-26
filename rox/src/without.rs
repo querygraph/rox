@@ -1097,6 +1097,8 @@ struct Heard<'a> {
     macros: BTreeSet<&'a str>,
     /// The crates that `use other::*` or `#[macro_use]` can bring macros from.
     crates: BTreeSet<&'a str>,
+    /// The same for each file by itself: a `use other::*` gives names only in its own file, and `#[macro_use]` gives macros in all.
+    crates_in: BTreeMap<&'a str, BTreeSet<&'a str>>,
     /// How often these files define a `struct`, `enum` or `union` of a name, and the other names that they give to types.
     types: Kinds,
     /// The same for each file by itself.
@@ -1186,12 +1188,13 @@ impl<'a> Heard<'a> {
             }
             found
         };
-        let crates = read.iter().flat_map(|(_, items)| {
+        let heads = |items: &'a [Token]| {
             let globs = (1..items.len()).filter(|&i| items[i].is("*") && items[i - 1].is("::"));
-            let heads =
-                globs.filter_map(|i| items[..i].iter().rposition(|t| t.is("use"))).filter_map(|i| items[i + 1..].iter().find(|t| t.is_word())).map(word);
-            with_macros(items).chain(heads)
-        });
+            globs.filter_map(|i| items[..i].iter().rposition(|t| t.is("use"))).filter_map(|i| items[i + 1..].iter().find(|t| t.is_word())).map(word)
+        };
+        let crates = read.iter().flat_map(|(_, items)| with_macros(items).chain(heads(items)));
+        let with_all: BTreeSet<&str> = read.iter().flat_map(|(_, items)| with_macros(items)).collect();
+        let crates_in = read.iter().map(|(file, items)| (*file, heads(items).chain(with_all.iter().copied()).collect())).collect();
         let macros = read.iter().flat_map(|(_, items)| items.windows(3).filter(|w| w[0].is("macro_rules")).map(|w| w[2].text.as_str()));
         let types = Kinds::of(&read.iter().map(|(_, items)| items.as_slice()).collect::<Vec<_>>());
         let mut said = BTreeMap::new();
@@ -1207,6 +1210,7 @@ impl<'a> Heard<'a> {
             uses: read.iter().map(|(file, items)| (*file, uses(items))).collect(),
             macros: macros.collect(),
             crates: crates.collect(),
+            crates_in,
         }
     }
 }
@@ -1432,7 +1436,8 @@ impl<'a> Walk<'a> {
         let brings = self.heard.uses.iter().any(|(file, uses)| *file == self.file && uses.contains_key(name));
         let has = || self.heard.types_in.get(self.file).is_some_and(|here| here.is_sure(name));
         if self.within == 0 && path.is_empty() && !brings && has() {
-            return self.heard.crates.iter().all(is_known);
+            // Only what this file can see could give the type another name here.
+            return self.heard.crates_in.get(self.file).is_none_or(|here| here.iter().all(is_known));
         }
         let imported = self.imported(name).filter(|_| path.is_empty());
         let (from, source) = imported.or_else(|| Some((*path.last()?, name))).unwrap_or(("crate", name));
