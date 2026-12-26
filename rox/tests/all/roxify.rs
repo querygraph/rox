@@ -97,9 +97,12 @@ fn a_macro_that_may_go_writes_only_impls() {
         macro_rules! crate_root { () => { mod a; pub use a::*; impl T for u8 {} } }
         macro_rules! through { ($t:ty) => { impl T for $t {} crate_root!(); } }
         macro_rules! nothing { () => { fn f() {} } }
-        macro_rules! twice { () => { impl T for u8 {} } }";
+        macro_rules! twice { () => { impl T for u8 {} } }
+        macro_rules! pick { ($v:ident) => { $v.get() } }
+        macro_rules! with { ($t:ty) => { impl T for $t { fn f(v: V) -> u8 { pick!(v) } } } }";
     let files = [code, "macro_rules! twice { () => { pub struct A; } }"].map(|code| rox::source::tokens(&text(code)));
-    assert_eq!(only_impls(&files), ["ours"]);
+    // `with` calls a macro, but one that writes no item.
+    assert_eq!(only_impls(&files), ["ours", "with"]);
 }
 
 #[test]

@@ -355,8 +355,10 @@ pub fn only_impls(files: &[Vec<Token>]) -> Vec<String> {
         starts.map(|i| (items[i + 2].text.as_str(), &items[i + 3..closing(items, i + 3)]))
     });
     let all: Vec<(&str, &[Token])> = rules.collect();
-    // One that calls another of the crate's macros may write what that one does.
-    let calls = |body: &[Token], own: &str| body.windows(2).any(|t| t[1].is("!") && t[0].text != own && all.iter().any(|(name, _)| t[0].is(name)));
+    // One that calls another of the crate's macros may write what that one does, unless that one writes no item at all, as one for an expression.
+    let writes = |body: &[Token]| body.iter().any(|t| t.is_in(&NEEDED) || t.is_in(&["impl", "fn", "type", "const", "!"]));
+    let may_write = |called: &Token| all.iter().any(|(name, body)| called.is(name) && writes(body));
+    let calls = |body: &[Token], own: &str| body.windows(2).any(|t| t[1].is("!") && t[0].text != own && may_write(&t[0]));
     let is_fine = |(name, body): &(&str, &[Token])| body.iter().any(|t| t.is("impl")) && !body.iter().any(|t| t.is_in(&NEEDED)) && !calls(body, name);
     all.iter().filter(|(name, _)| all.iter().filter(|(other, _)| other == name).all(is_fine)).map(|(name, _)| name.to_string()).collect()
 }

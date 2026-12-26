@@ -451,7 +451,9 @@ impl Check {
     }
 
     fn note(&mut self, note: impl Into<String>) {
-        self.report.notes.push(note.into());
+        let note = note.into();
+        trace(|| format!("note {}: {note}", self.of.name));
+        self.report.notes.push(note);
     }
 
     /// Run the check. If Rattle refuses what a macro writes, it can't say for which call. Then we start again with what each call writes.

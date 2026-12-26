@@ -1103,6 +1103,9 @@ struct Heard<'a> {
     types: Kinds,
     /// The same for each file by itself.
     types_in: BTreeMap<&'a str, Kinds>,
+    /// The types that a file defines outside of all braces, if it has no module in braces. Each name there means that type in all of the file:
+    /// what a file defines comes before what a `use other::*` gives it.
+    top_in: BTreeMap<&'a str, BTreeSet<&'a str>>,
     /// All words in these files that `FROM_ONE_CALL` has, with how often each is there.
     said: BTreeMap<&'a str, usize>,
 }
@@ -1169,6 +1172,21 @@ impl Kinds {
     }
 }
 
+/// The types that these tokens define outside of all braces, or none if a module is written out among them.
+fn top_types(items: &[Token]) -> BTreeSet<&str> {
+    let has_module = items.windows(3).any(|w| w[0].is("mod") && w[1].is_word() && w[2].is("{"));
+    let (mut found, mut i) = (BTreeSet::new(), 0);
+    while !has_module && i + 1 < items.len() {
+        if items[i].is_in(&["{", "(", "["]) {
+            i = closing(items, i);
+        } else if items[i].is_in(&["struct", "enum", "union"]) && items[i + 1].is_word() {
+            found.insert(word(&items[i + 1]));
+        }
+        i += 1;
+    }
+    found
+}
+
 impl<'a> Heard<'a> {
     fn new(read: &'a [(&'a str, Vec<Token>)]) -> Heard<'a> {
         let from = |part: &Part<'a>| {
@@ -1203,9 +1221,11 @@ impl<'a> Heard<'a> {
             *said.entry(token.text.as_str()).or_default() += 1;
         }
         let types_in = read.iter().map(|(file, items)| (*file, Kinds::of(&[items]))).collect();
+        let top_in = read.iter().map(|(file, items)| (*file, top_types(items))).collect();
         Heard {
             types,
             types_in,
+            top_in,
             said,
             uses: read.iter().map(|(file, items)| (*file, uses(items))).collect(),
             macros: macros.collect(),
@@ -1437,7 +1457,8 @@ impl<'a> Walk<'a> {
         let has = || self.heard.types_in.get(self.file).is_some_and(|here| here.is_sure(name));
         if self.within == 0 && path.is_empty() && !brings && has() {
             // Only what this file can see could give the type another name here.
-            return self.heard.crates_in.get(self.file).is_none_or(|here| here.iter().all(is_known));
+            return self.heard.top_in.get(self.file).is_some_and(|top| top.contains(name))
+                || self.heard.crates_in.get(self.file).is_none_or(|here| here.iter().all(is_known));
         }
         let imported = self.imported(name).filter(|_| path.is_empty());
         let (from, source) = imported.or_else(|| Some((*path.last()?, name))).unwrap_or(("crate", name));
@@ -1720,7 +1741,9 @@ impl<'a> Walk<'a> {
             body.clone().filter(|&i| items[i].is("impl")).all(|i| {
                 let header = i..(i..body.end).find(|&at| items[at].is("{")).unwrap_or(body.end);
                 let bounds = header.clone().find(|&at| items[at].is("where")).unwrap_or(header.end);
-                header.clone().find(|&at| items[at].is("for") && !is(items, at + 1, "<")).is_some_and(|of| self.loses(of + 1, bounds))
+                let is_for = |at: &usize| items[*at].is("for") && !is(items, at + 1, "<");
+                // Or the trait gets a type of this crate that is surely gone. Then no value that stays could have chosen the impl.
+                header.clone().find(is_for).is_some_and(|of| self.loses(of + 1, bounds) || (i + 1..of).any(|at| items[at].is_word() && self.loses_type(at)))
             })
         })
     }
@@ -1977,7 +2000,7 @@ impl<'a> Walk<'a> {
         if ["Index", "DetectDrop", "Drop"].into_iter().all(is_check) {
             return Ok(());
         }
-        let mut trait_path = None;
+        let (mut trait_path, mut surely_gone) = (None, false);
         if let Some(split_at) = split_at {
             let (mut depth, mut path) = (0, vec![]);
             for (i, token) in items.iter().enumerate().take(split_at).skip(parameters + 1) {
@@ -1987,7 +2010,8 @@ impl<'a> Walk<'a> {
                 }
             }
             // If its type or what the trait gets goes too, nothing that stays could have used this impl.
-            let matters = self.settled && !(parameters + 1..bounds).any(|i| self.loses_type(i));
+            surely_gone = (parameters + 1..bounds).any(|i| self.loses_type(i));
+            let matters = self.settled && !surely_gone;
             let of_generic: BTreeSet<&str> = generic.iter().copied().collect();
             let gets = (parameters + 1..split_at).find(|&i| items[i].is("<")).map_or(split_at, |i| i + 1);
             let names = [(of, bounds), (gets, split_at)].map(|(start, end)| self.lost.given.type_at(items, start, end, &of_generic));
@@ -2094,7 +2118,8 @@ impl<'a> Walk<'a> {
             }
             trait_path = Some(path);
         }
-        if !self.settled {
+        // A type of this crate that is surely gone was in what the trait gets: no value that stays could have chosen this impl.
+        if !self.settled || surely_gone {
             return Ok(());
         }
         // Without this impl, a call on its type could mean something else. So all that names the type goes too.
