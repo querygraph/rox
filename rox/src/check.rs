@@ -73,7 +73,9 @@ pub fn check(of: Arc<Crate>, build: &Build, ends: bool, tried: bool) -> Result<R
 
 /// The same, guided by the last check of this crate, which left its rounds in the folder `past`. That saves time and changes no answer.
 pub fn check_again(of: Arc<Crate>, build: &Build, ends: bool, tried: bool, past: Option<&Path>) -> Result<Report, Unavailable> {
+    trace(|| "read".to_string());
     let mut checking = Check::new(of, past).run_through(build, ends)?;
+    trace(|| "checked".to_string());
     if tried {
         checking.find_examples();
     }
@@ -183,6 +185,14 @@ const OVERRIDES: &str = "This also assumes that a method does the same as the re
 /// What `pinned.rs` and `cow.rs` do to an impl.
 const PINNED: &str = "Rattle has no impl for every pinned pointer, so Rox checked those for `Pin<&mut T>` and `Pin<Box<T>>`.";
 const COWS: &str = "Rattle has no impl for every `Cow<T>`, so Rox checked those with `T: Clone`, and none for a `Cow<str>` or a `Cow` of a slice.";
+
+/// For `ROX_TRACE`: a line with the seconds since the first one, to see where a check spends its time.
+pub fn trace(what: impl FnOnce() -> String) {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    if std::env::var_os("ROX_TRACE").is_some() {
+        eprintln!("{:7.1} {}", START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64(), what());
+    }
+}
 
 /// When the check has to stop asking about more crates, in seconds since 1970, and the minutes that it was given. 0 is never.
 static BUDGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -375,6 +385,7 @@ impl Check {
         if !self.check_others(build)? {
             return Ok(());
         }
+        trace(|| format!("build {}", self.of.name));
         let mut results = self.build(build, &[PLAIN, MARKED])?;
         loop {
             let result = &results[&self.names[PLAIN]];
@@ -585,11 +596,14 @@ impl Check {
         let (present, absent): (Vec<_>, Vec<_>) = self.of.uses.iter().cloned().partition(|(_, c)| self.others[&c.name].proved.is_some());
         self.present = present;
         self.absent = absent;
+        trace(|| format!("settle {}", self.of.name));
         self.unlike = self.of.unlike();
+        trace(|| format!("unlike {}", self.of.name));
         let needs_none = self.absent.is_empty() && self.uses().iter().all(|c| c.lost.is_none());
         if !needs_none && !self.leave_out_crates() || needs_none && !self.leave_out_unlike() {
             return Ok(false);
         }
+        trace(|| format!("left out {}", self.of.name));
         if self.of.script {
             let name = if self.of.name.is_empty() { "This crate" } else { &self.of.name };
             self.note(if self.of.out.is_none() {
@@ -679,14 +693,18 @@ impl Check {
         let missing: Vec<(String, Vec<Source>)> = self.absent.iter().map(|(name, each)| (name.clone(), sources(each))).collect();
         let files: Vec<(&str, &[char])> = self.files.iter().map(|f| (f.name.as_str(), f.text.as_slice())).collect();
         let others = |name: &str| get(&self.of.uses, name).map(sources).unwrap_or_default();
-        let all = self.of.closure();
+        // A loss goes from a crate to those that use it, so the used ones come first, and fewer rounds are needed.
+        let all = self.of.below_first();
+        // What a crate was last asked with. It says the same again while nothing more is gone.
+        let mut asked = vec![usize::MAX; all.len() + 1];
         let found = loop {
             // A type that lost a trait can lack those that need it in any crate, and `needing` adds these.
-            let mut size = 0;
-            while before.gone.len() > size {
-                size = before.gone.len();
-                for each in all.iter().chain([&self.of]) {
-                    before.needed.extend(each.needing(&mut before.gone, &before.given));
+            while asked.iter().any(|size| *size != before.gone.len()) {
+                for (each, asked) in all.iter().chain([&self.of]).zip(&mut asked) {
+                    let size = before.gone.len();
+                    if std::mem::replace(asked, size) != size {
+                        before.needed.extend(each.needing(&mut before.gone, &before.given));
+                    }
                 }
             }
             let found = without::without_from(&files, &missing, &self.unread, before.clone(), &others).map_err(|stop| {

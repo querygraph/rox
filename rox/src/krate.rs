@@ -173,6 +173,19 @@ impl Crate {
         found
     }
 
+    /// The crates of `closure`, each after those that it uses.
+    pub fn below_first(&self) -> Vec<Arc<Crate>> {
+        fn add(each: &Arc<Crate>, seen: &mut BTreeSet<String>, found: &mut Vec<Arc<Crate>>) {
+            if seen.insert(each.name.clone()) {
+                each.uses.iter().for_each(|(_, used)| add(used, seen, found));
+                found.push(each.clone());
+            }
+        }
+        let (mut seen, mut found) = (BTreeSet::new(), vec![]);
+        self.uses.iter().for_each(|(_, used)| add(used, &mut seen, &mut found));
+        found
+    }
+
     /// What a report says of each crate in `closure`. Two that differ only in where they come from are both there.
     pub fn packages(&self) -> BTreeSet<Used> {
         let (mut seen, mut waiting): (Vec<&Arc<Crate>>, Vec<_>) = (vec![], self.uses.iter().map(|(_, c)| c).collect());
@@ -315,9 +328,9 @@ fn read(root: &Path, package: Option<&Path>, visible: &Visible, scripts: bool) -
                     beside(&mut made, &workspace.join(name), visible)?;
                 }
             }
-            let mut others = vec![];
+            let (mut others, read) = (vec![], read_all(&found, visible));
             for (name, each) in &top.uses {
-                made.uses.push((name.clone(), used(*each, &found, visible, &mut others)?));
+                made.uses.push((name.clone(), used(*each, &found, &read, &mut others)?));
             }
             for (i, other) in &others {
                 if found[*i].near {
@@ -382,38 +395,76 @@ fn beside(made: &mut Crate, path: &Path, visible: &Visible) -> Result<String, Un
     Ok(found)
 }
 
+/// The files of each crate that the first one reaches, read at once on several threads, since no crate's files depend on another's.
+fn read_all(all: &[cargo::Found], visible: &Visible) -> Vec<Read> {
+    let mut reached = vec![false; all.len()];
+    let mut next: Vec<usize> = all.first().map(|top| top.uses.iter().map(|(_, i)| *i).collect()).unwrap_or_default();
+    while let Some(i) = next.pop() {
+        if !std::mem::replace(&mut reached[i], true) {
+            next.extend(all[i].uses.iter().map(|(_, i)| *i));
+        }
+    }
+    let read: Vec<Read> = all.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    let at = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(all.len().max(1));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let i = at.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= all.len() {
+                        break;
+                    }
+                    if reached[i] {
+                        *read[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(read_one(&all[i], visible));
+                    }
+                }
+            });
+        }
+    });
+    read
+}
+
+type Read = std::sync::Mutex<Option<Result<Crate, Unavailable>>>;
+
+/// A crate that Cargo found, without the crates that it uses.
+fn read_one(found: &cargo::Found, visible: &Visible) -> Result<Crate, Unavailable> {
+    let about = Crate { name: found.name.clone(), package: Some(found.package.clone()), unread: found.unread.clone(), ..Crate::default() };
+    let Some(root) = &found.root else {
+        return Ok(Crate { folder: found.folder.clone(), ..about }); // such as a procedural macro, which has no items that we could name
+    };
+    let mut one = Crate {
+        edition: found.edition.clone(),
+        features: found.features.clone(),
+        script: found.script,
+        out: found.said.as_ref().map(|said| said.out.clone()),
+        library: found.library.clone().unwrap_or_default(),
+        name: about.name,
+        package: about.package,
+        unread: about.unread,
+        ..placed(root)
+    };
+    if found.near {
+        let manifest = found.folder.join("Cargo.toml");
+        let place = relative(&manifest, &one.folder);
+        put(&mut one.beside, &place, text(&read_text(&manifest)?));
+    }
+    add_files(&mut one, root, visible)?;
+    Ok(one)
+}
+
 /// The crate that Cargo found at `i`. One that several others use is made once.
-fn used(i: usize, all: &[cargo::Found], visible: &Visible, made: &mut Vec<(usize, Arc<Crate>)>) -> Result<Arc<Crate>, Unavailable> {
+fn used(i: usize, all: &[cargo::Found], read: &[Read], made: &mut Vec<(usize, Arc<Crate>)>) -> Result<Arc<Crate>, Unavailable> {
     if let Some((_, there)) = made.iter().find(|(j, _)| *j == i) {
         return Ok(there.clone());
     }
-    let found = &all[i];
-    let about = Crate { name: found.name.clone(), package: Some(found.package.clone()), unread: found.unread.clone(), ..Crate::default() };
-    let made_one = if let Some(root) = &found.root {
-        let mut one = Crate {
-            edition: found.edition.clone(),
-            features: found.features.clone(),
-            script: found.script,
-            out: found.said.as_ref().map(|said| said.out.clone()),
-            library: found.library.clone().unwrap_or_default(),
-            name: about.name,
-            package: about.package,
-            unread: about.unread,
-            ..placed(root)
-        };
-        if found.near {
-            let manifest = found.folder.join("Cargo.toml");
-            let place = relative(&manifest, &one.folder);
-            put(&mut one.beside, &place, text(&read_text(&manifest)?));
+    let taken = read[i].lock().unwrap_or_else(|e| e.into_inner()).take();
+    let mut made_one = taken.unwrap_or_else(|| unreachable!("each crate that is reached was read"))?;
+    if all[i].root.is_some() {
+        for (name, each) in &all[i].uses {
+            made_one.uses.push((name.clone(), used(*each, all, read, made)?));
         }
-        add_files(&mut one, root, visible)?;
-        for (name, each) in &found.uses {
-            one.uses.push((name.clone(), used(*each, all, visible, made)?));
-        }
-        one
-    } else {
-        Crate { folder: found.folder.clone(), ..about } // such as a procedural macro, which has no items that we could name
-    };
+    }
     let one = Arc::new(made_one);
     made.push((i, one.clone()));
     Ok(one)

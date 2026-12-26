@@ -321,7 +321,7 @@ fn walk(items: &[Token], part: Range<usize>, path: &[String], generic: bool, pre
         let block = || body_or_end(items, at);
         if word == "macro_rules" {
             at = closing(items, block().filter(|&b| b != 0).unwrap_or(stop - 1));
-        } else if let ("impl" | "mod" | "trait", Some(block)) = (word, block().filter(|&b| b != 0 && items[b].is("{"))) {
+        } else if let Some(block) = Some(word).filter(|w| ["impl", "mod", "trait"].contains(w)).and_then(|_| block()).filter(|&b| b != 0 && items[b].is("{")) {
             let (end, head) = (closing(items, block), &items[at + 1..block]);
             let name = owner_of(head, word);
             let known = prefix.filter(|_| !(word == "impl" && head.iter().any(|t| t.is("for"))));

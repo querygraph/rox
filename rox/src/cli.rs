@@ -155,6 +155,7 @@ pub fn stop_with_us() -> Result<(), Unavailable> {
 fn run(options: &Options) -> Result<u8, Unavailable> {
     let start = Instant::now();
     options.minutes.into_iter().for_each(rattle::allow);
+    crate::check::trace(|| "start".to_string());
     options.budget.into_iter().for_each(crate::check::budget);
     if options.command == "setup" {
         stop_with_us()?;
