@@ -606,3 +606,21 @@ fn what_cannot_be_left_out_is_named_first() {
     assert!(kept(&[place(7), place(9)], why, "tuple.rs", 126).contains("parameter, and 1 more place. Rox can't"));
     assert!(kept(&[place(7), place(8), place(9)], why, "tuple.rs", 126).contains("parameter, and 2 more places. Rox can't"));
 }
+
+/// A module without a file makes a crate one that Rattle can't read. One that a macro of another file writes has its file beside the caller.
+#[test]
+fn modules_without_a_file() {
+    let folder = crate::Folder::default();
+    let root = folder.write("src/lib.rs", "#[cfg_attr(other, path = \"there/mod.rs\")]\nmod backend;\n");
+    folder.write("Cargo.toml", "[package]\nname = \"a\"\nedition = \"2024\"\n");
+    let found = rox::krate::find(&root, &Default::default()).unwrap();
+    assert_eq!(found.unread, "the file of its module `backend` isn't there");
+
+    // As in `serde_core`.
+    folder.write("src/lib.rs", "#[macro_use]\nmod root;\nroot!();\n");
+    folder.write("src/root.rs", "macro_rules! root { () => { pub mod de; }; }\n");
+    folder.write("src/de/mod.rs", "pub fn one() {}\n");
+    let found = rox::krate::find(&root, &Default::default()).unwrap();
+    let names: Vec<&str> = found.files.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!((found.unread.as_str(), names), ("", vec!["lib.rs", "root.rs", "de/mod.rs"]));
+}

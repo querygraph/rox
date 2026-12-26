@@ -512,7 +512,7 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
                 inside = modules(&unwrapped(&settled(&made.files[at].1, &made.features, macros.wrappers()), macros.hands_on()));
             }
             let is_new = |m: &&Module| !read.contains(&(m.within.clone(), m.name.clone()));
-            let Some(Module { within, name: module, given }) = inside.iter().find(is_new).cloned() else {
+            let Some(Module { within, name: module, given, written }) = inside.iter().find(is_new).cloned() else {
                 if made.files[at].1 != saved {
                     made.saved.push((name, saved));
                 }
@@ -527,13 +527,13 @@ fn add_files(made: &mut Crate, root: &Path, visible: &Visible) -> Result<(), Una
                 if child.exists() {
                     put_at(made, &child, &names);
                     add(made, &child, child.parent().unwrap_or(children), &(names + "/"), visible, macros)?;
-                } else {
+                } else if !written {
                     absent(made, &module);
                 }
             } else if let Some(child) = [children.join(format!("{module}.rs")), folder.join("mod.rs")].into_iter().find(|p| p.exists()) {
                 put_at(made, &child, &names);
                 add(made, &child, &folder, &(names + "/"), visible, macros)?;
-            } else {
+            } else if !written {
                 absent(made, &module);
             }
         }
@@ -588,14 +588,19 @@ struct Module {
     name: String,
     /// The file that `#[path]` gives, with the place of that among the words.
     given: Option<(String, usize)>,
+    /// Whether a `macro_rules` writes it. Then its file is beside the file that calls the macro, which can be another.
+    written: bool,
 }
 
 fn modules(text: &[char]) -> Vec<Module> {
     let items = tokens(text);
-    let (mut found, mut given) = (vec![], None);
+    let (mut found, mut given, mut written) = (vec![], None, 0);
     // For each open brace, the name of the module that it is of.
     let mut open: Vec<Option<&str>> = vec![];
     for i in 0..items.len() {
+        if items[i].is("macro_rules") && says(&items, i + 1, &["!"]) && i + 3 < items.len() {
+            written = written.max(closing(&items, i + 3));
+        }
         if items[i].is("{") {
             open.push((i > 1 && items[i - 2].is("mod")).then(|| items[i - 1].text.trim_start_matches("r#")));
         } else if items[i].is("}") {
@@ -605,7 +610,7 @@ fn modules(text: &[char]) -> Vec<Module> {
             given = Some((items[i + 4].text.trim_matches('"').to_string(), i));
         } else if items[i].is("mod") && says(&items, i + 2, &[";"]) {
             let within = open.iter().flatten().map(|name| format!("{name}/")).collect();
-            found.push(Module { within, name: items[i + 1].text.trim_start_matches("r#").to_string(), given: given.take() });
+            found.push(Module { within, name: items[i + 1].text.trim_start_matches("r#").to_string(), given: given.take(), written: i < written });
         } else if items[i].is_in(&[";", "{", "}"]) {
             given = None;
         }
