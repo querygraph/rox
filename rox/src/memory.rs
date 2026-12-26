@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 
 /// Raise this when Rox reads Rattle's reply in another way, or keeps something else of it. All answers are then asked again.
 pub const ANSWERS: u32 = 1;
-/// Answers from before `ANSWERS` were kept under the text of all of `rattle.rs`. They count until that file changes.
-const READER: &str = include_str!("rattle.rs");
+/// Answers from before `ANSWERS` were kept under the text of all of `rattle.rs`, as it was then. They count while `ANSWERS` is 1.
+const READER: &str = include_str!("reader-1.txt");
 
 /// The file that holds the answer about a crate. Two crates with the same files, names and commands share one.
 fn kept(folder: &Path, version: &str, name: &str, package: &std::sync::Arc<Package>) -> Result<PathBuf, Unavailable> {

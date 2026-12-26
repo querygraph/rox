@@ -102,6 +102,9 @@ pub struct Package {
     pub invariants: String,
     /// Whether its constants run another crate's functions.
     pub const_eval: bool,
+    /// The seconds that one step of it may take, if that is less than usual. A part of a crate that was late is tried like this,
+    /// so that a part that is late too costs little.
+    pub quick: u32,
     /// Whether its rules read elements.
     pub by_element: bool,
     /// Each crate that it uses, by name.
@@ -125,6 +128,7 @@ impl Package {
             json!(self.called),
         ];
         all.extend(self.by_element.then_some(json!(BY_ELEMENT)));
+        all.extend((self.quick > 0).then(|| json!(["quick", self.quick])));
         let all = json!(all);
 
         sha256(canonical(&all).as_bytes())
@@ -358,7 +362,9 @@ impl Place {
         let mut lines = String::new();
         for step in ["interface", "contracts", "theorem", "typing"] {
             let words: Vec<String> = self.words(step)?.iter().map(|w| quoted(w)).collect();
-            lines += &format!("{} {}\n", set.join(" "), words.join(" "));
+            // The limit of `ONE` comes after this one, and the shorter of the two ends the step.
+            let limit = if self.package.quick > 0 { format!("timeout {} ", self.package.quick) } else { String::new() };
+            lines += &format!("{} {limit}{}\n", set.join(" "), words.join(" "));
         }
         Ok(lines)
     }

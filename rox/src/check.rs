@@ -115,6 +115,8 @@ pub struct Check {
     settled: BTreeSet<usize>,
     /// Each place outside a body that Rattle can't read, by its file and offset.
     unread: Vec<(String, usize)>,
+    /// The seconds that Rattle gets for one step, if this is a try with part of a crate that was late.
+    quick: u32,
     /// Those of them where Rattle asks to delete a method, since its trait has one ready-made.
     overrides: BTreeSet<(String, usize)>,
     /// The plain copy that Rattle took, and the marked one if it did.
@@ -218,6 +220,55 @@ pub fn budget(minutes: u32) {
 /// How many checks are asking about the crates that they use. Only then does the end of the budget stop Rattle.
 static ASKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+const TOO_LONG: &str = "Rattle needs too long for all of ";
+
+/// The seconds for one step of a part of a crate. The whole of `serde_core` got no answer in 15 minutes, and all but one file of it in one.
+const QUICK: u32 = 60;
+
+/// A crate that was late, without the impls and functions that make it so, and with what needs them left out. First all of them go.
+/// Then half of them at a time come back, as long as Rattle still answers in time, and after `TRIES` questions the rest stays out.
+/// So an impl that Rattle can't get through costs the crate that impl, and not every verdict on it and on the crates that use it.
+fn narrowed(of: &Arc<Crate>, others: &BTreeMap<String, Arc<Check>>, past: Option<&Path>, ask: &Build) -> Option<Check> {
+    let without = |parts: &[(String, usize)]| {
+        let mut checking = Check::new(of.clone(), past);
+        (checking.others, checking.unread, checking.quick) = (others.clone(), parts.to_vec(), QUICK);
+        trace(|| format!("{} without {} parts", of.name, parts.len()));
+        let done = over_budget().is_none() && checking.run(ask, false).is_ok();
+        trace(|| format!("  {done} {:?}", checking.report.refused.iter().map(|p| format!("{} {}: {}", p.file, p.line, p.message)).collect::<Vec<_>>()));
+        Some(checking).filter(|part| done && part.proved.is_some())
+    };
+    let all = Check::new(of.clone(), past).parts();
+    without(&all).filter(|_| !all.is_empty())?;
+    let (mut out, mut waiting, mut tries) = (Vec::<(String, usize)>::new(), vec![all], 0);
+    while let Some(some) = waiting.pop() {
+        let rest: Vec<(String, usize)> = out.iter().chain(waiting.iter().flatten()).cloned().collect();
+        // With nothing out it is the whole crate, which was late.
+        let asks = !rest.is_empty() && tries < TRIES;
+        tries += usize::from(asks);
+        if asks && without(&rest).is_some() {
+            continue; // these can stay in the crate
+        }
+        if some.len() == 1 || !asks && !rest.is_empty() {
+            out.extend(some);
+        } else {
+            let (first, second) = some.split_at(some.len() / 2);
+            waiting.extend([second.to_vec(), first.to_vec()]);
+        }
+    }
+    let mut part = without(&out)?;
+    let files: BTreeSet<&String> = out.iter().map(|(file, _)| file).collect();
+    part.note(format!(
+        "{TOO_LONG}{}. Rox left out {} of its impls and functions, in {}, with what needs them, and checked the rest.",
+        of.name,
+        out.len(),
+        list(files)
+    ));
+    Some(part)
+}
+
+/// How many times `narrowed` asks, after the first. Each can take minutes.
+const TRIES: usize = 12;
+
 fn unreached(minutes: u64) -> String {
     format!("the {minutes} minutes of `--budget` ended before Rattle had an answer about it. Check again to go on from here")
 }
@@ -288,6 +339,7 @@ impl Check {
             absent: vec![],
             settled: BTreeSet::new(),
             unread: vec![],
+            quick: 0,
             overrides: BTreeSet::new(),
             proved: None,
             open: BTreeSet::new(),
@@ -351,6 +403,30 @@ impl Check {
     fn module(&self, file: usize) -> String {
         let name = &self.files[file].name;
         if *name == self.of.root { String::new() } else { self.of.marked_name(name).trim_end_matches(".rt").replace('/', "-") + "-" }
+    }
+
+    /// Each impl and function of the crate that is no part of another item or of a macro, by its file and offset.
+    /// These are what `narrowed` can take out: Rox knows how to leave one out with what needs it.
+    fn parts(&self) -> Vec<(String, usize)> {
+        let mut found = vec![];
+        for file in &self.files {
+            let items = tokens(&file.text);
+            let mut at = 0;
+            while at < items.len() {
+                let block = || body_or_end(&items, at).filter(|&b| items[b].is("{")).map(|b| closing(&items, b));
+                if items[at].is("macro_rules") && at + 3 < items.len() {
+                    at = closing(&items, at + 3);
+                } else if items[at].is("impl") || items[at].is("fn") {
+                    found.push((file.name.clone(), items[at].start));
+                    at = block().unwrap_or(at);
+                } else if items[at].is_in(&["trait", "struct", "enum", "union", "static", "const"]) || items[at].is("!") {
+                    // Not one of these, nor what is in it. A module's own items are looked at.
+                    at = block().or_else(|| body_or_end(&items, at)).unwrap_or(at);
+                }
+                at += 1;
+            }
+        }
+        found
     }
 
     fn note(&mut self, note: impl Into<String>) {
@@ -572,6 +648,12 @@ impl Check {
                         let first = |said: &str| said.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().trim_end_matches('.').to_string();
                         let broke = why.0.strip_prefix(NOWHERE).map(|said| format!("Rattle failed on it: {}", first(said)));
                         let broke = over_budget().map(unreached).or(broke);
+                        if why.0 == late()
+                            && broke.is_none()
+                            && let Some(part) = narrowed(&of, &others, past.as_deref(), ask)
+                        {
+                            return Ok(part);
+                        }
                         if why.0 != late() && broke.is_none() {
                             return Err(why);
                         }
@@ -615,7 +697,7 @@ impl Check {
             });
         }
         let used = self.uses();
-        for note in used.iter().flat_map(|each| &each.report.notes).filter(|note| note.contains("build script")) {
+        for note in used.iter().flat_map(|each| &each.report.notes).filter(|note| note.contains("build script") || note.starts_with(TOO_LONG)) {
             if !self.report.notes.contains(note) {
                 self.note(note);
             }
@@ -630,7 +712,7 @@ impl Check {
 
     /// Leave out the calls that could reach another method in Rattle. False if we can't.
     fn leave_out_unlike(&mut self) -> bool {
-        if self.unlike.is_empty() {
+        if self.unlike.is_empty() && self.unread.is_empty() {
             return true;
         }
         if let Err((place, why)) = self.leave_out("a call that could mean another method in Rattle") {
@@ -1166,7 +1248,17 @@ impl Check {
         let features = self.of.features.iter().filter(|f| !f.starts_with(SET)).cloned().collect();
         let edition = self.of.edition.clone();
         let by_element = invariants.contains(ELEMENT) || files.values().any(|text| text.contains(&format!("use {ELEMENT} }}")));
-        Package { root: root.to_string(), files, edition, features, invariants, const_eval: self.const_eval, by_element, ..Package::default() }
+        Package {
+            root: root.to_string(),
+            files,
+            edition,
+            features,
+            invariants,
+            const_eval: self.const_eval,
+            by_element,
+            quick: self.quick,
+            ..Package::default()
+        }
     }
 
     fn plain_package(&mut self) -> Package {

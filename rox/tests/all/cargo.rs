@@ -106,6 +106,14 @@ fn what_needs_a_crate_that_is_too_slow_is_left_out() {
     };
     lock(&app);
     let report = check(Arc::new(find(&app, &Default::default()).unwrap()), &build, false, false).unwrap();
+    // Only the slow function of `low` goes, so `c` keeps its answer.
+    assert_eq!(safe(&report), ["yes, if", "yes, if"]);
+    let note =
+        "Rattle needs too long for all of low 0.1.0. Rox left out 1 of its impls and functions, in `lib.rs`, with what needs them, and checked the rest.";
+    assert!(report.notes.iter().any(|n| n == note), "{:?}", report.notes);
+    // With nothing that can go, there is no verdict on it.
+    package(&top, "low", "pub static SLOW: u8 = 1;\npub fn a() {}\n#[allow(non_snake_case)]\nmod slow {}", "");
+    let report = check(Arc::new(find(&app, &Default::default()).unwrap()), &build, false, false).unwrap();
     assert_eq!(safe(&report), ["yes, if", "unknown"]);
     assert!(report.notes[0].starts_with("Rattle gives no verdict on low 0.1.0. Rattle needs more than 5 minutes"), "{}", report.notes[0]);
     // The project itself has no other answer than that.
@@ -335,4 +343,29 @@ fn the_order_of_a_workspace() {
     assert_eq!(rox::roxify::without_secrets("https://name:word@host/a.git"), "https://host/a.git");
     assert_eq!(rox::roxify::without_secrets("git@host:a/b.git"), "git@host:a/b.git");
     assert_eq!(rox::roxify::without_secrets("https://host/a@b.git"), "https://host/a@b.git");
+}
+
+/// A crate that takes Rattle too long loses only the function that makes it so, with what needs that.
+#[test]
+fn a_crate_that_is_too_slow_loses_only_a_part() {
+    let top = Folder::default();
+    package(&top, "low", "pub mod light;\npub mod other;\npub mod heavy;\npub fn a() {}", "");
+    top.write("low/src/light.rs", "pub fn l() {}");
+    top.write("low/src/other.rs", "pub mod deep;\npub fn o() {}");
+    top.write("low/src/other/deep.rs", "pub fn p() {}");
+    top.write("low/src/heavy.rs", "pub fn h() -> u32 { 123456 }");
+    let app = package(&top, "app", "pub fn b() { low::a(); low::other::deep::p() }\npub fn c() -> u32 { low::heavy::h() }", LOW);
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let build = |crates: &Crates| {
+        asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let answer = |slow: bool| if slow { rox::rattle::Verdict { late: true, ..Default::default() }.explained() } else { yes() };
+        Ok(crates.iter().map(|(name, each)| (name.clone(), answer(format!("{each:?}").contains("123456")))).collect())
+    };
+    lock(&app);
+    let report = check(Arc::new(find(&app, &Default::default()).unwrap()), &build, false, false).unwrap();
+    assert_eq!(safe(&report), ["yes, if", "unknown"], "{:?}", report.notes);
+    let note =
+        "Rattle needs too long for all of low 0.1.0. Rox left out 1 of its impls and functions, in `heavy.rs`, with what needs them, and checked the rest.";
+    assert!(report.notes.iter().any(|n| n == note), "{:?}", report.notes);
+    assert!(asked.load(std::sync::atomic::Ordering::Relaxed) < 12, "few questions for five functions");
 }
