@@ -1151,3 +1151,11 @@ fn a_dyn_that_shows_itself_by_its_trait() {
     assert!(!of("more(self, f)", ""));
     assert!(!of("Own::fmt(self, f)", "trait Two { fn to_string(&self) -> String; }"));
 }
+
+/// An impl for a built-in type that is given a type of this crate goes with that type, and the built-in type stays as it was.
+#[test]
+fn an_impl_for_a_built_in_type_goes_with_the_type_that_it_gets() {
+    let code = "struct Month(§str); impl From<Month> for u8 { fn from(m: Month) -> u8 { 1 } } impl PartialEq<Month> for str { fn eq(&self, m: &Month) -> bool { true } } \
+                fn a(m: Month) -> u8 { m.into() } fn b(x: u16) -> u8 { u8::from(x > 2) } fn c(x: &str) -> bool { x == \"y\" }";
+    assert_eq!(left(code).unwrap(), "fn b(x: u16) -> u8 { u8::from(x > 2) } fn c(x: &str) -> bool { x == \"y\" }");
+}
