@@ -80,6 +80,7 @@ touch $result
 /// Then it gets a turn alone, if there is time. If one is late even so, the rest would be too: they are mostly copies of one crate.
 const LEVEL: &str = r#"echo $level | xargs -n1 -P$jobs sh /rattle/one
 for each in $level; do
+  case "$quick" in *" $each "*) continue;; esac
   [ $jobs -gt 1 ] && grep -qx "$LATE" $each/log || continue
   [ $((end - $(date +%s))) -gt 60 ] || break
   END=$end sh /rattle/one $each
@@ -102,8 +103,8 @@ pub struct Package {
     pub invariants: String,
     /// Whether its constants run another crate's functions.
     pub const_eval: bool,
-    /// The seconds that one step of it may take, if that is less than usual. A part of a crate that was late is tried like this,
-    /// so that a part that is late too costs little.
+    /// The seconds that one step of it may take, if that is less than usual, so that one that is late costs little.
+    /// It is no part of the answer's name: what is proved in less time is proved.
     pub quick: u32,
     /// Whether its rules read elements.
     pub by_element: bool,
@@ -128,7 +129,6 @@ impl Package {
             json!(self.called),
         ];
         all.extend(self.by_element.then_some(json!(BY_ELEMENT)));
-        all.extend((self.quick > 0).then(|| json!(["quick", self.quick])));
         let all = json!(all);
 
         sha256(canonical(&all).as_bytes())
@@ -362,9 +362,7 @@ impl Place {
         let mut lines = String::new();
         for step in ["interface", "contracts", "theorem", "typing"] {
             let words: Vec<String> = self.words(step)?.iter().map(|w| quoted(w)).collect();
-            // The limit of `ONE` comes after this one, and the shorter of the two ends the step.
-            let limit = if self.package.quick > 0 { format!("timeout {} ", self.package.quick) } else { String::new() };
-            lines += &format!("{} {limit}{}\n", set.join(" "), words.join(" "));
+            lines += &format!("{} {}\n", set.join(" "), words.join(" "));
         }
         Ok(lines)
     }
@@ -470,8 +468,14 @@ fn packed(made: &Made, tops: &BTreeMap<String, Arc<Place>>, mark: &str, jobs: u6
             add(&format!("{}/{path}", place.hash), &content)?;
         }
     }
-    let mut lines =
-        format!("mark={mark}\njobs={jobs}\nLATE='{LATE}'\nend=$(($(date +%s) + {} - 30))\ncd /rattle/new/$mark && mkdir -p /rattle/work\n", limit());
+    // Those that get less time for a step, and no turn alone after one that was late.
+    let quick: Vec<&str> = made.values().filter(|p| p.package.quick > 0).map(|p| p.hash.as_str()).collect();
+    let shorter = made.values().map(|p| p.package.quick).filter(|q| *q > 0).min().unwrap_or(0);
+    let mut lines = format!(
+        "mark={mark}\njobs={jobs}\nquick=' {} '\nLATE='{LATE}'\nend=$(($(date +%s) + {} - 30))\ncd /rattle/new/$mark && mkdir -p /rattle/work\n",
+        quick.join(" "),
+        limit()
+    );
     lines += "for each in */; do [ -e /rattle/work/$each ] || mv $each /rattle/work/; done\ncp one /rattle/one\ncd /rattle/work\n";
     for depth in 0..=made.values().map(|p| p.depth).max().unwrap_or(0) {
         let level: Vec<&str> = made.values().filter(|p| p.depth == depth).map(|p| p.hash.as_str()).collect();
@@ -483,7 +487,8 @@ fn packed(made: &Made, tops: &BTreeMap<String, Arc<Place>>, mark: &str, jobs: u6
     lines += &format!("echo; echo \"$mark\"; ls -1td */ | tail -n +{KEPT} | xargs rm -rf; rm -rf /rattle/new/$mark; ");
     lines += "find /rattle/new -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} +\n";
     add("run", &lines)?;
-    add("one", &format!("STEP={}\nLATE='{LATE}'\n{ONE}", 60 * minutes()))?;
+    let step = format!("STEP={}\ncase \" {} \" in *\" $1 \"*) STEP={shorter};; esac", 60 * minutes(), quick.join(" "));
+    add("one", &format!("{step}\nLATE='{LATE}'\n{ONE}"))?;
     archive.into_inner().map_err(at(Path::new("run")))
 }
 
@@ -531,7 +536,9 @@ pub fn build(crates: &Crates) -> Result<Verdicts, Unavailable> {
         let problems = if proved { vec![] } else { problems(&said, &tops[&name].hash) };
         let late = !proved && said.lines().any(|line| line == LATE);
         let failed = (!proved && problems.is_empty()).then(|| format!("Rattle failed without naming a place in the file.\n{}", end_of(&said)));
-        found.insert(name, Verdict { proved, problems, failed, late, minutes: minutes() }.explained());
+        let quick = tops[&name].package.quick;
+        let minutes = if quick > 0 { minutes().min(quick / 60) } else { minutes() };
+        found.insert(name, Verdict { proved, problems, failed, late, minutes }.explained());
     }
     Ok(found)
 }

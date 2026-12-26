@@ -74,7 +74,17 @@ pub fn check(of: Arc<Crate>, build: &Build, ends: bool, tried: bool) -> Result<R
 /// The same, guided by the last check of this crate, which left its rounds in the folder `past`. That saves time and changes no answer.
 pub fn check_again(of: Arc<Crate>, build: &Build, ends: bool, tried: bool, past: Option<&Path>) -> Result<Report, Unavailable> {
     trace(|| "read".to_string());
-    let mut checking = Check::new(of, past).run_through(build, ends)?;
+    // As for a crate that is used: first with little time for a step, then in parts, and only then as a whole with the usual time.
+    let mut first = Check::new(of.clone(), past);
+    first.quick = if is_whole() || ends { 0 } else { QUICK };
+    let mut checking = match first.run_through(build, ends) {
+        Err(why) if why.0 == late() && !ends => match narrowed(&of, &BTreeMap::new(), past, build) {
+            Some(part) => part,
+            None if !is_whole() => Check::new(of, past).run_through(build, ends)?,
+            None => return Err(why),
+        },
+        other => other?,
+    };
     trace(|| "checked".to_string());
     if tried {
         checking.find_examples();
@@ -259,11 +269,22 @@ fn narrowed(of: &Arc<Crate>, others: &BTreeMap<String, Arc<Check>>, past: Option
     let files: BTreeSet<&String> = out.iter().map(|(file, _)| file).collect();
     part.note(format!(
         "{TOO_LONG}{}. Rox left out {} of its impls and functions, in {}, with what needs them, and checked the rest.",
-        of.name,
+        if of.name.is_empty() { "this crate" } else { &of.name },
         out.len(),
         list(files)
     ));
     Some(part)
+}
+
+/// Whether `--minutes` was given. Then each crate is tried as a whole with that time, and one that is late isn't tried in parts first.
+static WHOLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn whole() {
+    WHOLE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn is_whole() -> bool {
+    WHOLE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// How many times `narrowed` asks, after the first. Each can take minutes.
@@ -435,10 +456,10 @@ impl Check {
 
     /// Run the check. If Rattle refuses what a macro writes, it can't say for which call. Then we start again with what each call writes.
     fn run_through(mut self, build: &Build, ends: bool) -> Result<Check, Unavailable> {
-        let (first, past) = (self.of.clone(), self.past.clone());
+        let (first, past, quick) = (self.of.clone(), self.past.clone(), self.quick);
         let again = |of: Arc<Crate>, others: &BTreeMap<String, Arc<Check>>, lays_out: bool| {
             let mut next = Check::new(of, past.as_deref());
-            (next.others, next.lays_out) = (others.clone(), lays_out);
+            (next.others, next.lays_out, next.quick) = (others.clone(), lays_out, quick);
             next
         };
         self.lays_out = true;
@@ -638,7 +659,8 @@ impl Check {
                 let (others, past) = (self.others.clone(), self.past.clone());
                 move |ask: &Build| {
                     let mut checking = Check::new(each, past.as_deref());
-                    checking.others = others;
+                    // First with little time for a step. One that is late is tried in parts, and only then as a whole with the usual time.
+                    (checking.others, checking.quick) = (others, if is_whole() { 0 } else { QUICK });
                     if !checking.of.unread.is_empty() {
                         return Ok(checking);
                     }
@@ -653,6 +675,16 @@ impl Check {
                             && let Some(part) = narrowed(&of, &others, past.as_deref(), ask)
                         {
                             return Ok(part);
+                        }
+                        if why.0 == late() && broke.is_none() && !is_whole() {
+                            let mut whole = Check::new(of.clone(), past.as_deref());
+                            whole.others = others.clone();
+                            trace(|| format!("{} as a whole", of.name));
+                            match whole.run_through(ask, false) {
+                                Ok(whole) => return Ok(whole),
+                                Err(why) if why.0 != late() => return Err(why),
+                                Err(_) => {}
+                            }
                         }
                         if why.0 != late() && broke.is_none() {
                             return Err(why);
@@ -715,7 +747,9 @@ impl Check {
         if self.unlike.is_empty() && self.unread.is_empty() {
             return true;
         }
-        if let Err((place, why)) = self.leave_out("a call that could mean another method in Rattle") {
+        // With no such call, this is a try with part of a crate that was late.
+        let names = if self.unlike.is_empty() { "what Rattle needs too long for" } else { "a call that could mean another method in Rattle" };
+        if let Err((place, why)) = self.leave_out(names) {
             self.report.refused.push(Place { message: format!("this could call another method in Rattle, and Rox can't leave it out: {why}"), ..place });
             self.note("So nothing here is confirmed.");
             return false;

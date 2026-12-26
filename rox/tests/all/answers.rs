@@ -107,7 +107,7 @@ fn an_answer_from_before_is_found() {
 /// A change to `rattle.rs` no longer drops the answers, so someone has to say whether it should.
 #[test]
 fn a_change_to_the_reader_is_looked_at() {
-    const SEEN: (u32, &str) = (1, "3bfb429874b4a77191cfde7853f1892b209436b44143dd120be3b095dc83a56a");
+    const SEEN: (u32, &str) = (1, "8bcede05ea4908539622141d35e9f66e2e14c4cf37610a1eb43d15c650cd0652");
     let now = rox::rules::sha256(include_str!("../../src/rattle.rs").as_bytes());
     let why = "rattle.rs changed. If Rox now reads Rattle's reply in another way, or keeps something else of it, raise ANSWERS in memory.rs. \
                What Rox sends to Rattle needs nothing: it is part of the name of each answer. Then put the number and this hash here.";

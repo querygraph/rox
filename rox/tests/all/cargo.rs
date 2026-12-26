@@ -116,9 +116,16 @@ fn what_needs_a_crate_that_is_too_slow_is_left_out() {
     let report = check(Arc::new(find(&app, &Default::default()).unwrap()), &build, false, false).unwrap();
     assert_eq!(safe(&report), ["yes, if", "unknown"]);
     assert!(report.notes[0].starts_with("Rattle gives no verdict on low 0.1.0. Rattle needs more than 5 minutes"), "{}", report.notes[0]);
-    // The project itself has no other answer than that.
+    // The project itself loses its slow function in the same way.
     package(&top, "low", "pub fn a() {}", "");
-    let own = package(&top, "own", "pub fn slow() {}", LOW);
+    let own = package(&top, "own", "pub fn slow() {}\npub fn d() {}", LOW);
+    lock(&own);
+    let report = check(Arc::new(find(&own, &Default::default()).unwrap()), &build, false, false).unwrap();
+    assert_eq!(safe(&report), ["unknown", "yes, if"]);
+    assert_eq!(report.functions[0].reasons[0].message, "this needs what Rattle needs too long for, or something here that does");
+    assert!(report.notes.iter().any(|n| n.starts_with("Rattle needs too long for all of this crate. Rox left out 1 of")), "{:?}", report.notes);
+    // And with nothing that can go, it has no other answer than that.
+    let own = package(&top, "own", "pub static SLOW: u8 = 1;\n#[allow(non_snake_case)]\nmod slow {}", LOW);
     lock(&own);
     assert_eq!(check(Arc::new(find(&own, &Default::default()).unwrap()), &build, false, false).unwrap_err().0, rox::rattle::late());
 }

@@ -33,7 +33,9 @@ pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) 
     let (mut found, mut fresh, mut places) = (Verdicts::new(), Crates::new(), std::collections::BTreeMap::new());
     for (name, package) in crates {
         let place = kept(folder, version, name, package)?;
-        let known = load(&place).or_else(|| load(&before(package)).inspect(|verdict| save(&place, verdict)));
+        // One that was late counts if it had at least the time that this one would get.
+        let allowed = if package.quick > 0 { minutes().min(package.quick / 60) } else { minutes() };
+        let known = load(&place, allowed).or_else(|| load(&before(package), allowed).inspect(|verdict| save(&place, verdict)));
         places.insert(name.clone(), place);
         match known {
             Some(verdict) => drop(found.insert(name.clone(), verdict)),
@@ -73,10 +75,10 @@ fn timed(asked: &Crates, seconds: f64, answers: Option<&Verdicts>) {
     let _ = written.and_then(|mut file| std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes()));
 }
 
-fn load(place: &Path) -> Option<Verdict> {
+fn load(place: &Path, allowed: u32) -> Option<Verdict> {
     let found: Verdict = serde_json::from_slice(&std::fs::read(place).ok()?).ok()?;
     let is_fresh = || std::fs::metadata(place).ok()?.modified().ok()?.elapsed().ok().map(|age| age.as_secs() < 24 * 60 * 60);
-    (!found.late || found.minutes >= minutes() && is_fresh() == Some(true)).then(|| found.explained())
+    (!found.late || found.minutes >= allowed && is_fresh() == Some(true)).then(|| found.explained())
 }
 
 /// Without room to write it, the answer is only asked again.
