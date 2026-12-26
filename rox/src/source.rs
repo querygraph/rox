@@ -259,7 +259,14 @@ pub fn closing(items: &[Token], at: usize) -> usize {
 pub fn body_or_end(items: &[Token], mut at: usize) -> Option<usize> {
     while at < items.len() {
         if items[at].kind == Kind::Mark {
-            if items[at].is_in(&["{", ";", "}"]) {
+            // `<const N: usize = { 1 + 1 }>` and `Array<{ N + 1 }>` have a value in braces, which is no body.
+            let is_value = |at: usize| {
+                let after = items.get(closing(items, at) + 1);
+                at > 0 && items[at].is("{") && items[at - 1].is_in(&["=", "<", ","]) && after.is_some_and(|t| t.is(",") || t.text.starts_with('>'))
+            };
+            if is_value(at) {
+                at = closing(items, at);
+            } else if items[at].is_in(&["{", ";", "}"]) {
                 return Some(at);
             }
             if items[at].is_in(&["(", "["]) {

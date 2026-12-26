@@ -1187,3 +1187,13 @@ fn a_refused_name_for_a_crate() {
     let code = "pub use §jcore as __jcore; fn a() -> u8 { __jcore::one() } fn b() -> u8 { jcore::one() }";
     assert_eq!(left(code).unwrap(), "fn a() -> u8 { __jcore::one() } fn b() -> u8 { jcore::one() } -a");
 }
+
+/// A default in braces for a const parameter is no body of the type. All of the type goes, with the call that writes constants and impls for it.
+#[test]
+fn a_default_in_braces_is_no_body() {
+    let code = "struct Enc; struct Iso<const C: §Enc = { Enc::new() }>; \
+                macro_rules! consts { ($($(#[$doc:meta])* $vis:vis const $name:ident = $format:expr;)*) => {$( const $name: Enc = $format.encode(); impl Iso<$name> { $(#[$doc])* $vis const $name: Self = Self; } )*}; } \
+                consts! { #[doc = \"a\"] pub const DEFAULT = Config::DEFAULT; #[doc = \"b\"] pub const OTHER = Config::OTHER; } fn f() {}";
+    let rule = "macro_rules! consts { ($($(#[$doc:meta])* $vis:vis const $name:ident = $format:expr;)*) => {$( const $name: Enc = $format.encode(); impl Iso<$name> { $(#[$doc])* $vis const $name: Self = Self; } )*}; }";
+    assert_eq!(left(code).unwrap(), format!("struct Enc; {rule} fn f() {{}}"));
+}
