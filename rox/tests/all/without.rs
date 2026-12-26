@@ -1180,3 +1180,10 @@ fn an_impl_that_gets_a_lost_type_goes_also_from_a_macro() {
         "use other::As; macro_rules! from { ($ty:ty) => { impl As<Half> for $ty { fn as_(self) -> Half { loop {} } } }; } fn b(x: u8) -> u16 { x.as_() }"
     );
 }
+
+/// Rattle calls a crate private when a `pub use` gives it another name. Only a body that says that name is set aside with it.
+#[test]
+fn a_refused_name_for_a_crate() {
+    let code = "pub use §jcore as __jcore; fn a() -> u8 { __jcore::one() } fn b() -> u8 { jcore::one() }";
+    assert_eq!(left(code).unwrap(), "fn a() -> u8 { __jcore::one() } fn b() -> u8 { jcore::one() } -a");
+}

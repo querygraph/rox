@@ -2337,6 +2337,13 @@ impl<'a> Walk<'a> {
         known.or_else(|| (!STD_TRAITS.contains(source) && !source.ends_with("Ext")).then_some(&[]))
     }
 
+    /// Whether this is a `use other as name` that Rattle refuses, as it does for a crate. A crate, module or function has no methods to lose with
+    /// it, so the name can just go.
+    fn is_refused_alias(&self, is_refused: bool, words: &[&str]) -> bool {
+        let is_plain = |name: &&str| !is_upper(name) && !["crate", "self", "super"].contains(name);
+        is_refused && matches!(words, [from] | [from, "as", _] if is_plain(from))
+    }
+
     fn a_use(&mut self, item: &Item) -> Result<(), Stop> {
         let items = self.items;
         let parts = parts(items, item.at + 1, item.end);
@@ -2381,7 +2388,9 @@ impl<'a> Walk<'a> {
                 if part.name == "*" {
                     return self.stop(item, "a macro here brings in any name");
                 }
-            } else if words.is_empty() || !self.loses_path(&whole) && !words.iter().any(|name| self.lost.macros.contains(*name)) {
+            } else if words.is_empty()
+                || !self.is_refused_alias(is_refused, &words) && !self.loses_path(&whole) && !words.iter().any(|name| self.lost.macros.contains(*name))
+            {
                 continue;
             }
             // The module stays, and the name is still lost for whatever else it meant.
