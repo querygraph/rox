@@ -2136,7 +2136,7 @@ impl<'a> Walk<'a> {
                     self.lost.traits.insert(name.clone(), methods.clone());
                 }
             }
-            let types = items[of..bounds.max(of)].iter().filter(|t| t.is_word() && is_upper(&t.text) && !t.is_in(&generic));
+            let types = items[of..bounds.max(of)].iter().filter(|t| t.is_word() && self.names_type(word(t)) && !t.is_in(&generic));
             // Its first name is the one that it is of. Another in it would take along more than it has to.
             let (here, elsewhere): (Vec<String>, Vec<String>) = types.take(1).map(|t| word(t).to_string()).partition(|name| self.is_from_here(name));
             // Rather a trait of this crate than a type of `std`.
@@ -2190,6 +2190,13 @@ impl<'a> Walk<'a> {
         let is_own = || self.heard.types_in.get(self.file).is_some_and(|here| here.is_sure(name)) || self.is_own_type(name);
         let hands_on = || self.read.iter().any(|(_, items)| is_deref(items) || is_unclear(items));
         items[open + 1..split_at].iter().all(is_range) && has_range() && is_open && is_own() && !hands_on()
+    }
+
+    /// Whether this name in an impl's type is one of a type, and no built-in one. Most start with a capital.
+    /// Another, such as `i256`, has to be defined or imported here: without that, `f16` is the built-in one.
+    fn names_type(&self, name: &str) -> bool {
+        let is_brought = || self.heard.uses.iter().any(|(file, uses)| *file == self.file && uses.contains_key(name));
+        is_upper(name) || self.is_from_here(name) || is_brought() && self.is_own_type(name)
     }
 
     /// Whether this name means a type of this crate here, whatever other crates have.

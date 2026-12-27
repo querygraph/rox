@@ -1188,6 +1188,24 @@ fn a_refused_name_for_a_crate() {
     assert_eq!(left(code).unwrap(), "fn a() -> u8 { __jcore::one() } fn b() -> u8 { jcore::one() } -a");
 }
 
+/// `i256` is a type of this crate, though its name starts with a small letter. It goes like any other, and a built-in type still stops Rox.
+#[test]
+fn a_type_with_a_small_letter_is_no_built_in_type() {
+    let rest = "fn a(x: i256) -> i256 { -x } fn b(x: u8) -> u8 { x }";
+    let of = |name: &str| left(&format!("struct i256(u8); impl Neg for {name} {{ type Output = §str; fn neg(self) -> u8 {{ 1 }} }} {rest}"));
+    assert_eq!(of("i256").unwrap(), "fn b(x: u8) -> u8 { x }");
+    assert_eq!(of("u128"), None);
+    // Without a definition or an import in this file, `f16` is the built-in one, whatever another file has.
+    let two = |start: &str| {
+        let text = format!("{start} impl Neg for f16 {{ type Output = §str; fn neg(self) -> u8 {{ 1 }} }} fn b(x: u8) -> u8 {{ x }}");
+        let at = text.chars().position(|c| c == '§').unwrap();
+        let (here, other): (Vec<char>, Vec<char>) = (text.chars().filter(|c| *c != '§').collect(), "pub struct f16(u16);".chars().collect());
+        without(&[("lib.rs", &here), ("half.rs", &other)], &[], &[("lib.rs".to_string(), at)], Lost::default()).is_ok()
+    };
+    assert!(two("mod half; use crate::half::f16;"));
+    assert!(!two("mod half;"));
+}
+
 /// A default in braces for a const parameter is no body of the type. All of the type goes, with the call that writes constants and impls for it.
 #[test]
 fn a_default_in_braces_is_no_body() {
