@@ -8,9 +8,10 @@ mod common;
 
 use blood_box::blood::{Blood, Kept, Said, Silent};
 use blood_box::package::Package;
-use blood_box::{Stop, cli, report, verdicts};
-use common::{Short, expected, kept, said, samples, versions};
+use blood_box::{Stop, check, cli, report, verdicts};
+use common::{Short, copy_of, expected, kept, said, samples, versions};
 use grotto_verdicts::Verdict::{self, Open, Partial, Proved, Unknown};
+use grotto_verdicts::approved;
 use serde_json::{Value, json};
 
 const SAMPLES: [&str; 9] = ["broken", "forms", "hidden", "impls", "pages", "pick", "plain", "refused", "wrong"];
@@ -337,6 +338,204 @@ fn text_that_is_not_saved_yet_is_read_in_place_of_the_file() {
     assert_eq!(cli::outline(&file, None).expect("a list")["functions"][0]["id"], "plain.same");
 }
 
+#[test]
+fn a_blood_that_box_was_not_tried_with_gets_no_verdict() {
+    let (package, mut blood) = kept("pages", "0.0.24");
+    let line = std::env::temp_dir().join(format!("box-test-{}-version.txt", std::process::id()));
+    std::fs::write(&line, "blood 0.0.26 (store vintage #1)\n").expect("to write");
+    blood.version = line.clone();
+    let outcome = verdicts::of(&blood, &package).expect("a report");
+    let _ = std::fs::remove_file(line);
+    assert_eq!((outcome.status, outcome.blood.as_deref()), (2, Some("blood 0.0.26 (store vintage #1)")));
+    assert_eq!(outcome.verdicts.functions.len(), 4);
+    assert!(outcome.verdicts.functions.iter().all(|each| each.verdict == Unknown && each.why[0].cause == verdicts::UNTRIED));
+    assert!(outcome.beside.iter().all(|each| each.sentence == verdicts::UNTRIED && each.stops.is_empty()));
+    let said = outcome.said.expect("why");
+    assert!(said.contains("`blood --version` says `blood 0.0.26 (store vintage #1)`, and this Box was tried with Blood 0.0.24 and 0.0.25."), "{said}");
+    // The versions that it was tried with are those whose answers are kept here.
+    assert_eq!(versions("forms"), verdicts::TRIED);
+    assert_eq!(verdicts::version("blood 0.0.25 (store vintage #e480e909)"), Some("0.0.25"));
+    assert_eq!((verdicts::version("bleed 1"), verdicts::version("")), (None, None));
+}
+
+#[test]
+fn each_function_has_a_line_that_says_its_verdict() {
+    let sentences = |sample: &str| {
+        let (package, blood) = kept(sample, "0.0.24");
+        let outcome = verdicts::of(&blood, &package).expect("a report");
+        // The reasons that name a check which stays in the program are those that end by saying so.
+        for (each, beside) in outcome.verdicts.functions.iter().zip(&outcome.beside) {
+            let stays: Vec<usize> = (0..each.why.len()).filter(|at| each.why[*at].message.ends_with(verdicts::STAYS)).collect();
+            assert_eq!(beside.stops, stays, "{sample}: {}", each.function);
+        }
+        outcome.verdicts.functions.iter().map(|each| each.function.clone()).zip(outcome.beside.into_iter().map(|each| each.sentence)).collect::<Vec<_>>()
+    };
+    let pages = [
+        ("pages.count", "Blood proved 3 of 4 checks in advance, and 1 can stop the program"),
+        ("pages.first", "Blood didn't prove its 1 check, which can stop the program"),
+        ("pages.twice", "Blood didn't prove its 1 check, which can stop the program"),
+        ("pages.sheets", "Blood lists no check in it"),
+    ];
+    assert_eq!(sentences("pages"), pages.map(|(name, sentence)| (name.to_string(), sentence.to_string())));
+    let forms = sentences("forms");
+    let of = |name: &str| forms.iter().find(|each| each.0 == name).map(|each| each.1.as_str()).expect(name);
+    // A function with nothing left to prove says what becomes of its contract, if it has one.
+    assert_eq!(of("forms.odd"), "Blood proved its 1 check in advance, and checks its contract while the program runs");
+    assert_eq!(of("forms.half"), "Blood proved its 1 check in advance");
+    assert_eq!(of("forms.Line.size"), "Blood's prover reads no function inside an `impl`");
+    assert_eq!(of("forms.tell"), "Blood's prover left it out");
+    let refused = sentences("refused");
+    assert_eq!(refused[0].1, "Blood refuses the package");
+}
+
+#[test]
+fn a_contract_is_the_head_and_the_clauses_word_for_word() {
+    let folder = copy_of("pages", "contract");
+    let promise = |name: &str| {
+        let found = verdicts::scan(&Package::read(&folder).expect("a package")).expect("the functions");
+        found.iter().find(|each| each.name == name).expect(name).promise()
+    };
+    let rules = ["requires size > 0", "ensures { n => n >= rows / size }"];
+    let signature = "pub fn count(rows: u64, size: u64) -> u64";
+    let digest = approved::digest(&json!({"function": "pages.count", "signature": signature, "rules": rules}));
+    let first = promise("pages.count").expect("a contract");
+    assert_eq!(first, json!({"digest": digest, "signature": signature, "rules": rules}));
+    // A function that states no `requires` and no `ensures` has nothing that Blood holds it to.
+    assert_eq!(promise("pages.first"), None);
+    let source = std::fs::read_to_string(folder.join("pages.blood")).expect("the source");
+    let write = |text: String| std::fs::write(folder.join("pages.blood"), text).expect("to write");
+    // Comments and white space are no part of it, and neither is the body.
+    write(source.replace("    requires size > 0\n", "  requires   size > 0 // never zero\n").replace("whole + 1", "1 + whole"));
+    assert_eq!(promise("pages.count"), Some(first.clone()));
+    // Every word of the head and of each clause is.
+    for (from, to) in [("ensures { n => n >= rows / size }", "ensures { n => n > rows / size }"), ("size: u64", "size: u32"), ("    requires size > 0\n", "")] {
+        assert!(source.contains(from));
+        write(source.replace(from, to));
+        let changed = promise("pages.count").expect("a contract");
+        assert_ne!(changed["digest"], first["digest"], "{from}");
+    }
+    // With both clauses gone, there is no contract.
+    write(source.replace("    requires size > 0\n", "").replace("    ensures { n => n >= rows / size }\n", ""));
+    assert_eq!(promise("pages.count"), None);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// What `box check --json` writes for each sample is kept in `check.json`, so that a change in any word of it shows.
+/// `BOX_KEEP=1 cargo test` writes these files anew, and then the change is to be read before it is committed.
+#[test]
+fn a_check_for_an_editor_stays_as_it_is() {
+    for sample in SAMPLES {
+        for version in versions(sample) {
+            let (package, blood) = kept(sample, &version);
+            let checked = check::check(&blood, &package.folder, None).expect("a check");
+            assert_eq!(checked.status(), right(sample).1, "{sample}");
+            let mut made = checked.report();
+            // Only the line about Blood differs from one version to the next.
+            assert_eq!(made["blood"], json!(format!("blood {version} (store vintage #e480e909)")), "{sample}");
+            made["blood"] = json!("blood 0.0.24 (store vintage #e480e909)");
+            let made = serde_json::to_string_pretty(&made).expect("JSON") + "\n";
+            let file = samples().join(sample).join("check.json");
+            if std::env::var_os("BOX_KEEP").is_some() && version == "0.0.24" {
+                std::fs::write(&file, &made).expect("to write the check");
+            }
+            let kept = std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            assert_eq!(made, kept, "{sample} with Blood {version}");
+        }
+    }
+}
+
+#[test]
+fn a_check_names_the_files_that_it_is_about() {
+    let (package, blood) = kept("pages", "0.0.24");
+    let report = check::check(&blood, &package.folder, None).expect("a check").report();
+    assert_eq!((report["format"].as_str(), report["said"].as_str()), (Some("box-check-1"), None));
+    let sources = report["sources"].as_object().expect("sources");
+    assert_eq!(sources.keys().collect::<Vec<_>>(), ["package.blood", "pages.blood", "pages_tests.blood"]);
+    let bytes = std::fs::read(package.folder.join("pages.blood")).expect("the file");
+    assert_eq!(sources["pages.blood"], json!(check::sha256(&bytes)));
+    // The verdicts in it are a whole report, which any reader of that form takes.
+    let verdicts = grotto_verdicts::Verdicts::from_value(&report["verdicts"]).expect("a report of verdicts");
+    assert_eq!(verdicts.functions.len(), report["functions"].as_array().expect("functions").len());
+    for (verdict, more) in verdicts.functions.iter().zip(report["functions"].as_array().expect("functions")) {
+        assert_eq!((more["file"].as_str(), more["function"].as_str()), (Some(verdict.file.as_str()), Some(verdict.function.as_str())));
+    }
+}
+
+/// Box compares approved contracts as the cases say that every tool shares.
+#[test]
+fn approved_contracts_are_compared_as_the_shared_cases_say() {
+    let all: Value = serde_json::from_str(include_str!("../../editors/core/test/cases/approved-rules-1.json")).expect("the cases");
+    // The cases name `src/a.x` as checked. So the package is the folder `src`, and the file of approved rules is above it.
+    let folder = std::env::temp_dir().join(format!("box-test-{}-cases", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("src")).expect("a folder");
+    std::fs::write(folder.join("src/package.blood"), "Package { name: \"a\" }\n").expect("a file");
+    std::fs::write(folder.join("src/a.blood"), "").expect("a file");
+    for other in all["other"].as_array().expect("other") {
+        std::fs::write(folder.join(other.as_str().expect("a name").replace(".x", ".blood")), "").expect("a file");
+    }
+    let package = Package::read(&folder.join("src")).expect("a package");
+    let mut now = check::Digests::new();
+    for (file, functions) in all["now"].as_object().expect("now") {
+        let file = file.strip_prefix("src/").expect("a file of the package").replace(".x", ".blood");
+        for (function, digest) in functions.as_object().expect("functions") {
+            now.insert((file.clone(), function.clone()), digest.as_str().expect("a digest").to_string());
+        }
+    }
+    let cases = all["cases"].as_array().expect("cases");
+    assert!(cases.len() > 10);
+    for case in cases {
+        let or = |key: &str, usual: &str| case.get(key).cloned().unwrap_or(json!(usual));
+        let approved = json!({"format": or("format", "approved-rules-1"), "tool": or("tool", "box"), "rules": case["rules"]});
+        let path = folder.join("box-approvals.json");
+        std::fs::write(&path, approved.to_string().replace(".x\"", ".blood\"")).expect("to write");
+        let found = check::compare(&path, &package, &now).ok().map(|found| found.iter().map(|each| json!(each.standing.word())).collect::<Vec<_>>());
+        assert_eq!(found, case["standings"].as_array().cloned(), "{}", case["why"]);
+        assert_eq!(found.is_none(), case.get("refused").is_some(), "{}", case["why"]);
+    }
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_contract_that_changed_fails_a_check_that_would_pass() {
+    // Blood has nothing to prove in `plain`, so its check passes. It doesn't with a contract that was approved and is gone.
+    let folder = copy_of("plain", "held");
+    let (_, blood) = kept("plain", "0.0.24");
+    let approvals = folder.join("box-approvals.json");
+    let rules = |rules: Value| std::fs::write(&approvals, json!({"format": "approved-rules-1", "tool": "box", "rules": rules}).to_string()).expect("to write");
+    rules(json!([]));
+    assert_eq!(check::check(&blood, &folder, Some(approvals.as_path())).expect("a check").status(), 0);
+    rules(json!([{"file": "plain.blood", "function": "plain.same", "digest": "d"}]));
+    let checked = check::check(&blood, &folder, Some(approvals.as_path())).expect("a check");
+    assert_eq!((checked.outcome.status, checked.status()), (0, 1));
+    assert_eq!(check::standing(&checked.approvals[0]), "The contract of `plain.same` in plain.blood was approved and is gone.");
+    assert_eq!(checked.report()["approvals"], json!([{"file": "plain.blood", "function": "plain.same", "standing": "gone"}]));
+    // A file that is something else is no answer, and neither is one that isn't there.
+    std::fs::write(&approvals, "{}").expect("to write");
+    let refused = check::check(&blood, &folder, Some(approvals.as_path())).expect_err("no check");
+    assert_eq!(refused.0, "box-approvals.json has no rules that were approved for `box`.");
+    assert!(check::check(&blood, &folder, Some(folder.join("none.json").as_path())).expect_err("no check").0.starts_with("Box can't read "));
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// The registry's checker refuses an answer of the prover whose counts don't agree with its list, and takes an answer that
+/// Blood refused for none. `tests/changed` has such answers for the sample `pages`, each with what that checker makes of it.
+#[test]
+fn a_changed_answer_of_the_prover_is_reported_as_the_registry_s_checker_does() {
+    for case in ["short", "moved", "refused"] {
+        let changed = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/changed").join(case);
+        let (package, kept) = kept("pages", "0.0.24");
+        let out = std::fs::read_to_string(changed.join("profile.json")).expect("the changed answer");
+        let blood = Changed { kept, command: "profile", instead: Ok(Said { status: 0, out, err: String::new() }) };
+        let made = match report::look(&blood, &package) {
+            Ok(found) => report::dump(&found),
+            Err(Stop::Refused(why)) => format!("Refused: {why}"),
+            Err(Stop::Unavailable(why)) => format!("No answer: {why}"),
+        };
+        assert_eq!(made, std::fs::read_to_string(changed.join("report.txt")).expect("the registry's report"), "{case}");
+    }
+}
+
 /// The program itself, with a script in place of Blood that gives the kept answers.
 #[cfg(unix)]
 mod program {
@@ -355,6 +554,118 @@ mod program {
             assert_eq!(ended.status.code(), Some(i32::from(right(sample).1)), "{sample}: {}", text(&ended.stderr));
             let refused = sample == "refused";
             assert_eq!(text(&ended.stderr).starts_with("box: Blood refuses the package: "), refused, "{sample}: {}", text(&ended.stderr));
+        }
+    }
+
+    #[test]
+    fn it_checks_a_package_for_an_editor_and_ends_with_the_status() {
+        for sample in SAMPLES {
+            let folder = samples().join(sample);
+            let ended = run(&["check", &folder.to_string_lossy(), "--json"], sample, "0.0.24");
+            let kept = std::fs::read_to_string(folder.join("check.json")).expect("the kept check");
+            assert_eq!(text(&ended.stdout), kept, "{sample}");
+            assert_eq!(ended.status.code(), Some(i32::from(right(sample).1)), "{sample}: {}", text(&ended.stderr));
+            assert_eq!(text(&ended.stderr).starts_with("box: Blood refuses the package: "), sample == "refused", "{sample}: {}", text(&ended.stderr));
+        }
+    }
+
+    #[test]
+    fn it_checks_a_package_for_a_person() {
+        let folder = samples().join("pages");
+        let ended = run(&["check", &folder.to_string_lossy()], "pages", "0.0.24");
+        let right = "pages 0.1.0, as blood 0.0.24 (store vintage #e480e909) reads it
+pages.blood
+  ! pages.count   Blood proved 3 of 4 checks in advance, and 1 can stop the program
+      Blood didn't prove that the check of an addition at line 9, column 42 can't fail.
+  ✗ pages.first   Blood didn't prove its 1 check, which can stop the program
+      Blood didn't prove that the check of a multiplication at line 13, column 45 can't fail.
+  ✗ pages.twice   Blood didn't prove its 1 check, which can stop the program
+      Blood didn't prove that the check of an addition at line 15, column 27 can't fail.
+  ! pages.sheets  Blood lists no check in it
+4 functions: 1 in which Blood proved every check that it lists, 3 with a check that can stop the program, 0 without an answer.
+Blood lists checks of arithmetic and of bounds, and proves nothing else. It checks a `requires` and an `ensures` while the program runs.
+";
+        assert_eq!((text(&ended.stdout).as_str(), text(&ended.stderr).as_str(), ended.status.code()), (right, "", Some(1)));
+    }
+
+    #[test]
+    fn it_lists_the_contracts_and_holds_a_package_to_those_that_were_approved() {
+        let folder = copy_of("pages", "approved");
+        let (at, approvals) = (folder.to_string_lossy().into_owned(), folder.join("box-approvals.json"));
+        let digest = |ended: &std::process::Output| {
+            text(&ended.stdout).lines().find_map(|line| line.trim().strip_prefix("digest ").map(str::to_string)).expect("a digest")
+        };
+        // This asks Blood nothing, so it needs none.
+        let contracts = |more: &[&str]| {
+            let mut program = Command::new(env!("CARGO_BIN_EXE_box"));
+            program.args(["contracts", &at]).args(more).env("BOX_BLOOD", "/nowhere/blood").output().expect("to run box")
+        };
+        let listed = contracts(&[]);
+        let approved = digest(&listed);
+        let right = format!(
+            "pages.blood\n  pages.count, line 4\n      pub fn count(rows: u64, size: u64) -> u64\n      requires size > 0\n      ensures {{ n => n >= rows / size }}\n      digest {approved}\n1 of 4 functions states a contract.\n"
+        );
+        assert_eq!((text(&listed.stdout), text(&listed.stderr), listed.status.code()), (right, String::new(), Some(0)));
+
+        let rules =
+            |rules: Value| std::fs::write(&approvals, json!({"format": "approved-rules-1", "tool": "box", "rules": rules}).to_string()).expect("to write");
+        let file = approvals.to_string_lossy().into_owned();
+        let with = ["--approved", file.as_str()];
+        let about = |ended: &std::process::Output| {
+            text(&ended.stdout).lines().filter(|line| line.starts_with("The contract of ")).map(str::to_string).collect::<Vec<_>>()
+        };
+        // The contract is the one that was approved. One of a file that Box doesn't read fails nothing, and Box says that it wasn't compared.
+        rules(json!([{"file": "pages.blood", "function": "pages.count", "digest": approved}, {"file": "pages_tests.blood", "function": "t", "digest": "d"}]));
+        let held = contracts(&with);
+        let said = [
+            "The contract of `pages.count` in pages.blood is the one that was approved.",
+            "The contract of `t` in pages_tests.blood wasn't compared, because its file is no part of what Box read of this package.",
+        ];
+        assert_eq!((about(&held), held.status.code()), (said.map(str::to_string).to_vec(), Some(0)));
+        // `box check` says the same beside the verdicts, which give this package the status 1 by themselves.
+        let checked = run(&["check", &at, with[0], with[1]], "pages", "0.0.24");
+        assert_eq!((about(&checked), checked.status.code()), (said.map(str::to_string).to_vec(), Some(1)));
+
+        // Somebody takes the `ensures` out, and with it the check that Blood makes of it while the program runs.
+        let source = std::fs::read_to_string(folder.join("pages.blood")).expect("the source");
+        std::fs::write(folder.join("pages.blood"), source.replace("    ensures { n => n >= rows / size }\n", "")).expect("to write");
+        rules(
+            json!([{"file": "pages.blood", "function": "pages.count", "digest": approved}, {"file": "pages.blood", "function": "pages.gone", "digest": "d"}]),
+        );
+        let changed = contracts(&with);
+        let said = [
+            "The contract of `pages.count` in pages.blood isn't the one that was approved.",
+            "The contract of `pages.gone` in pages.blood was approved and is gone.",
+        ];
+        assert_eq!((about(&changed), changed.status.code()), (said.map(str::to_string).to_vec(), Some(1)));
+
+        // A file that is something else is no answer.
+        std::fs::write(&approvals, "{\"format\": \"approved-rules-1\", \"tool\": \"rox\", \"rules\": []}").expect("to write");
+        let other = contracts(&with);
+        assert_eq!((text(&other.stderr).as_str(), other.status.code()), ("box: box-approvals.json has no rules that were approved for `box`.\n", Some(2)));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn it_says_which_blood_is_here() {
+        let ended = run(&["setup"], "pages", "0.0.24");
+        let right = concat!("box ", env!("CARGO_PKG_VERSION"), "\nblood 0.0.24 (store vintage #e480e909), which is a version that this Box was tried with\n");
+        assert_eq!((text(&ended.stdout).as_str(), text(&ended.stderr).as_str(), ended.status.code()), (right, "", Some(0)));
+        // Without Blood, it says what is missing.
+        let ended = Command::new(env!("CARGO_BIN_EXE_box")).arg("setup").env("BOX_BLOOD", "/nowhere/blood").output().expect("to run box");
+        assert_eq!(ended.status.code(), Some(2));
+        assert!(text(&ended.stderr).starts_with("box: Box can't run `/nowhere/blood`: "), "{}", text(&ended.stderr));
+        assert_eq!(run(&["setup", "more"], "pages", "0.0.24").status.code(), Some(2));
+    }
+
+    #[test]
+    fn an_option_that_it_does_not_know_is_refused() {
+        let folder = samples().join("pages").to_string_lossy().into_owned();
+        for words in
+            [vec!["check", &folder, "--fast"], vec!["contracts", &folder, "--json"], vec!["check", &folder, "--approved"], vec!["check", &folder, &folder]]
+        {
+            let ended = run(&words, "pages", "0.0.24");
+            assert_eq!((ended.status.code(), text(&ended.stdout)), (Some(2), String::new()), "{words:?}: {}", text(&ended.stderr));
         }
     }
 

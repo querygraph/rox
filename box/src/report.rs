@@ -46,6 +46,8 @@ pub struct Clause {
     pub said: String,
     /// Where its word begins in the text that it was read from.
     pub at: usize,
+    /// Where it ends there: before the next clause or the body, or after the `}` that closes it.
+    pub end: usize,
 }
 
 impl Clause {
@@ -64,7 +66,7 @@ pub fn clauses(text: &str, at: usize) -> Vec<Clause> {
     let (mut depth, mut clause, mut start, mut from) = (0i64, "", at, at);
     let close = |found: &mut Vec<Clause>, clause: &str, start: usize, end: usize| {
         if clause == "requires" || clause == "ensures" {
-            found.push(Clause { said: format!("{clause} {}", joined(&text[start..end])), at: start - clause.len() });
+            found.push(Clause { said: format!("{clause} {}", joined(&text[start..end])), at: start - clause.len(), end });
         }
     };
     while let Some(m) = pattern.find_at(text, from) {
@@ -303,6 +305,60 @@ fn tests(blood: &dyn Blood) -> Result<Value, Stop> {
     Ok(Value::Object(all))
 }
 
+/// What Python's `for` goes through in a value of an answer, if it is something that the registry's checker can go on with:
+/// the items of a list, and nothing for an empty object or an empty text. With anything else the checker stops without a report.
+fn each_of(value: &Value) -> Option<Vec<&Value>> {
+    match value {
+        Value::Array(all) => Some(all.iter().collect()),
+        Value::Object(all) if all.is_empty() => Some(vec![]),
+        Value::String(text) if text.is_empty() => Some(vec![]),
+        _ => None,
+    }
+}
+
+/// Whether Python calls a value of an answer equal to a count. For Python, `true` is 1 and `false` is 0, and `2.0` is 2.
+fn equals(value: &Value, count: u64) -> bool {
+    match value {
+        Value::Bool(yes) => u64::from(*yes) == count,
+        Value::Number(number) => number.as_u64().map_or_else(|| number.as_f64() == Some(count as f64), |whole| whole == count),
+        _ => false,
+    }
+}
+
+/// Refuses an answer of Blood's prover whose own counts don't agree with its list of checks, for the package and for each
+/// function. Beside the list, Blood says how many checks it proved and how many stay in the program. A list that was cut
+/// short must not make a function look proved. The registry's checker has the same rule, and this follows it.
+fn whole(profile: &Value) -> Result<(), Stop> {
+    let strange = |what: &str| Unavailable(format!("Blood's prover answers in a form that this Box doesn't know ({what})."));
+    let mut named: Vec<(&str, &Value)> = vec![("the package", profile)];
+    for def in profile["defs"].as_array().into_iter().flatten() {
+        let name = def.as_object().and_then(|def| def.get("name")).and_then(Value::as_str);
+        named.push((name.ok_or_else(|| strange("a function without a name"))?, def));
+    }
+    for (name, of) in named {
+        // For the package these are its functions, and for a function it is the function itself.
+        let parts = match of.get("defs") {
+            Some(list) => each_of(list).ok_or_else(|| strange("something else than a list of functions"))?,
+            None => vec![of],
+        };
+        let (mut proved, mut left) = (0, 0);
+        for part in parts {
+            let sites = part.as_object().ok_or_else(|| strange("something else than a function"))?.get("sites");
+            for site in sites.map_or(Some(vec![]), each_of).ok_or_else(|| strange("something else than a list of checks"))? {
+                let is_proved = site.as_object().and_then(|site| site.get("proved")).ok_or_else(|| strange("a check that doesn't say whether it is proved"))?;
+                proved += u64::from(equals(is_proved, 1));
+                left += u64::from(equals(is_proved, 0));
+            }
+        }
+        // A count that is missing, or that Python takes for nothing, counts as 0.
+        let said = |key: &str, listed: u64| of.get(key).filter(|count| truthy(count)).map_or(listed == 0, |count| equals(count, listed));
+        if !(said("proved", proved) && said("checked", left)) {
+            return Err(Refused(format!("blood's own counts don't agree with its list of checks in {name}")).into());
+        }
+    }
+    Ok(())
+}
+
 /// Everything that one compiler can tell about a package: what a registry adds to a report beside where the package came from.
 pub fn look(blood: &dyn Blood, package: &Package) -> Result<Value, Stop> {
     good(blood, &["check"])?;
@@ -315,9 +371,14 @@ pub fn look(blood: &dyn Blood, package: &Package) -> Result<Value, Stop> {
     let tests = tests(blood)?;
     let words = ["profile", "--prove", "."];
     let (profile, _) = blood::answer(blood, &words, LIMIT).map_err(|silent| Unavailable(silent.said(&words)))?;
+    // An answer that Blood refused has only a number where the list of functions should be. Then there is no answer.
+    let has_list = profile.get("defs").is_some_and(Value::is_array);
     // Blood also says that it failed if a package has nothing to prove but does have a test. That is an answer, and no fault.
-    let is_ok = truthy(&profile["ok"]) || blood::had_nothing_to_prove(&profile);
-    let all = if profile.get("defs").is_some() { &profile["defs"] } else { &json!([]) };
+    let is_ok = has_list && (truthy(&profile["ok"]) || blood::had_nothing_to_prove(&profile));
+    if is_ok {
+        whole(&profile)?;
+    }
+    let all = if has_list { &profile["defs"] } else { &json!([]) };
     let all = Vec::<Def>::deserialize(all).map_err(|error| Unavailable(format!("Blood's prover answers in a form that this Box doesn't know ({error}).")))?;
     let defs: Vec<&Def> = all.iter().filter(|def| !is_test(&def.file) && !def.file.contains(".blood/")).collect();
     let sites: Vec<&blood::Site> = defs.iter().flat_map(|def| &def.sites).collect();

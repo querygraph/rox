@@ -1,0 +1,42 @@
+{
+  "format": "box-check-1",
+  "blood": "blood 0.0.24 (store vintage #e480e909)",
+  "sources": {
+    "package.blood": "f6ba44cc99e17fbaf0b0421810b30b4f355c56d228743f2fb81d88f033b41ac7",
+    "plain.blood": "36d04e45f2dc55c8b589838b77ec5a53a080238c0f04ad3a4e3f72bdaba9a9bf"
+  },
+  "said": null,
+  "verdicts": {
+    "format": "verdicts-1",
+    "tool": "box",
+    "unit": "plain 0.1.0",
+    "functions": [
+      {
+        "file": "plain.blood",
+        "function": "plain.same",
+        "line": 4,
+        "verdict": "partial",
+        "given": [],
+        "asked": [],
+        "why": [
+          {
+            "cause": "no check that Blood lists",
+            "message": "Blood lists no check in this function, so it had nothing to prove here. Blood lists checks of arithmetic and of bounds, and proves nothing else about the function or about what it calls.",
+            "file": "plain.blood",
+            "line": 4
+          }
+        ]
+      }
+    ]
+  },
+  "functions": [
+    {
+      "file": "plain.blood",
+      "function": "plain.same",
+      "sentence": "Blood lists no check in it",
+      "promise": null,
+      "stops": []
+    }
+  ],
+  "approvals": []
+}

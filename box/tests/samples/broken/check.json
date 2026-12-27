@@ -1,0 +1,42 @@
+{
+  "format": "box-check-1",
+  "blood": "blood 0.0.24 (store vintage #e480e909)",
+  "sources": {
+    "broken.blood": "ef163a98419661a9729cb730c25cae4cdb475a000f4564542c7262fc97a19851",
+    "package.blood": "718460dbdeb5c3da3c18c21063ba75f2a4caa22c5391701c20e708e756f36d0f"
+  },
+  "said": null,
+  "verdicts": {
+    "format": "verdicts-1",
+    "tool": "box",
+    "unit": "broken 0.1.0",
+    "functions": [
+      {
+        "file": "broken.blood",
+        "function": "broken.two",
+        "line": 2,
+        "verdict": "partial",
+        "given": [],
+        "asked": [],
+        "why": [
+          {
+            "cause": "no check that Blood lists",
+            "message": "Blood lists no check in this function, so it had nothing to prove here. Blood lists checks of arithmetic and of bounds, and proves nothing else about the function or about what it calls.",
+            "file": "broken.blood",
+            "line": 2
+          }
+        ]
+      }
+    ]
+  },
+  "functions": [
+    {
+      "file": "broken.blood",
+      "function": "broken.two",
+      "sentence": "Blood lists no check in it",
+      "promise": null,
+      "stops": []
+    }
+  ],
+  "approvals": []
+}

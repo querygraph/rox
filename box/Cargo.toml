@@ -13,7 +13,7 @@ name = "box"
 path = "src/main.rs"
 
 [dependencies]
-grotto-verdicts = { git = "https://github.com/querygraph/grotto", rev = "7a9b35fdb16b446a572df88a4da395751e292993" }
+grotto-verdicts = { git = "https://github.com/querygraph/grotto", rev = "2559c7e3cfde195b91403f962e5554646ebf687d" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

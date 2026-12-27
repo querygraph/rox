@@ -1,0 +1,105 @@
+{
+  "format": "box-check-1",
+  "blood": "blood 0.0.24 (store vintage #e480e909)",
+  "sources": {
+    "package.blood": "43ec366ebcd70aea4fdcf8596b9dd2ff07926eda0d80a1caf83e9521fcad04fa",
+    "pick.blood": "fd4f99709076c9b680c68f7e5c04347863092939aa837a6a486f6e38f8972d51"
+  },
+  "said": null,
+  "verdicts": {
+    "format": "verdicts-1",
+    "tool": "box",
+    "unit": "pick 0.1.0",
+    "functions": [
+      {
+        "file": "pick.blood",
+        "function": "pick.first_or",
+        "line": 3,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a function with type parameters, which Blood's prover skips",
+            "message": "Blood's prover skips a function with type parameters, so it says nothing about the checks in this one.",
+            "file": "pick.blood",
+            "line": 3
+          }
+        ]
+      },
+      {
+        "file": "pick.blood",
+        "function": "pick.same",
+        "line": 5,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a function with type parameters, which Blood's prover skips",
+            "message": "Blood's prover skips a function with type parameters, so it says nothing about the checks in this one.",
+            "file": "pick.blood",
+            "line": 5
+          }
+        ]
+      },
+      {
+        "file": "pick.blood",
+        "function": "pick.third",
+        "line": 7,
+        "verdict": "open",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "the check of a read at an index stays in the program",
+            "message": "Blood didn't prove that the check of a read at an index at line 7, column 45 can't fail. The check stays in the program and stops it there if it fails.",
+            "file": "pick.blood",
+            "line": 7
+          }
+        ]
+      }
+    ]
+  },
+  "functions": [
+    {
+      "file": "pick.blood",
+      "function": "pick.first_or",
+      "sentence": "Blood's prover skips a function with type parameters",
+      "promise": null,
+      "stops": []
+    },
+    {
+      "file": "pick.blood",
+      "function": "pick.same",
+      "sentence": "Blood's prover skips a function with type parameters",
+      "promise": null,
+      "stops": []
+    },
+    {
+      "file": "pick.blood",
+      "function": "pick.third",
+      "sentence": "Blood didn't prove its 1 check, which can stop the program",
+      "promise": null,
+      "stops": [
+        0
+      ]
+    }
+  ],
+  "approvals": []
+}

@@ -188,6 +188,8 @@ pub struct Declared {
     pub bytes: (usize, usize),
     /// Where its name is, in bytes.
     pub name_bytes: (usize, usize),
+    /// Where its head ends, in bytes: at the `{` of its body, or where it ends if it has none.
+    pub head_end: usize,
     /// `pub`, `priv`, or nothing if it says neither.
     pub visibility: String,
     /// Whether it has type parameters.
@@ -322,6 +324,7 @@ fn function(source: &str, all: &[Token], at: usize, namespace: &str, inside: Opt
         line: line_at(source, all[at].at),
         bytes: (before.map_or(all[at].at, |token| token.at), end),
         name_bytes,
+        head_end: body.map_or(end, |open| all[open].at),
         visibility: before.map_or("", |token| token.text).to_string(),
         is_generic,
         has_body: body.is_some(),
@@ -414,6 +417,9 @@ mod tests {
         let count = &found[0];
         assert_eq!(&source[count.bytes.0..count.bytes.1], &source[source.find("pub fn").unwrap()..source.find("\n\nfn twice").unwrap()]);
         assert_eq!(&source[count.name_bytes.0..count.name_bytes.1], "count");
+        // The head runs up to the body, with the clauses in it.
+        assert!(source[count.bytes.0..count.head_end].ends_with("ensures { n => n >= rows / size }\n") && source[count.head_end..].starts_with("{\n    rows"));
+        assert_eq!(&source[found[1].bytes.0..found[1].head_end], "fn twice(n: u64) -> u64 ");
         assert_eq!((count.visibility.as_str(), count.is_generic, count.has_body, &count.inside), ("pub", false, true, &None));
         assert_eq!((found[1].visibility.as_str(), found[1].last()), ("", "twice"));
         assert_eq!(&source[found[1].bytes.0..found[1].bytes.1], "fn twice(n: u64) -> u64 { n + n }");

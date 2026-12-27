@@ -102,10 +102,11 @@ dependencies = [
 [[package]]
 name = "grotto-verdicts"
 version = "0.1.0"
-source = "git+https://github.com/querygraph/grotto?rev=7a9b35fdb16b446a572df88a4da395751e292993#7a9b35fdb16b446a572df88a4da395751e292993"
+source = "git+https://github.com/querygraph/grotto?rev=2559c7e3cfde195b91403f962e5554646ebf687d#2559c7e3cfde195b91403f962e5554646ebf687d"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

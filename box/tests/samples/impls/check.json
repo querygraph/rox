@@ -1,0 +1,77 @@
+{
+  "format": "box-check-1",
+  "blood": "blood 0.0.24 (store vintage #e480e909)",
+  "sources": {
+    "impls.blood": "3229a365c60494f7198b6ae9c559b72d57aa2642733a1c47e7142246cd833ef7",
+    "package.blood": "2deb5edfb274534a042826ae32f4172b11ef2b064c56484fcdb5451e8790bfaa"
+  },
+  "said": null,
+  "verdicts": {
+    "format": "verdicts-1",
+    "tool": "box",
+    "unit": "impls 0.1.0",
+    "functions": [
+      {
+        "file": "impls.blood",
+        "function": "impls.Row.weight",
+        "line": 8,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a function inside an `impl`, which Blood's prover doesn't list",
+            "message": "Blood's prover lists no function inside `impl Heavy for Row`, so it says nothing about the checks in this one.",
+            "file": "impls.blood",
+            "line": 8
+          }
+        ]
+      },
+      {
+        "file": "impls.blood",
+        "function": "impls.plain",
+        "line": 11,
+        "verdict": "open",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "the check of an addition stays in the program",
+            "message": "Blood didn't prove that the check of an addition at line 11, column 31 can't fail. The check stays in the program and stops it there if it fails.",
+            "file": "impls.blood",
+            "line": 11
+          }
+        ]
+      }
+    ]
+  },
+  "functions": [
+    {
+      "file": "impls.blood",
+      "function": "impls.Row.weight",
+      "sentence": "Blood's prover reads no function inside an `impl`",
+      "promise": null,
+      "stops": []
+    },
+    {
+      "file": "impls.blood",
+      "function": "impls.plain",
+      "sentence": "Blood didn't prove its 1 check, which can stop the program",
+      "promise": null,
+      "stops": [
+        0
+      ]
+    }
+  ],
+  "approvals": []
+}

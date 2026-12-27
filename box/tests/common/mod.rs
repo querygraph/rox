@@ -51,6 +51,20 @@ pub fn run(words: &[&str], sample: &str, version: &str) -> std::process::Output 
     program.output().expect("to run box")
 }
 
+/// A copy of a sample's Blood files in a new folder, for a test that changes them. Whoever asks for it removes it.
+pub fn copy_of(sample: &str, name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("box-test-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    for entry in std::fs::read_dir(samples().join(sample)).expect("the sample") {
+        let path = entry.expect("an entry").path();
+        if path.extension().is_some_and(|ending| ending == "blood") {
+            std::fs::copy(&path, folder.join(path.file_name().expect("a name"))).expect("to copy");
+        }
+    }
+    folder
+}
+
 pub fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
