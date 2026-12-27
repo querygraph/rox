@@ -219,8 +219,8 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     let of_file = !is_other && path.extension().is_some_and(|e| e == "rs");
     let shown: Vec<&Verdict> = report.functions.iter().filter(|v| !of_file || v.file == only).collect();
     if options.command == "verdicts" {
-        let found = verdicts::listed(&of.unit, &|file| of.from_home(file), &shown, &report).map_err(Unavailable)?;
-        say(serde_json::to_string_pretty(&found).map_err(|error| Unavailable(error.to_string()))?);
+        let found = verdicts::listed(&of.unit, &of.from_home(""), &shown, &report).map_err(Unavailable)?;
+        say(found.write().trim_end());
         if let Some(why) = late {
             return Err(Unavailable(why));
         }

@@ -1,6 +1,7 @@
 //! What Rox gives other programs as `verdicts-1`, and that the editor says the same of each function.
 
 use crate::{Folder, yes};
+use grotto_verdicts::{By, Verdicts};
 use rox::check::{check, unanswered};
 use rox::examples::{Example, Tested};
 use rox::krate::{Crate, find};
@@ -9,10 +10,8 @@ use rox::report::{Place, Reason, Report, RuleVerdict, Verdict};
 use rox::rules::sha256;
 use rox::verdicts::{listed, sentence, verdict};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-const FIVE: [&str; 5] = ["proved", "partial", "refuted", "open", "unknown"];
 /// What the editor's tests read too: a report, and what Rox makes of it.
 const KEPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/verdicts.json");
 const FILES: [(&str, &str); 2] = [("a.rs", "fn f() {}"), ("b.rs", "fn g() {}")];
@@ -21,77 +20,11 @@ fn list(of: &Value) -> Vec<Value> {
     of.as_array().cloned().unwrap_or_default()
 }
 
-fn portable(file: &str) -> bool {
-    let drive = file.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && file.as_bytes().get(1) == Some(&b':');
-    !(file.starts_with(['/', '\\']) || drive || file.contains('\\') || file.split('/').any(|part| part == ".."))
-}
-
-/// Reads a report as `editors/core/test/verdicts-1.ts` does, and refuses what that refuses.
-fn read(report: &Value) -> Result<Vec<Value>, String> {
-    let named = |name: &Value| name.as_str().is_some_and(|name| !name.is_empty());
-    let is_one = report["format"] == "verdicts-1" && named(&report["tool"]) && report.get("unit").is_none_or(named);
-    let functions = report["functions"].as_array().filter(|_| is_one).ok_or("This is something else.")?;
-    let mut seen = BTreeSet::new();
-    for each in functions {
-        let wrong = |what: &str| format!("{} {}: {what}.", each["file"], each["function"]);
-        let (given, asked, why) = (list(&each["given"]), list(&each["asked"]), list(&each["why"]));
-        let is_place = |at: &Value| at["file"].as_str().is_some_and(portable) && at["line"].as_u64().is_some_and(|line| line > 0);
-        if !(is_place(each) && why.iter().all(is_place)) {
-            return Err(wrong("a place that means nothing elsewhere"));
-        }
-        if !std::iter::once(&each["verdict"]).chain(asked.iter().map(|rule| &rule["verdict"])).all(|v| v.as_str().is_some_and(|v| FIVE.contains(&v))) {
-            return Err(wrong("an unknown verdict"));
-        }
-        let texts = given.iter().chain(asked.iter().map(|rule| &rule["text"])).chain(why.iter().flat_map(|each| [&each["cause"], &each["message"]]));
-        if !texts.chain(why.iter().filter_map(|each| each.get("waitsFor"))).all(named) {
-            return Err(wrong("an empty text"));
-        }
-        let proved = each["verdict"] == "proved";
-        if proved && (!why.is_empty() || asked.iter().any(|rule| rule["verdict"] != "proved")) {
-            return Err(wrong("proved, and also not"));
-        }
-        if !proved && why.is_empty() {
-            return Err(wrong("no reason"));
-        }
-        if !seen.insert((each["file"].to_string(), each["function"].to_string())) {
-            return Err(wrong("two verdicts"));
-        }
-    }
-    Ok(functions.clone())
-}
-
-/// The functions without a verdict, by cause or by what they wait for: the most first, and then by the text.
-fn waits(functions: &[Value], by: &str) -> Vec<(String, usize)> {
-    let mut counts = BTreeMap::<String, usize>::new();
-    for each in functions.iter().filter(|each| each["verdict"] == "unknown") {
-        let whats: BTreeSet<String> = list(&each["why"]).iter().filter_map(|why| why[by].as_str().map(str::to_string)).collect();
-        whats.into_iter().for_each(|what| *counts.entry(what).or_default() += 1);
-    }
-    let mut all: Vec<_> = counts.into_iter().collect();
-    all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    all
-}
-
-#[test]
-fn this_reader_reads_the_shared_cases_as_they_say() {
-    let all: Value = serde_json::from_str(include_str!("../../../editors/core/test/cases/verdicts-1.json")).unwrap();
-    let cases = all["cases"].as_array().unwrap();
-    assert!(cases.len() > 10);
-    for case in cases {
-        let mut report = json!({"format": case.get("format").unwrap_or(&json!("verdicts-1")), "tool": "t", "functions": case["functions"]});
-        if let Some(unit) = case.get("unit") {
-            report["unit"] = unit.clone();
-        }
-        let why = &case["why"];
-        if case["refused"] == true {
-            assert!(read(&report).is_err(), "{why}");
-            continue;
-        }
-        let functions = read(&report).unwrap_or_else(|wrong| panic!("{why}: {wrong}"));
-        let counted = |by: &str| json!(waits(&functions, by));
-        assert_eq!(counted("cause"), case["waits"], "{why}");
-        assert_eq!(counted("waitsFor"), *case.get("waitsFor").unwrap_or(&json!([])), "{why}");
-    }
+/// What Rox wrote, read again as any program reads it: each function as JSON.
+fn read(said: &Verdicts) -> Vec<Value> {
+    let again = Verdicts::read(&said.write()).unwrap();
+    assert_eq!(&again, said);
+    list(&serde_json::to_value(&again).unwrap()["functions"])
 }
 
 fn function(id: &str, line: usize) -> Verdict {
@@ -170,11 +103,6 @@ fn report() -> Report {
     report
 }
 
-/// A file from the folder of the package, where the crate's own folder is `src`.
-fn named(file: &str) -> String {
-    format!("src/{file}")
-}
-
 #[test]
 fn each_answer_has_its_verdict() {
     for (function, expected) in answers() {
@@ -186,10 +114,11 @@ fn each_answer_has_its_verdict() {
 fn what_rox_writes_is_read() {
     let report = report();
     let shown: Vec<&Verdict> = report.functions.iter().collect();
-    let said = listed("small 1.0", &named, &shown, &report).unwrap();
-    let functions = read(&said).unwrap();
-    assert_eq!((said["tool"].as_str(), said["unit"].as_str(), functions.len()), (Some("rox"), Some("small 1.0"), shown.len()));
-    assert!(listed("", &named, &shown, &report).unwrap().get("unit").is_none());
+    // The crate's own folder is `src` in its package.
+    let said = listed("small 1.0", "src", &shown, &report).unwrap();
+    let functions = read(&said);
+    assert_eq!((said.tool.as_str(), said.unit.as_deref(), functions.len()), ("rox", Some("small 1.0"), shown.len()));
+    assert!(listed("", "src", &shown, &report).unwrap().unit.is_none());
     let of = |id: &str| functions.iter().find(|each| each["function"] == id).unwrap().clone();
     // A file has the name that other programs know it by, and a function the one that the function list has.
     assert_eq!((&of("plain")["file"], &of("plain")["line"], &of("asks")["line"]), (&json!("src/a.rs"), &json!(1), &json!(3)));
@@ -229,8 +158,8 @@ fn what_rox_writes_is_read() {
         .collect();
     assert_eq!(of("stuck")["why"], json!(waiting));
     // So do the others without a verdict that have no reason of their own.
-    assert_eq!(waits(&functions, "waitsFor"), [("large 2.1".to_string(), 4), ("other 0.3.0".to_string(), 4)]);
-    assert_eq!(waits(&functions, "cause")[0], (cause.to_string(), 4));
+    assert_eq!(said.waits(By::WaitsFor), [("large 2.1".to_string(), 4), ("other 0.3.0".to_string(), 4)]);
+    assert_eq!(said.waits(By::Cause)[0], (cause.to_string(), 4));
     assert_eq!(
         of("unsure_end")["why"],
         json!([{"cause": "ends isn't confirmed", "message": "Rox couldn't find out whether it ends", "file": "src/a.rs", "line": 10}])
@@ -247,7 +176,7 @@ fn a_function_that_is_not_proved_always_has_a_reason() {
     let mut report = report();
     report.refused = vec![];
     let shown: Vec<&Verdict> = report.functions.iter().collect();
-    let functions = read(&listed("", &named, &shown, &report).unwrap()).unwrap();
+    let functions = read(&listed("", "src", &shown, &report).unwrap());
     let of = |id: &str| functions.iter().find(|each| each["function"] == id).unwrap().clone();
     assert_eq!(
         of("silent")["why"],
@@ -275,7 +204,7 @@ fn a_place_means_the_same_elsewhere() {
     report.refused = vec![Place { file: "/rattle/core/num.rs".to_string(), line: 7, message: "Rattle can't read this".to_string() }];
     report.functions[11].example.as_mut().unwrap().line = 0;
     let shown: Vec<&Verdict> = report.functions.iter().collect();
-    let functions = read(&listed("", &named, &shown, &report).unwrap()).unwrap();
+    let functions = read(&listed("", "src", &shown, &report).unwrap());
     let of = |id: &str| functions.iter().find(|each| each["function"] == id).unwrap().clone();
     assert_eq!(of("stuck")["why"], json!([{"cause": "Rattle can't read this", "message": "Rattle can't read this", "file": "src/a.rs", "line": 25}]));
     assert_eq!((&of("shown")["why"][1]["file"], &of("shown")["why"][1]["line"]), (&json!("src/a.rs"), &json!(12)));
@@ -287,7 +216,7 @@ fn a_place_means_the_same_elsewhere() {
     let outside = Crate { folder: "/work/small".into(), home: "/work/small".into(), ..Crate::default() };
     report.functions[0].file = "../other.rs".to_string();
     let shown: Vec<&Verdict> = report.functions.iter().collect();
-    let refusal = listed("", &|file| outside.from_home(file), &shown, &report).unwrap_err();
+    let refusal = listed("", &outside.from_home(""), &shown, &report).unwrap_err();
     assert!(refusal.starts_with("../other.rs lies outside the folder of its package"), "{refusal}");
 }
 
@@ -301,26 +230,26 @@ fn a_crate_has_its_name_and_its_files_from_its_package() {
     folder.write("extra.rs", "pub fn c() {}\n");
     let of = Arc::new(find(&folder.0, &Default::default()).unwrap());
     let build = |crates: &Crates| Ok(crates.keys().map(|name| (name.clone(), yes())).collect());
-    let named = |file: &str| of.from_home(file);
     let places = |report: &rox::report::Report| {
-        let said = listed(&of.unit, &named, &report.functions.iter().collect::<Vec<_>>(), report).unwrap();
-        let functions = read(&said).unwrap();
+        let said = listed(&of.unit, &of.from_home(""), &report.functions.iter().collect::<Vec<_>>(), report).unwrap();
+        let functions = read(&said);
         let each = |f: &Value| format!("{} {} {}", f["file"].as_str().unwrap(), f["function"].as_str().unwrap(), f["verdict"].as_str().unwrap());
-        (said["unit"].clone(), functions.iter().map(each).collect::<Vec<_>>(), functions)
+        let found = functions.iter().map(each).collect::<Vec<_>>();
+        (said, found, functions)
     };
-    let (unit, mut found, _) = places(&check(of.clone(), &build, false, false).unwrap());
+    let (said, mut found, _) = places(&check(of.clone(), &build, false, false).unwrap());
     found.sort();
     assert_eq!(
-        (unit, found),
-        (json!("small 1.2.0"), vec!["extra.rs c proved".to_string(), "src/level.rs b proved".to_string(), "src/lib.rs a proved".to_string()])
+        (said.unit.as_deref(), found),
+        (Some("small 1.2.0"), vec!["extra.rs c proved".to_string(), "src/level.rs b proved".to_string(), "src/lib.rs a proved".to_string()])
     );
     // If Rattle takes too long for it, each function is still listed, and says so.
-    let (_, mut found, functions) = places(&unanswered(of.clone(), &late()));
+    let (said, mut found, functions) = places(&unanswered(of.clone(), &late()));
     found.sort();
     assert_eq!(found, ["extra.rs c unknown", "src/level.rs b unknown", "src/lib.rs a unknown"]);
     let cause = "Rattle needs too long for one step of the crate";
     assert_eq!(functions[0]["why"], json!([{"cause": cause, "message": late(), "file": "src/lib.rs", "line": 1}]));
-    assert_eq!(waits(&functions, "cause"), [(cause.to_string(), 3)]);
+    assert_eq!(said.waits(By::Cause), [(cause.to_string(), 3)]);
 }
 
 #[test]
@@ -334,7 +263,7 @@ fn the_editor_gets_the_same_to_compare() {
     let files: Map<String, Value> = FILES.iter().map(|(name, text)| (name.to_string(), json!(text))).collect();
     let about = "A report of `rox check --json` with its files, and what Rox says of it: a line for each function, and `verdicts-1`. \
                  tests/all/verdicts.rs writes this, and editors/vscode/test holds the editor to it.";
-    let verdicts = listed("small 1.0", &named, &shown, &report).unwrap();
+    let verdicts = serde_json::to_value(listed("small 1.0", "src", &shown, &report).unwrap()).unwrap();
     let now =
         serde_json::to_string_pretty(&json!({"about": about, "files": files, "report": kept, "sentences": sentences, "verdicts": verdicts})).unwrap() + "\n";
     if std::env::var_os("ROX_KEEP").is_some() {

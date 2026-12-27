@@ -100,10 +100,19 @@ dependencies = [
 [[package]]
 name = "grotto-prover"
 version = "0.1.0"
-source = "git+https://github.com/querygraph/grotto?rev=f25b105dffc3bfc989da8ccabe5c7e3da21f8519#f25b105dffc3bfc989da8ccabe5c7e3da21f8519"
+source = "git+https://github.com/querygraph/grotto?rev=7a9b35fdb16b446a572df88a4da395751e292993#7a9b35fdb16b446a572df88a4da395751e292993"
 dependencies = [
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "grotto-verdicts"
+version = "0.1.0"
+source = "git+https://github.com/querygraph/grotto?rev=7a9b35fdb16b446a572df88a4da395751e292993#7a9b35fdb16b446a572df88a4da395751e292993"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -192,6 +201,7 @@ name = "rox"
 version = "0.2.1"
 dependencies = [
  "grotto-prover",
+ "grotto-verdicts",
  "regex",
  "serde",
  "serde_json",
