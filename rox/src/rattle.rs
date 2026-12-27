@@ -454,6 +454,13 @@ pub fn unique() -> String {
     sha256(format!("{bytes:?}{read:?}{now}{}", std::process::id()).as_bytes())[..32].to_string()
 }
 
+/// Those that get less time for a step, and no turn alone after one that was late, and how many seconds that is.
+/// One that is only used was proved before, and is proved again only because the container no longer has it. So it gets all the time.
+pub fn hurried(tops: &BTreeMap<String, Arc<Place>>) -> (Vec<&str>, u32) {
+    let quick = || tops.values().filter(|p| p.package.quick > 0);
+    (quick().map(|p| p.hash.as_str()).collect(), quick().map(|p| p.package.quick).min().unwrap_or(0))
+}
+
 /// What to unpack in the container for these crates: their files, and the script that proves them.
 fn packed(made: &Made, tops: &BTreeMap<String, Arc<Place>>, mark: &str, jobs: u64) -> Result<Vec<u8>, Unavailable> {
     let mut archive = tar::Builder::new(vec![]);
@@ -468,9 +475,7 @@ fn packed(made: &Made, tops: &BTreeMap<String, Arc<Place>>, mark: &str, jobs: u6
             add(&format!("{}/{path}", place.hash), &content)?;
         }
     }
-    // Those that get less time for a step, and no turn alone after one that was late.
-    let quick: Vec<&str> = made.values().filter(|p| p.package.quick > 0).map(|p| p.hash.as_str()).collect();
-    let shorter = made.values().map(|p| p.package.quick).filter(|q| *q > 0).min().unwrap_or(0);
+    let (quick, shorter) = hurried(tops);
     let mut lines = format!(
         "mark={mark}\njobs={jobs}\nquick=' {} '\nLATE='{LATE}'\nend=$(($(date +%s) + {} - 30))\ncd /rattle/new/$mark && mkdir -p /rattle/work\n",
         quick.join(" "),

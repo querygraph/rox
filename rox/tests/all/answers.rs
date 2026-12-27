@@ -4,7 +4,7 @@ use crate::{Folder, no, problem, with_goal, yes};
 use rox::approvals::compare;
 use rox::krate::find;
 use rox::memory::{ANSWERS, remembered};
-use rox::rattle::{Crates, Package, Place, Verdict, place, problems};
+use rox::rattle::{Crates, Package, Place, Verdict, hurried, place, problems};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -92,6 +92,20 @@ fn what_is_remembered() {
     assert_eq!(asked(&[("x", after(4), "1"), ("x", yes(), "1")]).1.len(), 2, "but it is, if it may take longer now");
 }
 
+/// A crate that is only used was proved before, maybe in more time than a first try gets. The container may have lost it since.
+#[test]
+fn only_what_is_asked_about_is_hurried() {
+    let low = Arc::new(Package { quick: 60, ..package("fn low() {}") });
+    let mine = Arc::new(Package { quick: 60, uses: [("low".to_string(), low.clone())].into(), ..package("fn a() {}") });
+    let mut made = Default::default();
+    let mut tops = [("mine".to_string(), place("mine", &mine, &mut made).unwrap())].into();
+    assert_eq!(made.len(), 2);
+    assert_eq!(hurried(&tops), (vec![tops["mine"].hash.as_str()], 60));
+    tops = [("low".to_string(), place("low", &low, &mut made).unwrap())].into();
+    assert_eq!(hurried(&tops), (vec![tops["low"].hash.as_str()], 60));
+    assert_eq!(hurried(&Default::default()), (vec![], 0));
+}
+
 /// Answers were once kept under the text of all of `rattle.rs`. Those still count, under the text that it had then.
 #[test]
 fn an_answer_from_before_is_found() {
@@ -107,7 +121,7 @@ fn an_answer_from_before_is_found() {
 /// A change to `rattle.rs` no longer drops the answers, so someone has to say whether it should.
 #[test]
 fn a_change_to_the_reader_is_looked_at() {
-    const SEEN: (u32, &str) = (1, "8bcede05ea4908539622141d35e9f66e2e14c4cf37610a1eb43d15c650cd0652");
+    const SEEN: (u32, &str) = (1, "8f9426cb9f38d208b448d5dc83a7a16d344e6c9fbfc77869e8b94fb8a5d9d0df");
     let now = rox::rules::sha256(include_str!("../../src/rattle.rs").as_bytes());
     let why = "rattle.rs changed. If Rox now reads Rattle's reply in another way, or keeps something else of it, raise ANSWERS in memory.rs. \
                What Rox sends to Rattle needs nothing: it is part of the name of each answer. Then put the number and this hash here.";
