@@ -4,7 +4,7 @@ use crate::{Folder, no, panics, problem, safe, yes};
 use rox::cargo::uses_others;
 use rox::check::{check, digests};
 use rox::file::outline;
-use rox::krate::{Crate, Visible, find, named};
+use rox::krate::{Crate, Visible, find, find_own, lists, named};
 use rox::rattle::{Crates, place};
 use rox::source::get;
 use serde_json::json;
@@ -267,6 +267,46 @@ fn a_report_lists_the_crates_below() {
     let all = found.closure();
     assert_eq!(uses(named(&all, "middle", |c| &c.name).unwrap()), json!([low]), "only its own, and not the project's");
     assert_eq!(uses(named(&all, "low", |c| &c.name).unwrap()), json!([]));
+}
+
+/// A list of a file's functions is about the crate's own text, and an editor asks for it at every pause in typing. It names
+/// the files that a check reads, and it reads no crate from elsewhere.
+#[test]
+fn a_list_of_functions_leaves_the_crates_from_elsewhere_unread() {
+    let top = Folder::default();
+    let sum = "ab".repeat(32);
+    top.write("app/vendor/far/src/lib.rs", "pub fn a() {}");
+    top.write("app/vendor/far/Cargo.toml", "[package]\nname = \"far\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    top.write("app/vendor/far/.cargo-checksum.json", &format!("{{\"files\": {{}}, \"package\": \"{sum}\"}}"));
+    top.write("app/.cargo/config.toml", "[source.crates-io]\nreplace-with = \"here\"\n[source.here]\ndirectory = \"vendor\"\n");
+    package(&top, "low", "pub mod deep;\npub fn a() {}", "");
+    top.write("low/src/deep.rs", "pub fn d() {}");
+    package(&top, "middle", "pub fn a() {}", LOW);
+    let app = package(&top, "app", "mod part;\npub fn a() {}\npub fn b() { far::a(); middle::a() }", "far = \"0.1\"\nmiddle = { path = \"../middle\" }");
+    top.write("app/src/part.rs", "pub fn c() {}");
+    lock(&app);
+    let (whole, own) = (find(&app, &Default::default()).unwrap(), find_own(&app, &Default::default(), false).unwrap());
+    let listed = |found: &Crate| ["lib.rs", "part.rs"].map(|name| outline(found, name).unwrap());
+    assert_eq!(listed(&own), listed(&whole));
+    assert_eq!(listed(&own)[0]["functions"].as_array().unwrap().len(), 2);
+    let texts = |found: &Crate| found.texts().cloned().collect::<Vec<_>>();
+    assert_eq!(texts(&own), texts(&whole), "a check reads other files than the list names");
+    let names: Vec<String> = texts(&own).into_iter().map(|(name, _)| name).collect();
+    for name in ["lib.rs", "part.rs", "../Cargo.toml", "../Cargo.lock", "../../middle/src/lib.rs", "../../low/Cargo.toml", "../../low/src/deep.rs"] {
+        assert!(names.iter().any(|n| n == name), "{name} isn't in {names:?}");
+    }
+    assert!(!names.iter().any(|n| n.contains("far")), "{names:?}");
+    let files_of_far = |found: &Crate| named(&found.closure(), "far", |c| &c.name).unwrap().files.len();
+    assert_eq!((files_of_far(&whole), files_of_far(&own)), (1, 0));
+    // An editor hands over the text of each file that the list named, by its whole path, and a check can tell if that list is old.
+    let folder = whole.folder.clone();
+    let mut shown: Visible = texts(&own).iter().map(|(name, text)| (folder.join(name).to_string_lossy().into_owned(), text.iter().collect())).collect();
+    assert!(lists(&shown, &whole));
+    let deep = shown.remove(&*folder.join("../../low/src/deep.rs").to_string_lossy()).expect("as the list named it");
+    assert!(!lists(&shown, &whole), "a file of the crate that wasn't listed");
+    shown.insert(folder.join("../../low/src/other.rs").to_string_lossy().into_owned(), deep);
+    assert!(!lists(&shown, &whole), "as many files, and another one");
+    assert!(!lists(&Visible::new(), &whole));
 }
 
 fn git(folder: &Path, words: &[&str]) {

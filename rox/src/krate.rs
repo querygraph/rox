@@ -286,6 +286,26 @@ pub fn find(path: &Path, visible: &Visible) -> Result<Crate, Unavailable> {
 
 /// The same, and `scripts` says to run the build scripts first.
 pub fn find_with(path: &Path, visible: &Visible, scripts: bool) -> Result<Crate, Unavailable> {
+    find_as(path, visible, scripts, true)
+}
+
+/// The same for a list of one file's functions, which is about the crate's own text. A crate from elsewhere is named and
+/// not read, so the list doesn't wait for it. The crate's own files and what is beside it are the same, so the list names
+/// the files that a check with the same `scripts` reads.
+pub fn find_own(path: &Path, visible: &Visible, scripts: bool) -> Result<Crate, Unavailable> {
+    find_as(path, visible, scripts, false)
+}
+
+/// Whether the texts that were handed over are of this crate's files and of what is beside it, each one and no other. An editor
+/// shows a verdict only while the files that it listed stay as they are, so an answer about other files is of no use to it.
+pub fn lists(visible: &Visible, of: &Crate) -> bool {
+    let listed: BTreeSet<String> = visible.keys().map(|full| relative(Path::new(full), &of.folder)).collect();
+    let has: BTreeSet<&String> = of.texts().map(|(name, _)| name).collect();
+    listed.len() == has.len() && has.iter().all(|name| listed.contains(*name))
+}
+
+/// `far` says to read the crates from elsewhere too.
+fn find_as(path: &Path, visible: &Visible, scripts: bool, far: bool) -> Result<Crate, Unavailable> {
     let mut path = resolve(path);
     if path.ends_with("Cargo.toml") {
         path.pop();
@@ -293,23 +313,23 @@ pub fn find_with(path: &Path, visible: &Visible, scripts: bool) -> Result<Crate,
     let root_in = |package: &Path| ["lib.rs", "main.rs"].map(|name| package.join("src").join(name)).into_iter().filter(|p| p.exists());
     if path.is_dir() {
         let Some(root) = root_in(&path).next() else { return Err(Unavailable(format!("{} has no src/lib.rs or src/main.rs.", path.display()))) };
-        return read(&root, Some(&path), visible, scripts);
+        return read(&root, Some(&path), visible, scripts, far);
     }
     let package = path.ancestors().skip(1).find(|p| p.join("Cargo.toml").exists());
     if let Some(package) = package
         && path.strip_prefix(package.join("src")).is_ok_and(|inside| !inside.starts_with("bin"))
     {
         for root in root_in(package) {
-            let found = read(&root, Some(package), visible, scripts)?;
+            let found = read(&root, Some(package), visible, scripts, far)?;
             if get(&found.files, &relative(&path, &found.folder)).is_some() {
                 return Ok(found);
             }
         }
     }
-    read(&path, package, visible, scripts)
+    read(&path, package, visible, scripts, far)
 }
 
-fn read(root: &Path, package: Option<&Path>, visible: &Visible, scripts: bool) -> Result<Crate, Unavailable> {
+fn read(root: &Path, package: Option<&Path>, visible: &Visible, scripts: bool, far: bool) -> Result<Crate, Unavailable> {
     let mut made = Crate { edition: "2024".to_string(), ..placed(root) };
     made.home = package.map_or_else(|| made.folder.clone(), Path::to_path_buf);
     if let Some(package) = package {
@@ -343,9 +363,9 @@ fn read(root: &Path, package: Option<&Path>, visible: &Visible, scripts: bool) -
                     beside(&mut made, &workspace.join(name), visible)?;
                 }
             }
-            let (mut others, read) = (vec![], read_all(&found, visible));
+            let (mut others, read) = (vec![], read_all(&found, visible, far));
             for (name, each) in &top.uses {
-                made.uses.push((name.clone(), used(*each, &found, &read, &mut others)?));
+                made.uses.push((name.clone(), used(*each, &found, &read, &mut others, far)?));
             }
             for (i, other) in &others {
                 if found[*i].near {
@@ -411,7 +431,8 @@ fn beside(made: &mut Crate, path: &Path, visible: &Visible) -> Result<String, Un
 }
 
 /// The files of each crate that the first one reaches, read at once on several threads, since no crate's files depend on another's.
-fn read_all(all: &[cargo::Found], visible: &Visible) -> Vec<Read> {
+/// Without `far`, only those of the crates in the project's own folders.
+fn read_all(all: &[cargo::Found], visible: &Visible, far: bool) -> Vec<Read> {
     let mut reached = vec![false; all.len()];
     let mut next: Vec<usize> = all.first().map(|top| top.uses.iter().map(|(_, i)| *i).collect()).unwrap_or_default();
     while let Some(i) = next.pop() {
@@ -430,7 +451,7 @@ fn read_all(all: &[cargo::Found], visible: &Visible) -> Vec<Read> {
                     if i >= all.len() {
                         break;
                     }
-                    if reached[i] {
+                    if reached[i] && (far || all[i].near) {
                         *read[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(read_one(&all[i], visible));
                     }
                 }
@@ -442,12 +463,17 @@ fn read_all(all: &[cargo::Found], visible: &Visible) -> Vec<Read> {
 
 type Read = std::sync::Mutex<Option<Result<Crate, Unavailable>>>;
 
+/// What Cargo says of a crate, without any of its files.
+fn bare(found: &cargo::Found) -> Crate {
+    let (name, home, folder) = (found.name.clone(), found.folder.clone(), found.folder.clone());
+    Crate { folder, unit: name.clone(), name, home, package: Some(found.package.clone()), unread: found.unread.clone(), ..Crate::default() }
+}
+
 /// A crate that Cargo found, without the crates that it uses.
 fn read_one(found: &cargo::Found, visible: &Visible) -> Result<Crate, Unavailable> {
-    let (name, home) = (found.name.clone(), found.folder.clone());
-    let about = Crate { unit: name.clone(), name, home, package: Some(found.package.clone()), unread: found.unread.clone(), ..Crate::default() };
+    let about = bare(found);
     let Some(root) = &found.root else {
-        return Ok(Crate { folder: found.folder.clone(), ..about }); // such as a procedural macro, which has no items that we could name
+        return Ok(about); // such as a procedural macro, which has no items that we could name
     };
     let mut one = Crate {
         edition: found.edition.clone(),
@@ -471,16 +497,20 @@ fn read_one(found: &cargo::Found, visible: &Visible) -> Result<Crate, Unavailabl
     Ok(one)
 }
 
-/// The crate that Cargo found at `i`. One that several others use is made once.
-fn used(i: usize, all: &[cargo::Found], read: &[Read], made: &mut Vec<(usize, Arc<Crate>)>) -> Result<Arc<Crate>, Unavailable> {
+/// The crate that Cargo found at `i`. One that several others use is made once. Without `far`, one from elsewhere wasn't read
+/// and has no files. What it uses is still followed, as Cargo says it, so the same crates of the project are found through it.
+fn used(i: usize, all: &[cargo::Found], read: &[Read], made: &mut Vec<(usize, Arc<Crate>)>, far: bool) -> Result<Arc<Crate>, Unavailable> {
     if let Some((_, there)) = made.iter().find(|(j, _)| *j == i) {
         return Ok(there.clone());
     }
-    let taken = read[i].lock().unwrap_or_else(|e| e.into_inner()).take();
-    let mut made_one = taken.unwrap_or_else(|| unreachable!("each crate that is reached was read"))?;
+    let mut made_one = match read[i].lock().unwrap_or_else(|e| e.into_inner()).take() {
+        Some(read) => read?,
+        None if !far && !all[i].near => bare(&all[i]),
+        None => unreachable!("each crate that is reached was read"),
+    };
     if all[i].root.is_some() {
         for (name, each) in &all[i].uses {
-            made_one.uses.push((name.clone(), used(*each, all, read, made)?));
+            made_one.uses.push((name.clone(), used(*each, all, read, made, far)?));
         }
     }
     let one = Arc::new(made_one);

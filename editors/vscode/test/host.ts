@@ -117,7 +117,9 @@ export async function run() {
   await fs.writeFile(cargo, manifest('app', '[dependencies]\nlow = { path = "../low" }\n'))
   await fs.writeFile(path.join(folder, 'low/Cargo.toml'), manifest('low', ''))
   await fs.writeFile(low, 'pub fn half(a: u8) -> u8 { a / 2 }\n')
-  await fs.writeFile(app, 'pub fn quarter(a: u8) -> u8 { low::half(a) / 2 }\n')
+  const part = path.join(folder, 'app/src/part.rs')
+  await fs.writeFile(part, 'pub fn third(a: u8) -> u8 { a / 3 }\n')
+  await fs.writeFile(app, 'mod part;\npub fn quarter(a: u8) -> u8 { low::half(a) / 2 }\n')
   execFileSync('cargo', ['generate-lockfile', '--offline'], {cwd: path.join(folder, 'app')})
   const other = await vscode.workspace.openTextDocument(app)
   await vscode.window.showTextDocument(other)
@@ -129,6 +131,32 @@ export async function run() {
     await fs.writeFile(changed, text)
     await until(async () => /Verify quarter/.test(await title()), 'a stale verdict stayed after a change to ' + changed)
   }
+
+  // Another file of the crate gains a module, while the file in the editor stays as it is. The editor's list of the
+  // crate's files is then old. Rox says so before it proves anything, and the next try is about the new file too.
+  const verify = () => execute('rox.verifyFunction', other.uri, other.version, 'quarter')
+  const deep = path.join(folder, 'app/src/part/deep.rs')
+  await fs.mkdir(path.dirname(deep))
+  await fs.writeFile(deep, 'pub fn fifth(a: u8) -> u8 { a / 5 }\n')
+  await fs.writeFile(part, 'pub mod deep;\npub fn third(a: u8) -> u8 { a / 3 }\n')
+  const told = await verify()
+  assert.deepEqual([told.verdict, told.message],
+    ['unknown', 'Rox checked other files than the ones shown here: part/deep.rs is a file of the crate now. Verify again.'], JSON.stringify(told))
+  const grown = await verify()
+  assert.equal(grown.sentence, 'safe, never panics', JSON.stringify(grown))
+  await fs.writeFile(deep, 'pub fn fifth(a: u8) -> u8 { a / 6 }\n')
+  await until(async () => /Verify quarter/.test(await title()), 'a verdict stayed after a change to a file that the crate gained')
+
+  // The same with a module that is only in another editor so far, in text that isn't saved. Nothing is saved for the person.
+  await fs.writeFile(path.join(folder, 'app/src/part/more.rs'), 'pub fn sixth(a: u8) -> u8 { a / 6 }\n')
+  const beside = await vscode.workspace.openTextDocument(part), add = new vscode.WorkspaceEdit()
+  add.insert(beside.uri, new vscode.Position(0, 0), 'pub mod more;\n')
+  assert(await vscode.workspace.applyEdit(add))
+  assert.match((await verify()).message, /part\/more\.rs is a file of the crate now/)
+  const unsaved = await verify()
+  assert.equal(unsaved.sentence, 'safe, never panics', JSON.stringify(unsaved))
+  assert(beside.isDirty, 'the other file was saved')
+  assert(await beside.save())
   await fs.writeFile(path.join(folder, 'success'), '')
 }
 

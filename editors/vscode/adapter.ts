@@ -24,16 +24,43 @@ function parsed({out, err}: process_.Ended) {
   }
 }
 
-async function outline({file, text, options, signal}: {file: string, text: string, options: Options, signal: AbortSignal}): Promise<Outline> {
-  return parsed(await process_.run(tool(options, ['functions', '--visible', file]), JSON.stringify({[file]: text}), signal))
+// An outline is kept for as long as its own file stays as it is. Another file of the crate can gain or lose a module
+// meanwhile, and then the list of the crate's files that came with the outline is old. Rox says so before it proves
+// anything, `read` notes it here with the text that the editor showed, and the next snapshot asks for the list again.
+interface Asked {file: string, text: string, options: Options}
+const asked = new WeakMap<Outline, Asked>(), renewed = new WeakMap<Outline, Outline>()
+const old = new Map<string, Record<string, string>>()
+const shown = (snapshot: Pick<Snapshot, 'directory' | 'files'>) =>
+  Object.fromEntries(Object.entries(snapshot.files).map(([name, data]) => [path.join(snapshot.directory, name), data.toString()]))
+
+async function list({file, text, options}: Asked, others: Record<string, string>, scripts: boolean, signal: AbortSignal): Promise<Outline> {
+  const args = ['functions', ...(scripts ? ['--build-scripts'] : []), '--visible', file]
+  return parsed(await process_.run(tool(options, args), JSON.stringify({...others, [file]: text}), signal))
 }
 
-const capture = ({outline}: {outline: Outline}) => ({directory: outline.folder, file: outline.file, names: outline.files})
+async function outline({file, text, options, signal}: {file: string, text: string, options: Options, signal: AbortSignal}): Promise<Outline> {
+  const from = {file, text, options}, found = await list(from, {}, false, signal)
+  asked.set(found, from)
+  return found
+}
+
+// A build script can decide which modules a crate has. An outline is asked for at every pause in typing, and runs none.
+// So if the person chose to run the scripts, the first snapshot asks for the list once more, as a check reads the crate.
+async function capture({outline}: {outline: Outline}) {
+  let now = renewed.get(outline) ?? outline
+  const from = asked.get(outline), place = path.join(now.folder, now.file), others = old.get(place)
+  const scripts = !!from?.options.buildScripts
+  if (from && (others || scripts && !renewed.has(outline))) {
+    now = await list(from, others ?? {}, scripts, AbortSignal.timeout(scripts ? 600_000 : 60_000))
+    renewed.set(outline, now)
+    old.delete(place)
+  }
+  return {directory: now.folder, file: now.file, names: now.files}
+}
 
 async function check({snapshot, options, signal, progress}: Question): Promise<Report> {
-  const visible = Object.fromEntries(Object.entries(snapshot.files).map(([name, data]) => [path.join(snapshot.directory, name), data.toString()]))
-  return parsed(await process_.run(tool(options, ['check', ...(options.ends ? ['--ends'] : []), ...(options.examples ? ['--examples'] : []), ...(options.buildScripts ? ['--build-scripts'] : []), '--json', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
-    JSON.stringify(visible), signal, line => {
+  return parsed(await process_.run(tool(options, ['check', ...(options.ends ? ['--ends'] : []), ...(options.examples ? ['--examples'] : []), ...(options.buildScripts ? ['--build-scripts'] : []), '--json', '--listed', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
+    JSON.stringify(shown(snapshot)), signal, line => {
       try {
         const {round} = JSON.parse(line)
         if (round) progress(round === 1 ? 'Asking Rattle about each function' : 'Checking the callers again, round ' + round)
@@ -90,12 +117,17 @@ function tested({tested}: RuleVerdict): {icon?: string, detail?: string} {
 }
 const LISTED = {proved: 'pass', partial: 'warning', refuted: 'error', open: 'circle-slash', unknown: 'question'}
 
-function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'>): Result<Judged> {
+function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'> & Partial<Pick<Snapshot, 'directory'>>): Result<Judged> {
   if (report.format !== 'rox-check-1') throw Error('This extension needs another version of Rox.')
   const names = Object.keys(snapshot.files)
-  if (Object.keys(report.sources).length !== names.length || !names.every(name => report.sources[name] === hash(snapshot.files[name]))) {
-    throw Error('Rox checked other files than the ones shown here. Verify again.')
+  const more = Object.keys(report.sources).find(name => !Object.hasOwn(snapshot.files, name)), less = names.find(name => !Object.hasOwn(report.sources, name))
+  if (more !== undefined || less !== undefined) {
+    // The list of the crate's files was old. The next snapshot asks for it again, with the text that was shown this time.
+    if (snapshot.directory !== undefined) old.set(path.join(snapshot.directory, snapshot.file), shown({directory: snapshot.directory, files: snapshot.files}))
+    const which = more !== undefined ? more + ' is a file of the crate now' : less + ' is no file of the crate now'
+    throw Error('Rox checked other files than the ones shown here: ' + which + '. Verify again.')
   }
+  if (!names.every(name => report.sources[name] === hash(snapshot.files[name]))) throw Error('Rox checked other files than the ones shown here. Verify again.')
   const functions: Record<string, Judged> = {}, problems: Problem[] = [], others: Row[] = []
   for (const found of report.functions) {
     const [verdict, sentence] = judge(found)
@@ -158,4 +190,6 @@ async function setup({options, signal, progress}: {options: Options, signal: Abo
     cargo ? {label: 'Cargo', icon: 'pass', detail: cargo} : {label: 'Cargo isn\'t here', icon: 'warning', detail: 'Rox needs it for a project, but not for a single file'}]
 }
 
-export const adapter = {id: 'rox', name: 'Rox', extension: '.rs', example: 'example/tank.rs', outline, capture, check, read, rule, setup} satisfies Adapter<Outline, Report, Judged>
+export const adapter = {
+  id: 'rox', name: 'Rox', extension: '.rs', example: 'example/tank.rs', outline, capture, check, read, rule, setup, dispose: () => old.clear(),
+} satisfies Adapter<Outline, Report, Judged>

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import {adapter} from '../adapter.ts'
 import {manifest} from '../core/manifest.ts'
 import {hash} from '../core/text.ts'
+import type {Options, Snapshot} from '../core/types.ts'
 import {read as readVerdicts} from '../core/test/verdicts-1.ts'
 import {checked} from '../core/verdicts.ts'
 import type {FunctionVerdict, Report} from '../report.ts'
@@ -83,4 +85,86 @@ test('a rule that isn\'t proved says what testing it gave', () => {
   assert.equal(detail(), 'Not proved')
   assert.equal(detail({held: 40, broken: null}), 'Tested on 40 random calls, not proved')
   assert.equal(detail({held: null, broken: 'f(1)'}), 'Wrong after f(1)')
+})
+
+// The program itself, if ROX_PROGRAM names one. build.ts does, with the program that goes into the extension.
+// This part needs no prover: Rox says that a list of files is old before it proves anything.
+test('a list of the crate\'s files that is old is asked for again', {skip: !process.env.ROX_PROGRAM && 'ROX_PROGRAM names no program'}, async () => {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'A crate ')))
+  const options: Options = {cwd: folder, storage: folder, extension: path.join(folder, 'no-extension'), executable: process.env.ROX_PROGRAM}
+  const never = new AbortController().signal, write = (name: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(folder, name)), {recursive: true})
+    fs.writeFileSync(path.join(folder, name), text)
+  }
+  try {
+    write('Cargo.toml', '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n')
+    write('src/lib.rs', 'mod part;\npub fn half(a: u8) -> u8 { a / 2 }\n')
+    write('src/part.rs', 'pub fn third(a: u8) -> u8 { a / 3 }\n')
+    const file = path.join(folder, 'src/lib.rs'), text = fs.readFileSync(file, 'utf8')
+    // The editor keeps this for as long as lib.rs stays as it is.
+    const outline = await adapter.outline({file, text, options, signal: never})
+    const taken = async (unsaved: Record<string, string> = {}): Promise<Snapshot> => {
+      const {directory, file, names} = await adapter.capture({outline})
+      const files = Object.fromEntries(names.map(name => [name, name in unsaved ? Buffer.from(unsaved[name]) : fs.readFileSync(path.join(directory, name))]))
+      return {directory, file, files, watched: new Set(), dirty: Object.keys(unsaved).length > 0}
+    }
+    const first = await taken()
+    assert.deepEqual(Object.keys(first.files).sort(), ['../Cargo.toml', 'lib.rs', 'part.rs'])
+    const ask = (snapshot: Snapshot) => adapter.check({snapshot, id: 'half', options, signal: never, progress: () => {}})
+
+    // Another file gains a module, and is saved. The kept list doesn't have the new file, and Rox says so at once.
+    write('src/part/deep.rs', 'pub fn fifth(a: u8) -> u8 { a / 5 }\n')
+    write('src/part.rs', 'pub mod deep;\npub fn third(a: u8) -> u8 { a / 3 }\n')
+    const stale = await taken()
+    assert.deepEqual(Object.keys(stale.files).sort(), ['../Cargo.toml', 'lib.rs', 'part.rs'], 'the list is asked for again only when it is known to be old')
+    const early = await ask(stale)
+    assert.match(early.refused.map(place => place.message).join(), /other files than the ones that were listed, so nothing was checked/)
+    assert.throws(() => adapter.read(early, stale), /other files than the ones shown here: part\/deep\.rs is a file of the crate now\. Verify again\./)
+    const second = await taken()
+    assert.deepEqual(Object.keys(second.files).sort(), ['../Cargo.toml', 'lib.rs', 'part.rs', 'part/deep.rs'])
+
+    // The same with a module that only the editor has so far, in text that isn't saved.
+    write('src/part/more.rs', 'pub fn sixth(a: u8) -> u8 { a / 6 }\n')
+    const unsaved = {'part.rs': 'pub mod deep;\npub mod more;\npub fn third(a: u8) -> u8 { a / 3 }\n'}
+    const dirty = await taken(unsaved)
+    assert.throws(() => adapter.read(early, dirty), /other files/, 'a report about an earlier list')
+    const again = await ask(dirty)
+    assert.throws(() => adapter.read(again, dirty), /part\/more\.rs is a file of the crate now/)
+    const third = await taken(unsaved)
+    assert.deepEqual(Object.keys(third.files).sort(), ['../Cargo.toml', 'lib.rs', 'part.rs', 'part/deep.rs', 'part/more.rs'])
+
+    // And with a module that goes.
+    write('src/part.rs', 'pub fn third(a: u8) -> u8 { a / 3 }\n')
+    const less = await taken(), without = await ask(less)
+    assert.throws(() => adapter.read(without, less), /part\/deep\.rs is no file of the crate now/)
+    assert.deepEqual(Object.keys((await taken()).files).sort(), ['../Cargo.toml', 'lib.rs', 'part.rs'])
+  } finally {
+    fs.rmSync(folder, {recursive: true, force: true})
+  }
+})
+
+// A build script can turn a module on. With the person's choice to run the scripts, the list has that module's file from
+// the first snapshot on. Cargo has to be able to build for Rattle's target here; if it can't, Rox says so.
+test('with build scripts, the list of files is made as a check reads the crate', {skip: !process.env.ROX_PROGRAM && 'ROX_PROGRAM names no program'}, async () => {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'A crate ')))
+  const options: Options = {cwd: folder, storage: folder, extension: path.join(folder, 'no-extension'), executable: process.env.ROX_PROGRAM}
+  const write = (name: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(folder, name)), {recursive: true})
+    fs.writeFileSync(path.join(folder, name), text)
+  }
+  try {
+    write('Cargo.toml', '[package]\nname = "scripted"\nversion = "1.0.0"\nedition = "2021"\n[workspace]\n')
+    write('Cargo.lock', 'version = 4\n\n[[package]]\nname = "scripted"\nversion = "1.0.0"\n')
+    write('build.rs', 'fn main() { println!("cargo:rustc-cfg=fast"); }\n')
+    write('src/lib.rs', '#![allow(unexpected_cfgs)]\n#[cfg(fast)]\nmod extra;\npub fn half(a: u8) -> u8 { a / 2 }\n')
+    write('src/extra.rs', 'pub fn more() {}\n')
+    const file = path.join(folder, 'src/lib.rs'), text = fs.readFileSync(file, 'utf8'), never = new AbortController().signal
+    const names = async (set: Options) => (await adapter.capture({outline: await adapter.outline({file, text, options: set, signal: never})})).names
+    assert.equal((await names(options)).includes('extra.rs'), false)
+    const chosen = await names({...options, buildScripts: true}).catch((error: Error) => error)
+    if (chosen instanceof Error) assert.match(String(chosen), /rustup target add/)
+    else assert.equal(chosen.includes('extra.rs'), true, JSON.stringify(chosen))
+  } finally {
+    fs.rmSync(folder, {recursive: true, force: true})
+  }
 })

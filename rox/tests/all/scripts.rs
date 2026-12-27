@@ -2,7 +2,7 @@
 
 use crate::Folder;
 use rox::conditions::settled;
-use rox::krate::find_with;
+use rox::krate::{Crate, find_own, find_with};
 use rox::report::Report;
 use rox::scripts::{included, read};
 use rox::source::{string, text};
@@ -70,9 +70,9 @@ fn an_included_file_goes_on_one_line() {
 #[test]
 fn a_script_decides_what_is_there() {
     let script = "fn main() { println!(\"cargo:rustc-cfg=fast\"); let out = std::env::var(\"OUT_DIR\").unwrap(); std::fs::write(out + \"/made.rs\", \"fn made() {}\").unwrap(); }";
-    let code = "#![allow(unexpected_cfgs)] #[cfg(fast)] fn quick() {} include!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));";
-    let files =
-        [("Cargo.toml", "[package]\nname = \"scripted\"\nversion = \"1.0.0\"\nedition = \"2021\"\n[workspace]\n"), ("build.rs", script), ("src/lib.rs", code)];
+    let code = "#![allow(unexpected_cfgs)] #[cfg(fast)] mod extra; #[cfg(fast)] fn quick() {} include!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));";
+    let about = "[package]\nname = \"scripted\"\nversion = \"1.0.0\"\nedition = \"2021\"\n[workspace]\n";
+    let files = [("Cargo.toml", about), ("build.rs", script), ("src/lib.rs", code), ("src/extra.rs", "fn more() {}")];
     let folder = filled(&files);
     folder.write("Cargo.lock", "version = 4\n\n[[package]]\nname = \"scripted\"\nversion = \"1.0.0\"\n");
     match find_with(&folder.0, &Default::default(), true) {
@@ -82,6 +82,14 @@ fn a_script_decides_what_is_there() {
             assert_eq!(of.generated.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["made.rs"]);
             assert!(!of.beside.iter().any(|(name, _)| name.contains("made")));
             assert!(string(&of.files[0].1).ends_with("fn quick() {} fn made() {}"));
+            // A module that the script turns on is a file of the crate only with the script. A list of a file's functions can be
+            // asked for either way, and names the files that a check with the same choice reads.
+            let names = |of: &Crate| of.texts().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+            assert!(names(&of).contains(&"extra.rs".to_string()), "{:?}", names(&of));
+            assert_eq!(names(&find_own(&folder.0, &Default::default(), true).unwrap()), names(&of));
+            let plain = find_own(&folder.0, &Default::default(), false).unwrap();
+            assert!(!names(&plain).contains(&"extra.rs".to_string()), "{:?}", names(&plain));
+            assert_eq!(names(&plain), names(&find_with(&folder.0, &Default::default(), false).unwrap()));
         }
         Err(why) => assert!(why.0.contains("rustup target add"), "{}", why.0),
     }

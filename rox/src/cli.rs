@@ -38,11 +38,14 @@ Option of `rox roxify`:
   --smaller         also take out what a check can do without, if more functions then get an answer than are lost
 
 Options of more than one:
-  --build-scripts   `check` and `roxify`: first have Cargo run the build scripts, and use the code that they choose. This runs code of
-                    all crates that the project uses, as any build does
+  --build-scripts   `check`, `functions` and `roxify`: first have Cargo run the build scripts, and use the code that they choose. This
+                    runs code of all crates that the project uses, as any build does
   --fresh           `check` and `roxify`: prove everything again, even what Rox remembers
   --visible         `check` and `functions`: read a JSON object from standard input, with the text of files by full path, and use it in
                     place of what is saved
+  --listed          `check`, with `--visible` and `--json`: that object names every file of the crate and of what is beside it. If it
+                    doesn't, stop before any proof, with a report that has no verdict. For an editor, which shows a verdict only while
+                    the files that it listed stay as they are
   --minutes N       `check` and `roxify`: let Rattle take N minutes for one step, and not 5. For a crate with very many impls, which can
                     also take 30 GB of memory
   --budget N        `check` and `roxify`: after N minutes, ask about no more of the crates that the project uses, and report on what there
@@ -69,9 +72,9 @@ impl Options {
         let (mut options, mut words) = (Options::default(), words);
         options.command = words.next().unwrap_or_default();
         let allowed: &[&str] = match options.command.as_str() {
-            "check" => &["--build-scripts", "--ends", "--examples", "--fresh", "--json", "--progress", "--visible"],
+            "check" => &["--build-scripts", "--ends", "--examples", "--fresh", "--json", "--listed", "--progress", "--visible"],
             "verdicts" => &["--build-scripts", "--ends", "--examples", "--fresh", "--progress", "--visible"],
-            "functions" => &["--visible"],
+            "functions" => &["--build-scripts", "--visible"],
             "setup" => &[],
             "roxify" => &["--build-scripts", "--fresh", "--repo", "--smaller"],
             "" => return Err("Say `setup`, `check`, `verdicts`, `functions` or `roxify`.".to_string()),
@@ -105,6 +108,9 @@ impl Options {
             "roxify" if options.has("--repo") && options.path.is_none() => Err("Say which repository to copy, and where to.".to_string()),
             "roxify" if options.name.is_empty() => Err("Say which crate.".to_string()),
             "check" | "verdicts" | "functions" if options.path.is_none() => Err("Say which file or folder.".to_string()),
+            "check" if options.has("--listed") && !(options.has("--visible") && options.has("--json")) => {
+                Err("`--listed` goes with `--visible` and `--json`.".to_string())
+            }
             _ => Ok(options),
         }
     }
@@ -178,8 +184,12 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         Visible::new()
     };
     let path = resolve(options.path.as_deref().unwrap_or(std::path::Path::new(".")));
-    let project = Arc::new(krate::find_with(&path, &visible, options.has("--build-scripts"))?);
     let is_other = !options.name.is_empty();
+    // A list of a file's functions is about the crate's own text, so it needn't wait for the crates from elsewhere.
+    let scripts = options.has("--build-scripts");
+    let found =
+        if options.command == "functions" && !is_other { krate::find_own(&path, &visible, scripts) } else { krate::find_with(&path, &visible, scripts) };
+    let project = Arc::new(found?);
     let of = if is_other { krate::named(&project.closure(), &options.name, |c| &c.name)?.clone() } else { project.clone() };
     if !of.unread.is_empty() {
         return Err(Unavailable(format!("Rattle can't check {}: {}.", of.name, of.unread)));
@@ -188,6 +198,12 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     if options.command == "functions" {
         say(file::outline(&of, &only)?);
         return Ok(0);
+    }
+    if options.has("--listed") && !krate::lists(&visible, &of) {
+        // The editor's list of this crate's files is old, and it would refuse an answer about other files. So nothing is proved for it.
+        let report = check::unanswered(of.clone(), "The crate has other files than the ones that were listed, so nothing was checked.");
+        say(serde_json::to_string_pretty(&report).map_err(|error| Unavailable(error.to_string()))?);
+        return Ok(1);
     }
     stop_with_us()?;
     rattle::start()?;

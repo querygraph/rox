@@ -24,10 +24,14 @@ function program(platform: string) {
 if (process.argv.includes('--manifest')) {
   writeManifest(here)
 } else {
-  const wanted = process.argv.slice(2)
-  for (const platform of wanted.length ? wanted : [`${process.platform}-${process.arch}`]) {
+  const wanted = process.argv.slice(2), own = `${process.platform}-${process.arch}`
+  for (const platform of wanted.length ? wanted : [own]) {
+    const made = program(platform)
+    // The tests run the program that goes into the extension, if it is one for this machine.
+    if (platform === own) process.env.ROX_PROGRAM = made
+    else delete process.env.ROX_PROGRAM
     console.log(build({
-      folder: here, types: path.join(here, '..'), files: {'LICENSE.txt': path.join(root, 'LICENSE'), 'NOTICE.txt': path.join(root, 'NOTICE'), 'example/tank.rs': path.join(here, 'example/tank.rs'), 'tool/bin/rox': program(platform)},
+      folder: here, types: path.join(here, '..'), files: {'LICENSE.txt': path.join(root, 'LICENSE'), 'NOTICE.txt': path.join(root, 'NOTICE'), 'example/tank.rs': path.join(here, 'example/tank.rs'), 'tool/bin/rox': made},
       programs: ['tool/bin/rox'], platform, out: path.join(root, '_build'),
     }))
   }
