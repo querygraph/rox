@@ -12,6 +12,31 @@ use rox::verdicts::{listed, sentence, verdict};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
+#[test]
+fn compare_reports_without_a_prover() {
+    let folder = Folder::default();
+    let fixture: Value = serde_json::from_str(include_str!("../verdicts.json")).unwrap();
+    let before = &fixture["verdicts"];
+    let base = folder.write("reviewed.json", &before.to_string());
+    let run = |current: &Value| {
+        let path = folder.write("candidate.json", &current.to_string());
+        std::process::Command::new(env!("CARGO_BIN_EXE_rox")).arg("compare").arg(&base).arg(path).output().unwrap()
+    };
+    let kept = run(before);
+    assert!(kept.status.success(), "{}", String::from_utf8_lossy(&kept.stderr));
+    let mut after = before.clone();
+    after["functions"].as_array_mut().unwrap().retain(|f| f["function"] != "plain");
+    let lost = run(&after);
+    assert_eq!(lost.status.code(), Some(1));
+    let diff: Value = serde_json::from_slice(&lost.stdout).unwrap();
+    assert_eq!(diff["format"], "rox-compare-1");
+    assert_eq!(diff["passed"], false);
+    assert!(list(&diff["changes"]).iter().any(|row| row["function"] == "plain" && row["claim"] == "safe" && row["lost"] == true));
+    let invalid = run(&fixture["report"]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+}
+
 /// What the editor's tests read too: a report, and what Rox makes of it.
 const KEPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/verdicts.json");
 const FILES: [(&str, &str); 2] = [("a.rs", "fn f() {}"), ("b.rs", "fn g() {}")];

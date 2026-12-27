@@ -1,7 +1,7 @@
 //! What Rox asks Rattle to do, what it remembers of the answers, and how they compare with what was approved.
 
 use crate::{Folder, no, problem, with_goal, yes};
-use rox::approvals::compare;
+use rox::approvals::{Review, compare, require_reviewed};
 use rox::krate::find;
 use rox::memory::{ANSWERS, remembered};
 use rox::rattle::{Crates, Package, Place, Verdict, hurried, place, problems};
@@ -146,6 +146,65 @@ fn approved_rules() {
         assert_eq!(found, case["standings"].as_array().cloned(), "{}", case["why"]);
         assert_eq!(found.is_none(), case.get("refused").is_some(), "{}", case["why"]);
     }
+}
+
+#[test]
+fn a_required_review_covers_every_promise_and_nothing_else() {
+    let folder = Folder::default();
+    folder.write("Cargo.toml", "[package]\nname = \"example\"\nversion = \"1.0.0\"\nedition = \"2024\"\n");
+    folder.write("src/lib.rs", "#[path = \"../extra.rs\"] mod extra;\n//@ ensures result == x\npub fn same(x: u8) -> u8 { x }\nfn plain() {}");
+    folder.write("extra.rs", "//@ panics only when x == 0\n//@ ensures result == x\nfn same(x: u8) -> u8 { x }");
+    folder.write("outside.rs", "fn same() {}");
+    // A check of one file still reports promises in its other modules. The same function id occurs in two files.
+    let of = Arc::new(find(&folder.0.join("src/lib.rs"), &Default::default()).unwrap());
+    let build = |crates: &Crates| Ok(crates.keys().map(|name| (name.clone(), yes())).collect());
+    let report = rox::check::check(of.clone(), &build, false, false).unwrap();
+    assert!(report.refused.is_empty(), "{:?}", report.refused);
+    assert!(serde_json::to_value(&report).unwrap().get("review").is_none());
+    let rule = |file: &str| {
+        let v = report.functions.iter().find(|v| of.from_home(&v.file) == file && v.id == "same").unwrap();
+        json!({"file":file, "function":v.id, "digest":v.promise.as_ref().unwrap()["digest"]})
+    };
+    let (first, second) = (rule("src/lib.rs"), rule("extra.rs"));
+    let review = |rules: Value| {
+        let text = json!({"format":"approved-rules-1", "tool":"rox", "rules":rules}).to_string();
+        let path = folder.write("rox-approvals.json", &text);
+        let answer = require_reviewed(&path, &of, &report.functions);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+        answer
+    };
+    let (found, full) = review(json!([first, second])).unwrap();
+    assert_eq!(full, Review { promises: 2, approved: 2, complete: true });
+    assert!(found.iter().all(|a| a.standing == "approved"));
+    let (found, partial) = review(json!([first])).unwrap();
+    assert_eq!(serde_json::to_value(partial).unwrap(), json!({"promises":2, "approved":1, "complete":false}));
+    assert_eq!(serde_json::to_value(&found[1]).unwrap(), json!({"file":"extra.rs","function":"same","standing":"missing"}));
+    let (found, empty) = review(json!([])).unwrap();
+    assert_eq!(empty, Review { promises: 2, approved: 0, complete: false });
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|a| a.standing == "missing"));
+    for (what, value, standing) in [("digest", "old", "changed"), ("function", "gone", "gone"), ("file", "outside.rs", "not checked")] {
+        let mut stale = first.clone();
+        stale[what] = json!(value);
+        let rules = if what == "digest" { json!([stale, second]) } else { json!([stale, first, second]) };
+        let (found, summary) = review(rules).unwrap();
+        assert_eq!(found[0].standing, standing);
+        assert!(!summary.complete);
+    }
+    assert!(review(json!([first, first])).is_err());
+}
+
+#[test]
+fn a_required_review_cannot_pass_without_a_caller_facing_rule() {
+    let folder = Folder::default();
+    let file = folder.write("plain.rs", "pub fn plain() {}");
+    let of = Arc::new(find(&file, &Default::default()).unwrap());
+    let report = rox::check::Check::new(of.clone(), None).finished();
+    let path = folder.write("rox-approvals.json", r#"{"format":"approved-rules-1","tool":"rox","rules":[]}"#);
+    assert!(compare(&path, &of, |_, _| None).unwrap().is_empty());
+    let (found, summary) = require_reviewed(&path, &of, &report.functions).unwrap();
+    assert!(found.is_empty());
+    assert_eq!(summary, Review { promises: 0, approved: 0, complete: false });
 }
 
 /// A crate whose marks failed brings the plain copy of what it uses, so no other may bring the marked copy of that.

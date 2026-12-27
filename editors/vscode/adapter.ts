@@ -16,12 +16,13 @@ function tool(options: Options, args: string[]): process_.Tool {
   return {command, args, env, cwd: options.cwd}
 }
 
-function parsed({out, err}: process_.Ended) {
+function parsed({out, err, status}: process_.Ended) {
   try {
-    return JSON.parse(out)
+    if (status === 0 || status === 1) return JSON.parse(out)
   } catch {
-    throw Error(err.split('\n').filter(line => line && !line.startsWith('{')).join('\n').slice(-1600).trim() || 'Rox stopped without a report.')
+    // Use the tool's explanation below.
   }
+  throw Error(err.split('\n').filter(line => line && !line.startsWith('{')).join('\n').slice(-1600).trim() || 'Rox stopped without a report.')
 }
 
 // An outline is kept for as long as its own file stays as it is. Another file of the crate can gain or lose a module
@@ -59,13 +60,17 @@ async function capture({outline}: {outline: Outline}) {
 }
 
 async function check({snapshot, options, signal, progress}: Question): Promise<Report> {
-  return parsed(await process_.run(tool(options, ['check', ...(options.ends ? ['--ends'] : []), ...(options.examples ? ['--examples'] : []), ...(options.buildScripts ? ['--build-scripts'] : []), '--json', '--listed', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
+  const report: Report = parsed(await process_.run(tool(options, ['check', ...(options.fresh ? ['--fresh'] : []), ...(options.ends ? ['--ends'] : []), ...(options.examples ? ['--examples'] : []), ...(options.buildScripts ? ['--build-scripts'] : []), '--json', '--listed', '--progress', '--visible', path.join(snapshot.directory, snapshot.file)]),
     JSON.stringify(shown(snapshot)), signal, line => {
       try {
         const {round} = JSON.parse(line)
         if (round) progress(round === 1 ? 'Asking Rattle about each function' : 'Checking the callers again, round ' + round)
       } catch { /* not a progress line */ }
     }))
+  // A stale file list also has a report, but no verification. Let read() refresh the list in that case.
+  if (options.fresh && !report.refused.length && (report.verification?.fresh !== true || report.verification.cache_hits !== 0))
+    throw Error('Rox did not confirm that it bypassed its saved answers. Check the Rox version.')
+  return report
 }
 
 function judge(found: FunctionVerdict): [Verdict, string] {
@@ -88,18 +93,22 @@ function answer(found: FunctionVerdict): [Verdict, string] {
 
 // The same for a function that is safe.
 function sure(found: FunctionVerdict, wrong: string): [Verdict, string] {
-  const rule = (proved: RuleVerdict['proved']) => found.rules.some(each => each.proved === proved)
+  const rule = (proved: RuleVerdict['proved']) => found.rules.some(each => ruleAnswer(each) === proved)
   // A call that Rox ran breaks the rule, so anybody can try it.
   if (wrong) return ['refuted', 'safe, but ' + wrong]
   if (rule('no')) return ['open', 'safe, but a rule isn\'t proved']
   if (found.panics === 'may') return ['partial', found.example ? 'safe, panics on `' + found.example.call + '`' : 'safe, may panic']
   if (found.panics === 'unknown') return ['unknown', 'safe, panics not confirmed']
   if (rule('unknown')) return ['unknown', 'safe, but a rule isn\'t confirmed']
-  // It was asked whether the function ends, and that isn't proved.
-  const verdict = found.ends === 'no' || found.ends === 'unknown' ? 'partial' : 'proved'
-  const ends = {yes: ', always ends', no: ', may not end', unknown: ', ends not confirmed', 'not asked': ''}[found.ends] ?? ''
+  // A newer Rox may use words that this editor doesn't know. An unfamiliar answer isn't a proof.
+  const verdict = found.ends === 'yes' || found.ends === 'not asked' ? 'proved' : 'partial'
+  const ends = found.ends === 'yes' ? ', always ends' : found.ends === 'not asked' ? '' :
+    found.ends === 'no' ? ', may not end' : ', ends not confirmed'
   if (found.panics === 'never') return [verdict, 'safe, never panics' + ends]
-  if (found.panics === 'only when its rule says') return [verdict, 'safe, ' + (found.rules.find(each => each.text.startsWith('panics'))?.text ?? '') + ends]
+  if (found.panics === 'only when its rule says') {
+    const panic = found.rules.find(each => each.proved === 'yes' && each.text.startsWith('panics'))
+    return panic ? [verdict, 'safe, ' + panic.text + ends] : ['unknown', 'safe, panics not confirmed']
+  }
   throw Error('Rox gave a verdict that this extension doesn\'t know.')
 }
 
@@ -110,12 +119,30 @@ const RULES = {
   callers: {icon: 'references', detail: 'Each caller has to meet it'},
   'not asked': {icon: 'circle-outline', detail: 'Read when rox.ends is on'}
 }
+// Use the same answer in the rule's row and in the verdict on the function.
+function ruleAnswer({proved}: RuleVerdict): RuleVerdict['proved'] {
+  return typeof proved === 'string' && Object.hasOwn(RULES, proved) ? proved : 'unknown'
+}
 // What came of running a function whose rule isn't proved.
 function tested({tested}: RuleVerdict): {icon?: string, detail?: string} {
   if (tested?.broken) return {icon: 'error', detail: 'Wrong after ' + tested.broken}
   return tested?.held ? {detail: 'Tested on ' + tested.held + ' random calls, not proved'} : {}
 }
 const LISTED = {proved: 'pass', partial: 'warning', refuted: 'error', open: 'circle-slash', unknown: 'question'}
+
+function runRows(report: Report): Row[] {
+  const run = report.verification
+  if (!run) return []
+  if (typeof run.fresh !== 'boolean' || ![run.cache_hits, run.prover_batches].every(n => Number.isSafeInteger(n) && n >= 0)
+      || (run.fresh && run.cache_hits !== 0)) throw Error('Rox gave inconsistent information about saved answers.')
+  return [{label: 'This check', icon: 'history', detail: run.fresh ? 'Saved answers bypassed' : 'Saved answers allowed', children: [
+    {label: 'Rattle', icon: 'tools', detail: run.rattle, tooltip: 'Prover archive SHA-256: ' + run.prover_sha256},
+    {label: 'Target', icon: 'device-desktop', detail: report.target},
+    {label: 'Features', icon: 'list-unordered', detail: report.features?.join(', ') || 'None'},
+    {label: 'Batches sent to Rattle', icon: 'play', detail: String(run.prover_batches)},
+    {label: 'Saved answers loaded', icon: 'archive', detail: String(run.cache_hits), tooltip: 'Includes speculative copies. Reuse gives no new proof date.'}
+  ]}]
+}
 
 function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'> & Partial<Pick<Snapshot, 'directory'>>): Result<Judged> {
   if (report.format !== 'rox-check-1') throw Error('This extension needs another version of Rox.')
@@ -134,7 +161,7 @@ function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'> & Parti
     const place: Place = {file: found.file, line: found.line}
     const reasons = found.reasons.map(reason => ({label: reason.message, icon: found.safe === 'no' ? 'error' : 'warning',
       detail: 'Line ' + reason.line, tooltip: reason.goal, place: {file: found.file, line: reason.line}}))
-    const rules = found.rules.map(rule => ({label: rule.text, ...RULES[rule.proved], ...tested(rule), place: {file: found.file, line: rule.line}}))
+    const rules = found.rules.map(rule => ({label: rule.text, ...RULES[ruleAnswer(rule)], ...tested(rule), place: {file: found.file, line: rule.line}}))
     const shown: Row[] = found.example ? [{label: found.example.call, icon: 'debug-alt', detail: 'Ran it: ' + found.example.message,
       place: found.example.file ? {file: found.example.file, line: found.example.line!} : place}] : []
     const rows: Row[] = [...rules, ...shown, ...reasons]
@@ -152,6 +179,7 @@ function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'> & Parti
   }
   const stopped = report.refused.map(item => ({label: item.message, icon: 'error', detail: item.file + ' · ' + item.line, place: {file: item.file, line: item.line}}))
   const rows: Row[] = [
+    ...runRows(report),
     ...(stopped.length ? [{label: 'Rox stopped here', icon: 'error', children: stopped, open: true}] : []),
     ...(report.aside?.length ? [{label: 'Set aside', icon: 'eye-closed', open: true, children: report.functions
       .filter(f => report.aside!.some(a => a.file === f.file && a.id === f.id)).map((f): Row => ({label: f.name, icon: 'question', detail: 'Taken to be safe', place: {file: f.file, line: f.line}}))

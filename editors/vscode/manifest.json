@@ -15,6 +15,11 @@
   ],
   "offers": ["verifyFile", "checkSetup", "openExample"],
   "settings": {
+    "rox.fresh": {
+      "type": "boolean",
+      "default": false,
+      "description": "Bypass Rox's saved answers on every verification. This can take longer."
+    },
     "rox.ends": {
       "type": "boolean",
       "default": false,

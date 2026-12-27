@@ -17,6 +17,36 @@ const verdict = (more: Partial<FunctionVerdict> = {}): FunctionVerdict => ({file
 const report = (...functions: FunctionVerdict[]): Report => ({format: 'rox-check-1', sources: {'a.rs': hash(source)}, functions, refused: [], notes: []})
 const read = (more: Partial<FunctionVerdict>) => checked(adapter.read(report(verdict(more)), snapshot), 'f').functions.f
 
+test('a fresh check bypasses saved answers and shows what the CLI actually ran', {skip: process.platform === 'win32'}, async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'Rox fresh '))
+  const executable = path.join(cwd, 'rox')
+  try {
+    const result = report(verdict())
+    result.target = 'x86_64-unknown-linux-gnu'
+    result.verification = {fresh: true, cache_hits: 0, prover_batches: 2, rattle: 'revision', prover_sha256: 'archive',
+      ends: false, examples: false, build_scripts: false, selected_file: 'a.rs'}
+    const ask = (fresh: boolean, status = 0) => {
+      fs.writeFileSync(executable, '#!/bin/sh\ncat >/dev/null\nprintf "%s\\n" "$@" >args\ncat reply\nexit ' + status + '\n', {mode: 0o700})
+      fs.writeFileSync(path.join(cwd, 'reply'), JSON.stringify(result))
+      return adapter.check({id: 'f', snapshot: {...snapshot, directory: cwd, watched: new Set(), dirty: true},
+        options: {cwd, extension: cwd, storage: cwd, executable, fresh}, signal: new AbortController().signal, progress: () => {}})
+    }
+    const args = () => fs.readFileSync(path.join(cwd, 'args'), 'utf8').split('\n')
+    const rows = adapter.read(await ask(true), snapshot).rows
+    assert.ok(args().includes('--fresh'))
+    assert.equal(rows.find(r => r.label === 'This check')?.detail, 'Saved answers bypassed')
+    result.verification.cache_hits = 1
+    assert.throws(() => adapter.read(result, snapshot), /inconsistent/)
+    await assert.rejects(ask(true), /bypassed/)
+    result.verification.fresh = false
+    await ask(false, 1)
+    assert.ok(!args().includes('--fresh'))
+    await assert.rejects(ask(false, 2), /stopped/)
+    delete result.verification
+    await assert.rejects(ask(true), /bypassed/)
+  } finally { fs.rmSync(cwd, {recursive: true, force: true}) }
+})
+
 test('each answer has its verdict and words', () => {
   const rule = {line: 1, text: 'panics only when a == 0', proved: 'yes'} as const
   const cases: [Partial<FunctionVerdict>, string, string][] = [
@@ -50,6 +80,31 @@ test('each answer has its verdict and words', () => {
     assert.deepEqual([found.verdict, found.sentence], [expected, sentence])
   }
   assert.throws(() => read({panics: 'sometimes' as 'may'}), /doesn't know/)
+})
+
+// As in grotto-verdicts, an answer to one question needn't mean anything for another.
+test('an unfamiliar answer from Rox cannot count as a proof', () => {
+  const future = (fields: object) => read(fields as Partial<FunctionVerdict>)
+  for (const word of ['maybe', 'never', 'constructor', null, ['yes']]) {
+    const end = future({ends: word})
+    assert.deepEqual([end.verdict, end.sentence], ['partial', 'safe, never panics, ends not confirmed'])
+    const rule = future({rules: [{line: 1, text: 'ensures result > a', proved: word}]})
+    assert.deepEqual([rule.verdict, rule.sentence, rule.rows?.[0].detail], ['unknown', "safe, but a rule isn't confirmed", 'Not confirmed'])
+  }
+  // A concrete counterexample still takes precedence.
+  assert.equal(future({rules: [{line: 1, text: 'ensures false', proved: 'maybe', tested: {broken: 'f()'}}]}).verdict, 'refuted')
+})
+
+test('a claim about panics needs a panic rule that Rox was asked to prove', () => {
+  const panic = {line: 1, text: 'panics only when a == 0', proved: 'yes'} as const
+  const ruled = (rules: FunctionVerdict['rules']) => read({panics: 'only when its rule says', rules})
+  assert.equal(ruled([]).verdict, 'unknown')
+  assert.equal(ruled([{...panic, text: 'ensures true'}]).verdict, 'unknown')
+  for (const proved of ['callers', 'not asked', 'unknown'] as const) {
+    assert.equal(ruled([{...panic, proved}]).verdict, 'unknown')
+  }
+  assert.equal(ruled([{...panic, proved: 'no'}]).verdict, 'open')
+  assert.equal(ruled([panic]).verdict, 'proved')
 })
 
 test('the editor and `rox verdicts` say the same of each function', () => {

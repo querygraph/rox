@@ -36,6 +36,19 @@ export interface FunctionVerdict {
 
 export interface Report {
   format: 'rox-check-1'
+  target?: string
+  features?: string[]
+  verification?: {
+    rattle: string
+    prover_sha256: string
+    fresh: boolean
+    cache_hits: number
+    prover_batches: number
+    ends: boolean
+    examples: boolean
+    build_scripts: boolean
+    selected_file?: string
+  }
   sources: Record<string, string>
   functions: FunctionVerdict[]
   refused: {file: string, line: number, message: string}[]

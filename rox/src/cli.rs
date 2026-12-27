@@ -16,12 +16,14 @@ const HELP: &str = "Prove things about ordinary Rust, using Rattle and AnTT.
 rox setup            download Rattle, once, and have Docker unpack it
 rox check PATH       say which functions are safe, and which can panic
 rox verdicts PATH    say the same for other programs, as `verdicts-1`: a verdict for each function, what was asked of it, and why
+rox compare BASE NOW compare two verdicts-1 files from the same tool, and print rox-compare-1 JSON.
+                     Exit 0 if the proved claims were kept, 1 on loss, 2 for invalid inputs. This runs no prover.
 rox functions PATH   list the functions of a file, for an editor
 rox roxify NAME      copy a crate that your project uses into its folder `roxified`, changed so that Rattle can check more of it.
                      It builds the copy with Cargo, which runs build scripts
 
 PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
-`rox verdicts` takes the options of `rox check` other than `--json` and `--approved`.
+`rox verdicts` takes the options of `rox check` other than `--json`, `--approved` and `--require-reviewed`.
 `rox roxify NAME PATH` takes another project than the one in this folder. NAME can have a version, as in `slab@0.4.12`.
 `rox roxify --repo FROM TO` copies a whole Git repository, for crates that aren't published: what Git follows in FROM goes to a new
 folder TO, and each crate of its workspace is changed there, where it lies. TO builds as it is, and ROXIFIED.md in it says what came of each crate.
@@ -31,6 +33,9 @@ Options of `rox check`:
   --examples        also run the functions that may panic, on small, extreme and random values, to find an input that shows it
   --crate NAME      check a crate that the project at PATH uses, as that project uses it. NAME can have a version
   --approved FILE   also fail if a rule isn't the one that was approved, going by a file that the editor exported
+  --require-reviewed FILE
+                    instead, require an exact review of every caller-facing rule in the crate, with at least one such rule.
+                    An .rs path limits which functions must be proved, but review still covers the entire crate
   --json            print a report for other tools
   --progress        print a JSON line on standard error before each build
 
@@ -51,8 +56,9 @@ Options of more than one:
   --budget N        `check` and `roxify`: after N minutes, ask about no more of the crates that the project uses, and report on what there
                     is. Those that are left count as crates without a verdict. Rox remembers the answers, so the next check goes further
 
-Exit status: 0 if every function is proved safe, never panics beyond its rule and keeps its rules, 1 if not, which includes code that
-Rattle or Rox can't read and a file without functions in a crate that has some, and 2 if the check couldn't run.
+Exit status for checks: 0 if every selected function is proved safe, never panics beyond its rule and keeps its rules,
+and any required review passes. 1 for an unmet requirement, code Rattle or Rox can't read, or a file without functions
+in a crate that has some. 2 if the check couldn't run.
 ";
 
 #[derive(Default)]
@@ -61,7 +67,9 @@ struct Options {
     /// The crate to copy, or to check in place of the project.
     name: String,
     path: Option<PathBuf>,
+    baseline: Option<PathBuf>,
     approved: Option<PathBuf>,
+    require_reviewed: Option<PathBuf>,
     minutes: Option<u32>,
     budget: Option<u32>,
     switches: Vec<String>,
@@ -75,9 +83,10 @@ impl Options {
             "check" => &["--build-scripts", "--ends", "--examples", "--fresh", "--json", "--listed", "--progress", "--visible"],
             "verdicts" => &["--build-scripts", "--ends", "--examples", "--fresh", "--progress", "--visible"],
             "functions" => &["--build-scripts", "--visible"],
+            "compare" => &[],
             "setup" => &[],
             "roxify" => &["--build-scripts", "--fresh", "--repo", "--smaller"],
-            "" => return Err("Say `setup`, `check`, `verdicts`, `functions` or `roxify`.".to_string()),
+            "" => return Err("Say `setup`, `check`, `verdicts`, `compare`, `functions` or `roxify`.".to_string()),
             other => return Err(format!("Rox has no command `{other}`.")),
         };
         let checks = ["check", "verdicts"].contains(&options.command.as_str());
@@ -86,6 +95,12 @@ impl Options {
                 options.switches.push(word);
             } else if let Some(file) = word.strip_prefix("--approved=").filter(|_| options.command == "check") {
                 options.approved = Some(file.into());
+            } else if options.command == "check" && (word == "--require-reviewed" || word.starts_with("--require-reviewed=")) {
+                if options.require_reviewed.is_some() {
+                    return Err("Give `--require-reviewed` just one file.".to_string());
+                }
+                let file = word.strip_prefix("--require-reviewed=").map(str::to_string).or_else(|| words.next().filter(|s| !s.starts_with('-')));
+                options.require_reviewed = Some(file.filter(|s| !s.is_empty()).ok_or("`--require-reviewed` needs a file.")?.into());
             } else if word == "--crate" && checks {
                 options.name = words.next().filter(|name| !name.is_empty()).ok_or("`--crate` needs a name.")?;
             } else if word == "--minutes" && (checks || options.command == "roxify") {
@@ -98,6 +113,8 @@ impl Options {
                 options.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
             } else if word.starts_with('-') || options.path.is_some() || options.command == "setup" {
                 return Err(format!("Rox doesn't expect `{word}` there."));
+            } else if options.command == "compare" && options.baseline.is_none() {
+                options.baseline = Some(word.into());
             } else if options.command == "roxify" && options.name.is_empty() {
                 options.name = word;
             } else {
@@ -105,9 +122,13 @@ impl Options {
             }
         }
         match options.command.as_str() {
+            "compare" if options.path.is_none() => Err("Say `rox compare BASE NOW` with two verdicts-1 files.".to_string()),
             "roxify" if options.has("--repo") && options.path.is_none() => Err("Say which repository to copy, and where to.".to_string()),
             "roxify" if options.name.is_empty() => Err("Say which crate.".to_string()),
             "check" | "verdicts" | "functions" if options.path.is_none() => Err("Say which file or folder.".to_string()),
+            "check" if options.approved.is_some() && options.require_reviewed.is_some() => {
+                Err("Choose either `--approved` or `--require-reviewed`.".to_string())
+            }
             "check" if options.has("--listed") && !(options.has("--visible") && options.has("--json")) => {
                 Err("`--listed` goes with `--visible` and `--json`.".to_string())
             }
@@ -163,6 +184,12 @@ pub fn stop_with_us() -> Result<(), Unavailable> {
 }
 
 fn run(options: &Options) -> Result<u8, Unavailable> {
+    if let (Some(base), Some(now)) = (&options.baseline, &options.path) {
+        let read = |path: &PathBuf| std::fs::read_to_string(path).map_err(crate::at(path));
+        let compared = crate::compare::compare(&read(base)?, &read(now)?).map_err(Unavailable)?;
+        say(serde_json::to_string_pretty(&compared).map_err(|e| Unavailable(e.to_string()))?);
+        return Ok(u8::from(!compared.passed));
+    }
     let start = Instant::now();
     options.minutes.into_iter().for_each(rattle::allow);
     options.minutes.into_iter().for_each(|_| crate::check::whole());
@@ -208,13 +235,23 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     stop_with_us()?;
     rattle::start()?;
     let round = AtomicUsize::new(0);
+    let hits = AtomicUsize::new(0);
+    let batches = AtomicUsize::new(0);
+    let past = (!options.has("--fresh")).then(rattle::cache);
+    let version = memory::version();
+    let prove = |crates: &rattle::Crates| {
+        batches.fetch_add(1, Relaxed);
+        rattle::build(crates)
+    };
     let build = |crates: &rattle::Crates| {
         if options.has("--progress") {
             rattle::say(&json!({"round": round.fetch_add(1, Relaxed) + 1}).to_string());
         }
-        if options.has("--fresh") { rattle::build(crates) } else { memory::build(crates) }
+        match &past {
+            Some(folder) => memory::counted(crates, &prove, folder, &version, &hits),
+            None => prove(crates),
+        }
     };
-    let past = (!options.has("--fresh")).then(rattle::cache);
     let checked = check::check_again(of.clone(), &build, options.has("--ends"), options.has("--examples"), past.as_deref());
     // If Rattle takes too long, there is no answer. `rox verdicts` then still lists each function, with that as the reason.
     let late = checked.as_ref().err().filter(|why| options.command == "verdicts" && why.0 == rattle::late()).map(|why| why.0.clone());
@@ -225,7 +262,11 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     if is_other {
         report.workspace = check::digests(project.beside_only(&of));
     }
-    if let Some(approved) = &options.approved {
+    if let Some(path) = &options.require_reviewed {
+        let (found, review) = approvals::require_reviewed(path, &of, &report.functions)?;
+        report.approvals = found;
+        report.review = Some(review);
+    } else if let Some(approved) = &options.approved {
         let digest = |file: &str, id: &str| {
             let verdict = report.functions.iter().find(|v| v.file == file && v.id == id)?;
             verdict.promise.as_ref()?["digest"].as_str().map(str::to_string)
@@ -233,7 +274,18 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         report.approvals = approvals::compare(approved, &of, digest)?;
     }
     let of_file = !is_other && path.extension().is_some_and(|e| e == "rs");
-    let shown: Vec<&Verdict> = report.functions.iter().filter(|v| !of_file || v.file == only).collect();
+    report.verification = Some(crate::report::Verification {
+        rattle: grotto_prover::rattle(),
+        prover_sha256: grotto_prover::told("sha256"),
+        fresh: past.is_none(),
+        cache_hits: hits.load(Relaxed),
+        prover_batches: batches.load(Relaxed),
+        ends: options.has("--ends"),
+        examples: options.has("--examples"),
+        build_scripts: scripts,
+        selected_file: of_file.then(|| only.clone()),
+    });
+    let (shown, passed) = assess(&report, of_file.then_some(&only));
     if options.command == "verdicts" {
         let found = verdicts::listed(&of.unit, &of.from_home(""), &shown, &report).map_err(Unavailable)?;
         say(found.write().trim_end());
@@ -249,12 +301,22 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         show(&report, &of, &shown, start.elapsed().as_secs_f64());
     }
     // To look at nothing isn't a success. A person may have named `lib.rs` and meant the crate.
-    if of_file && shown.is_empty() && report.approvals.is_empty() && !report.functions.is_empty() {
+    if of_file && shown.is_empty() && (report.review.is_some() || report.approvals.is_empty()) && !report.functions.is_empty() {
         rattle::say(&format!("rox: {only} has no functions of its own. Name the crate's folder to see all {} in the crate.", report.functions.len()));
         return Ok(1);
     }
-    let held = report.approvals.iter().all(|each| ["approved", "not checked"].contains(&each.standing));
-    Ok(u8::from(!(held && report.refused.is_empty() && shown.iter().all(|v| verdicts::verdict(v) == "proved"))))
+    Ok(u8::from(!passed))
+}
+
+/// A file limits the proof request. A required review always covers the crate.
+fn assess<'a>(report: &'a Report, only: Option<&str>) -> (Vec<&'a Verdict>, bool) {
+    let shown: Vec<_> = report.functions.iter().filter(|v| only.is_none_or(|file| v.file == file)).collect();
+    let held = match &report.review {
+        Some(review) => review.complete,
+        None => report.approvals.iter().all(|each| ["approved", "not checked"].contains(&each.standing)),
+    };
+    let passed = held && report.refused.is_empty() && shown.iter().all(|v| verdicts::verdict(v) == "proved");
+    (shown, passed)
 }
 
 /// Make a copy of a repository, and say what came of each crate.
@@ -406,9 +468,21 @@ fn show(report: &Report, of: &krate::Crate, shown: &[&Verdict], seconds: f64) {
             "approved" => "is the one that was approved",
             "changed" => "isn't the one that was approved",
             "gone" => "was approved and is gone",
+            "missing" => "needs review. Read it in the editor, approve it and export the approved rules",
             _ => "wasn't compared, because its file isn't in this crate",
         };
         say(format!("The rule for `{}` in {} {words}.", each.function, each.file));
+    }
+    if let Some(review) = &report.review {
+        if review.promises == 0 {
+            say("Review failed. This crate has no caller-facing rules. Add an ensures, requires or panics rule to review.");
+        } else {
+            let status = if review.complete { "complete" } else { "incomplete" };
+            say(format!(
+                "Review {status}. {} of {} functions with caller-facing rules in this crate have matching approvals.",
+                review.approved, review.promises
+            ));
+        }
     }
     let count = |is: &dyn Fn(&Verdict) -> bool| shown.iter().filter(|v| is(v)).count();
     let (all, never, supposed) = (shown.len(), count(&|v| v.panics == "never"), count(&|v| v.safe == "yes, if"));
@@ -424,4 +498,48 @@ fn show(report: &Report, of: &krate::Crate, shown: &[&Verdict], seconds: f64) {
     }
     say(format!("{all} function{}: {}. {seconds:.0} seconds.", if all == 1 { "" } else { "s" }, parts.join(", ")));
     say("This covers Rattle's build of the code, and not rustc's. Running out of stack or memory isn't covered.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requiring_review_is_an_alternative_to_checking_an_export() {
+        let read = |args: &str| Options::read(args.split_whitespace().map(str::to_string));
+        for args in ["check . --require-reviewed file", "check --require-reviewed=file ."] {
+            assert_eq!(read(args).unwrap().require_reviewed, Some("file".into()));
+        }
+        for args in [
+            "check . --require-reviewed",
+            "check . --require-reviewed --json",
+            "check . --require-reviewed=",
+            "check . --require-reviewed a --require-reviewed=b",
+            "check . --approved a --require-reviewed b",
+            "check . --require-reviewed=a --approved=b",
+            "verdicts . --require-reviewed file",
+        ] {
+            assert!(read(args).is_err(), "{args}");
+        }
+    }
+
+    #[test]
+    fn a_file_limits_proof_but_does_not_limit_review() {
+        let of = krate::Crate {
+            root: "lib.rs".into(),
+            files: vec![("lib.rs".into(), crate::source::text("fn a() {}")), ("b.rs".into(), crate::source::text("fn b() {}"))],
+            ..Default::default()
+        };
+        let mut report = check::Check::new(Arc::new(of), None).finished();
+        report.functions[0].safe = "yes";
+        report.functions[0].panics = "never";
+        report.review = Some(approvals::Review { promises: 2, approved: 2, complete: true });
+        assert!(assess(&report, Some("lib.rs")).1);
+        assert!(!assess(&report, None).1);
+        report.review = Some(approvals::Review { promises: 2, approved: 1, complete: false });
+        assert!(!assess(&report, Some("lib.rs")).1);
+        report.approvals.push(approvals::Approval { file: "other.rs".into(), function: "b".into(), standing: "not checked" });
+        report.review = None;
+        assert!(assess(&report, Some("lib.rs")).1, "--approved tolerates an approval from another crate");
+    }
 }

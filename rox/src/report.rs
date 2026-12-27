@@ -1,6 +1,6 @@
 //! What Rox says about a crate.
 
-use crate::approvals::Approval;
+use crate::approvals::{Approval, Review};
 use crate::conditions::TARGET;
 use crate::examples::{Example, Tested};
 use crate::rules::sha256;
@@ -76,6 +76,22 @@ pub struct Aside {
     pub other: Option<String>,
 }
 
+/// The CLI's request and work across the whole crate. A cache hit can't date a proof.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Verification {
+    pub rattle: &'static str,
+    pub prover_sha256: &'static str,
+    pub fresh: bool,
+    pub cache_hits: usize,
+    pub prover_batches: usize,
+    pub ends: bool,
+    pub examples: bool,
+    pub build_scripts: bool,
+    /// When a file was selected, only its functions have to pass for a successful exit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_file: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Report {
     format: &'static str,
@@ -106,6 +122,11 @@ pub struct Report {
     pub aside: Vec<Aside>,
     /// How each rule in an exported file stands.
     pub approvals: Vec<Approval>,
+    /// Coverage of the crate's promises, only for `--require-reviewed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification: Option<Verification>,
     /// Places outside a body that Rattle can't read, which Rox left out with what needs them.
     #[serde(skip)]
     pub left_out: Vec<Place>,
@@ -152,6 +173,8 @@ impl Report {
             notes: vec![],
             aside: vec![],
             approvals: vec![],
+            review: None,
+            verification: None,
             left_out: vec![],
             builds: 0,
         }

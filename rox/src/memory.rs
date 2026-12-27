@@ -10,6 +10,7 @@ use crate::Unavailable;
 use crate::rattle::{Build, Crates, GUESS, Made, Package, Verdict, Verdicts, cache, minutes, place};
 use crate::rules::sha256;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// Raise this when Rox reads Rattle's reply in another way, or keeps something else of it. All answers are then asked again.
 pub const ANSWERS: u32 = 1;
@@ -29,6 +30,12 @@ pub fn version() -> String {
 
 /// Ask `build` only about what it hasn't answered. The answers are in `folder`.
 pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) -> Result<Verdicts, Unavailable> {
+    counted(crates, build, folder, version, &AtomicUsize::new(0))
+}
+
+/// Count answers loaded from the persistent cache, including speculative copies.
+/// Several answers may come from one build. Neither count measures proved functions.
+pub fn counted(crates: &Crates, build: &Build, folder: &Path, version: &str, hits: &AtomicUsize) -> Result<Verdicts, Unavailable> {
     let before = |package: &Package| folder.join(format!("{}.json", sha256(format!("{version}\n{}\n{READER}", package.digest()).as_bytes())));
     let (mut found, mut fresh, mut places) = (Verdicts::new(), Crates::new(), std::collections::BTreeMap::new());
     for (name, package) in crates {
@@ -42,6 +49,7 @@ pub fn remembered(crates: &Crates, build: &Build, folder: &Path, version: &str) 
             None => drop(fresh.insert(name.clone(), package.clone())),
         }
     }
+    hits.fetch_add(found.len(), Relaxed);
     let needed: Crates = fresh.iter().filter(|(name, _)| !name.contains(GUESS)).map(|(name, package)| (name.clone(), package.clone())).collect();
     // Nobody waits for a guess alone, and one that goes wrong takes nothing else with it.
     if !needed.is_empty() {
