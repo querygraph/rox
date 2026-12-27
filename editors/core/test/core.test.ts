@@ -10,6 +10,7 @@ import * as snapshots from '../snapshots.ts'
 import * as text from '../text.ts'
 import type {Approval, FunctionList, Verdict} from '../types.ts'
 import {checked, each, headline, summary} from '../verdicts.ts'
+import {read, waits} from './verdicts-1.ts'
 
 test('the core names no language and no tool', async () => {
   const folder = path.join(import.meta.dirname, '..')
@@ -113,6 +114,15 @@ test('an unknown verdict is refused', () => {
   assert.ok(checked(result('open'), 'f'))
   assert.throws(() => checked(result('fine'), 'f'), /no clear verdict/)
   assert.throws(() => checked(result('open'), 'g'), /no verdict for g/)
+})
+
+test('a report of verdicts has a reason for each failure', async () => {
+  const {cases} = JSON.parse(await fs.readFile(path.join(import.meta.dirname, 'cases/verdicts-1.json'), 'utf8'))
+  for (const {why, format = 'verdicts-1', unit, functions, waits: expected, waitsFor = [], refused} of cases) {
+    const text = JSON.stringify({format, tool: 't', unit, functions})
+    if (refused) assert.throws(() => read(text), why)
+    else assert.deepEqual([waits(read(text)), waits(read(text), 'waitsFor')], [expected, waitsFor], why)
+  }
 })
 
 test('a tool runs without a shell, reports as it goes, and can be stopped', async () => {

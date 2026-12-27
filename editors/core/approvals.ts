@@ -45,6 +45,9 @@ export function changes(approved: Pick<Approval, 'sources'>, snapshot: Pick<Snap
 
 const FORMAT = 'approved-rules-1'
 
+// Does this path mean the same on every machine? It stays inside its folder and has only `/`.
+export const portable = (file: string) => !/^([/\\]|[A-Za-z]:)|\\|(^|\/)\.\.(\/|$)/.test(file)
+
 // The text of a file that a project can commit, so that a build on any machine can hold the code to what was approved.
 // It has no full path, name or date. `before` is the file's text so far, and `file` is relative to it, with `/`.
 // `approvals` maps each function that was checked to its approval, or to nothing if it has none.
@@ -52,7 +55,7 @@ const FORMAT = 'approved-rules-1'
 export function exported(tool: string, before: string | undefined, file: string, approvals: Record<string, Pick<Approval, 'digest' | 'contract'> | undefined>) {
   const old: ApprovedRules = before ? JSON.parse(before) : {format: FORMAT, tool, rules: []}
   if (old.format !== FORMAT || old.tool !== tool || !Array.isArray(old.rules)) throw Error('That file has something else in it.')
-  if (/^([/\\]|[A-Za-z]:)|\\|(^|\/)\.\.(\/|$)/.test(file)) throw Error('Keep the approved rules in a folder that holds the source.')
+  if (!portable(file)) throw Error('Keep the approved rules in a folder that holds the source.')
   const rules = old.rules.filter(rule => rule.file !== file || !Object.hasOwn(approvals, rule.function))
   for (const [id, approval] of Object.entries(approvals)) {
     if (approval) rules.push({file, function: id, digest: approval.digest, ...(approval.contract ? {contract: approval.contract} : {})})

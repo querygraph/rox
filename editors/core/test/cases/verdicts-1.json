@@ -1,0 +1,44 @@
+{
+  "about": "What a tool says of each function that a check was about. A case has either `waits`, which gives the functions without a verdict by cause, the most first and then by the cause's text, or `refused`. `waitsFor` counts them by the unit that has to come first.",
+  "cases": [
+    {"why": "proved, with a rule and a condition on the caller", "waits": [], "functions": [
+      {"file": "src/a.x", "function": "f", "line": 3, "verdict": "proved", "given": ["requires small"], "asked": [{"text": "ensures larger", "verdict": "proved"}], "why": []}]},
+    {"why": "proved without a rule", "waits": [], "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "proved", "given": [], "asked": [], "why": []}]},
+    {"why": "a rule that isn't proved", "waits": [], "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "open", "given": [], "asked": [{"text": "ensures larger", "verdict": "open"}],
+       "why": [{"cause": "needs a proof", "message": "f needs a proof here", "file": "a.x", "line": 2}]}]},
+    {"why": "one cause stops the whole file, and is somewhere else for one function", "waits": [["unsupported call", 3], ["too many cases", 1]], "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "unknown", "given": [], "asked": [], "why": [{"cause": "unsupported call", "message": "sort is unsupported", "file": "a.x", "line": 9}]},
+      {"file": "a.x", "function": "g", "line": 4, "verdict": "unknown", "given": [], "asked": [], "why": [{"cause": "unsupported call", "message": "sort is unsupported", "file": "a.x", "line": 9}]},
+      {"file": "b.x", "function": "f", "line": 1, "verdict": "unknown", "given": [], "asked": [], "why": [
+        {"cause": "unsupported call", "message": "concat is unsupported", "file": "b.x", "line": 2},
+        {"cause": "unsupported call", "message": "init is unsupported", "file": "b.x", "line": 3},
+        {"cause": "too many cases", "message": "f has too many cases", "file": "b.x", "line": 1}]}]},
+    {"why": "safe, but it may panic", "waits": [], "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "partial", "given": ["safe if g is"], "asked": [{"text": "safe", "verdict": "proved"}, {"text": "never panics", "verdict": "open"}],
+       "why": [{"cause": "may divide by zero", "message": "f may divide by zero", "file": "a.x", "line": 2}]}]},
+    {"why": "it fails, and the tool can't say at which", "waits": [], "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "refuted", "given": [], "asked": [{"text": "safe", "verdict": "unknown"}, {"text": "ensures larger", "verdict": "unknown"}],
+       "why": [{"cause": "a counterexample", "message": "f fails for 3", "file": "a.x", "line": 2}]}]},
+    {"why": "a unit that waits for another", "unit": "small 1.0", "waits": [["out of time in the contract step", 1]], "waitsFor": [["large 2.1", 1]], "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "unknown", "given": [], "asked": [{"text": "safe", "verdict": "unknown"}],
+       "why": [{"cause": "out of time in the contract step", "message": "large has no verdict yet", "file": "a.x", "line": 1, "waitsFor": "large 2.1"}]}]},
+    {"why": "no functions", "waits": [], "functions": []},
+    {"why": "a failure without a reason", "refused": true, "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "unknown", "given": [], "asked": [], "why": []}]},
+    {"why": "proved, but not its rule", "refused": true, "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "proved", "given": [], "asked": [{"text": "ensures larger", "verdict": "open"}], "why": []}]},
+    {"why": "proved, with a reason why not", "refused": true, "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "proved", "given": [], "asked": [], "why": [{"cause": "needs a proof", "message": "f needs a proof here", "file": "a.x", "line": 2}]}]},
+    {"why": "a verdict without a meaning", "refused": true, "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "fine", "given": [], "asked": [], "why": []}]},
+    {"why": "two verdicts on one function", "refused": true, "functions": [
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "proved", "given": [], "asked": [], "why": []},
+      {"file": "a.x", "function": "f", "line": 1, "verdict": "proved", "given": [], "asked": [], "why": []}]},
+    {"why": "a full path", "refused": true, "functions": [
+      {"file": "/src/a.x", "function": "f", "line": 1, "verdict": "proved", "given": [], "asked": [], "why": []}]},
+    {"why": "a unit without a name", "unit": "", "refused": true, "functions": []},
+    {"why": "another format", "format": "verdicts-9", "refused": true, "functions": []}
+  ]
+}
