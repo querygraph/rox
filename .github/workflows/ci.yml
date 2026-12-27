@@ -45,3 +45,5 @@ jobs:
       - run: npm ci
         working-directory: editors
       - run: node editors/vscode/build.ts
+      # Box alone, with its program. Its tests run that program on kept answers of Blood.
+      - run: node editors/box/build.ts

@@ -1,0 +1,5 @@
+{
+  "extends": "./core/tsconfig.extension.json",
+  "compilerOptions": {"rootDir": "."},
+  "files": ["extension.ts"]
+}

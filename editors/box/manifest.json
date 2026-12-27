@@ -1,0 +1,24 @@
+{
+  "id": "box",
+  "name": "Box",
+  "extension": ".blood",
+  "publisher": "querygraph",
+  "displayName": "Box for Blood",
+  "description": "See which checks Blood's compiler proved in each function, and hold a function to the contract that you approved.",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": {"type": "git", "url": "https://github.com/querygraph/rox.git"},
+  "private": true,
+  "files": [
+    "tool"
+  ],
+  "offers": ["verifyFile", "checkSetup"],
+  "settings": {
+    "box.blood": {
+      "type": "string",
+      "scope": "machine",
+      "default": "",
+      "description": "Absolute path to the blood program. Leave empty to use the one that the system finds."
+    }
+  }
+}
