@@ -25,6 +25,10 @@ export interface Own {
   [more: string]: unknown
 }
 
+/** Those of an extension's settings that are one tool's, each with its name without the tool's prefix. An extension can hold several tools. */
+export const settingsOf = (id: string, keys: string[]): [key: string, name: string][] =>
+  keys.filter(key => key.startsWith(id + '.')).map(key => [key, key.slice(id.length + 1)])
+
 // A tool's own menu items come after the core's, and may be in places where the core has none.
 const joined = (own: Menus, core: Menus): Menus => Object.fromEntries([...new Set([...Object.keys(core), ...Object.keys(own)])]
   .map(place => [place, [...(core[place] || []), ...(own[place] || [])]]))

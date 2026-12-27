@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import {Approvals, changes, exported, standing} from '../approvals.ts'
-import {manifest} from '../manifest.ts'
+import {manifest, settingsOf} from '../manifest.ts'
 import {run} from '../process.ts'
 import * as snapshots from '../snapshots.ts'
 import * as text from '../text.ts'
@@ -145,4 +145,14 @@ test('every command in a menu exists, and settings take the prefix', () => {
   for (const entry of Object.values(contributes.menus).flat()) assert.ok(known.includes(entry.command), entry.command)
   assert.ok(known.includes('t.more'))
   assert.ok(Object.keys(contributes.configuration.properties).every(key => key.startsWith('t.')))
+})
+
+test('a tool reads only its own settings', () => {
+  // One extension can hold several tools. Two of their names can be as long as each other, and one can begin another.
+  const keys = ['one.executable', 'two.executable', 'on.executable', 'one.deep.er', 'onetime']
+  assert.deepEqual(settingsOf('one', keys), [['one.executable', 'executable'], ['one.deep.er', 'deep.er']])
+  assert.deepEqual(settingsOf('two', keys), [['two.executable', 'executable']])
+  assert.deepEqual(settingsOf('on', keys), [['on.executable', 'executable']])
+  const {contributes} = manifest({id: 't', name: 'T', extension: '.t', settings: {'t.ends': {type: 'boolean'}}})
+  assert.deepEqual(settingsOf('t', Object.keys(contributes.configuration.properties)).map(([, name]) => name), ['executable', 'codeLens', 'ends'])
 })

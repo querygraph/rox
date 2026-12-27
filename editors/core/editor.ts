@@ -8,6 +8,7 @@ import * as vscode from 'vscode'
 import {commands, window, workspace} from 'vscode'
 import {Approvals, changes, exported, standing} from './approvals.ts'
 import {documents} from './documents.ts'
+import {settingsOf} from './manifest.ts'
 import {Outline} from './outline.ts'
 import * as snapshots from './snapshots.ts'
 import * as text from './text.ts'
@@ -53,8 +54,8 @@ export async function install<L extends FunctionList, R, F extends Found>(contex
   const cwd = (context.storageUri || context.globalStorageUri).fsPath
   await fs.mkdir(cwd, {recursive: true, mode: 0o700})
   const options = (): Options => ({cwd, storage: context.globalStorageUri.fsPath, extension: context.extensionPath,
-    ...Object.fromEntries(Object.keys(context.extension.packageJSON.contributes.configuration.properties)
-      .map(key => [key.slice(id.length + 1), workspace.getConfiguration().get(key)]))})
+    ...Object.fromEntries(settingsOf(id, Object.keys(context.extension.packageJSON.contributes.configuration.properties))
+      .map(([key, name]) => [name, workspace.getConfiguration().get(key)]))})
   const isSource = (doc?: vscode.TextDocument): doc is vscode.TextDocument => doc?.uri.scheme === 'file' && doc.fileName.endsWith(adapter.extension)
   const setContext = (key: string, value: boolean) => commands.executeCommand('setContext', id + '.' + key, value)
 
