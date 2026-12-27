@@ -1,0 +1,4 @@
+namespace shapes.tests
+
+impl Heavy for Other { fn weight(x: Self) -> u64 { 0 } }
+pub fn in_a_test_file(n: u64) -> u64 requires n > 0 { n }

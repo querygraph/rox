@@ -1,0 +1,24 @@
+[package]
+name = "blood-box"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+repository = "https://github.com/querygraph/rox"
+description = "Says what Blood's compiler proved about each function of a package, in the forms that Rox and Vox use."
+
+# `box` is a word of Rust, so the package can't have that name. The program can.
+[[bin]]
+name = "box"
+path = "src/main.rs"
+
+[dependencies]
+grotto-verdicts = { git = "https://github.com/querygraph/grotto", rev = "7a9b35fdb16b446a572df88a4da395751e292993" }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+signal-hook = "0.3"
+
+[profile.release]
+overflow-checks = true

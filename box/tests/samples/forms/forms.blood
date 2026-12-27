@@ -1,0 +1,48 @@
+namespace forms
+
+/// A share of a whole.
+pub type Percent = u64 where self <= 100
+
+pub struct Line { sku: str, qty: u64 }
+
+pub struct TooBig { n: u64 }
+
+/// Something that has a size.
+pub trait Sized2 { fn size(x: Self) -> u64 }
+
+impl Sized2 for Line { fn size(x: Self) -> u64 { x.qty + 1 } }
+
+/// A method.
+pub fn Line.total(l: Line) -> u64 { l.qty * 3 }
+
+/// Private to Blood, with a check in it.
+priv fn hidden(n: u64) -> u64 { n + 1 }
+
+pub fn seen(n: u64) -> u64 { hidden(n) }
+
+/// It needs a service and can fail.
+pub fn tell(n: u64) -> u64 needs { std.sys.Stdio } fails { TooBig } {
+    if n > 100 { fail TooBig { n } }
+    std.sys.Stdio.eprintln("n is $n")
+    n - 1
+}
+
+/// Its text has what a comment or a body begins with.
+pub fn odd(n: u64) -> str
+    requires n > 0
+{
+    let left = n - 1
+    "// { no comment, $left"
+}
+
+pub fn half(p: Percent) -> u64 { p / 2 }
+
+test "in the file of the code" { assert Line { sku: "a", qty: 2 }.total() == 6 }
+
+namespace forms.more
+
+/// In the second namespace of this file.
+pub fn next(n: u64) -> u64 { n + 1 }
+
+/// The same name as in the first one.
+pub fn seen(n: u64) -> u64 { n * 2 }

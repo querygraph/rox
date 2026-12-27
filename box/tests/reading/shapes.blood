@@ -1,0 +1,38 @@
+namespace shapes
+
+pub struct Row { n: u64 }
+pub struct Slab<T> { of: T }
+
+pub trait Heavy {
+    fn weight(x: Self) -> u64
+    fn twice(x: Self) -> u64 { x.weight() + 7 }
+}
+pub trait Wide { fn weight(x: Self) -> u64; }
+
+impl Heavy for Row { fn weight(x: Self) -> u64 requires x.n > 0 { x.n } }
+// impl Heavy for Nobody { fn weight(x: Self) -> u64 { 1 } }
+impl Wide for Row { fn weight(x: Self) -> u64 { let s = "} fn no() {"; x.n } }
+impl<T> Heavy
+    for Slab<T> { fn weight(x: Self) -> u64 { 4 } }
+impl Row { fn bare(x: Row) -> u64 { x.n } }
+
+pub fn half(n: u64) -> u64 requires n > 1 { n / 2 }
+pub fn implement(layered: u64, trait_of: u64) -> u64 { layered + trait_of }
+priv fn quiet(n: u64) -> u64 requires n > 2 { n }
+pub fn Row.total(r: Row) -> u64
+    requires r.n < 100 // not too many
+    ensures { t =>
+        t >= r.n }
+{
+    r.n * 2
+}
+
+namespace shapes.more
+
+pub service Meter { fn read(n: u64) -> u64; }
+pub layer Meter.Plain: Meter { fn read(n: u64) -> u64 { n + 10 } }
+pub layer Meter.Twice: Meter {
+    fn read(n: u64) -> u64 ensures { r => r >= n } { n + n }
+}
+pub fn next(n: u64) -> u64 ensures { r => r > n } { n + 1 }
+pub fn told(n: u64) -> u64 needs { Meter } fails { TooBig } requires n < 9 { Meter.read(n) }

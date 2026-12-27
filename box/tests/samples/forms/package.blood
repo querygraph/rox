@@ -1,0 +1,6 @@
+/// One function of each form, so that a reader sees how Blood names it.
+Package {
+    name: "forms"
+    version: "0.1.0"
+    caps: []
+}

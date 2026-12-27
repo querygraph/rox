@@ -1,0 +1,193 @@
+{
+  "format": "verdicts-1",
+  "tool": "box",
+  "unit": "forms 0.1.0",
+  "functions": [
+    {
+      "file": "forms.blood",
+      "function": "forms.Line.size",
+      "line": 13,
+      "verdict": "unknown",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "unknown"
+        }
+      ],
+      "why": [
+        {
+          "cause": "a function inside an `impl`, which Blood's prover doesn't list",
+          "message": "Blood's prover lists no function inside `impl Sized2 for Line`, so it says nothing about the checks in this one.",
+          "file": "forms.blood",
+          "line": 13
+        }
+      ]
+    },
+    {
+      "file": "forms.blood",
+      "function": "forms.Line.total",
+      "line": 16,
+      "verdict": "open",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "open"
+        }
+      ],
+      "why": [
+        {
+          "cause": "the check of a multiplication stays in the program",
+          "message": "Blood didn't prove that the check of a multiplication at line 16, column 37 can't fail. The check stays in the program and stops it there if it fails.",
+          "file": "forms.blood",
+          "line": 16
+        }
+      ]
+    },
+    {
+      "file": "forms.blood",
+      "function": "forms.hidden",
+      "line": 19,
+      "verdict": "open",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "open"
+        }
+      ],
+      "why": [
+        {
+          "cause": "the check of an addition stays in the program",
+          "message": "Blood didn't prove that the check of an addition at line 19, column 33 can't fail. The check stays in the program and stops it there if it fails.",
+          "file": "forms.blood",
+          "line": 19
+        }
+      ]
+    },
+    {
+      "file": "forms.blood",
+      "function": "forms.seen",
+      "line": 21,
+      "verdict": "partial",
+      "given": [],
+      "asked": [],
+      "why": [
+        {
+          "cause": "no check that Blood lists",
+          "message": "Blood lists no check in this function, so it had nothing to prove here. Blood lists checks of arithmetic and of bounds, and proves nothing else about the function or about what it calls.",
+          "file": "forms.blood",
+          "line": 21
+        }
+      ]
+    },
+    {
+      "file": "forms.blood",
+      "function": "forms.tell",
+      "line": 24,
+      "verdict": "unknown",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "unknown"
+        }
+      ],
+      "why": [
+        {
+          "cause": "a function that Blood's prover left out",
+          "message": "Blood's prover left this function out and doesn't say why. Among those that it leaves out are functions that need a service which nothing provides.",
+          "file": "forms.blood",
+          "line": 24
+        }
+      ]
+    },
+    {
+      "file": "forms.blood",
+      "function": "forms.odd",
+      "line": 31,
+      "verdict": "partial",
+      "given": [
+        "requires n > 0"
+      ],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "proved"
+        }
+      ],
+      "why": [
+        {
+          "cause": "Blood proves only the checks that it lists",
+          "message": "Blood proved every check that it lists in this function, which is 1 check, so none of them can stop the program. Blood lists checks of arithmetic and of bounds, and proves nothing else about the function or about what it calls.",
+          "file": "forms.blood",
+          "line": 31
+        }
+      ]
+    },
+    {
+      "file": "forms.blood",
+      "function": "forms.half",
+      "line": 38,
+      "verdict": "partial",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "proved"
+        }
+      ],
+      "why": [
+        {
+          "cause": "Blood proves only the checks that it lists",
+          "message": "Blood proved every check that it lists in this function, which is 1 check, so none of them can stop the program. Blood lists checks of arithmetic and of bounds, and proves nothing else about the function or about what it calls.",
+          "file": "forms.blood",
+          "line": 38
+        }
+      ]
+    },
+    {
+      "file": "forms.blood",
+      "function": "forms.more.next",
+      "line": 45,
+      "verdict": "open",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "open"
+        }
+      ],
+      "why": [
+        {
+          "cause": "the check of an addition stays in the program",
+          "message": "Blood didn't prove that the check of an addition at line 45, column 30 can't fail. The check stays in the program and stops it there if it fails.",
+          "file": "forms.blood",
+          "line": 45
+        }
+      ]
+    },
+    {
+      "file": "forms.blood",
+      "function": "forms.more.seen",
+      "line": 48,
+      "verdict": "open",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "open"
+        }
+      ],
+      "why": [
+        {
+          "cause": "the check of a multiplication stays in the program",
+          "message": "Blood didn't prove that the check of a multiplication at line 48, column 30 can't fail. The check stays in the program and stops it there if it fails.",
+          "file": "forms.blood",
+          "line": 48
+        }
+      ]
+    }
+  ]
+}

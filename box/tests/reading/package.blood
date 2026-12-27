@@ -1,0 +1,6 @@
+/// Forms that a reader of Blood source has to tell apart. Blood never compiled this: it is for reading only.
+Package {
+    name: "reading"
+    version: "0.1.0"
+    caps: []
+}

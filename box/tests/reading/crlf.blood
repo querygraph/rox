@@ -1,0 +1,8 @@
+namespace crlf
+
+// één
+pub fn größe(n: u64) -> u64
+    requires n > 0
+{ n }
+
+pub trait Naïve { fn über(x: Self) -> u64 { 1 } }

@@ -1,0 +1,1 @@
+{"schema_version":1,"ok":false,"entry":".","targets":["."],"proved":0,"checked":0,"loop_proved":0,"loop_checked":0,"cold":1,"skipped_fns":0,"profdata_source":null,"profdata_matched":null,"profdata_total":null,"defs":[{"name":"broken.two","file":"broken.blood","proved":0,"checked":0,"sites":[]}],"ranked_checked":[]}

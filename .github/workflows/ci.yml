@@ -21,6 +21,17 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+  # Box, the tool for Blood. Its tests ask kept answers of Blood's, so they need neither Blood nor a network.
+  box:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: box
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
   editor:
     runs-on: ubuntu-latest
     steps:

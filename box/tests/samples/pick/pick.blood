@@ -1,0 +1,9 @@
+namespace pick
+
+pub fn first_or<T>(move items: Vec<T>, move other: T) -> T { items.swap_remove(0) ?? other }
+
+fn same<T>(move item: T) -> T { item }
+
+pub fn third(items: Vec<u64>) -> u64 { same(items[2]) }
+
+test "takes the third" { let items: Vec<u64> = [4, 5, 6]; assert third(items) == 6 }

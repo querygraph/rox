@@ -1,0 +1,116 @@
+{
+ "unread": [
+  {
+   "name": "crlf.Na\u00efve.\u00fcber",
+   "file": "crlf.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "trait"
+  },
+  {
+   "name": "shapes.Heavy.twice",
+   "file": "shapes.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "trait"
+  },
+  {
+   "name": "shapes.Row.Heavy.weight",
+   "file": "shapes.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "impl"
+  },
+  {
+   "name": "shapes.Row.Wide.weight",
+   "file": "shapes.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "impl"
+  },
+  {
+   "name": "shapes.Slab<T>.weight",
+   "file": "shapes.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "impl"
+  },
+  {
+   "name": "shapes.Row.bare",
+   "file": "shapes.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "impl"
+  },
+  {
+   "name": "shapes.more.Meter.Plain.read",
+   "file": "shapes.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "layer"
+  },
+  {
+   "name": "shapes.more.Meter.Twice.read",
+   "file": "shapes.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "layer"
+  }
+ ],
+ "contracts": [
+  {
+   "name": "gr\u00f6\u00dfe",
+   "namespace": "crlf",
+   "requires": 1,
+   "ensures": 0,
+   "said": [
+    "requires n > 0"
+   ]
+  },
+  {
+   "name": "half",
+   "namespace": "shapes",
+   "requires": 1,
+   "ensures": 0,
+   "said": [
+    "requires n > 1"
+   ]
+  },
+  {
+   "name": "Row.total",
+   "namespace": "shapes",
+   "requires": 1,
+   "ensures": 1,
+   "said": [
+    "requires r.n < 100",
+    "ensures { t => t >= r.n }"
+   ]
+  },
+  {
+   "name": "next",
+   "namespace": "shapes.more",
+   "requires": 0,
+   "ensures": 1,
+   "said": [
+    "ensures { r => r > n }"
+   ]
+  },
+  {
+   "name": "told",
+   "namespace": "shapes.more",
+   "requires": 1,
+   "ensures": 0,
+   "said": [
+    "requires n < 9"
+   ]
+  }
+ ]
+}

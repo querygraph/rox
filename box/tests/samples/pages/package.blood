@@ -1,0 +1,6 @@
+/// How many pages a list needs, and which rows are on each.
+Package {
+    name: "pages"
+    version: "0.1.0"
+    caps: []
+}

@@ -1,0 +1,70 @@
+{
+  "format": "verdicts-1",
+  "tool": "box",
+  "unit": "pick 0.1.0",
+  "functions": [
+    {
+      "file": "pick.blood",
+      "function": "pick.first_or",
+      "line": 3,
+      "verdict": "unknown",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "unknown"
+        }
+      ],
+      "why": [
+        {
+          "cause": "a function with type parameters, which Blood's prover skips",
+          "message": "Blood's prover skips a function with type parameters, so it says nothing about the checks in this one.",
+          "file": "pick.blood",
+          "line": 3
+        }
+      ]
+    },
+    {
+      "file": "pick.blood",
+      "function": "pick.same",
+      "line": 5,
+      "verdict": "unknown",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "unknown"
+        }
+      ],
+      "why": [
+        {
+          "cause": "a function with type parameters, which Blood's prover skips",
+          "message": "Blood's prover skips a function with type parameters, so it says nothing about the checks in this one.",
+          "file": "pick.blood",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "file": "pick.blood",
+      "function": "pick.third",
+      "line": 7,
+      "verdict": "open",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "open"
+        }
+      ],
+      "why": [
+        {
+          "cause": "the check of a read at an index stays in the program",
+          "message": "Blood didn't prove that the check of a read at an index at line 7, column 45 can't fail. The check stays in the program and stops it there if it fails.",
+          "file": "pick.blood",
+          "line": 7
+        }
+      ]
+    }
+  ]
+}

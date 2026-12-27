@@ -1,0 +1,464 @@
+//! Box's answers about packages for which Blood's answers are kept in `tests/samples`.
+//!
+//! A sample has its source and, under `answers`, what each version of Blood said about it. So these tests need neither Blood
+//! nor a network. `report-0.0.24.txt` in a sample is what the registry's own checker made of the same answers: that file is
+//! the work of another program, and Box has to give the same bytes.
+
+mod common;
+
+use blood_box::blood::{Blood, Kept, Said, Silent};
+use blood_box::package::Package;
+use blood_box::{Stop, cli, report, verdicts};
+use common::{Short, expected, kept, said, samples, versions};
+use grotto_verdicts::Verdict::{self, Open, Partial, Proved, Unknown};
+use serde_json::{Value, json};
+
+const SAMPLES: [&str; 9] = ["broken", "forms", "hidden", "impls", "pages", "pick", "plain", "refused", "wrong"];
+
+/// Kept answers, but for one command, to which this says something else.
+struct Changed<'a> {
+    kept: Kept,
+    command: &'a str,
+    instead: Result<Said, Silent>,
+}
+
+impl Blood for Changed<'_> {
+    fn ask(&self, words: &[&str], limit: u64) -> Result<Said, Silent> {
+        if words.first() == Some(&self.command) { self.instead.clone() } else { self.kept.ask(words, limit) }
+    }
+}
+
+/// The answer of Blood's prover for a sample, to change it.
+fn profile(sample: &str) -> Value {
+    let text = std::fs::read_to_string(samples().join(sample).join("answers/0.0.24/profile.json")).expect("a kept answer");
+    serde_json::from_str(&text).expect("JSON")
+}
+
+fn says(answer: &Value, status: i32) -> Result<Said, Silent> {
+    Ok(Said { status, out: answer.to_string(), err: String::new() })
+}
+
+/// What each sample has to give, with the exit status.
+fn right(sample: &str) -> (Vec<Short>, u8) {
+    let pages = [("pages.count", Partial, Some(Open)), ("pages.first", Open, Some(Open)), ("pages.twice", Open, Some(Open)), ("pages.sheets", Partial, None)];
+    match sample {
+        // Its test fails, which is no matter of the prover's. It has nothing to prove.
+        "broken" => (expected(&[("broken.two", Partial, None)]), 0),
+        "forms" => (
+            expected(&[
+                ("forms.Line.size", Unknown, Some(Unknown)),
+                ("forms.Line.total", Open, Some(Open)),
+                ("forms.hidden", Open, Some(Open)),
+                ("forms.seen", Partial, None),
+                ("forms.tell", Unknown, Some(Unknown)),
+                ("forms.odd", Partial, Some(Proved)),
+                ("forms.half", Partial, Some(Proved)),
+                ("forms.more.next", Open, Some(Open)),
+                ("forms.more.seen", Open, Some(Open)),
+            ]),
+            1,
+        ),
+        "hidden" => (
+            expected(&[
+                ("hidden.Heavy.twice", Unknown, Some(Unknown)),
+                ("hidden.Row.weight", Unknown, Some(Unknown)),
+                ("hidden.through", Partial, Some(Open)),
+                ("hidden.generic", Unknown, Some(Unknown)),
+                ("hidden.plain", Open, Some(Open)),
+                ("hidden.Meter.Plain.read", Unknown, Some(Unknown)),
+                ("hidden.metered", Unknown, Some(Unknown)),
+            ]),
+            1,
+        ),
+        "impls" => (expected(&[("impls.Row.weight", Unknown, Some(Unknown)), ("impls.plain", Open, Some(Open))]), 1),
+        // `wrong` is `pages` with a test that fails.
+        "pages" | "wrong" => (expected(&pages), 1),
+        "pick" => (expected(&[("pick.first_or", Unknown, Some(Unknown)), ("pick.same", Unknown, Some(Unknown)), ("pick.third", Open, Some(Open))]), 1),
+        // Blood's prover says that it failed, and means that there was nothing to prove.
+        "plain" => (expected(&[("plain.same", Partial, None)]), 0),
+        // It doesn't compile. The function is listed all the same.
+        "refused" => (expected(&[("refused.one", Unknown, Some(Unknown))]), 1),
+        other => panic!("no sample {other}"),
+    }
+}
+
+#[test]
+fn each_function_gets_what_blood_said_about_it() {
+    for sample in SAMPLES {
+        for version in versions(sample) {
+            let (package, blood) = kept(sample, &version);
+            assert_eq!(said(&blood, &package), right(sample), "{sample} with Blood {version}");
+        }
+    }
+}
+
+/// The whole report of each sample is kept in `verdicts.json`, so that a change in any word of it shows.
+/// `BOX_KEEP=1 cargo test` writes these files anew, and then the change is to be read before it is committed.
+#[test]
+fn a_report_stays_as_it_is() {
+    for sample in SAMPLES {
+        for version in versions(sample) {
+            let (package, blood) = kept(sample, &version);
+            let made = verdicts::of(&blood, &package).expect("a report").verdicts.write();
+            let file = samples().join(sample).join("verdicts.json");
+            if std::env::var_os("BOX_KEEP").is_some() && version == "0.0.24" {
+                std::fs::write(&file, &made).expect("to write the report");
+            }
+            let kept = std::fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            assert_eq!(made, kept, "{sample} with Blood {version}");
+        }
+    }
+}
+
+#[test]
+fn no_function_is_ever_called_proved() {
+    for sample in SAMPLES {
+        let (package, blood) = kept(sample, "0.0.24");
+        let outcome = verdicts::of(&blood, &package).expect("a report");
+        for each in &outcome.verdicts.functions {
+            assert_ne!(each.verdict, Proved, "{sample}: {}", each.function);
+            assert!(!each.why.is_empty(), "{sample}: {} has no reason", each.function);
+        }
+    }
+}
+
+#[test]
+fn a_report_for_a_registry_is_what_its_own_checker_writes() {
+    for sample in SAMPLES {
+        for version in versions(sample) {
+            let (package, blood) = kept(sample, &version);
+            let made = match report::look(&blood, &package) {
+                Ok(found) => report::dump(&found),
+                Err(Stop::Refused(why)) => format!("Refused: {why}"),
+                Err(Stop::Unavailable(why)) => format!("No answer: {why}"),
+            };
+            let file = samples().join(sample).join(format!("report-{version}.txt"));
+            assert_eq!(made, std::fs::read_to_string(&file).expect("the registry's report"), "{sample} with Blood {version}");
+        }
+    }
+}
+
+/// A folder of source in forms that are easy to read wrongly. `expected.json` there is what the registry's checker reads.
+fn reading() -> Package {
+    Package::read(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reading")).expect("a package")
+}
+
+#[test]
+fn the_source_is_read_as_the_registry_s_checker_reads_it() {
+    let package = reading();
+    let read = json!({"unread": report::unread(&package).expect("the functions"), "contracts": report::contracts(&package).expect("the contracts")});
+    let expected = std::fs::read_to_string(package.folder.join("expected.json")).expect("what the registry's checker reads");
+    assert_eq!(report::dump(&read), expected);
+}
+
+/// A function that Blood's prover passes over has one name, in the report for a registry and in the verdicts.
+#[test]
+fn a_method_has_the_same_name_wherever_box_writes_it() {
+    let mut packages = vec![reading()];
+    packages.extend(SAMPLES.map(|sample| kept(sample, "0.0.24").0));
+    for package in packages {
+        let listed = report::unread(&package).expect("the functions");
+        let mut for_registry: Vec<(String, String)> =
+            listed.iter().map(|each| (each["file"].as_str().unwrap().to_string(), each["name"].as_str().unwrap().to_string())).collect();
+        let is_passed_over =
+            |each: &&verdicts::Found| each.declared.inside.as_ref().is_some_and(|holder| ["impl", "trait", "layer"].contains(&holder.kind.as_str()));
+        let found = verdicts::scan(&package).expect("the functions");
+        let mut in_verdicts: Vec<(String, String)> = found.iter().filter(is_passed_over).map(|each| (each.file.clone(), each.name.clone())).collect();
+        for_registry.sort();
+        in_verdicts.sort();
+        assert_eq!(in_verdicts, for_registry, "{}", package.name);
+    }
+    let names: Vec<String> =
+        verdicts::scan(&reading()).expect("the functions").into_iter().filter(|each| each.file == "shapes.blood").map(|each| each.name).collect();
+    let right = [
+        "shapes.Heavy.twice",
+        "shapes.Row.Heavy.weight",
+        "shapes.Row.Wide.weight",
+        "shapes.Slab<T>.weight",
+        "shapes.Row.bare",
+        "shapes.half",
+        "shapes.implement",
+        "shapes.quiet",
+        "shapes.Row.total",
+        "shapes.more.Meter.Plain.read",
+        "shapes.more.Meter.Twice.read",
+        "shapes.more.next",
+        "shapes.more.told",
+    ];
+    assert_eq!(names, right);
+}
+
+#[test]
+fn what_blood_requires_and_ensures_is_said() {
+    let (package, blood) = kept("pages", "0.0.24");
+    let outcome = verdicts::of(&blood, &package).expect("a report");
+    let count = &outcome.verdicts.functions[0];
+    assert_eq!((count.function.as_str(), count.line), ("pages.count", 4));
+    assert_eq!(count.given, ["requires size > 0"]);
+    // One check of four is left, with its place. The `ensures` is a reason by itself, since Blood's prover says nothing of it.
+    let places: Vec<(u64, &str)> = count.why.iter().map(|why| (why.line, why.cause.as_str())).collect();
+    assert_eq!(places, [(9, "the check of an addition stays in the program"), (6, "an `ensures` that Blood's prover doesn't report on")]);
+    assert!(count.why[0].message.contains("at line 9, column 42"), "{}", count.why[0].message);
+    assert!(count.why[1].message.starts_with("`ensures { n => n >= rows / size }`"), "{}", count.why[1].message);
+}
+
+#[test]
+fn a_function_that_the_prover_passes_over_says_why() {
+    let (package, blood) = kept("hidden", "0.0.24");
+    let outcome = verdicts::of(&blood, &package).expect("a report");
+    let cause = |name: &str| outcome.verdicts.functions.iter().find(|each| each.function == name).map(|each| each.why[0].cause.clone()).expect(name);
+    assert_eq!(cause("hidden.Row.weight"), "a function inside an `impl`, which Blood's prover doesn't list");
+    assert_eq!(cause("hidden.Heavy.twice"), "a function inside a `trait`, which Blood's prover doesn't list");
+    assert_eq!(cause("hidden.Meter.Plain.read"), "a function inside a `layer`, which Blood's prover doesn't list");
+    assert_eq!(cause("hidden.generic"), "a function with type parameters, which Blood's prover skips");
+    assert_eq!(cause("hidden.metered"), "a function that Blood's prover left out");
+}
+
+#[test]
+fn a_package_that_blood_refuses_lists_its_functions_with_the_reason() {
+    let (package, blood) = kept("refused", "0.0.24");
+    let outcome = verdicts::of(&blood, &package).expect("a report");
+    assert_eq!(outcome.status, 1);
+    let why = &outcome.verdicts.functions[0].why[0];
+    assert_eq!(why.cause, "Blood refuses the package");
+    assert!(why.message.contains("expected `u64`, found `str`") && !why.message.contains('\n'), "{}", why.message);
+    assert!(outcome.said.expect("what went wrong").starts_with("Blood refuses the package: [check] rejected type_mismatch"));
+}
+
+#[test]
+fn without_an_answer_every_function_is_listed_and_the_status_is_2() {
+    let silent = [
+        ("check", Err(Silent::Missing("Box can't run `blood`.".to_string())), "Blood gave no answer"),
+        ("check", Err(Silent::Late(300)), "Blood gave no answer"),
+        ("map", Err(Silent::Late(300)), "Blood gave no list of its functions"),
+        ("profile", Err(Silent::Late(300)), "Blood's prover gave no result"),
+        ("profile", says(&json!({"schema_version": 2, "ok": true, "defs": []}), 0), "Blood's prover gave no result"),
+        ("profile", says(&json!({"schema_version": 1, "ok": false, "message": "It broke."}), 1), "Blood's prover gave no result"),
+        ("profile", Ok(Said { status: 139, out: String::new(), err: "It fell over.".to_string() }), "Blood's prover gave no result"),
+    ];
+    for (command, instead, cause) in silent {
+        let (package, kept) = kept("pages", "0.0.24");
+        let outcome = verdicts::of(&Changed { kept, command, instead }, &package).expect("a report");
+        assert_eq!(outcome.status, 2, "{command}");
+        let all: Vec<(&str, Verdict, &str)> =
+            outcome.verdicts.functions.iter().map(|each| (each.function.as_str(), each.verdict, each.why[0].cause.as_str())).collect();
+        let names = ["pages.count", "pages.first", "pages.twice", "pages.sheets"];
+        assert_eq!(all, names.map(|name| (name, Unknown, cause)), "{command}");
+        assert!(outcome.said.is_some());
+    }
+}
+
+#[test]
+fn a_function_that_blood_names_and_box_doesn_t_find_stops_the_report() {
+    let mut changed = profile("pages");
+    changed["defs"][0]["name"] = json!("pages.gone");
+    let (package, kept) = kept("pages", "0.0.24");
+    let stopped = verdicts::of(&Changed { kept, command: "profile", instead: says(&changed, 0) }, &package).expect_err("no report");
+    assert!(stopped.0.contains("`pages.gone` in pages.blood"), "{}", stopped.0);
+}
+
+#[test]
+fn a_list_that_leaves_a_check_out_is_no_answer() {
+    // With the check that stays in `pages.first` gone from the list, that function would look done. Blood's own counts show it.
+    let mut changed = profile("pages");
+    changed["defs"][1]["sites"] = json!([]);
+    let (package, kept) = kept("pages", "0.0.24");
+    let outcome = verdicts::of(&Changed { kept, command: "profile", instead: says(&changed, 0) }, &package).expect("a report");
+    assert_eq!(outcome.status, 2);
+    assert!(outcome.verdicts.functions.iter().all(|each| each.verdict == Unknown && each.why[0].cause == "Blood's prover gave no result"));
+    let said = outcome.said.expect("what went wrong");
+    assert!(said.contains("as the number of checks that it left in the program in pages.first, and lists 0"), "{said}");
+}
+
+#[test]
+fn a_kind_of_check_that_box_doesn_t_know_is_no_verdict() {
+    let mut changed = profile("pages");
+    changed["defs"][0]["sites"][0]["what"] = json!("NewKind");
+    let (package, kept) = kept("pages", "0.0.24");
+    let outcome = verdicts::of(&Changed { kept, command: "profile", instead: says(&changed, 0) }, &package).expect("a report");
+    let count = &outcome.verdicts.functions[0];
+    assert_eq!((count.verdict, count.asked[0].verdict), (Unknown, Unknown));
+    assert_eq!(count.why[0].cause, "a kind of check that this Box doesn't know");
+    assert!(count.why[0].message.contains("`NewKind` at line 8, column 17"), "{}", count.why[0].message);
+}
+
+#[test]
+fn a_check_without_a_place_is_shown_at_its_function() {
+    let mut changed = profile("pages");
+    let site = &mut changed["defs"][1]["sites"][0];
+    (site["line"], site["col"], site["located"]) = (json!(0), json!(0), json!(false));
+    let (package, kept) = kept("pages", "0.0.24");
+    let outcome = verdicts::of(&Changed { kept, command: "profile", instead: says(&changed, 0) }, &package).expect("a report");
+    let first = &outcome.verdicts.functions[1];
+    assert_eq!((first.function.as_str(), first.verdict, first.why[0].line), ("pages.first", Open, first.line));
+    assert!(first.why[0].message.contains("a multiplication for which Blood gives no place"), "{}", first.why[0].message);
+}
+
+#[test]
+fn the_functions_of_a_file_are_listed_for_an_editor() {
+    let listed = cli::outline(&samples().join("hidden/hidden.blood"), None).expect("a list");
+    assert_eq!((listed["format"].as_str(), listed["proof"].as_bool(), listed["file"].as_str()), (Some("box-functions-1"), Some(false), Some("hidden.blood")));
+    let all: Vec<(&str, &str, &str)> = listed["functions"]
+        .as_array()
+        .expect("functions")
+        .iter()
+        .map(|each| (each["id"].as_str().unwrap(), each["name"].as_str().unwrap(), each["shown"].as_str().unwrap()))
+        .collect();
+    let right = [
+        ("hidden.Heavy.twice", "twice", "Heavy.twice"),
+        ("hidden.Row.weight", "weight", "Row.weight"),
+        ("hidden.through", "through", "through"),
+        ("hidden.generic", "generic", "generic"),
+        ("hidden.plain", "plain", "plain"),
+        ("hidden.Meter.Plain.read", "read", "Meter.Plain.read"),
+        ("hidden.metered", "metered", "metered"),
+    ];
+    assert_eq!(all, right);
+    // The ids are the names in the report on the package, so that an editor can put each verdict on its function.
+    let (package, blood) = kept("hidden", "0.0.24");
+    let (said, _) = said(&blood, &package);
+    assert_eq!(said.iter().map(|each| each.0.as_str()).collect::<Vec<_>>(), right.map(|each| each.0));
+    // A place is in bytes of the file, and the name is where it says.
+    let text = std::fs::read_to_string(samples().join("hidden/hidden.blood")).expect("the file");
+    let through = &listed["functions"][2];
+    let (from, to) = (through["nameBytes"][0].as_u64().unwrap() as usize, through["nameBytes"][1].as_u64().unwrap() as usize);
+    assert_eq!(&text[from..to], "through");
+    let (from, to) = (through["bytes"][0].as_u64().unwrap() as usize, through["bytes"][1].as_u64().unwrap() as usize);
+    assert_eq!(&text[from..to], "pub fn through(xs: Vec<u64>) -> Vec<u64> { xs.map { x => x + 8 } }");
+}
+
+#[test]
+fn text_that_is_not_saved_yet_is_read_in_place_of_the_file() {
+    let file = samples().join("plain/plain.blood");
+    let full = std::path::absolute(&file).expect("a path").to_string_lossy().into_owned();
+    let visible = json!({full: "namespace plain\n\npub fn other(n: u64) -> u64 { n }\n"});
+    let listed = cli::outline(&file, Some(&visible)).expect("a list");
+    assert_eq!(listed["functions"][0]["id"], "plain.other");
+    assert_eq!(cli::outline(&file, None).expect("a list")["functions"][0]["id"], "plain.same");
+}
+
+/// The program itself, with a script in place of Blood that gives the kept answers.
+#[cfg(unix)]
+mod program {
+    use super::*;
+    use crate::common::{run, text};
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    #[test]
+    fn it_writes_the_verdicts_and_ends_with_the_status() {
+        for sample in SAMPLES {
+            let folder = samples().join(sample);
+            let ended = run(&["verdicts", &folder.to_string_lossy()], sample, "0.0.24");
+            let kept = std::fs::read_to_string(folder.join("verdicts.json")).expect("the kept report");
+            assert_eq!(text(&ended.stdout), kept, "{sample}");
+            assert_eq!(ended.status.code(), Some(i32::from(right(sample).1)), "{sample}: {}", text(&ended.stderr));
+            let refused = sample == "refused";
+            assert_eq!(text(&ended.stderr).starts_with("box: Blood refuses the package: "), refused, "{sample}: {}", text(&ended.stderr));
+        }
+    }
+
+    #[test]
+    fn it_writes_the_report_for_a_registry() {
+        for sample in SAMPLES {
+            for version in versions(sample) {
+                let folder = samples().join(sample);
+                let ended = run(&["report", &folder.to_string_lossy()], sample, &version);
+                let kept = std::fs::read_to_string(folder.join(format!("report-{version}.txt"))).expect("the registry's report");
+                match kept.strip_prefix("Refused: ") {
+                    None => assert_eq!((text(&ended.stdout), ended.status.code()), (kept, Some(0)), "{sample}: {}", text(&ended.stderr)),
+                    Some(why) => {
+                        let said = (text(&ended.stdout), text(&ended.stderr), ended.status.code());
+                        assert_eq!(said, (String::new(), format!("box: Blood refuses the package: {why}\n"), Some(1)), "{sample}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_blood_it_says_so_and_ends_with_2() {
+        let folder = samples().join("pages");
+        let mut program = Command::new(env!("CARGO_BIN_EXE_box"));
+        let ended = program.args(["verdicts", &folder.to_string_lossy()]).env("BOX_BLOOD", "/nowhere/blood").output().expect("to run box");
+        assert_eq!(ended.status.code(), Some(2));
+        assert!(text(&ended.stderr).starts_with("box: Blood gave no answer: Box can't run `/nowhere/blood`"), "{}", text(&ended.stderr));
+        // The functions are listed all the same, each without a verdict.
+        let listed: Value = serde_json::from_slice(&ended.stdout).expect("a report");
+        assert_eq!(listed["functions"].as_array().map(Vec::len), Some(4));
+        assert!(listed["functions"].as_array().unwrap().iter().all(|each| each["verdict"] == "unknown"));
+
+        let ended = Command::new(env!("CARGO_BIN_EXE_box"))
+            .args(["report", &folder.to_string_lossy()])
+            .env("BOX_BLOOD", "/nowhere/blood")
+            .output()
+            .expect("to run box");
+        assert_eq!((ended.status.code(), text(&ended.stdout)), (Some(2), String::new()));
+    }
+
+    #[test]
+    fn a_folder_that_is_no_package_ends_with_2() {
+        let ended = run(&["verdicts", &samples().to_string_lossy()], "pages", "0.0.24");
+        assert_eq!((ended.status.code(), text(&ended.stdout)), (Some(2), String::new()));
+        assert!(text(&ended.stderr).contains("has no package.blood"), "{}", text(&ended.stderr));
+    }
+
+    #[test]
+    fn it_lists_the_functions_of_a_file() {
+        let file = samples().join("forms/forms.blood");
+        let ended = run(&["functions", &file.to_string_lossy()], "forms", "0.0.24");
+        assert_eq!(ended.status.code(), Some(0), "{}", text(&ended.stderr));
+        let listed: Value = serde_json::from_slice(&ended.stdout).expect("a list");
+        let ids: Vec<&str> = listed["functions"].as_array().expect("functions").iter().map(|each| each["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, right("forms").0.iter().map(|each| each.0.as_str()).collect::<Vec<_>>());
+    }
+
+    /// A script in a new folder of its own, to stand for a Blood that doesn't end.
+    fn script(name: &str, text: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("box-test-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let file = folder.join("blood");
+        std::fs::write(&file, text).expect("a script");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("to make it run");
+        file
+    }
+
+    fn is_running(process: &str) -> bool {
+        Command::new("kill").args(["-0", process]).output().expect("to run kill").status.success()
+    }
+
+    #[test]
+    fn a_blood_that_takes_too_long_is_stopped_with_what_it_started() {
+        use blood_box::blood::Program;
+        let executable = script("late", "#!/bin/sh\nsleep 600 &\necho $! > started\nwait\n");
+        let folder = executable.parent().expect("a folder").to_path_buf();
+        let start = std::time::Instant::now();
+        let said = Program { executable, folder: folder.clone() }.ask(&["check", "--json"], 1);
+        assert_eq!(said.err(), Some(Silent::Late(1)));
+        assert!(start.elapsed().as_secs() < 30, "it took {:?}", start.elapsed());
+        let started = std::fs::read_to_string(folder.join("started")).expect("the number of what it started");
+        // The process may take a moment to be gone.
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            !is_running(started.trim())
+        });
+        assert!(gone, "what Blood started is still running");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_blood_that_leaves_something_behind_doesn_t_hold_box_for_ever() {
+        use blood_box::blood::Program;
+        // The script ends at once, and what it started keeps the output open.
+        let executable = script("left", "#!/bin/sh\nsleep 600 &\necho $! > started\necho '{\"ok\": true}'\n");
+        let folder = executable.parent().expect("a folder").to_path_buf();
+        let start = std::time::Instant::now();
+        let said = Program { executable, folder: folder.clone() }.ask(&["check", "--json"], 2);
+        assert_eq!(said.err(), Some(Silent::Late(2)));
+        assert!(start.elapsed().as_secs() < 30, "it took {:?}", start.elapsed());
+        let started = std::fs::read_to_string(folder.join("started")).expect("the number of what it started");
+        let _ = Command::new("kill").args(["-KILL", started.trim()]).output();
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}

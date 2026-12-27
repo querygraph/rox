@@ -1,0 +1,6 @@
+/// Checks inside a method of a trait.
+Package {
+    name: "impls"
+    version: "0.1.0"
+    caps: []
+}

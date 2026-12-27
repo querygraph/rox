@@ -1,0 +1,6 @@
+/// Nothing in it for the prover.
+Package {
+    name: "plain"
+    version: "0.1.0"
+    caps: []
+}

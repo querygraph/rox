@@ -1,0 +1,5 @@
+check 1
+map 0
+profile 1
+test-native 2
+test-vm 2
