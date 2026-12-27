@@ -17,6 +17,7 @@ mod scripts;
 mod site;
 mod through;
 mod trial;
+mod verdicts;
 mod without;
 mod written;
 

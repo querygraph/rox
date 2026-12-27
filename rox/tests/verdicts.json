@@ -1,0 +1,1402 @@
+{
+  "about": "A report of `rox check --json` with its files, and what Rox says of it: a line for each function, and `verdicts-1`. tests/all/verdicts.rs writes this, and editors/vscode/test holds the editor to it.",
+  "files": {
+    "a.rs": "fn f() {}",
+    "b.rs": "fn g() {}"
+  },
+  "report": {
+    "format": "rox-check-1",
+    "sources": {
+      "a.rs": "6a8ff5ba6c1b7bbcf2cbebb9d38c826db877408a94c8478709e72a200a51db81",
+      "b.rs": "34ab04f71c66b699930864d6e82dd30d66a8734b35ac2083fd5f12715ca26552"
+    },
+    "functions": [
+      {
+        "file": "a.rs",
+        "name": "plain",
+        "line": 1,
+        "end_line": 1,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [],
+        "rules": [],
+        "id": "plain",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "ruled",
+        "line": 2,
+        "end_line": 2,
+        "safe": "yes",
+        "panics": "only when its rule says",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "panics only when a == 0",
+            "proved": "yes"
+          }
+        ],
+        "id": "ruled",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "asks",
+        "line": 3,
+        "end_line": 3,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "requires a > 0",
+            "proved": "callers"
+          },
+          {
+            "line": 1,
+            "text": "ensures result > 0",
+            "proved": "yes"
+          }
+        ],
+        "id": "asks",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "measured",
+        "line": 4,
+        "end_line": 4,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "decreases n",
+            "proved": "not asked"
+          }
+        ],
+        "id": "measured",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "generic",
+        "line": 5,
+        "end_line": 5,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [],
+        "rules": [],
+        "id": "generic",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": true
+      },
+      {
+        "file": "a.rs",
+        "name": "ending",
+        "line": 6,
+        "end_line": 6,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [],
+        "rules": [],
+        "id": "ending",
+        "ends": "yes",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "ruled_ending",
+        "line": 7,
+        "end_line": 7,
+        "safe": "yes",
+        "panics": "only when its rule says",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "panics only when a == 0",
+            "proved": "yes"
+          }
+        ],
+        "id": "ruled_ending",
+        "ends": "yes",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "looping",
+        "line": 8,
+        "end_line": 8,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [
+          {
+            "line": 8,
+            "message": "may not end: calls `slow`, which may not end",
+            "goal": ""
+          }
+        ],
+        "rules": [],
+        "id": "looping",
+        "ends": "no",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "ruled_looping",
+        "line": 9,
+        "end_line": 9,
+        "safe": "yes",
+        "panics": "only when its rule says",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "panics only when a == 0",
+            "proved": "yes"
+          }
+        ],
+        "id": "ruled_looping",
+        "ends": "no",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "unsure_end",
+        "line": 10,
+        "end_line": 10,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [],
+        "rules": [],
+        "id": "unsure_end",
+        "ends": "unknown",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "divides",
+        "line": 11,
+        "end_line": 11,
+        "safe": "yes",
+        "panics": "may",
+        "reasons": [
+          {
+            "line": 11,
+            "message": "may divide by zero",
+            "goal": ""
+          }
+        ],
+        "rules": [],
+        "id": "divides",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "shown",
+        "line": 12,
+        "end_line": 12,
+        "safe": "yes",
+        "panics": "may",
+        "reasons": [
+          {
+            "line": 12,
+            "message": "may divide by zero",
+            "goal": ""
+          }
+        ],
+        "rules": [],
+        "id": "shown",
+        "ends": "not asked",
+        "example": {
+          "call": "shown(0)",
+          "file": "a.rs",
+          "line": 40,
+          "message": "attempt to divide by zero"
+        },
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "aside",
+        "line": 13,
+        "end_line": 13,
+        "safe": "yes, if",
+        "panics": "never",
+        "reasons": [],
+        "rules": [],
+        "id": "aside",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "aside_asks",
+        "line": 14,
+        "end_line": 14,
+        "safe": "yes, if",
+        "panics": "never",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "requires a > 0",
+            "proved": "callers"
+          }
+        ],
+        "id": "aside_asks",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "aside_open",
+        "line": 15,
+        "end_line": 15,
+        "safe": "yes, if",
+        "panics": "never",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "ensures result > a",
+            "proved": "no"
+          }
+        ],
+        "id": "aside_open",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "open_rule",
+        "line": 16,
+        "end_line": 16,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [
+          {
+            "line": 16,
+            "message": "this needs a proof of `result > a`",
+            "goal": ""
+          }
+        ],
+        "rules": [
+          {
+            "line": 1,
+            "text": "ensures result > a",
+            "proved": "no"
+          }
+        ],
+        "id": "open_rule",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "tested",
+        "line": 17,
+        "end_line": 17,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "ensures result > a",
+            "proved": "no",
+            "tested": {
+              "held": 100,
+              "broken": null
+            }
+          }
+        ],
+        "id": "tested",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "broken",
+        "line": 18,
+        "end_line": 18,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "ensures result > a",
+            "proved": "no",
+            "tested": {
+              "held": null,
+              "broken": "broken(3)"
+            }
+          }
+        ],
+        "id": "broken",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "aside_broken",
+        "line": 19,
+        "end_line": 19,
+        "safe": "yes, if",
+        "panics": "never",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "ensures result > a",
+            "proved": "no",
+            "tested": {
+              "held": null,
+              "broken": "aside_broken(3)"
+            }
+          }
+        ],
+        "id": "aside_broken",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "raw",
+        "line": 20,
+        "end_line": 20,
+        "safe": "no",
+        "panics": "unknown",
+        "reasons": [
+          {
+            "line": 20,
+            "message": "this reads through a pointer that may be null",
+            "goal": ""
+          }
+        ],
+        "rules": [],
+        "id": "raw",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "raw_asks",
+        "line": 21,
+        "end_line": 21,
+        "safe": "no",
+        "panics": "unknown",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "requires a > 0",
+            "proved": "callers"
+          }
+        ],
+        "id": "raw_asks",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "unsure_rule",
+        "line": 22,
+        "end_line": 22,
+        "safe": "yes",
+        "panics": "never",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "ensures result > a",
+            "proved": "unknown"
+          }
+        ],
+        "id": "unsure_rule",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "silent",
+        "line": 23,
+        "end_line": 23,
+        "safe": "yes",
+        "panics": "unknown",
+        "reasons": [],
+        "rules": [],
+        "id": "silent",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "left",
+        "line": 24,
+        "end_line": 24,
+        "safe": "unknown",
+        "panics": "unknown",
+        "reasons": [
+          {
+            "line": 24,
+            "message": "this needs `Thing`, which Rox left out",
+            "goal": ""
+          }
+        ],
+        "rules": [],
+        "id": "left",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "stuck",
+        "line": 25,
+        "end_line": 25,
+        "safe": "unknown",
+        "panics": "unknown",
+        "reasons": [],
+        "rules": [],
+        "id": "stuck",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "stuck_too",
+        "line": 26,
+        "end_line": 26,
+        "safe": "unknown",
+        "panics": "never",
+        "reasons": [],
+        "rules": [],
+        "id": "stuck_too",
+        "ends": "not asked",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "ruled_unsure",
+        "line": 27,
+        "end_line": 27,
+        "safe": "yes",
+        "panics": "only when its rule says",
+        "reasons": [],
+        "rules": [
+          {
+            "line": 1,
+            "text": "panics only when a == 0",
+            "proved": "yes"
+          }
+        ],
+        "id": "ruled_unsure",
+        "ends": "unknown",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      },
+      {
+        "file": "a.rs",
+        "name": "divides_unsure",
+        "line": 28,
+        "end_line": 28,
+        "safe": "yes",
+        "panics": "may",
+        "reasons": [
+          {
+            "line": 28,
+            "message": "may divide by zero",
+            "goal": ""
+          }
+        ],
+        "rules": [],
+        "id": "divides_unsure",
+        "ends": "unknown",
+        "example": null,
+        "promise": null,
+        "assumes_type_parameters": false
+      }
+    ],
+    "refused": [
+      {
+        "file": "b.rs",
+        "line": 4,
+        "message": "this needs `large 2.1` and `other 0.3.0`, and Rox can't leave it out: a type of it is in a signature"
+      }
+    ],
+    "notes": [],
+    "aside": []
+  },
+  "sentences": {
+    "plain": "safe, never panics",
+    "ruled": "safe, panics only when a == 0",
+    "asks": "safe for callers that meet its `requires`, never panics",
+    "measured": "safe, never panics",
+    "generic": "safe, never panics",
+    "ending": "safe, never panics, always ends",
+    "ruled_ending": "safe, panics only when a == 0, always ends",
+    "looping": "safe, never panics, may not end",
+    "ruled_looping": "safe, panics only when a == 0, may not end",
+    "unsure_end": "safe, never panics, ends not confirmed",
+    "divides": "safe, may panic",
+    "shown": "safe, panics on `shown(0)`",
+    "aside": "safe if those set aside are, never panics",
+    "aside_asks": "safe for callers that meet its `requires` if those set aside are, never panics",
+    "aside_open": "safe if those set aside are, but a rule isn't proved",
+    "open_rule": "safe, but a rule isn't proved",
+    "tested": "safe, but a rule isn't proved",
+    "broken": "safe, but a rule is wrong after `broken(3)`",
+    "aside_broken": "safe if those set aside are, but a rule is wrong after `aside_broken(3)`",
+    "raw": "not proved safe",
+    "raw_asks": "not proved safe",
+    "unsure_rule": "safe, but a rule isn't confirmed",
+    "silent": "safe, panics not confirmed",
+    "left": "not confirmed",
+    "stuck": "not confirmed",
+    "stuck_too": "not confirmed",
+    "ruled_unsure": "safe, panics only when a == 0, ends not confirmed",
+    "divides_unsure": "safe, may panic"
+  },
+  "verdicts": {
+    "format": "verdicts-1",
+    "tool": "rox",
+    "unit": "small 1.0",
+    "functions": [
+      {
+        "file": "src/a.rs",
+        "function": "plain",
+        "line": 1,
+        "verdict": "proved",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          }
+        ],
+        "why": []
+      },
+      {
+        "file": "src/a.rs",
+        "function": "ruled",
+        "line": 2,
+        "verdict": "proved",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "panics only when a == 0",
+            "verdict": "proved"
+          }
+        ],
+        "why": []
+      },
+      {
+        "file": "src/a.rs",
+        "function": "asks",
+        "line": 3,
+        "verdict": "proved",
+        "given": [
+          "requires a > 0"
+        ],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ensures result > 0",
+            "verdict": "proved"
+          }
+        ],
+        "why": []
+      },
+      {
+        "file": "src/a.rs",
+        "function": "measured",
+        "line": 4,
+        "verdict": "proved",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          }
+        ],
+        "why": []
+      },
+      {
+        "file": "src/a.rs",
+        "function": "generic",
+        "line": 5,
+        "verdict": "proved",
+        "given": [
+          "never panics if its type parameters' methods don't"
+        ],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          }
+        ],
+        "why": []
+      },
+      {
+        "file": "src/a.rs",
+        "function": "ending",
+        "line": 6,
+        "verdict": "proved",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ends",
+            "verdict": "proved"
+          }
+        ],
+        "why": []
+      },
+      {
+        "file": "src/a.rs",
+        "function": "ruled_ending",
+        "line": 7,
+        "verdict": "proved",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "ends",
+            "verdict": "proved"
+          },
+          {
+            "text": "panics only when a == 0",
+            "verdict": "proved"
+          }
+        ],
+        "why": []
+      },
+      {
+        "file": "src/a.rs",
+        "function": "looping",
+        "line": 8,
+        "verdict": "partial",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ends",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "may not end: calls `..`, which may not end",
+            "message": "may not end: calls `slow`, which may not end",
+            "file": "src/a.rs",
+            "line": 8
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "ruled_looping",
+        "line": 9,
+        "verdict": "partial",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "ends",
+            "verdict": "open"
+          },
+          {
+            "text": "panics only when a == 0",
+            "verdict": "proved"
+          }
+        ],
+        "why": [
+          {
+            "cause": "may not end",
+            "message": "may not end",
+            "file": "src/a.rs",
+            "line": 9
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "unsure_end",
+        "line": 10,
+        "verdict": "partial",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ends",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "ends isn't confirmed",
+            "message": "Rox couldn't find out whether it ends",
+            "file": "src/a.rs",
+            "line": 10
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "divides",
+        "line": 11,
+        "verdict": "partial",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "may divide by zero",
+            "message": "may divide by zero",
+            "file": "src/a.rs",
+            "line": 11
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "shown",
+        "line": 12,
+        "verdict": "partial",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "may divide by zero",
+            "message": "may divide by zero",
+            "file": "src/a.rs",
+            "line": 12
+          },
+          {
+            "cause": "a call panics",
+            "message": "`shown(0)` panics: attempt to divide by zero",
+            "file": "src/a.rs",
+            "line": 40
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "aside",
+        "line": 13,
+        "verdict": "partial",
+        "given": [
+          "safe if those set aside are"
+        ],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          }
+        ],
+        "why": [
+          {
+            "cause": "functions set aside",
+            "message": "safe if those set aside are",
+            "file": "src/a.rs",
+            "line": 13
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "aside_asks",
+        "line": 14,
+        "verdict": "partial",
+        "given": [
+          "requires a > 0",
+          "safe if those set aside are"
+        ],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          }
+        ],
+        "why": [
+          {
+            "cause": "functions set aside",
+            "message": "safe if those set aside are",
+            "file": "src/a.rs",
+            "line": 14
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "aside_open",
+        "line": 15,
+        "verdict": "open",
+        "given": [
+          "safe if those set aside are"
+        ],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ensures result > a",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a rule isn't proved",
+            "message": "`ensures result > a` isn't proved",
+            "file": "src/a.rs",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "open_rule",
+        "line": 16,
+        "verdict": "open",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ensures result > a",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "this needs a proof of `..`",
+            "message": "this needs a proof of `result > a`",
+            "file": "src/a.rs",
+            "line": 16
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "tested",
+        "line": 17,
+        "verdict": "open",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ensures result > a",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a rule isn't proved",
+            "message": "`ensures result > a` isn't proved",
+            "file": "src/a.rs",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "broken",
+        "line": 18,
+        "verdict": "refuted",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ensures result > a",
+            "verdict": "refuted"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a call breaks a rule",
+            "message": "wrong after `broken(3)`: ensures result > a",
+            "file": "src/a.rs",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "aside_broken",
+        "line": 19,
+        "verdict": "refuted",
+        "given": [
+          "safe if those set aside are"
+        ],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ensures result > a",
+            "verdict": "refuted"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a call breaks a rule",
+            "message": "wrong after `aside_broken(3)`: ensures result > a",
+            "file": "src/a.rs",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "raw",
+        "line": 20,
+        "verdict": "open",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "open"
+          },
+          {
+            "text": "never panics",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "this reads through a pointer that may be null",
+            "message": "this reads through a pointer that may be null",
+            "file": "src/a.rs",
+            "line": 20
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "raw_asks",
+        "line": 21,
+        "verdict": "open",
+        "given": [
+          "requires a > 0"
+        ],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "open"
+          },
+          {
+            "text": "never panics",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "not proved safe",
+            "message": "not proved safe",
+            "file": "src/a.rs",
+            "line": 21
+          },
+          {
+            "cause": "panics aren't confirmed",
+            "message": "whether it panics isn't confirmed",
+            "file": "src/a.rs",
+            "line": 21
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "unsure_rule",
+        "line": 22,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          },
+          {
+            "text": "ensures result > a",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "something here needs a crate without a verdict, and a type of it is in a signature",
+            "message": "this needs `large 2.1` and `other 0.3.0`, and Rox can't leave it out: a type of it is in a signature",
+            "file": "src/b.rs",
+            "line": 4,
+            "waitsFor": "large 2.1"
+          },
+          {
+            "cause": "something here needs a crate without a verdict, and a type of it is in a signature",
+            "message": "this needs `large 2.1` and `other 0.3.0`, and Rox can't leave it out: a type of it is in a signature",
+            "file": "src/b.rs",
+            "line": 4,
+            "waitsFor": "other 0.3.0"
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "silent",
+        "line": 23,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "something here needs a crate without a verdict, and a type of it is in a signature",
+            "message": "this needs `large 2.1` and `other 0.3.0`, and Rox can't leave it out: a type of it is in a signature",
+            "file": "src/b.rs",
+            "line": 4,
+            "waitsFor": "large 2.1"
+          },
+          {
+            "cause": "something here needs a crate without a verdict, and a type of it is in a signature",
+            "message": "this needs `large 2.1` and `other 0.3.0`, and Rox can't leave it out: a type of it is in a signature",
+            "file": "src/b.rs",
+            "line": 4,
+            "waitsFor": "other 0.3.0"
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "left",
+        "line": 24,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "unknown"
+          },
+          {
+            "text": "never panics",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "this needs `..`, which Rox left out",
+            "message": "this needs `Thing`, which Rox left out",
+            "file": "src/a.rs",
+            "line": 24
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "stuck",
+        "line": 25,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "unknown"
+          },
+          {
+            "text": "never panics",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "something here needs a crate without a verdict, and a type of it is in a signature",
+            "message": "this needs `large 2.1` and `other 0.3.0`, and Rox can't leave it out: a type of it is in a signature",
+            "file": "src/b.rs",
+            "line": 4,
+            "waitsFor": "large 2.1"
+          },
+          {
+            "cause": "something here needs a crate without a verdict, and a type of it is in a signature",
+            "message": "this needs `large 2.1` and `other 0.3.0`, and Rox can't leave it out: a type of it is in a signature",
+            "file": "src/b.rs",
+            "line": 4,
+            "waitsFor": "other 0.3.0"
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "stuck_too",
+        "line": 26,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "unknown"
+          },
+          {
+            "text": "never panics",
+            "verdict": "proved"
+          }
+        ],
+        "why": [
+          {
+            "cause": "something here needs a crate without a verdict, and a type of it is in a signature",
+            "message": "this needs `large 2.1` and `other 0.3.0`, and Rox can't leave it out: a type of it is in a signature",
+            "file": "src/b.rs",
+            "line": 4,
+            "waitsFor": "large 2.1"
+          },
+          {
+            "cause": "something here needs a crate without a verdict, and a type of it is in a signature",
+            "message": "this needs `large 2.1` and `other 0.3.0`, and Rox can't leave it out: a type of it is in a signature",
+            "file": "src/b.rs",
+            "line": 4,
+            "waitsFor": "other 0.3.0"
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "ruled_unsure",
+        "line": 27,
+        "verdict": "partial",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "ends",
+            "verdict": "unknown"
+          },
+          {
+            "text": "panics only when a == 0",
+            "verdict": "proved"
+          }
+        ],
+        "why": [
+          {
+            "cause": "ends is asked only of a function that never panics",
+            "message": "Rox asks whether a function ends only if it never panics",
+            "file": "src/a.rs",
+            "line": 27
+          }
+        ]
+      },
+      {
+        "file": "src/a.rs",
+        "function": "divides_unsure",
+        "line": 28,
+        "verdict": "partial",
+        "given": [],
+        "asked": [
+          {
+            "text": "safe",
+            "verdict": "proved"
+          },
+          {
+            "text": "never panics",
+            "verdict": "open"
+          },
+          {
+            "text": "ends",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "may divide by zero",
+            "message": "may divide by zero",
+            "file": "src/a.rs",
+            "line": 28
+          },
+          {
+            "cause": "ends is asked only of a function that never panics",
+            "message": "Rox asks whether a function ends only if it never panics",
+            "file": "src/a.rs",
+            "line": 28
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -23,6 +23,10 @@ pub struct Crate {
     /// The one that holds the root.
     pub folder: PathBuf,
     pub root: String,
+    /// The folder of its package, which has a Cargo.toml if there is one. Other programs name its files from there.
+    pub home: PathBuf,
+    /// What other programs call it: its name and its version, if Rox knows both.
+    pub unit: String,
     /// Each file's path below the folder, and its text.
     pub files: Vec<(String, Text)>,
     /// Those of them where we put in what a file includes or a macro writes, as they are saved.
@@ -58,6 +62,11 @@ pub struct Crate {
 }
 
 impl Crate {
+    /// A file of this crate as other programs name it: from the folder of its package, as in `src/lib.rs`.
+    pub fn from_home(&self, name: &str) -> String {
+        if self.home.as_os_str().is_empty() { name.to_string() } else { relative(&clean(&self.folder.join(name)), &self.home) }
+    }
+
     /// What the files of this crate and of those that it uses give their types.
     pub fn gives(&self) -> needing::Given {
         let below = self.closure();
@@ -302,6 +311,7 @@ pub fn find_with(path: &Path, visible: &Visible, scripts: bool) -> Result<Crate,
 
 fn read(root: &Path, package: Option<&Path>, visible: &Visible, scripts: bool) -> Result<Crate, Unavailable> {
     let mut made = Crate { edition: "2024".to_string(), ..placed(root) };
+    made.home = package.map_or_else(|| made.folder.clone(), Path::to_path_buf);
     if let Some(package) = package {
         let path = package.join("Cargo.toml");
         let mut manifest = toml::Table::new();
@@ -310,6 +320,10 @@ fn read(root: &Path, package: Option<&Path>, visible: &Visible, scripts: bool) -
             manifest = text.parse().map_err(|error| Unavailable(format!("{}: {error}", path.display())))?;
         }
         let about = manifest.get("package");
+        let word = |key: &str| about.and_then(|p| p.get(key)).and_then(|said| said.as_str());
+        if let (Some(name), Some(version)) = (word("name"), word("version")) {
+            made.unit = cargo::called(name, version, package);
+        }
         made.script = match about.and_then(|p| p.get("build")) {
             Some(given) => given.as_bool() != Some(false),
             None => package.join("build.rs").exists(),
@@ -321,6 +335,7 @@ fn read(root: &Path, package: Option<&Path>, visible: &Visible, scripts: bool) -
             let said = if scripts { scripts::run(&path)? } else { BTreeMap::new() };
             let (found, workspace) = cargo::packages(&path, &said)?;
             let top = &found[0];
+            made.unit = top.name.clone();
             made.out = top.said.as_ref().map(|said| said.out.clone());
             (made.edition, made.features) = (top.edition.clone(), top.features.clone());
             for name in ["Cargo.toml", "Cargo.lock"] {
@@ -429,7 +444,8 @@ type Read = std::sync::Mutex<Option<Result<Crate, Unavailable>>>;
 
 /// A crate that Cargo found, without the crates that it uses.
 fn read_one(found: &cargo::Found, visible: &Visible) -> Result<Crate, Unavailable> {
-    let about = Crate { name: found.name.clone(), package: Some(found.package.clone()), unread: found.unread.clone(), ..Crate::default() };
+    let (name, home) = (found.name.clone(), found.folder.clone());
+    let about = Crate { unit: name.clone(), name, home, package: Some(found.package.clone()), unread: found.unread.clone(), ..Crate::default() };
     let Some(root) = &found.root else {
         return Ok(Crate { folder: found.folder.clone(), ..about }); // such as a procedural macro, which has no items that we could name
     };
@@ -442,6 +458,8 @@ fn read_one(found: &cargo::Found, visible: &Visible) -> Result<Crate, Unavailabl
         name: about.name,
         package: about.package,
         unread: about.unread,
+        home: about.home,
+        unit: about.unit,
         ..placed(root)
     };
     if found.near {

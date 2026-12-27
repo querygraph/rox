@@ -85,6 +85,12 @@ fn list(value: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// Where a package comes from, without its address.
+/// What Rox calls a package: its name and its version, and a word if `rox roxify` changed it.
+pub fn called(name: &str, version: &str, folder: &Path) -> String {
+    let copy = if folder.join(crate::roxify::RECORD).exists() { " (roxified)" } else { "" };
+    format!("{name} {version}{copy}")
+}
+
 fn kind(source: &str) -> &'static str {
     match source {
         "" => "path",
@@ -125,7 +131,6 @@ impl<'a> Graph<'a> {
         let target = |kind: &str| list(&package["targets"]).filter(|t| list(&t["kind"]).any(|k| k == kind)).last();
         let folder = Path::new(text(&package["manifest_path"])).parent()?.to_path_buf();
         let changed = folder.join(crate::roxify::RECORD).exists();
-        let copy = if changed { " (roxified)" } else { "" };
         let about = Used {
             name: text(&package["name"]).to_string(),
             version: text(&package["version"]).to_string(),
@@ -133,7 +138,7 @@ impl<'a> Graph<'a> {
             changed,
             checksum: self.checksum(package),
         };
-        let name = format!("{} {}{copy}", text(&package["name"]), text(&package["version"]));
+        let name = called(text(&package["name"]), text(&package["version"]), &folder);
         let library = target("lib").or(target("rlib"));
         let mut unread = String::new();
         let mut called = library.map(|l| text(&l["name"]).to_string());

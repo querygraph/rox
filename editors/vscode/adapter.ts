@@ -47,22 +47,32 @@ function judge(found: FunctionVerdict): [Verdict, string] {
   return [verdict, asks && sentence.startsWith('safe') ? sentence.replace('safe', 'safe for callers that meet its `requires`') : sentence]
 }
 
+// The verdict and the line for a function. rox/src/verdicts.rs says the same, and rox/tests/verdicts.json holds both to it.
 function answer(found: FunctionVerdict): [Verdict, string] {
-  if (found.safe === 'yes, if') {
-    const [verdict, sentence] = answer({...found, safe: 'yes'})
-    return [verdict === 'proved' ? 'partial' : verdict, sentence.replace('safe', 'safe if those set aside are')]
+  const broken = found.rules.find(rule => rule.tested?.broken)?.tested?.broken
+  const wrong = broken ? 'a rule is wrong after `' + broken + '`' : ''
+  if (found.safe !== 'yes' && found.safe !== 'yes, if') {
+    return wrong ? ['refuted', wrong] : found.safe === 'no' ? ['open', 'not proved safe'] : ['unknown', 'not confirmed']
   }
-  const open = found.rules.find(rule => rule.proved === 'no')
-  if (found.safe === 'no') return ['open', 'not proved safe']
-  if (found.safe !== 'yes') return ['unknown', 'not confirmed']
-  if (open) return ['open', 'safe, but a rule isn\'t proved']
+  const [verdict, sentence] = sure(found, wrong)
+  if (found.safe === 'yes') return [verdict, sentence]
+  return [verdict === 'proved' ? 'partial' : verdict, sentence.replace('safe', 'safe if those set aside are')]
+}
+
+// The same for a function that is safe.
+function sure(found: FunctionVerdict, wrong: string): [Verdict, string] {
+  const rule = (proved: RuleVerdict['proved']) => found.rules.some(each => each.proved === proved)
+  // A call that Rox ran breaks the rule, so anybody can try it.
+  if (wrong) return ['refuted', 'safe, but ' + wrong]
+  if (rule('no')) return ['open', 'safe, but a rule isn\'t proved']
   if (found.panics === 'may') return ['partial', found.example ? 'safe, panics on `' + found.example.call + '`' : 'safe, may panic']
-  if (found.panics === 'unknown' || found.rules.some(rule => rule.proved === 'unknown')) return ['unknown', 'safe, panics not confirmed']
-  if (found.panics === 'never') {
-    if (found.ends === 'no') return ['partial', 'safe, never panics, may not end']
-    return ['proved', 'safe, never panics' + (found.ends === 'yes' ? ', always ends' : '')]
-  }
-  if (found.panics === 'only when its rule says') return ['proved', 'safe, ' + found.rules.find(rule => rule.text.startsWith('panics'))!.text]
+  if (found.panics === 'unknown') return ['unknown', 'safe, panics not confirmed']
+  if (rule('unknown')) return ['unknown', 'safe, but a rule isn\'t confirmed']
+  // It was asked whether the function ends, and that isn't proved.
+  const verdict = found.ends === 'no' || found.ends === 'unknown' ? 'partial' : 'proved'
+  const ends = {yes: ', always ends', no: ', may not end', unknown: ', ends not confirmed', 'not asked': ''}[found.ends] ?? ''
+  if (found.panics === 'never') return [verdict, 'safe, never panics' + ends]
+  if (found.panics === 'only when its rule says') return [verdict, 'safe, ' + (found.rules.find(each => each.text.startsWith('panics'))?.text ?? '') + ends]
   throw Error('Rox gave a verdict that this extension doesn\'t know.')
 }
 

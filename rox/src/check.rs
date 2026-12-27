@@ -92,6 +92,14 @@ pub fn check_again(of: Arc<Crate>, build: &Build, ends: bool, tried: bool, past:
     Ok(checking.finished())
 }
 
+/// What there is to say of a crate that Rattle has no answer about: each function without a verdict, and `why` as the place where Rox stopped.
+pub fn unanswered(of: Arc<Crate>, why: &str) -> Report {
+    let root = of.root.clone();
+    let mut report = Check::new(of, None).finished();
+    report.refused.push(Place { file: root, line: 1, message: why.to_string() });
+    report
+}
+
 /// A function, with what we know about it. Its place in `Check::entries` stands for it.
 struct Entry {
     file: usize,

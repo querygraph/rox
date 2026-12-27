@@ -37,6 +37,7 @@ pub mod setup;
 pub mod source;
 pub mod through;
 pub mod trial;
+pub mod verdicts;
 pub mod without;
 pub mod written;
 

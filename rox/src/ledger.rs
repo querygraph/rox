@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// A cause without the names that make it one crate's: `this needs `a` and `b`, and ..: why` becomes `needs a crate without a verdict: why`.
-fn cause(stop: &str) -> String {
+pub(crate) fn cause(stop: &str) -> String {
     let said = stop.split_once(' ').filter(|(place, _)| place.contains(':')).map_or(stop, |(_, said)| said);
     if let Some((_, why)) = said.split_once("Rox can't leave it out: ") {
         return format!("something here needs a crate without a verdict, and {}", unnamed(why));
@@ -17,7 +17,7 @@ fn cause(stop: &str) -> String {
 }
 
 /// The text with `..` for each name in backticks.
-fn unnamed(text: &str) -> String {
+pub(crate) fn unnamed(text: &str) -> String {
     text.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { "`..`" } else { part }).collect()
 }
 

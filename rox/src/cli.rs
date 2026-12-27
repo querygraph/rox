@@ -1,9 +1,9 @@
-//! `rox check PATH` and `rox functions PATH`.
+//! `rox check PATH`, `rox verdicts PATH` and `rox functions PATH`.
 
 use crate::krate::{self, Visible, relative, resolve};
 use crate::report::{Report, Verdict};
 use crate::source::{get, string};
-use crate::{Unavailable, approvals, check, examples, file, memory, rattle, roxify, setup};
+use crate::{Unavailable, approvals, check, examples, file, memory, rattle, roxify, setup, verdicts};
 use serde_json::json;
 use std::io::Write;
 use std::path::PathBuf;
@@ -15,11 +15,13 @@ const HELP: &str = "Prove things about ordinary Rust, using Rattle and AnTT.
 
 rox setup            download Rattle, once, and have Docker unpack it
 rox check PATH       say which functions are safe, and which can panic
+rox verdicts PATH    say the same for other programs, as `verdicts-1`: a verdict for each function, what was asked of it, and why
 rox functions PATH   list the functions of a file, for an editor
 rox roxify NAME      copy a crate that your project uses into its folder `roxified`, changed so that Rattle can check more of it.
                      It builds the copy with Cargo, which runs build scripts
 
 PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
+`rox verdicts` takes the options of `rox check` other than `--json` and `--approved`.
 `rox roxify NAME PATH` takes another project than the one in this folder. NAME can have a version, as in `slab@0.4.12`.
 `rox roxify --repo FROM TO` copies a whole Git repository, for crates that aren't published: what Git follows in FROM goes to a new
 folder TO, and each crate of its workspace is changed there, where it lies. TO builds as it is, and ROXIFIED.md in it says what came of each crate.
@@ -68,23 +70,25 @@ impl Options {
         options.command = words.next().unwrap_or_default();
         let allowed: &[&str] = match options.command.as_str() {
             "check" => &["--build-scripts", "--ends", "--examples", "--fresh", "--json", "--progress", "--visible"],
+            "verdicts" => &["--build-scripts", "--ends", "--examples", "--fresh", "--progress", "--visible"],
             "functions" => &["--visible"],
             "setup" => &[],
             "roxify" => &["--build-scripts", "--fresh", "--repo", "--smaller"],
-            "" => return Err("Say `setup`, `check`, `functions` or `roxify`.".to_string()),
+            "" => return Err("Say `setup`, `check`, `verdicts`, `functions` or `roxify`.".to_string()),
             other => return Err(format!("Rox has no command `{other}`.")),
         };
+        let checks = ["check", "verdicts"].contains(&options.command.as_str());
         while let Some(word) = words.next() {
             if allowed.contains(&word.as_str()) {
                 options.switches.push(word);
             } else if let Some(file) = word.strip_prefix("--approved=").filter(|_| options.command == "check") {
                 options.approved = Some(file.into());
-            } else if word == "--crate" && options.command == "check" {
+            } else if word == "--crate" && checks {
                 options.name = words.next().filter(|name| !name.is_empty()).ok_or("`--crate` needs a name.")?;
-            } else if word == "--minutes" && ["check", "roxify"].contains(&options.command.as_str()) {
+            } else if word == "--minutes" && (checks || options.command == "roxify") {
                 let minutes = words.next().and_then(|n| n.parse().ok()).filter(|n| (1..=600).contains(n));
                 options.minutes = Some(minutes.ok_or("`--minutes` needs a number from 1 to 600.")?);
-            } else if word == "--budget" && ["check", "roxify"].contains(&options.command.as_str()) {
+            } else if word == "--budget" && (checks || options.command == "roxify") {
                 let minutes = words.next().and_then(|n| n.parse().ok()).filter(|n| (1..=6000).contains(n));
                 options.budget = Some(minutes.ok_or("`--budget` needs a number of minutes from 1 to 6000.")?);
             } else if word == "--approved" && options.command == "check" {
@@ -100,7 +104,7 @@ impl Options {
         match options.command.as_str() {
             "roxify" if options.has("--repo") && options.path.is_none() => Err("Say which repository to copy, and where to.".to_string()),
             "roxify" if options.name.is_empty() => Err("Say which crate.".to_string()),
-            "check" | "functions" if options.path.is_none() => Err("Say which file or folder.".to_string()),
+            "check" | "verdicts" | "functions" if options.path.is_none() => Err("Say which file or folder.".to_string()),
             _ => Ok(options),
         }
     }
@@ -195,7 +199,13 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         if options.has("--fresh") { rattle::build(crates) } else { memory::build(crates) }
     };
     let past = (!options.has("--fresh")).then(rattle::cache);
-    let mut report = check::check_again(of.clone(), &build, options.has("--ends"), options.has("--examples"), past.as_deref())?;
+    let checked = check::check_again(of.clone(), &build, options.has("--ends"), options.has("--examples"), past.as_deref());
+    // If Rattle takes too long, there is no answer. `rox verdicts` then still lists each function, with that as the reason.
+    let late = checked.as_ref().err().filter(|why| options.command == "verdicts" && why.0 == rattle::late()).map(|why| why.0.clone());
+    let mut report = match &late {
+        Some(why) => check::unanswered(of.clone(), why),
+        None => checked?,
+    };
     if is_other {
         report.workspace = check::digests(project.beside_only(&of));
     }
@@ -208,7 +218,13 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     }
     let of_file = !is_other && path.extension().is_some_and(|e| e == "rs");
     let shown: Vec<&Verdict> = report.functions.iter().filter(|v| !of_file || v.file == only).collect();
-    if options.has("--json") {
+    if options.command == "verdicts" {
+        let found = verdicts::listed(&of.unit, &|file| of.from_home(file), &shown, &report).map_err(Unavailable)?;
+        say(serde_json::to_string_pretty(&found).map_err(|error| Unavailable(error.to_string()))?);
+        if let Some(why) = late {
+            return Err(Unavailable(why));
+        }
+    } else if options.has("--json") {
         say(serde_json::to_string_pretty(&report).map_err(|error| Unavailable(error.to_string()))?);
     } else {
         if is_other {
@@ -222,7 +238,7 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         return Ok(1);
     }
     let held = report.approvals.iter().all(|each| ["approved", "not checked"].contains(&each.standing));
-    Ok(u8::from(!(held && report.refused.is_empty() && shown.iter().all(|v| settled(v)))))
+    Ok(u8::from(!(held && report.refused.is_empty() && shown.iter().all(|v| verdicts::verdict(v) == "proved"))))
 }
 
 /// Make a copy of a repository, and say what came of each crate.
@@ -303,49 +319,17 @@ fn copied(options: &Options) -> Result<u8, Unavailable> {
     Ok(0)
 }
 
+/// The mark and the words for a function. The mark goes by its verdict, as the editor's does.
 fn label(verdict: &Verdict) -> (&'static str, String) {
-    let (mark, words) = answer(verdict);
-    let asks = verdict.rules.iter().any(|r| r.proved == "callers");
-    // A mark alone could be read as safe for every caller.
-    (mark, if asks && words.starts_with("safe") { words.replacen("safe", "safe for callers that meet its `requires`", 1) } else { words })
-}
-
-fn answer(verdict: &Verdict) -> (&'static str, String) {
-    match verdict.safe {
-        "no" => ("✗", "not proved safe".to_string()),
-        "unknown" => ("?", "not confirmed".to_string()),
-        "yes, if" => ("!", panics(verdict).1.replacen("safe", "safe if those set aside are", 1)),
-        _ => panics(verdict),
-    }
-}
-
-fn panics(verdict: &Verdict) -> (&'static str, String) {
-    if verdict.rules.iter().any(|r| r.proved == "no") {
-        return ("✗", "safe, but a rule isn't proved".to_string());
-    }
-    match (verdict.panics, &verdict.example) {
-        ("may", Some(example)) => ("!", format!("safe, panics on `{}`", example.call)),
-        ("may", None) => ("!", "safe, may panic".to_string()),
-        ("unknown", _) => ("?", "safe, panics not confirmed".to_string()),
-        ("never", _) => {
-            let ends = match verdict.ends {
-                "yes" => ", always ends",
-                "no" => ", may not end",
-                _ => "",
-            };
-            let assumed = if verdict.assumes_type_parameters { " if its type parameters' methods don't" } else { "" };
-            ("✓", format!("safe, never panics{ends}{assumed}"))
-        }
-        _ => ("✓", format!("safe, {}", verdict.rules.iter().find(|r| r.text.starts_with("panics")).map_or("", |r| &r.text))),
-    }
-}
-
-/// Whether everything that Rox asks of a function is proved.
-fn settled(verdict: &Verdict) -> bool {
-    verdict.safe == "yes"
-        && ["never", "only when its rule says"].contains(&verdict.panics)
-        && verdict.rules.iter().all(|r| ["yes", "not asked", "callers"].contains(&r.proved))
-        && ["yes", "not asked"].contains(&verdict.ends)
+    let mark = match verdicts::verdict(verdict) {
+        "proved" => "✓",
+        "partial" => "!",
+        "unknown" => "?",
+        _ => "✗",
+    };
+    let words = verdicts::sentence(verdict);
+    let assumed = if verdict.assumes_type_parameters && words.contains("never panics") { " if its type parameters' methods don't" } else { "" };
+    (mark, format!("{words}{assumed}"))
 }
 
 fn show(report: &Report, of: &krate::Crate, shown: &[&Verdict], seconds: f64) {

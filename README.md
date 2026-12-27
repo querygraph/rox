@@ -68,7 +68,7 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 - If the invariants of a function don't hold together, Rox tries them one by one. It keeps those that hold, and says which don't.
 - In an invariant, Rox takes a variable for `usize` unless its `let` gives a type, as in `let mut n: i32 = 0`.
 - With `--examples`, Rox also looks for an input that makes a function panic, such as `midpoint(1, 0)`. It builds a private copy with your `rustc`, with overflow checks on as in a debug build, and runs the functions that may panic on small and extreme values, and then on random ones. It makes a random input that panics as simple as it can, such as `below(-1001)`. It also tests an `ensures` that isn't proved, and shows a call that breaks it, or says "tested, not proved". **This runs the code**, so Rox does it only if you ask, only if the whole crate is proved safe, and never if the crate names files, the network, processes or foreign code. On a Mac, the run can't write files or connect. Finding nothing proves nothing.
-- With `--ends`, Rox also says which functions always end. It guesses what falls on each turn from a `while`'s condition, so many loops need no rule. In `decreases`, an unsigned subtraction stops at zero.
+- With `--ends`, Rox also says which functions always end. It asks that only of a function that never panics, so one that panics only when its rule says gets "ends not confirmed". It guesses what falls on each turn from a `while`'s condition, so many loops need no rule. In `decreases`, an unsigned subtraction stops at zero.
 - Several rules of one kind above a function: each `ensures` must hold, and a panic has to meet one of the `panics only when`.
 - A method in `impl Trait for T` can't have a rule, because Rattle takes none there.
 
@@ -87,6 +87,22 @@ The settings `rox.ends`, `rox.examples` and `rox.buildScripts` do what `--ends`,
 **Export Approved Rules…** writes your approvals to a file that you can commit. `rox check src/lib.rs --approved rox-approvals.json` then fails on any machine if a rule isn't the one that was approved. The editor never takes an approval from that file.
 
 To make the VSIX yourself, run `npm ci` in `editors` and then `node editors/vscode/build.ts`. It ends up in `_build/`.
+
+## For other programs
+
+`rox check PATH --json` prints all that Rox found. `rox verdicts PATH` prints less of it, in a form that Vox writes too: one of five verdicts for each function, what was asked of it, and what stands in the way if it isn't proved. It takes the options of `rox check`.
+
+| Verdict | For Rox |
+|---|---|
+| `proved` | safe, and it never panics, or only when its rule says. With `--ends`, it also ends. |
+| `partial` | safe, but it may panic or may not end, or it is safe only if those set aside are |
+| `refuted` | a call that Rox ran breaks an `ensures`. Rox runs code only with `--examples`. |
+| `open` | not proved safe, or a rule isn't proved |
+| `unknown` | not confirmed |
+
+A file is named from the folder of its package, as in `src/lib.rs`. A function that waits for another crate names it under `waitsFor`. [COMMON.md in grotto](https://github.com/querygraph/grotto/blob/main/COMMON.md) describes the form, which is called `verdicts-1`.
+
+Both commands end with status 0 only if every function is proved, with 2 if there is no answer, and with 1 otherwise.
 
 ## Setup
 
