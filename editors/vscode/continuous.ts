@@ -3,6 +3,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import {hash} from './core/text.ts'
 import {run} from './core/process.ts'
+import {diagnostics, packageFolder} from './rattle.ts'
+import {pickAction} from './actions.ts'
 import type {Tool} from './core/process.ts'
 import type {Options, Result, Snapshot, Tools} from './core/types.ts'
 import type {Judged, Report} from './report.ts'
@@ -20,20 +22,27 @@ export function query(name: string) {
   return ['info', name, '--functions', '--json']
 }
 
-function ratTool(base: Tool, options: Options, args: string[], cwd = base.cwd): Tool {
-  const command = options.ratExecutable || 'rat'
-  if (typeof command !== 'string' || (command !== 'rat' && !path.isAbsolute(command))) throw Error('Choose an absolute path for rox.ratExecutable.')
-  return {...base, command, args, cwd}
-}
-
-async function rat(base: Tool, options: Options, args: string[], signal: AbortSignal) {
-  const done = await run(ratTool(base, options, args), '', signal)
-  if (done.status !== 0) throw Error(done.err.trim() || 'Rat gave no complete answer.')
-  return done.out
+// Only use the shared setting when this extension declares it machine-scoped.
+export async function ratCommand(extension: string, override: unknown, shared?: unknown) {
+  const command = override || shared
+  if (command) {
+    if (typeof command !== 'string' || !path.isAbsolute(command)) throw Error('Choose an absolute path to Rat.')
+    return command
+  }
+  const bundled = path.join(extension, 'rat', 'tool', 'bin', process.platform === 'win32' ? 'rat.exe' : 'rat')
+  return (await fs.stat(bundled).catch(() => undefined))?.isFile() ? bundled : 'rat'
 }
 
 export function continuous(tools: Tools<Judged>, tool: Command) {
   const {register, window, options} = tools
+  register('continuousProving', async () => pickAction(await import('vscode'), tools.context.extension.packageJSON.contributes.commands))
+  let startDiagnostics: ReturnType<typeof diagnostics> | undefined
+  async function ratTool(opts: Options, args: string[]): Promise<Tool> {
+    const {extensionPath, packageJSON} = tools.context.extension
+    const shared = [packageJSON.contributes.configuration].flat().some(s => s.properties?.['rat.executable']?.scope === 'machine')
+    const configured = shared && (await import('vscode')).workspace.getConfiguration().get('rat.executable')
+    return {...tool(opts, args), command: await ratCommand(extensionPath, opts.ratExecutable, configured)}
+  }
   const command = (key: string, action: (signal: AbortSignal) => Promise<void>) => register(key, async () => {
     const abort = new AbortController()
     const timeout = setTimeout(() => abort.abort(), 600_000)
@@ -108,31 +117,37 @@ export function continuous(tools: Tools<Judged>, tool: Command) {
     const name = (await window.showInputBox({title: 'Ask Rat for a release report', placeHolder: 'rox:percent-encoding@2.3.2 or vox:package'}))?.trim()
     if (!name) return
     const opts = options()
-    await choose(await rat(tool(opts, []), opts, query(name), signal), signal, name.split(':')[0])
+    const done = await run(await ratTool(opts, query(name)), '', signal)
+    if (done.status !== 0) throw Error(done.err.trim() || 'Rat gave no complete answer.')
+    await choose(done.out, signal, name.split(':')[0])
   })
   command('verifyRattle', async signal => {
-    const {workspace, ProgressLocation} = await import('vscode')
+    const vscode = await import('vscode')
+    const {workspace, ProgressLocation} = vscode
     const doc = window.activeTextEditor?.document
     if (!doc || doc.uri.scheme !== 'file' || !doc.fileName.endsWith('.rt')) throw Error('Open a local Rattle .rt file first.')
     const root = workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath
     if (!root) throw Error('Open the Rattle project folder first.')
-    let cwd = path.dirname(doc.fileName)
-    while (!(await fs.stat(path.join(cwd, 'rat.toml')).catch(() => undefined))?.isFile()) {
-      if (cwd === root || path.dirname(cwd) === cwd) throw Error('No rat.toml in this workspace.')
-      cwd = path.dirname(cwd)
-    }
-    const dirty = () => workspace.textDocuments.some(d => d.isDirty && d.uri.scheme === 'file' && d.fileName.startsWith(root + path.sep))
+    const cwd = await packageFolder(root, doc.fileName)
+    const dirty = () => workspace.textDocuments.some(d => d.isDirty && d.uri.scheme === 'file' && workspace.getWorkspaceFolder(d.uri)?.uri.fsPath === root)
     if (dirty()) throw Error('Save local edits before proving the locked package.')
+    startDiagnostics ??= diagnostics(vscode, tools.context)
+    const mark = startDiagnostics()
     const opts = options()
     const args = ['prove', '--locked', '--json', ...(opts.fresh ? ['--fresh'] : [])]
+    const program = await ratTool(opts, args)
     const answer = await window.withProgress({location: ProgressLocation.Notification, title: 'Rat · Checking saved package', cancellable: true}, async (_, token) => {
       const cancel = new AbortController()
       const sub = token.onCancellationRequested(() => cancel.abort())
-      try { return await run(ratTool(tool(opts, []), opts, args, cwd), '', AbortSignal.any([signal, cancel.signal])) }
+      try { return await run({...program, cwd}, '', AbortSignal.any([signal, cancel.signal])) }
+      catch (error) { if (!cancel.signal.aborted) throw error }
       finally { sub.dispose() }
     })
+    if (!answer) return
     if (!answer.out.trim() || ![0, 1, 2].includes(answer.status ?? -1)) throw Error(answer.err.trim() || 'No proof report.')
-    await show(proofReport(answer.out, answer.status, answer.err, !!opts.fresh))
+    const result = proofReport(answer.out, answer.status, answer.err, !!opts.fresh)
+    if (!dirty()) await mark(cwd, result.report.packages)
+    await show(result)
   })
 }
 

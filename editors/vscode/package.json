@@ -101,6 +101,12 @@
         "category": "Rox"
       },
       {
+        "command": "rox.continuousProving",
+        "title": "Continuous Proving…",
+        "category": "Rox",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
         "command": "rox.reviewCurrent",
         "title": "Review Open Claims from the Last Rust Check",
         "category": "Rox"
@@ -129,7 +135,8 @@
         "command": "rox.verifyRattle",
         "title": "Verify Saved Rattle Package",
         "category": "Rox",
-        "enablement": "resourceExtname == .rt && isWorkspaceTrusted"
+        "icon": "$(verified)",
+        "enablement": "resourceScheme == file && resourceExtname == .rt && isWorkspaceTrusted"
       }
     ],
     "menus": {
@@ -137,6 +144,11 @@
         {
           "command": "rox.verifyFunction",
           "when": "resourceScheme == file && resourceExtname == .rs && isWorkspaceTrusted",
+          "group": "navigation@55"
+        },
+        {
+          "command": "rox.verifyRattle",
+          "when": "resourceScheme == file && resourceExtname == .rt && isWorkspaceTrusted",
           "group": "navigation@55"
         }
       ],
@@ -155,6 +167,16 @@
           "command": "rox.verifyFile",
           "when": "resourceScheme == file && resourceExtname == .rs && isWorkspaceTrusted",
           "group": "1_modification@3"
+        },
+        {
+          "command": "rox.continuousProving",
+          "when": "resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^(\\.rs|\\.rt|\\.ml|\\.blood)$/",
+          "group": "1_modification@5"
+        },
+        {
+          "command": "rox.verifyRattle",
+          "when": "resourceScheme == file && resourceExtname == .rt && isWorkspaceTrusted",
+          "group": "1_modification@1"
         }
       ],
       "view/title": [
@@ -198,7 +220,7 @@
           "type": "string",
           "scope": "machine",
           "default": "",
-          "description": "Absolute path to Rat. Leave empty to use PATH."
+          "description": "Override Rat for Rox commands. Leave empty to use the Packages setting, bundled Rat or PATH."
         },
         "rox.fresh": {
           "type": "boolean",

@@ -16,8 +16,11 @@ Run the commands in [Reproduce the checks](README.md#reproduce-the-checks). Also
 (cd editors && npm ci)
 editors/node_modules/.bin/tsc -p editors
 BOX_PROGRAM="$PWD/box/target/release/box" node --test --test-concurrency=1 editors/box/test/*.test.ts
+BOX_BLOOD=/absolute/path/to/blood node box/tests/continuous.ts box/target/release/box rox/target/release/rox
 BOX_LIVE_BLOOD=/absolute/path/to/blood node editors/vscode/test/installed/try.ts "$VSIX"
 ```
+
+The continuous proving test adds a rounding step to a temporary copy of `pages.count`. It checks that `rox compare` catches the lost guarantee about the listed sites and recognizes its recovery after restoring the original body. The whole function stays `partial`.
 
 The installation test uses a disposable profile. It exercises the installed extension with a separate test driver, then repeats activation beside an extension with the standalone Vox ID. Set `BOX_LIVE_BLOOD` to run the Blood review and CLI interoperability test. The driver edits temporary files only.
 
