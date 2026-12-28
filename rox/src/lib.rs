@@ -15,6 +15,7 @@ pub mod cargo;
 pub mod check;
 pub mod cli;
 pub mod compare;
+mod companion;
 pub mod conditions;
 pub mod cow;
 pub mod examples;

@@ -17,6 +17,17 @@ const verdict = (more: Partial<FunctionVerdict> = {}): FunctionVerdict => ({file
 const report = (...functions: FunctionVerdict[]): Report => ({format: 'rox-check-1', sources: {'a.rs': hash(source)}, functions, refused: [], notes: []})
 const read = (more: Partial<FunctionVerdict>) => checked(adapter.read(report(verdict(more)), snapshot), 'f').functions.f
 
+test('refused rules cannot leave a green or approvable function', () => {
+  const data = report(verdict({promise: {signature: source, digest: 'a'.repeat(64), types: {}, rules: ['ensures true']}}))
+  data.refused.push({file: 'a.rs', line: 1, message: 'unsigned subtraction'})
+  for (const item of [data, {...data, verdicts_error: 'incomplete'}]) {
+    const result = adapter.read(item, snapshot)
+    assert.equal(result.functions.f.verdict, 'unknown')
+    assert.equal(adapter.rule(result, 'f'), undefined)
+    assert.ok(result.problems.some(p => p.message === 'unsigned subtraction'))
+  }
+})
+
 test('a fresh check bypasses saved answers and shows what the CLI actually ran', {skip: process.platform === 'win32'}, async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'Rox fresh '))
   const executable = path.join(cwd, 'rox')

@@ -16,10 +16,10 @@ const HELP: &str = "Prove things about ordinary Rust, using Rattle and AnTT.
 rox setup            download Rattle, once, and have Docker unpack it
 rox check PATH       say which functions are safe, and which can panic
 rox verdicts PATH    say the same for other programs, as `verdicts-1`: a verdict for each function, what was asked of it, and why
-rox compare BASE NOW compare two verdicts-1 files from the same tool or two Rox check reports, and print rox-compare-1 JSON.
+rox compare BASE NOW compare two reports of the same format and tool, and print rox-compare-1 JSON.
                      Exit 0 if the proved claims were kept, 1 on loss, 2 for invalid inputs. This runs no prover.
 rox functions PATH   list the functions of a file, for an editor
-rox work REPORT      turn verdicts-1 or a Rox check report into a rox-work-1 list for review. Use - to read standard input
+rox work REPORT      review verdicts-1, Rox, Box, Box AnTT or Lux JSON as a rox-work-1 list. Use - to read standard input
 rox status REPLAY INFO [--since UNIX_SECONDS]
                      compare rat-replay-1 and rat-info-1. Exit 0 only for a matching successful recheck
 rox roxify NAME      copy a crate that your project uses into its folder `roxified`, changed so that Rattle can check more of it.
@@ -27,6 +27,7 @@ rox roxify NAME      copy a crate that your project uses into its folder `roxifi
 
 PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
 `rox verdicts` takes the options of `rox check` other than `--json`, `--approved` and `--require-reviewed`.
+If Rox refuses any input, inspect `refused` in `rox check --json`. No portable verdicts can cover that run.
 `rox roxify NAME PATH` takes another project than the one in this folder. NAME can have a version, as in `slab@0.4.12`.
 `rox roxify --repo FROM TO` copies a whole Git repository, for crates that aren't published: what Git follows in FROM goes to a new
 folder TO, and each crate of its workspace is changed there, where it lies. TO builds as it is, and ROXIFIED.md in it says what came of each crate.
@@ -307,8 +308,14 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         selected_file: of_file.then(|| only.clone()),
     });
     let (shown, passed) = assess(&report, of_file.then_some(&only));
+    let portable = || {
+        if let Some(place) = report.refused.first() {
+            return Err(format!("Incomplete Rust check. Rox refused {} line {}. {}", place.file, place.line, place.message));
+        }
+        verdicts::listed(&of.unit, &of.from_home(""), &shown, &report)
+    };
     if options.command == "verdicts" {
-        let found = verdicts::listed(&of.unit, &of.from_home(""), &shown, &report).map_err(Unavailable)?;
+        let found = portable().map_err(Unavailable)?;
         say(found.write().trim_end());
         if let Some(why) = late {
             return Err(Unavailable(why));
@@ -316,7 +323,7 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
     } else if options.has("--json") {
         // One run supplies both the editor snapshot and the portable questions.
         let mut output = serde_json::to_value(&report).map_err(|e| Unavailable(e.to_string()))?;
-        match verdicts::listed(&of.unit, &of.from_home(""), &shown, &report) {
+        match portable() {
             Ok(list) => {
                 output["verdicts_folder"] = json!(of.from_home(""));
                 output["verdicts"] = json!(list);

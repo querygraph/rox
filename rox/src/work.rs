@@ -6,8 +6,20 @@ use serde_json::{Value, json};
 /// Recompute portable verdicts from the same selected functions before using a combined report.
 pub(crate) fn read(text: &str) -> Result<(Verdicts, Option<Value>), String> {
     let mut check: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if matches!(check["format"].as_str(), Some("box-antt-1" | "lux-assessment-1" | "box-check-1")) {
+        return Ok((crate::companion::read(&check)?, Some(check)));
+    }
     if check["format"] != "rox-check-1" {
         return Ok((Verdicts::read(text)?, None));
+    }
+    // A refused rule never reached the list of questions. Even a matching
+    // reconstruction of that list cannot tell us what is missing.
+    let refused = check["refused"].as_array().ok_or("Missing or malformed Rox refusal list")?;
+    if !refused.is_empty() {
+        return Err(format!("Incomplete Rust check. Rox refused {} input(s). Inspect `refused` and check again.", refused.len()));
+    }
+    if check.get("verdicts_error").is_some() {
+        return Err("The Rust check could not produce portable verdicts. Inspect `verdicts_error`.".into());
     }
     let listed = Verdicts::from_value(&check["verdicts"])?;
     let folder = check["verdicts_folder"].as_str().ok_or("Missing portable verdicts folder")?.to_owned();
@@ -42,6 +54,9 @@ pub fn work(text: &str) -> Result<Value, String> {
             _ => 3,
         };
         let source = check.as_ref().map(|c| {
+            if c["format"] != "rox-check-1" {
+                return json!({"file":f.file,"sha256":crate::companion::sources(c)[&f.file],"promise":crate::companion::promise(c,index)});
+            }
             let function = &c["functions"][index];
             let file = function["file"].as_str().unwrap_or_default();
             json!({"file":file, "sha256":c["sources"][file], "promise":function["promise"]})
@@ -57,6 +72,11 @@ pub fn work(text: &str) -> Result<Value, String> {
     jobs.sort_by_key(|(priority, file, name, _)| (*priority, *file, *name));
     let items: Vec<_> = jobs.into_iter().map(|(_, _, _, j)| j).collect();
     let scope = check.as_ref().map(|c| {
+        if c["format"] != "rox-check-1" {
+            let mut scope = crate::companion::identity(c);
+            scope["sources"] = crate::companion::sources(c).clone();
+            return scope;
+        }
         json!({"program":c["program"],"target":c["target"],
         "features":c["features"],"cfgs":c["cfgs"],"uses":c["uses"],"workspace":c["workspace"],
         "generated":c["generated"],"sources":c["sources"],"verification":c["verification"]})

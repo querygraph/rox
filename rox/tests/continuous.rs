@@ -97,7 +97,8 @@ fn replay_requires_an_admission_and_a_fresh_complete_package_graph() {
 fn local_jobs_are_bound_to_the_selected_functions_and_check_settings() {
     let k: Value = serde_json::from_str(include_str!("verdicts.json")).unwrap();
     let mut c = k["report"].clone();
-    c["verdicts"] = k["verdicts"].clone();
+    c["refused"] = json!([]);
+    c["verdicts"] = json!(grotto_verdicts::rox_check::verdicts(&c, "small 1.0", "src").unwrap());
     c["verdicts_folder"] = json!("src");
     c["program"] = json!("a".repeat(64));
     c["target"] = json!("test");
@@ -112,6 +113,25 @@ fn local_jobs_are_bound_to_the_selected_functions_and_check_settings() {
         assert_eq!(source["sha256"], c["sources"][source["file"].as_str().unwrap()]);
     }
     assert!(rox::compare::compare(&text, &text).unwrap().passed);
+    // Historical checks could embed a perfectly consistent projection of
+    // the accepted rules while omitting the one that failed to translate.
+    let mut previous = c.clone();
+    previous["refused"] = k["report"]["refused"].clone();
+    previous["verdicts"] = k["verdicts"].clone();
+    assert!(work(&previous.to_string()).unwrap_err().contains("refused"));
+    for bad in [json!(null), json!(false), json!([{"file":"a.rs","line":3,"message":"unsigned subtraction"}])] {
+        let mut invalid = c.clone();
+        invalid["refused"] = bad;
+        let other = invalid.to_string();
+        assert!(work(&other).is_err());
+        assert!(rox::compare::compare(&text, &other).is_err());
+        assert!(rox::compare::compare(&other, &text).is_err());
+    }
+    let mut invalid = c.clone();
+    invalid["verdicts_error"] = json!("partial");
+    assert!(work(&invalid.to_string()).is_err());
+    invalid.as_object_mut().unwrap().remove("refused");
+    assert!(work(&invalid.to_string()).is_err());
     for key in ["target", "program", "features", "uses"] {
         let mut other = c.clone();
         other[key] = json!("changed");

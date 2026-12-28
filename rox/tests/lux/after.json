@@ -1,0 +1,77 @@
+{
+  "compiler": "ad6154a6b9c12f1acf630baf93380d8ee3db23deed4c40e633043ec2fb453ada",
+  "file": "volume.cpp",
+  "format": "lux-assessment-1",
+  "ftlc": "ftlc 0.4.24 (a64-macos, experimental)\nexperimental: FTLC on macOS (Apple silicon) is not yet tested like x86-64 Linux; see https://rysana.com/ftlc",
+  "functions": [
+    {
+      "asked": [
+        "ensures result == (level > 100u ? 100u : level)"
+      ],
+      "example": {
+        "expected": 100,
+        "inputs": [
+          101
+        ],
+        "observed": 99,
+        "result": 99
+      },
+      "export": "subject",
+      "given": [],
+      "id": "limit",
+      "line": 4,
+      "message": "Failed for level = 101. Got 99, expected 100",
+      "project": "goal-0",
+      "rule": {
+        "contract": {
+          "inputs": [
+            32
+          ],
+          "output": 32,
+          "rules": [
+            "ensures result == (level > 100u ? 100u : level)"
+          ],
+          "signature": "unsigned int (unsigned int)",
+          "spec": "from lux.Word use W32, choose, join16, join2, join32, join4, join8, lt32, off, on, zero16, zero2, zero8\n\nabbrev pub subject : W32 → W32\nsubject arg0 = (choose (lt32 (join32 (join16 (join8 (join4 zero2 (join2 on off)) (join4 (join2 off on) (join2 on off))) zero8) zero16) arg0) (join32 (join16 (join8 (join4 zero2 (join2 on off)) (join4 (join2 off on) (join2 on off))) zero8) zero16) arg0)\n"
+        },
+        "digest": "bdbf87880c8217e1060e2d506a38556e7e263ebc9b95acf08a0a3f2efb5fd3d1",
+        "title": "ensures result == (level > 100u ? 100u : level)"
+      },
+      "signature": "unsigned int (unsigned int)",
+      "verdict": "refuted"
+    }
+  ],
+  "inputs": {
+    "volume.cpp": "b5088ee4c3116a05e96dfb514bb68205124d5ae75887afde33ea0f6a779cbc65"
+  },
+  "libclang": "Homebrew clang version 21.1.8",
+  "source": "b5088ee4c3116a05e96dfb514bb68205124d5ae75887afde33ea0f6a779cbc65",
+  "status": "refused",
+  "verdicts": {
+    "format": "verdicts-1",
+    "functions": [
+      {
+        "asked": [
+          {
+            "text": "ensures result == (level > 100u ? 100u : level)",
+            "verdict": "refuted"
+          }
+        ],
+        "file": "volume.cpp",
+        "function": "limit",
+        "given": [],
+        "line": 4,
+        "verdict": "refuted",
+        "why": [
+          {
+            "cause": "counterexample",
+            "file": "volume.cpp",
+            "line": 4,
+            "message": "Failed for level = 101. Got 99, expected 100"
+          }
+        ]
+      }
+    ],
+    "tool": "lux"
+  }
+}

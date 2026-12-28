@@ -26,7 +26,8 @@ test('package checks separate blocked, failed, stopped and successful runs', () 
 test('review runs the CLI on the checked snapshot and never approves a claim', {skip: !process.env.ROX_PROGRAM}, async () => {
   const {report, verdicts, files} = JSON.parse(fs.readFileSync(new URL('../../../rox/tests/verdicts.json', import.meta.url), 'utf8'))
   const snapshot = {file: Object.keys(files)[0], files: Object.fromEntries(Object.entries(files).map(([name, text]) => [name, Buffer.from(String(text))]))}
-  const result = adapter.read({...report, verdicts, verdicts_folder: 'src'}, snapshot)
+  const read = () => adapter.read({...report, verdicts, verdicts_folder: 'src'}, snapshot)
+  let result = read()
   const commands = new Map<string, () => Promise<void>>()
   let choices: {job: {verdict: string}}[] = []
   const errors: string[] = []
@@ -36,6 +37,16 @@ test('review runs the CLI on the checked snapshot and never approves a claim', {
     options: () => ({cwd: process.cwd(), executable: process.env.ROX_PROGRAM, extension: process.cwd()}),
     window: {showQuickPick: (items: typeof choices) => { choices = items }, showErrorMessage: (msg: string) => errors.push(msg)}
   } as unknown as Tools<Judged>)
+  await commands.get('reviewCurrent')!()
+  assert.match(errors.shift() || '', /refused/)
+  assert.equal(choices.length, 0)
+  // The old fixture contains a refused dependency. Keep only the functions
+  // that were actually checked without it for the successful review.
+  const included = verdicts.functions.map((f: {why: {file: string}[]}) => !f.why.some(w => w.file === 'src/b.rs'))
+  report.refused = []
+  report.functions = report.functions.filter((_: unknown, i: number) => included[i])
+  verdicts.functions = verdicts.functions.filter((_: unknown, i: number) => included[i])
+  result = read()
   await commands.get('reviewCurrent')!()
   assert.deepEqual(errors, [])
   assert.equal(choices.length, verdicts.functions.filter((f: {verdict: string}) => f.verdict !== 'proved').length)

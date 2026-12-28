@@ -52,6 +52,7 @@ export interface Report {
   sources: Record<string, string>
   functions: FunctionVerdict[]
   refused: {file: string, line: number, message: string}[]
+  verdicts_error?: string
   notes: string[]
   /** What Rox took to be right without a proof. */
   aside?: {file: string, id: string, line?: number, crate?: string}[]

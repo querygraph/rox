@@ -1,0 +1,82 @@
+{
+  "compiler": "ad6154a6b9c12f1acf630baf93380d8ee3db23deed4c40e633043ec2fb453ada",
+  "file": "volume.cpp",
+  "format": "lux-assessment-1",
+  "ftlc": "ftlc 0.4.24 (a64-macos, experimental)\nexperimental: FTLC on macOS (Apple silicon) is not yet tested like x86-64 Linux; see https://rysana.com/ftlc",
+  "functions": [
+    {
+      "asked": [
+        "ensures result == (level > 100u ? 100u : level)"
+      ],
+      "evidence": {
+        "claim": "lux.checked_subject",
+        "kernels": [
+          "new",
+          "proved"
+        ],
+        "sha256": {
+          "antt-project.json": "8ddc76f385696b5ba27c752e152b3b15efc1fbbc1cdbdd75c646db27068d29d9",
+          "kernels.log": "a9d6e1c1b0d3cb7be0daff9d04d227e663b7a36430474a09e6b63f2d40728971",
+          "src/Code.antt": "c38b948c4e4a39b4f3da292da46a2cc83be630ece37dc171a56c2460356d76c1",
+          "src/Goals.antt": "3193c14c71916b5ff9e4e0cd5a2f995fd4ef163f42b8149f295e9602ab0d2642",
+          "src/Lib.antt": "bf356042ea8333d67aae3540bc2eff115e736e014df1a5198a0694d425f5582b",
+          "src/Spec.antt": "c38b948c4e4a39b4f3da292da46a2cc83be630ece37dc171a56c2460356d76c1",
+          "src/Word.antt": "3f7ddfea2fd4c6e0367899f0aa54e4219c44f781ca5016026333d923cac76756"
+        },
+        "tools": [
+          "61008ed2c260628a2a73fdce1643d9cdcaeb02d94f9e0acd66c128da80c577f8",
+          "388fc89b22a125f72d275cb5bb737d1a2d8ff206ea02c2fe69ac8119aa8a3be7"
+        ]
+      },
+      "export": "subject",
+      "given": [],
+      "id": "limit",
+      "line": 4,
+      "message": "Result rule proved by both AnTT kernels",
+      "project": "goal-0",
+      "rule": {
+        "contract": {
+          "inputs": [
+            32
+          ],
+          "output": 32,
+          "rules": [
+            "ensures result == (level > 100u ? 100u : level)"
+          ],
+          "signature": "unsigned int (unsigned int)",
+          "spec": "from lux.Word use W32, choose, join16, join2, join32, join4, join8, lt32, off, on, zero16, zero2, zero8\n\nabbrev pub subject : W32 → W32\nsubject arg0 = (choose (lt32 (join32 (join16 (join8 (join4 zero2 (join2 on off)) (join4 (join2 off on) (join2 on off))) zero8) zero16) arg0) (join32 (join16 (join8 (join4 zero2 (join2 on off)) (join4 (join2 off on) (join2 on off))) zero8) zero16) arg0)\n"
+        },
+        "digest": "bdbf87880c8217e1060e2d506a38556e7e263ebc9b95acf08a0a3f2efb5fd3d1",
+        "title": "ensures result == (level > 100u ? 100u : level)"
+      },
+      "signature": "unsigned int (unsigned int)",
+      "verdict": "proved"
+    }
+  ],
+  "inputs": {
+    "volume.cpp": "8653c4167bef374e0f4a8aabc89feff188c20f9e89f844aa1a1b2a8cf784e609"
+  },
+  "libclang": "Homebrew clang version 21.1.8",
+  "source": "8653c4167bef374e0f4a8aabc89feff188c20f9e89f844aa1a1b2a8cf784e609",
+  "status": "checked",
+  "verdicts": {
+    "format": "verdicts-1",
+    "functions": [
+      {
+        "asked": [
+          {
+            "text": "ensures result == (level > 100u ? 100u : level)",
+            "verdict": "proved"
+          }
+        ],
+        "file": "volume.cpp",
+        "function": "limit",
+        "given": [],
+        "line": 4,
+        "verdict": "proved",
+        "why": []
+      }
+    ],
+    "tool": "lux"
+  }
+}

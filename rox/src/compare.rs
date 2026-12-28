@@ -74,7 +74,7 @@ fn promises(check: &serde_json::Value, report: &Verdicts) -> BTreeMap<(String, S
         .iter()
         .enumerate()
         .filter_map(|(i, f)| {
-            let promise = &check["functions"][i]["promise"];
+            let promise = crate::companion::promise(check, i);
             (!promise.is_null()).then(|| ((f.file.clone(), f.function.clone()), promise.clone()))
         })
         .collect()
@@ -87,27 +87,34 @@ pub fn compare(before: &str, after: &str) -> Result<Comparison, String> {
     let (after, right) = crate::work::read(after).map_err(|why| format!("Current report: {why}"))?;
     let review = match (left, right) {
         (Some(a), Some(b)) => {
-            for field in ["target", "features", "program", "uses", "verdicts_folder"] {
-                if a[field].is_null() || a[field] != b[field] {
-                    return Err(format!("Different or missing Rust check field: {field}"));
-                }
+            if a["format"] != b["format"] {
+                return Err("Compare reports in the same format".into());
             }
-            for field in ["cfgs", "generated", "workspace"] {
-                if a.get(field) != b.get(field) {
-                    return Err(format!("Different Rust check field: {field}"));
+            if a["format"] == "rox-check-1" {
+                for field in ["target", "features", "program", "uses", "verdicts_folder"] {
+                    if a[field].is_null() || a[field] != b[field] {
+                        return Err(format!("Different or missing Rust check field: {field}"));
+                    }
                 }
+                for field in ["cfgs", "generated", "workspace"] {
+                    if a.get(field) != b.get(field) {
+                        return Err(format!("Different Rust check field: {field}"));
+                    }
+                }
+                let (a, b) = (&a["verification"], &b["verification"]);
+                for field in ["rattle", "prover_sha256", "ends", "examples", "build_scripts"] {
+                    if a[field].is_null() || a[field] != b[field] {
+                        return Err(format!("Different or missing verification field: {field}"));
+                    }
+                }
+                if a.get("selected_file") != b.get("selected_file") {
+                    return Err("Different file selections".into());
+                }
+            } else if crate::companion::identity(&a) != crate::companion::identity(&b) {
+                return Err("Different companion compilers, source files or checkers".into());
             }
             let earlier = promises(&a, &before);
             let later = promises(&b, &after);
-            let (a, b) = (&a["verification"], &b["verification"]);
-            for field in ["rattle", "prover_sha256", "ends", "examples", "build_scripts"] {
-                if a[field].is_null() || a[field] != b[field] {
-                    return Err(format!("Different or missing verification field: {field}"));
-                }
-            }
-            if a.get("selected_file") != b.get("selected_file") {
-                return Err("Different file selections".into());
-            }
             let keys: BTreeSet<_> = earlier.keys().chain(later.keys()).collect();
             Some(
                 keys.into_iter()

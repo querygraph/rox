@@ -158,7 +158,12 @@ function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'> & Parti
   if (!names.every(name => report.sources[name] === hash(snapshot.files[name]))) throw Error('Rox checked other files than the ones shown here. Verify again.')
   const functions: Record<string, Judged> = {}, problems: Problem[] = [], others: Row[] = []
   for (const found of report.functions) {
-    const [verdict, sentence] = judge(found)
+    // Older CLIs could omit refused rules from an otherwise green function.
+    // Keep the diagnostic and individual answers, but withhold approval.
+    const incomplete = report.refused.length > 0 && (report.verdicts_error !== undefined || report.refused.some(item => item.file === found.file))
+    const [answer, detail] = judge(found)
+    const verdict = incomplete && answer === 'proved' ? 'unknown' : answer
+    const sentence = incomplete ? 'Incomplete check · inspect refused inputs' : detail
     const place: Place = {file: found.file, line: found.line}
     const reasons = found.reasons.map(reason => ({label: reason.message, icon: found.safe === 'no' ? 'error' : 'warning',
       detail: 'Line ' + reason.line, tooltip: reason.goal, place: {file: found.file, line: reason.line}}))
@@ -172,7 +177,7 @@ function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'> & Parti
     for (const reason of found.reasons) {
       problems.push({message: found.name + ': ' + reason.message, place: {file: found.file, line: reason.line}, severe: found.safe === 'no', code: 'rox'})
     }
-    if (found.file === snapshot.file) functions[found.id] = {verdict, sentence, place, rows, promise: found.promise}
+    if (found.file === snapshot.file) functions[found.id] = {verdict, sentence, place, rows, promise: incomplete ? null : found.promise}
     others.push({label: found.name, detail: sentence, place, icon: LISTED[verdict]})
   }
   for (const item of report.refused) {
