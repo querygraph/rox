@@ -51,6 +51,7 @@
     <a href="#command">With the command</a>
     <a href="#repair">Repair a function</a>
     <a href="#project">Your own project</a>
+    <a href="#continuous">Continuous proving</a>
     <a href="#trouble">If it doesn’t work</a>
     <a href="#covers">What a proof covers</a>
     <a href="#files">Files and licences</a>
@@ -137,6 +138,33 @@ rox check .</code></pre>
         <li>Rattle can’t read every crate. Rox leaves out what needs such a crate, and says so. In a project with many dependencies, that can be most of the functions.</li>
         <li>In a build script, use the exit status: 0 if every function is proved safe and never panics beyond its rules, 1 if something isn’t proved, 2 if the check couldn’t run.</li>
       </ul>
+    </section>
+
+    <section id="continuous">
+      <p class="label">Source preview (after 0.2.1)</p>
+      <h2>Continuous proving</h2>
+      <p>How can you tell if an edit lost a proof when some questions were already open? Try these three saved reports from a real Rox run. You can inspect the JSON without installing a prover.</p>
+      <pre><code>pub fn half(x: u8) -&gt; u8 { x / 2 }
+pub fn next(x: u8) -&gt; u8 { x + 1 }</code></pre>
+      <details>
+        <summary>Before the edit — one open question</summary>
+        <p>Rox proved that <code>half</code> never panics. For <code>next</code>, adding one can overflow when the input is 255. <a href="continuous/before.json">Read the baseline</a>.</p>
+      </details>
+      <details>
+        <summary>Change x / 2 to x / 0 — a lost proof</summary>
+        <p>The division can now panic. Rox flags both <code>half</code> and its “never panics” guarantee. That is one function. <a href="continuous/broken.json">Read the regression</a>.</p>
+      </details>
+      <details>
+        <summary>Restore x / 2 — proof recovered</summary>
+        <p>The baseline holds again. The question about <code>next</code> stays open. <a href="continuous/repaired.json">Read the repair</a>.</p>
+      </details>
+      <p>With a <a href="https://github.com/querygraph/rox/tree/776d579ca09498ed8c3d9d30688e7b5d5b575a4a">source build</a>, save the three reports under their original names and try these commands. The first comparison exits 1 and the second exits 0.</p>
+      <pre class="type"><code>cargo install --locked --git https://github.com/querygraph/rox --rev 776d579ca09498ed8c3d9d30688e7b5d5b575a4a --root ./preview rox
+export PATH="$PWD/preview/bin:$PATH"</code></pre>
+      <pre class="type"><code>rox work broken.json
+rox compare before.json broken.json
+rox compare before.json repaired.json</code></pre>
+      <p>In the source build of VS Code’s Rox extension, choose <strong>Review Open Claims from a Report</strong> to inspect the same questions. See <a href="https://github.com/querygraph/rox#continuous-proving-from-source">how to check your own changes or replay a Rat release</a>.</p>
     </section>
 
     <section id="trouble">

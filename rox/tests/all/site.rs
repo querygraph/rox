@@ -59,3 +59,21 @@ fn the_links_of_the_page_lead_somewhere() {
         }
     }
 }
+
+#[test]
+fn preview_shows_a_loss_and_recovery_with_one_question_still_open() {
+    let read = |name: &str| {
+        let file = format!("continuous/{name}.json");
+        assert!(page().contains(&format!("href=\"{file}\"")));
+        std::fs::read_to_string(root().join("site").join(file)).unwrap()
+    };
+    let (before, broken, repaired) = (read("before"), read("broken"), read("repaired"));
+    let loss = rox::compare::compare(&before, &broken).unwrap();
+    assert!(!loss.passed);
+    assert_eq!(loss.lost, 2);
+    assert!(loss.changes.iter().all(|change| change.function == "half"));
+    assert!(rox::compare::compare(&before, &repaired).unwrap().passed);
+    let work = rox::work::work(&repaired).unwrap();
+    assert_eq!(work["items"].as_array().unwrap().len(), 1);
+    assert_eq!(work["items"][0]["function"], "next");
+}
