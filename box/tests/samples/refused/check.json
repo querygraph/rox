@@ -1,0 +1,47 @@
+{
+  "format": "box-check-1",
+  "blood": "blood 0.0.24 (store vintage #e480e909)",
+  "sources": {
+    "package.blood": "d38c5f1b0b5feb09971aa12773251be724405110dedcc1590d0778d08e129c4a",
+    "refused.blood": "21530df43cb98b73401c916547cea4439b88456cfb417144c03e15264da769f8"
+  },
+  "said": "Blood refuses the package: [check] rejected type_mismatch: expected `u64`, found `str` (refused.one) at refused.blood:2:23 (expr 0)\n --> refused.blood:2:23\n  |\n2 | pub fn one() -> u64 { \"one\" }",
+  "verdicts": {
+    "format": "verdicts-1",
+    "tool": "box",
+    "unit": "refused 0.1.0",
+    "functions": [
+      {
+        "file": "refused.blood",
+        "function": "refused.one",
+        "line": 2,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "Blood refuses the package",
+            "message": "Blood refuses the package: [check] rejected type_mismatch: expected `u64`, found `str` (refused.one) at refused.blood:2:23 (expr 0) --> refused.blood:2:23 | 2 | pub fn one() -> u64 { \"one\" }",
+            "file": "refused.blood",
+            "line": 2
+          }
+        ]
+      }
+    ]
+  },
+  "functions": [
+    {
+      "file": "refused.blood",
+      "function": "refused.one",
+      "sentence": "Blood refuses the package",
+      "promise": null,
+      "stops": []
+    }
+  ],
+  "approvals": []
+}

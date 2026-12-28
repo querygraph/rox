@@ -1,0 +1,94 @@
+{
+  "format": "verdicts-1",
+  "tool": "box",
+  "unit": "pages 0.1.0",
+  "functions": [
+    {
+      "file": "pages.blood",
+      "function": "pages.count",
+      "line": 4,
+      "verdict": "partial",
+      "given": [
+        "requires size > 0"
+      ],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "open"
+        }
+      ],
+      "why": [
+        {
+          "cause": "the check of an addition stays in the program",
+          "message": "Blood didn't prove that the check of an addition at line 9, column 42 can't fail. The check stays in the program and stops it there if it fails.",
+          "file": "pages.blood",
+          "line": 9
+        },
+        {
+          "cause": "an `ensures` that Blood's prover doesn't report on",
+          "message": "`ensures { n => n >= rows / size }`: Blood doesn't say whether it proved this. What it doesn't prove of a contract, it checks while the program runs.",
+          "file": "pages.blood",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "file": "pages.blood",
+      "function": "pages.first",
+      "line": 13,
+      "verdict": "open",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "open"
+        }
+      ],
+      "why": [
+        {
+          "cause": "the check of a multiplication stays in the program",
+          "message": "Blood didn't prove that the check of a multiplication at line 13, column 45 can't fail. The check stays in the program and stops it there if it fails.",
+          "file": "pages.blood",
+          "line": 13
+        }
+      ]
+    },
+    {
+      "file": "pages.blood",
+      "function": "pages.twice",
+      "line": 15,
+      "verdict": "open",
+      "given": [],
+      "asked": [
+        {
+          "text": "the checks that Blood lists in it can't fail",
+          "verdict": "open"
+        }
+      ],
+      "why": [
+        {
+          "cause": "the check of an addition stays in the program",
+          "message": "Blood didn't prove that the check of an addition at line 15, column 27 can't fail. The check stays in the program and stops it there if it fails.",
+          "file": "pages.blood",
+          "line": 15
+        }
+      ]
+    },
+    {
+      "file": "pages.blood",
+      "function": "pages.sheets",
+      "line": 17,
+      "verdict": "partial",
+      "given": [],
+      "asked": [],
+      "why": [
+        {
+          "cause": "no check that Blood lists",
+          "message": "Blood lists no check in this function, so it had nothing to prove here. Blood lists checks of arithmetic and of bounds, and proves nothing else about the function or about what it calls.",
+          "file": "pages.blood",
+          "line": 17
+        }
+      ]
+    }
+  ]
+}

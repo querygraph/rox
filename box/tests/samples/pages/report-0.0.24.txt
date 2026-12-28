@@ -1,0 +1,88 @@
+{
+ "compiler": "blood 0.0.24 (store vintage #e480e909)",
+ "api": [
+  "fn pages.twice(n: u64) -> u64",
+  "pub fn count(rows: u64, size: u64) -> u64 requires size > 0 ensures",
+  "pub fn first(page: u64, size: u64) -> u64",
+  "pub fn sheets(rows: u64) -> u64"
+ ],
+ "tests": {
+  "native": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  },
+  "compiler": "25671b6b1c046341f3efba819e93c23b83ee08ec7755d8763bb3e261361c1322",
+  "target": "x86_64-unknown-linux-gnu",
+  "vm": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  }
+ },
+ "safety": {
+  "proved": 3,
+  "total": 6,
+  "skipped_functions": 0,
+  "at_run_time": [
+   "pages.blood:9:42 int_add",
+   "pages.blood:13:45 int_mul",
+   "pages.blood:15:27 int_add"
+  ]
+ },
+ "functions": [
+  {
+   "name": "pages.count",
+   "file": "pages.blood",
+   "proved": 3,
+   "open": [
+    "pages.blood:9:42 int_add"
+   ],
+   "public": true
+  },
+  {
+   "name": "pages.first",
+   "file": "pages.blood",
+   "proved": 0,
+   "open": [
+    "pages.blood:13:45 int_mul"
+   ],
+   "public": true
+  },
+  {
+   "name": "pages.sheets",
+   "file": "pages.blood",
+   "proved": 0,
+   "open": [],
+   "public": true
+  },
+  {
+   "name": "pages.twice",
+   "file": "pages.blood",
+   "proved": 0,
+   "open": [
+    "pages.blood:15:27 int_add"
+   ],
+   "public": true
+  }
+ ],
+ "contracts": [
+  {
+   "name": "count",
+   "namespace": "pages",
+   "requires": 1,
+   "ensures": 1,
+   "said": [
+    "requires size > 0",
+    "ensures { n => n >= rows / size }"
+   ]
+  }
+ ],
+ "native_or_unsafe": []
+}

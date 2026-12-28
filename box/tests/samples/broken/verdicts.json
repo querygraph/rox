@@ -1,0 +1,23 @@
+{
+  "format": "verdicts-1",
+  "tool": "box",
+  "unit": "broken 0.1.0",
+  "functions": [
+    {
+      "file": "broken.blood",
+      "function": "broken.two",
+      "line": 2,
+      "verdict": "partial",
+      "given": [],
+      "asked": [],
+      "why": [
+        {
+          "cause": "no check that Blood lists",
+          "message": "Blood lists no check in this function, so it had nothing to prove here. Blood lists checks of arithmetic and of bounds, and proves nothing else about the function or about what it calls.",
+          "file": "broken.blood",
+          "line": 2
+        }
+      ]
+    }
+  ]
+}

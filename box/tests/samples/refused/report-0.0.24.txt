@@ -1,0 +1,4 @@
+Refused: blood check: [check] rejected type_mismatch: expected `u64`, found `str` (refused.one) at refused.blood:2:23 (expr 0)
+ --> refused.blood:2:23
+  |
+2 | pub fn one() -> u64 { "one" }

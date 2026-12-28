@@ -1,0 +1,28 @@
+namespace hidden
+
+pub struct Row { n: u64 }
+
+pub trait Heavy {
+    fn weight(x: Self) -> u64
+    fn twice(x: Self) -> u64 { x.weight() + 7 }
+}
+impl Heavy for Row { fn weight(x: Self) -> u64 { x.n } }
+
+pub const EDGE: u64 = 5 + 6
+
+/// The sum is in a closure.
+pub fn through(xs: Vec<u64>) -> Vec<u64> { xs.map { x => x + 8 } }
+
+/// It has a type parameter.
+pub fn generic<T>(x: T, n: u64) -> u64 { n + 9 }
+
+pub fn plain(x: Row) -> u64 { x.n + 1 }
+
+pub service Meter { fn read(n: u64) -> u64; }
+pub layer Meter.Plain: Meter { fn read(n: u64) -> u64 { n + 10 } }
+pub fn metered(n: u64) -> u64 needs { Meter } { Meter.read(n) + 11 }
+
+@derive(std.Eq, std.Ord)
+pub struct Pair { a: u64, b: u64 }
+
+test "all" { provide { Meter.Plain } { assert metered(1) == 22 } }

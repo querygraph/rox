@@ -1,0 +1,6 @@
+/// Has generic functions, one public and one private.
+Package {
+    name: "pick"
+    version: "0.1.0"
+    caps: []
+}

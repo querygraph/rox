@@ -1,0 +1,2 @@
+namespace refused
+pub fn one() -> u64 { "one" }

@@ -1,5 +1,5 @@
 {
   "extends": "./core/tsconfig.base.json",
   "compilerOptions": {"noEmit": true},
-  "include": ["core/*.ts", "core/dev/*.ts", "core/test/*.ts", "core/test/toy/*.ts", "vscode/*.ts", "vscode/test/*.ts", "vscode/test/small/*.ts"]
+  "include": ["core/*.ts", "core/dev/*.ts", "core/test/*.ts", "core/test/toy/*.ts", "vscode/*.ts", "vscode/test/*.ts", "vscode/test/small/*.ts", "box/*.ts", "box/test/*.ts", "box/test/small/*.ts"]
 }

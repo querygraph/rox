@@ -1,0 +1,219 @@
+{
+  "format": "box-check-1",
+  "blood": "blood 0.0.24 (store vintage #e480e909)",
+  "sources": {
+    "hidden.blood": "42c2f0f0edc25ff119186f4343e6436d8011ccf8a700a6d69722550103d44e44",
+    "package.blood": "e492e13b020607874b379f8f24370a7551e2c8bc8ad4fe76570610c7b025ed4a"
+  },
+  "said": null,
+  "verdicts": {
+    "format": "verdicts-1",
+    "tool": "box",
+    "unit": "hidden 0.1.0",
+    "functions": [
+      {
+        "file": "hidden.blood",
+        "function": "hidden.Heavy.twice",
+        "line": 7,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a function inside a `trait`, which Blood's prover doesn't list",
+            "message": "Blood's prover lists no function inside `trait Heavy`, so it says nothing about the checks in this one.",
+            "file": "hidden.blood",
+            "line": 7
+          }
+        ]
+      },
+      {
+        "file": "hidden.blood",
+        "function": "hidden.Row.weight",
+        "line": 9,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a function inside an `impl`, which Blood's prover doesn't list",
+            "message": "Blood's prover lists no function inside `impl Heavy for Row`, so it says nothing about the checks in this one.",
+            "file": "hidden.blood",
+            "line": 9
+          }
+        ]
+      },
+      {
+        "file": "hidden.blood",
+        "function": "hidden.through",
+        "line": 14,
+        "verdict": "partial",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "the check of an addition stays in the program",
+            "message": "Blood didn't prove that the check of an addition at line 14, column 58 can't fail. The check stays in the program and stops it there if it fails.",
+            "file": "hidden.blood",
+            "line": 14
+          }
+        ]
+      },
+      {
+        "file": "hidden.blood",
+        "function": "hidden.generic",
+        "line": 17,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a function with type parameters, which Blood's prover skips",
+            "message": "Blood's prover skips a function with type parameters, so it says nothing about the checks in this one.",
+            "file": "hidden.blood",
+            "line": 17
+          }
+        ]
+      },
+      {
+        "file": "hidden.blood",
+        "function": "hidden.plain",
+        "line": 19,
+        "verdict": "open",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "open"
+          }
+        ],
+        "why": [
+          {
+            "cause": "the check of an addition stays in the program",
+            "message": "Blood didn't prove that the check of an addition at line 19, column 31 can't fail. The check stays in the program and stops it there if it fails.",
+            "file": "hidden.blood",
+            "line": 19
+          }
+        ]
+      },
+      {
+        "file": "hidden.blood",
+        "function": "hidden.Meter.Plain.read",
+        "line": 22,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a function inside a `layer`, which Blood's prover doesn't list",
+            "message": "Blood's prover lists no function inside `layer Meter.Plain: Meter`, so it says nothing about the checks in this one.",
+            "file": "hidden.blood",
+            "line": 22
+          }
+        ]
+      },
+      {
+        "file": "hidden.blood",
+        "function": "hidden.metered",
+        "line": 23,
+        "verdict": "unknown",
+        "given": [],
+        "asked": [
+          {
+            "text": "the checks that Blood lists in it can't fail",
+            "verdict": "unknown"
+          }
+        ],
+        "why": [
+          {
+            "cause": "a function that Blood's prover left out",
+            "message": "Blood's prover left this function out and doesn't say why. Among those that it leaves out are functions that need a service which nothing provides.",
+            "file": "hidden.blood",
+            "line": 23
+          }
+        ]
+      }
+    ]
+  },
+  "functions": [
+    {
+      "file": "hidden.blood",
+      "function": "hidden.Heavy.twice",
+      "sentence": "Blood's prover reads no function inside a `trait`",
+      "promise": null,
+      "stops": []
+    },
+    {
+      "file": "hidden.blood",
+      "function": "hidden.Row.weight",
+      "sentence": "Blood's prover reads no function inside an `impl`",
+      "promise": null,
+      "stops": []
+    },
+    {
+      "file": "hidden.blood",
+      "function": "hidden.through",
+      "sentence": "Blood proved 2 of 3 checks in advance, and 1 can stop the program",
+      "promise": null,
+      "stops": [
+        0
+      ]
+    },
+    {
+      "file": "hidden.blood",
+      "function": "hidden.generic",
+      "sentence": "Blood's prover skips a function with type parameters",
+      "promise": null,
+      "stops": []
+    },
+    {
+      "file": "hidden.blood",
+      "function": "hidden.plain",
+      "sentence": "Blood didn't prove its 1 check, which can stop the program",
+      "promise": null,
+      "stops": [
+        0
+      ]
+    },
+    {
+      "file": "hidden.blood",
+      "function": "hidden.Meter.Plain.read",
+      "sentence": "Blood's prover reads no function inside a `layer`",
+      "promise": null,
+      "stops": []
+    },
+    {
+      "file": "hidden.blood",
+      "function": "hidden.metered",
+      "sentence": "Blood's prover left it out",
+      "promise": null,
+      "stops": []
+    }
+  ],
+  "approvals": []
+}

@@ -1,0 +1,6 @@
+namespace plain
+
+/// No arithmetic, no index: nothing for the prover.
+pub fn same(n: u64) -> u64 { n }
+
+test "the same" { assert same(2) == 2 }

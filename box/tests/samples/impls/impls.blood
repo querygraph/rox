@@ -1,0 +1,13 @@
+namespace impls
+
+pub struct Row { n: u64 }
+
+pub trait Heavy { fn weight(x: Self) -> u64 }
+
+/// The sum can overflow.
+impl Heavy for Row { fn weight(x: Self) -> u64 { x.n + 1 } }
+
+/// The same sum outside of an impl.
+pub fn plain(x: Row) -> u64 { x.n + 1 }
+
+test "weight" { assert Row { n: 2 }.weight() == 3 }

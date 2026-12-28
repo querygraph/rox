@@ -1,0 +1,4 @@
+# The bytes of these files are what the tests are about: a report made from them is compared byte for byte, and one of
+# them has the line ends of Windows on purpose.
+reading/** -text
+samples/** -text

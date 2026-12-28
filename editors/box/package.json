@@ -1,0 +1,177 @@
+{
+  "publisher": "querygraph",
+  "displayName": "Box for Blood",
+  "description": "See which checks Blood's compiler proved in each function, and hold a function to the contract that you approved.",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/querygraph/rox.git"
+  },
+  "private": true,
+  "name": "box",
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Testing"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Box runs local compilers and proof tools."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "box.verifyFunction",
+        "title": "Verify Function",
+        "category": "Box",
+        "icon": "$(verified)"
+      },
+      {
+        "command": "box.selectFunction",
+        "title": "Select Function to Verify…",
+        "category": "Box",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "box.showResults",
+        "title": "Show Verification Results",
+        "category": "Box"
+      },
+      {
+        "command": "box.showOutput",
+        "title": "Show Details",
+        "category": "Box"
+      },
+      {
+        "command": "box.approveRule",
+        "title": "Approve the Rule",
+        "category": "Box",
+        "icon": "$(thumbsup)",
+        "enablement": "box.canApprove"
+      },
+      {
+        "command": "box.forgetRule",
+        "title": "Forget the Approved Rule",
+        "category": "Box",
+        "icon": "$(trash)",
+        "enablement": "box.hasRule"
+      },
+      {
+        "command": "box.exportApprovals",
+        "title": "Export Approved Rules…",
+        "category": "Box",
+        "icon": "$(export)",
+        "enablement": "box.hasRule"
+      },
+      {
+        "command": "box.cancel",
+        "title": "Cancel Verification",
+        "category": "Box",
+        "icon": "$(debug-stop)",
+        "enablement": "box.running"
+      },
+      {
+        "command": "box.verifyFile",
+        "title": "Verify Every Function in This File",
+        "category": "Box"
+      },
+      {
+        "command": "box.checkSetup",
+        "title": "Check Setup",
+        "category": "Box"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "box.verifyFunction",
+          "when": "resourceScheme == file && resourceExtname == .blood && isWorkspaceTrusted",
+          "group": "navigation@55"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "box.verifyFunction",
+          "when": "resourceScheme == file && resourceExtname == .blood && isWorkspaceTrusted",
+          "group": "1_modification@1"
+        },
+        {
+          "command": "box.selectFunction",
+          "when": "resourceScheme == file && resourceExtname == .blood && isWorkspaceTrusted",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "box.verifyFile",
+          "when": "resourceScheme == file && resourceExtname == .blood && isWorkspaceTrusted",
+          "group": "1_modification@3"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "box.cancel",
+          "when": "view == box.results && box.running",
+          "group": "navigation"
+        },
+        {
+          "command": "box.approveRule",
+          "when": "view == box.results && box.canApprove",
+          "group": "navigation@1"
+        }
+      ]
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "box.results",
+          "name": "Box",
+          "when": "box.active",
+          "visibility": "visible"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Box",
+      "properties": {
+        "box.executable": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to a box executable. Leave empty to use the one in this extension."
+        },
+        "box.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Verify links above functions. No proof starts until you ask for one."
+        },
+        "box.blood": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to the blood program. Leave empty to use the one that the system finds."
+        }
+      }
+    }
+  },
+  "files": [
+    "extension.js",
+    "adapter.js",
+    "core",
+    "tool",
+    "README.md"
+  ]
+}
