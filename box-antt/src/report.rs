@@ -87,7 +87,7 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     if !ids.is_empty() {
         let replay = tools::replay(dir, &ids, timeout)?;
         if let Some(cpp) = &m.foreign {
-            ensure!(replay.contains(&format!("\"boxproof.Cpp.{}\" : ", cpp.name)), "companion did not use the extracted Lux function");
+            ensure!(replay.contains(&format!("\"boxproof.Cpp.{}\" : ", cpp.name)), "companion did not use the extracted Lox function");
         }
         tools::write(dir, "kernels.log", replay)?;
     }

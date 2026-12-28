@@ -354,12 +354,12 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 [[package]]
 name = "rats-layout"
 version = "0.1.0"
-source = "git+https://github.com/querygraph/rats?rev=4241c794a7a47012ce1758cffeaae2c4f7714269#4241c794a7a47012ce1758cffeaae2c4f7714269"
+source = "git+https://github.com/querygraph/rats?rev=bead62163c22005f31724050fd0a373268ab8383#bead62163c22005f31724050fd0a373268ab8383"
 
 [[package]]
 name = "rats-script"
 version = "0.1.0"
-source = "git+https://github.com/querygraph/rats?rev=4241c794a7a47012ce1758cffeaae2c4f7714269#4241c794a7a47012ce1758cffeaae2c4f7714269"
+source = "git+https://github.com/querygraph/rats?rev=bead62163c22005f31724050fd0a373268ab8383#bead62163c22005f31724050fd0a373268ab8383"
 
 [[package]]
 name = "regex"

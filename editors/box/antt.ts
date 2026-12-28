@@ -37,7 +37,7 @@ export function argumentsFor({snapshot, id}: Selection, folder: string, replay: 
   if (!/^\w+(?:\.\w+)+$/.test(id) || !Object.hasOwn(snapshot.files, snapshot.file)) throw Error('Choose a named Blood function.')
   return [ 'antt', replay ? 'verify' : 'build', snapshot.directory, ...(replay ? [folder] : ['--out', folder]), '--only', id, '--json',
     ...(extra ? ['--spec', extra.spec] : []), ...(extra?.proof ? ['--proof', extra.proof] : []),
-    ...(extra?.cpp ? ['--lux', extra.cpp.file, '--cpp-symbol', extra.cpp.symbol] : []) ]
+    ...(extra?.cpp ? ['--lox', extra.cpp.file, '--cpp-symbol', extra.cpp.symbol] : []) ]
 }
 
 function outcome(answers: Verdict[]): Verdict {
@@ -159,26 +159,26 @@ export async function evidence(ended: Ended, selected: Selection, directory: str
     let extra = ''
     if (companion.proof) inputs.set(companion.proof, hash(await read('src/Proof.antt')))
     if (companion.cpp) {
-      const lux = JSON.parse(await read('lux.json'))
-      const [unit] = lux.units
-      requireThat(lux.format === 'lux-check-1' && lux.status === 'model' && lux.units.length === 1 &&
-        same(unit.selected, [companion.cpp.symbol]) && unit.ftlc_unit.source_sha256 === lux.source_sha256 &&
-        sha(lux.source_sha256) && sha(lux.lux_sha256) && sha(lux.compiler_sha256), 'Unexpected Lux model.')
-      inputs.set(companion.cpp.file, lux.source_sha256)
+      const lox = JSON.parse(await read('lox.json'))
+      const [unit] = lox.units
+      requireThat(lox.format === 'lox-check-1' && lox.status === 'model' && lox.units.length === 1 &&
+        same(unit.selected, [companion.cpp.symbol]) && unit.ftlc_unit.source_sha256 === lox.source_sha256 &&
+        sha(lox.source_sha256) && sha(lox.lox_sha256) && sha(lox.compiler_sha256), 'Unexpected Lox model.')
+      inputs.set(companion.cpp.file, lox.source_sha256)
       for (const [header, digest] of Object.entries(unit.ftlc_unit.headers)) {
         requireThat(path.isAbsolute(header) && typeof digest === 'string' && sha(digest), 'Unexpected C++ header.')
         inputs.set(header, digest)
       }
-      const original = await read('lux/Code.antt')
-      requireThat(original.startsWith('from lux.Word use ') &&
-        original.replace('from lux.Word use ', 'from boxproof.CppWord use ') === await read('src/Cpp.antt'), 'Different C++ model.')
+      const original = await read('lox/Code.antt')
+      requireThat(original.startsWith('from lox.Word use ') &&
+        original.replace('from lox.Word use ', 'from boxproof.CppWord use ') === await read('src/Cpp.antt'), 'Different C++ model.')
       const words = await read('src/CppWord.antt')
       const symbol = companion.cpp.symbol
-      extra = ', Lux ' + symbol + ' SHA-256 ' + hash([symbol, hash(words), hash(original)].join(':'))
+      extra = ', Lox ' + symbol + ' SHA-256 ' + hash([symbol, hash(words), hash(original)].join(':'))
     }
     const name = selected.id.split('.').at(-1)
     requireThat(parsed.row.asked.at(-1)?.text === 'result agrees with Spec.' + name + ' (AnTT SHA-256 ' + spec + extra + ')',
-      'The question refers to a different specification or Lux extraction.')
+      'The question refers to a different specification or Lox extraction.')
   }
   return proof
 }

@@ -8,11 +8,11 @@ Continuous proving should let a person and an agent inspect the same open questi
 
 The [Box walkthrough](box/README.md) demonstrates this with Blood. A person reviews a contract in VS Code and exports the decision. An agent checks it with `box contracts --require-reviewed FILE --json`, asks Blood to verify the saved code, then uses `rox work` and `rox compare` on Box's portable verdicts. A green mark on a reviewed contract records the reader's decision. The proof covers individual sites listed by the compiler.
 
-The same loop can span languages. In the [Box and Lux example](box/README.md#prove-a-function-and-check-it-again), prove the two Blood claims and the agreement with C++ in one run. A change to C++ can leave both Blood claims true. Keep the outstanding equality visible until replay confirms it again.
+The same loop can span languages. In the [Box and Lox example](box/README.md#prove-a-function-and-check-it-again), prove the two Blood claims and the agreement with C++ in one run. A change to C++ can leave both Blood claims true. Keep the outstanding equality visible until replay confirms it again.
 
 A second [Blood example](box-antt/README.md#check-a-shift-supplied-by-the-caller) tests the boundary between caller and implementation. Allow one more input to `words.one_hot` and Box finds an out-of-bounds shift at `n = 8`. Restore the guard, replay the proof and compare the results in Rox.
 
-Keep the Rattle-checkable Rust shared by Box and Lux in [Rats](https://github.com/querygraph/rats). The two tools share bit layout and proof counts. Each compiler still has to justify the translation of its own source language.
+Keep the Rattle-checkable Rust shared by Box and Lox in [Rats](https://github.com/querygraph/rats). The two tools share bit layout and proof counts. Each compiler still has to justify the translation of its own source language.
 
 ## What we hold to
 

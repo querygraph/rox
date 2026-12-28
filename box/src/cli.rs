@@ -18,7 +18,7 @@ box contracts [FOLDER]   list each function's `requires` and `ensures`, with the
 box functions FILE       list the functions of a file, for an editor. This asks Blood nothing
 box report [FOLDER]      run package tests and report the API and checks. Use an isolated environment for untrusted packages
 box setup                say which Blood is here, and whether this Box was tried with it
-box antt --help          prove or replay selected Blood definitions with AnTT, optionally against a C++ model from Lux
+box antt --help          prove or replay selected Blood definitions with AnTT, optionally against a C++ model from Lox
 
 FOLDER is the folder of a package, which has its `package.blood`. Without it, Box takes the folder that it is run in.
 

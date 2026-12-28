@@ -169,7 +169,7 @@ async function setup({options, signal, progress}: {options: Options, signal: Abo
 // Keep the adapter and the proof reader usable in Node without a VS Code host.
 function commands(tools: Tools<Judged>) {
   const handlers = import('./commands.ts').then(m => m.handlers(tools, tool, bloodFiles))
-  for (const key of ['proveContract', 'proveWithSpec', 'proveWithLux', 'openProofExample', 'tryBridge', 'replayProof', 'openProof', 'saveReport'] as const) {
+  for (const key of ['proveContract', 'proveWithSpec', 'proveWithLox', 'openProofExample', 'tryBridge', 'replayProof', 'openProof', 'saveReport'] as const) {
     tools.register(key, async () => (await handlers)[key]())
   }
 }

@@ -2,7 +2,7 @@
 //! the existing Box connector's reports of Blood's individual checks.
 mod blood;
 mod circuit;
-mod lux;
+mod lox;
 mod model;
 mod package;
 mod report;
@@ -56,11 +56,11 @@ struct Options {
     /// Use an authored AnTT proof of the extra equality instead of reflexivity.
     #[arg(long, value_name = "FILE")]
     proof: Option<PathBuf>,
-    /// Extract one C++ function with Lux for the companion theorem.
+    /// Extract one C++ function with Lox for the companion theorem.
     #[arg(long,value_name="SOURCE.cpp",requires_all=["spec","cpp_symbol"])]
-    lux: Option<PathBuf>,
+    lox: Option<PathBuf>,
     /// Qualified C++ name to supply as boxproof.Cpp.
-    #[arg(long, requires = "lux")]
+    #[arg(long, requires = "lox")]
     cpp_symbol: Option<String>,
     /// A new directory to hold the exact generated files.
     #[arg(long, value_name = "DIR")]
@@ -96,8 +96,8 @@ fn execute(o: Options) -> Result<i32> {
         tempfile::tempdir()?
     };
     let mut companion = spec::Companion::read(&o.spec, &o.proof)?;
-    if let (Some(c), Some(source), Some(symbol)) = (&mut companion, &o.lux, &o.cpp_symbol) {
-        c.foreign = Some(lux::Foreign::load(source, symbol, o.timeout)?);
+    if let (Some(c), Some(source), Some(symbol)) = (&mut companion, &o.lox, &o.cpp_symbol) {
+        c.foreign = Some(lox::Foreign::load(source, symbol, o.timeout)?);
     }
     let package = package::checked(&o.package, &o.only, o.timeout)?;
     let (status, text) = if o.action == Action::Model {

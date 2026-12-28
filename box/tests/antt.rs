@@ -6,7 +6,7 @@ fn the_companion_has_its_own_help_and_requires_a_selection() {
     let help = run(&["--help"]);
     assert!(help.status.success());
     let text = String::from_utf8(help.stdout).unwrap();
-    assert!(text.contains("--only") && text.contains("--lux") && text.contains("verify"));
+    assert!(text.contains("--only") && text.contains("--lox") && text.contains("verify"));
     assert_eq!(run(&["check"]).status.code(), Some(2));
     assert_eq!(run(&["build", ".", "--only", "pair"]).status.code(), Some(2));
     assert_eq!(run(&["verify", ".", "--only", "pair"]).status.code(), Some(2));

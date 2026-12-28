@@ -19,7 +19,7 @@ rox verdicts PATH    say the same for other programs, as `verdicts-1`: a verdict
 rox compare BASE NOW compare two reports of the same format and tool, and print rox-compare-1 JSON.
                      Exit 0 if the proved claims were kept, 1 on loss, 2 for invalid inputs. This runs no prover.
 rox functions PATH   list the functions of a file, for an editor
-rox work REPORT      review verdicts-1, Rox, Box, Box AnTT or Lux JSON as a rox-work-1 list. Use - to read standard input
+rox work REPORT      review verdicts-1, Rox, Box, Box AnTT or Lox JSON as a rox-work-1 list. Use - to read standard input
 rox status REPLAY INFO [--since UNIX_SECONDS]
                      compare rat-replay-1 and rat-info-1. Exit 0 only for a matching successful recheck
 rox roxify NAME      copy a crate that your project uses into its folder `roxified`, changed so that Rattle can check more of it.

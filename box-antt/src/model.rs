@@ -250,7 +250,7 @@ pub struct Model {
     pub quant: String,
     pub spec: Option<String>,
     pub proof: Option<String>,
-    pub foreign: Option<crate::lux::Foreign>,
+    pub foreign: Option<crate::lox::Foreign>,
     pub extra: &'static str,
 }
 

@@ -17,7 +17,7 @@ fn copy_tree(src: &Path, dst: &Path) {
 }
 
 #[test]
-#[ignore = "requires BLEAN, PLUPLU, Lux, FTLC, Blood and the portable checker"]
+#[ignore = "requires BLEAN, PLUPLU, Lox, FTLC, Blood and the portable checker"]
 fn one_equality_over_two_extractions() {
     let tmp = tempfile::tempdir().unwrap();
     let plu = env::var_os("PLUPLU").expect("set PLUPLU to the PluPlu checkout");
@@ -33,7 +33,7 @@ fn one_equality_over_two_extractions() {
             c.arg("build").arg(&blean).arg("--out").arg(&out);
         }
         let r = c
-            .args(["--only", "blean.kernel.pair", "--spec", "examples/bridge/Spec.antt", "--proof", "examples/bridge/Proof.antt", "--lux"])
+            .args(["--only", "blean.kernel.pair", "--spec", "examples/bridge/Spec.antt", "--proof", "examples/bridge/Proof.antt", "--lox"])
             .arg(dir.join("fast_tc.cpp"))
             .args(["--cpp-symbol", "FK::under", "--json"])
             .output()

@@ -20,10 +20,10 @@ function withCompilers(tool: Tool, extension: string, bridge: boolean) {
   const image = path.join(extension, '../vox/tool/vox-antt-linux-amd64.tar.gz')
   if (!env.BOX_ANTT_ARCHIVE && !env.BOX_ANTT_IMAGE) env.BOX_ANTT_ARCHIVE = image
   if (!bridge) return tool
-  const bin = path.join(extension, '../lux/tool/bin')
-  for (const [setting, key, file] of [['executable','LUX','lux'], ['ftlc','FTLC','ftlc'], ['clang','CLANGXX',''], ['libclang','LIBCLANG_PATH','']]) {
-    const value = workspace.getConfiguration('lux').get<string>(setting)
-    if (value && (typeof value !== 'string' || !path.isAbsolute(value))) throw Error('Set lux.' + setting + ' to an absolute path.')
+  const bin = path.join(extension, '../lox/tool/bin')
+  for (const [setting, key, file] of [['executable','LOX','lox'], ['ftlc','FTLC','ftlc'], ['clang','CLANGXX',''], ['libclang','LIBCLANG_PATH','']]) {
+    const value = workspace.getConfiguration('lox').get<string>(setting)
+    if (value && (typeof value !== 'string' || !path.isAbsolute(value))) throw Error('Set lox.' + setting + ' to an absolute path.')
     if (value) env[key] = value
     else if (file && !env[key]) env[key] = path.join(bin, file)
   }
@@ -47,7 +47,7 @@ async function chooseCompanion(bridge: boolean): Promise<Companion | undefined> 
   if (!bridge) return {spec, proof}
   const file = await chooseFile('Choose the C++ translation unit', ['cpp', 'cc', 'cxx', 'C', 'hpp', 'hh', 'hxx', 'h'])
   if (!file) return
-  const symbol = (await window.showInputBox({title: 'Which C++ function should Lux extract?', placeHolder: 'FK::under'}))?.trim()
+  const symbol = (await window.showInputBox({title: 'Which C++ function should Lox extract?', placeHolder: 'FK::under'}))?.trim()
   if (symbol) return {spec, proof, cpp: {file, symbol}}
 }
 
@@ -112,7 +112,7 @@ export function handlers(tools: Tools<Judged>, command: (options: Options, args:
       if (!replay) temp = await fs.mkdtemp(path.join(options.cwd, 'box-antt-'))
       const folder = replay?.proof.directory ?? path.join(temp!, 'proof')
       const args = argumentsFor(selected, folder, !!replay, extra)
-      const title = 'Box · ' + (replay ? 'Replaying ' : 'Proving ') + selected.id + (extra?.cpp ? ' with Lux' : '')
+      const title = 'Box · ' + (replay ? 'Replaying ' : 'Proving ') + selected.id + (extra?.cpp ? ' with Lox' : '')
       const result = await window.withProgress({location: vscode.ProgressLocation.Notification, title, cancellable: true}, async (_, token) => {
         const sub = token.onCancellationRequested(() => control.abort())
         try { return await run(withCompilers(command(options, args), options.extension, !!extra?.cpp), '', control.signal) }
@@ -155,7 +155,7 @@ export function handlers(tools: Tools<Judged>, command: (options: Options, args:
   return {
     proveContract: () => prove(),
     proveWithSpec: async () => {const chosen = await chooseCompanion(false); if (chosen) return prove(chosen)},
-    proveWithLux: async () => {const chosen = await chooseCompanion(true); if (chosen) return prove(chosen)},
+    proveWithLox: async () => {const chosen = await chooseCompanion(true); if (chosen) return prove(chosen)},
     openProofExample: example,
     tryBridge: async () => {
       const folder = path.join(await example(), 'bridge')
@@ -165,7 +165,7 @@ export function handlers(tools: Tools<Judged>, command: (options: Options, args:
     openProof: async () => {
       const {proof} = await saved()
       const files = Object.keys(proof.inventory).filter(file => file.startsWith(proof.row.function + '/') &&
-        /^(?:embedded\/)?(?:src\/[A-Za-z]+\.antt|kernels\.log|lux\.json)$/.test(file.slice(proof.row.function.length + 1)))
+        /^(?:embedded\/)?(?:src\/[A-Za-z]+\.antt|kernels\.log|lox\.json)$/.test(file.slice(proof.row.function.length + 1)))
         .map(file => file.slice(proof.row.function.length + 1)).sort((a,b) => Number(b.endsWith('/Lib.antt')) - Number(a.endsWith('/Lib.antt')))
       if (!files.length) throw Error('No generated proof for this definition.')
       const file = await window.showQuickPick(files, {title: 'Inspect the proof of ' + proof.row.function})

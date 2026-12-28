@@ -1,7 +1,7 @@
 // node editors/vscode/test/installed/try.ts PATH.vsix [COMPILED_HOST.js]
 // Use the VS Code CLI to install into a disposable profile, then start one real editor at a time.
 // Set BOX_LIVE_BLOOD to an absolute path for the live Blood 0.0.25 check.
-// Set ROX_TEST_JOINT=1 for a dedicated live Lux and Box proof run in the installed extension.
+// Set ROX_TEST_JOINT=1 for a dedicated live Lox and Box proof run in the installed extension.
 // The optional compiled host lets a release tester run the same checks without installing TypeScript.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'

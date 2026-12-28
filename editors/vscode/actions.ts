@@ -17,21 +17,21 @@ export function actions(filename: string, commands: Item[]) {
   }
   const suffix = path.extname(filename)
   const language = ['.cpp', '.cc', '.cxx', '.C', '.hh', '.hpp', '.hxx', '.h'].includes(suffix)
-    ? 'lux' : new Map([['.rs', 'rox'], ['.ml', 'vox'], ['.blood', 'box']]).get(suffix)
+    ? 'lox' : new Map([['.rs', 'rox'], ['.ml', 'vox'], ['.blood', 'box']]).get(suffix)
   if (language) {
     const file = ['verifyFunction', 'selectFunction', 'verifyFile', 'showResults']
     if (language === 'rox') file.push('reviewCurrent')
     if (language === 'vox') file.push('openProof')
-    if (language === 'lux') file.push('openProof', 'reviewRule', 'reviewCurrent', 'replayProof', 'saveReport')
-    if (language === 'box') file.push('proveContract', 'proveWithSpec', 'proveWithLux', 'replayProof', 'openProof', 'saveReport')
+    if (language === 'lox') file.push('openProof', 'reviewRule', 'reviewCurrent', 'replayProof', 'saveReport')
+    if (language === 'box') file.push('proveContract', 'proveWithSpec', 'proveWithLox', 'replayProof', 'openProof', 'saveReport')
     group(path.basename(filename), file.map(key => language + '.' + key))
   } else if (filename.endsWith('.rt')) {
     group(path.basename(filename), ['rox.verifyRattle'])
   }
   group('Packages and the Den', ['rat.showPackages', 'rat.check', 'rox.reviewRelease'])
   group('Saved evidence', ['rox.reviewReport', 'rox.compareReports', 'rox.checkReplay'])
-  group('Examples and setup', ['rox.openExample', 'vox.openExample', 'vox.runTypeSecExample', 'lux.openExample', 'lux.runTypeSecExample',
-    'box.openProofExample', 'box.tryBridge', 'rox.checkSetup', 'vox.checkSetup', 'box.checkSetup', 'lux.checkSetup'])
+  group('Examples and setup', ['rox.openExample', 'vox.openExample', 'vox.runTypeSecExample', 'lox.openExample', 'lox.runTypeSecExample',
+    'box.openProofExample', 'box.tryBridge', 'rox.checkSetup', 'vox.checkSetup', 'box.checkSetup', 'lox.checkSetup'])
   return sections
 }
 

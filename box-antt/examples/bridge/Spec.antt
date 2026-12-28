@@ -1,4 +1,4 @@
--- Box and Lux define their own bit types. Convert each bit separately.
+-- Box and Lox define their own bit types. Convert each bit separately.
 use boxproof.Word as B
 use boxproof.CppWord as C
 use boxproof.Cpp
@@ -47,6 +47,6 @@ to64 x = (to32 x.0, to32 x.1)
 abbrev pub back64 : C.W64 → B.W64
 back64 x = (back32 x.0, back32 x.1)
 
--- This is the C++ implementation extracted by Lux, on the same two inputs.
+-- This is the C++ implementation extracted by Lox, on the same two inputs.
 abbrev pub pair : B.W32 → B.W32 → B.W64
 pair row sub = back64 (Cpp.under (to32 row) (to32 sub))

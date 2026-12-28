@@ -1,7 +1,7 @@
 {
   "publisher": "querygraph",
   "displayName": "Box for Blood",
-  "description": "Inspect compiler checks, review contracts and prove selected Blood functions with AnTT. Compare a result with C++ through Lux.",
+  "description": "Inspect compiler checks, review contracts and prove selected Blood functions with AnTT. Compare a result with C++ through Lox.",
   "version": "0.1.0",
   "license": "Apache-2.0",
   "repository": {
@@ -106,8 +106,8 @@
         "category": "Box"
       },
       {
-        "command": "box.proveWithLux",
-        "title": "Prove Agreement with C++ via Lux…",
+        "command": "box.proveWithLox",
+        "title": "Prove Agreement with C++ via Lox…",
         "category": "Box"
       },
       {

@@ -4,7 +4,7 @@
 
 Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.com/querygraph/vox) is to OxCaml, and [COMMON.md](COMMON.md) has the ideas that they share. [GOAL.md](GOAL.md) says where it is going.
 
-**Continuous proving in the source preview** brings Rust, OxCaml, Blood and C++ together in [VS Code](editors/continuous/README.md), with Rat for Rattle packages. [Box](box/README.md) reads Blood’s compiler checks. `box antt` can also prove the selected function’s contract and compare its result with a C++ model from Lux. The public 0.2.1 extension targets Rust.
+**Continuous proving in the source preview** brings Rust, OxCaml, Blood and C++ together in [VS Code](editors/continuous/README.md), with Rat for Rattle packages. [Box](box/README.md) reads Blood’s compiler checks. `box antt` can also prove the selected function’s contract and compare its result with a C++ model from Lox. The public 0.2.1 extension targets Rust. [UniRox](UNIROX.md) describes how the four language engines fit together and what we plan to share.
 
 **[Get started](https://querygraph.github.io/rox/)** · **[Read The Rox Guide](https://firstpair.org/read/rox/)** · [Chapters](https://firstpair.org/read/rox/chapters/) · [PDF](https://firstpair.org/rox/pdf/) · [EPUB](https://firstpair.org/rox/epub/) · [In this checkout](GUIDE.md)
 
@@ -108,9 +108,9 @@ Both commands end with status 0 only if every function is proved, with 2 if ther
 
 ## Continuous proving from source
 
-**Try a proof that crosses two languages.** In the combined extension, run **Box → Try the Blood and C++ Proof**. In the terminal, follow [the same example with Box and Lux](box/README.md#prove-a-function-and-check-it-again). Change the shift from 32 to 31 in Blood. Both compiler bounds checks still pass, but `pair(1, 0)` breaks the result guarantee. Make the same edit only in C++ and Box keeps the independent Blood questions proved while the agreement with C++ reopens.
+**Try a proof that crosses two languages.** In the combined extension, run **Box → Try the Blood and C++ Proof**. In the terminal, follow [the same example with Box and Lox](box/README.md#prove-a-function-and-check-it-again). Change the shift from 32 to 31 in Blood. Both compiler bounds checks still pass, but `pair(1, 0)` breaks the result guarantee. Make the same edit only in C++ and Box keeps the independent Blood questions proved while the agreement with C++ reopens.
 
-`rox work FILE` and `rox compare BASE NOW` accept native `rox-check-1`, `box-check-1`, `box-antt-1` and `lux-assessment-1` reports as well as portable `verdicts-1`. Match the tool, format and selection for comparisons. Native reports let Rox check additional details against the portable answers. These commands read existing evidence. Replay with the originating tool before relying on it. If Rox refuses an input, inspect `refused` and `verdicts_error` in `rox check --json`. Such a run cannot produce a complete portable answer.
+`rox work FILE` and `rox compare BASE NOW` accept native `rox-check-1`, `box-check-1`, `box-antt-1` and `lox-assessment-1` reports as well as portable `verdicts-1`. Match the tool, format and selection for comparisons. Native reports let Rox check additional details against the portable answers. These commands read existing evidence. Replay with the originating tool before relying on it. If Rox refuses an input, inspect `refused` and `verdicts_error` in `rox check --json`. Such a run cannot produce a complete portable answer.
 
 Use a source build for these commands. They are outside the 0.2.1 release. The [editor commands](editors/vscode/README.md#review-and-replay-in-a-source-build) use the same readers.
 

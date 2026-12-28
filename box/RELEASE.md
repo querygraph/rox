@@ -24,7 +24,7 @@ BOX_LIVE_BLOOD=/absolute/path/to/blood node editors/vscode/test/installed/try.ts
 BOX_BLOOD=/absolute/path/to/blood ROX_TEST_JOINT=1 node editors/vscode/test/installed/try.ts "$VSIX"
 ```
 
-The proof test requires the [companion prerequisites](../box-antt/README.md), `LUX`, `FTLC`, clang++ and libclang. It compares both report types, breaks and repairs the Blood and C++ examples separately, and checks replay against stale input. Run the live and bridge tests in that guide as well. Test the installed binary with the examples extracted from the same archive by passing the absolute path to `antt/examples` as the third argument to `proofs.ts`.
+The proof test requires the [companion prerequisites](../box-antt/README.md), `LOX`, `FTLC`, clang++ and libclang. It compares both report types, breaks and repairs the Blood and C++ examples separately, and checks replay against stale input. Run the live and bridge tests in that guide as well. Test the installed binary with the examples extracted from the same archive by passing the absolute path to `antt/examples` as the third argument to `proofs.ts`.
 
 The continuous proving test adds a rounding step to a temporary copy of `pages.count`. It checks that `rox compare` catches the lost guarantee about the listed sites and recognizes its recovery after restoring the original body. The whole function stays `partial`.
 
@@ -59,7 +59,7 @@ An approval now preserves spaces inside a string in the signature or a clause. E
 ## Before publishing
 
 - Land the reviewed Grotto revisions and replace local adapter and program pins with publicly retrievable commits and assets. Rebuild from a clean checkout.
-- Check `box-antt/Cargo.toml`, the Box and companion locks, and all three Lux dependencies against the same Rats Git revision. Both lockfiles for Box must contain layout and script. Lux also needs flow. The current integration uses `4241c794a7a47012ce1758cffeaae2c4f7714269`. Run `make check` from that checkout and the [locked word generator test](../box-antt/README.md#test-the-checker) in Box. Keep the shared checker and Rat packages in Rats. There is no crates.io release.
+- Check `box-antt/Cargo.toml`, the Box and companion locks, and all three Lox dependencies against the same Rats Git revision. Both lockfiles for Box must contain layout and script. Lox also needs flow. The current integration uses `bead62163c22005f31724050fd0a373268ab8383`. Run `make check` from that checkout and the [locked word generator test](../box-antt/README.md#test-the-checker) in Box. Keep the shared checker and Rat packages in Rats. There is no crates.io release.
 - Repeat the install, proof and review cycle on each advertised platform. Record the CPU, compiler version and any emulation. Cross-compilation alone establishes the executable format.
-- Inspect the contents, checksums, notices and corresponding sources for the included tools. Native Lux and its adapter use Apache-2.0. Include Lux’s license and notice alongside the FTLC and Rats notices. Keep a record of the exact adapters and compilers.
+- Inspect the contents, checksums, notices and corresponding sources for the included tools. Native Lox and its adapter use Apache-2.0. Include Lox’s license and notice alongside the FTLC and Rats notices. Keep a record of the exact adapters and compilers.
 - Confirm the release version and get the maintainer's approval before pushing Box to main, tagging, publishing a release or listing the extension.

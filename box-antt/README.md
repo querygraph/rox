@@ -151,19 +151,19 @@ the embedded claims again in a clean project before retaining them.
 
 ## One theorem across Blood and C++
 
-Set `LUX` to the Lux executable, `FTLC` to the compiler used by PluPlu
-and `PLUPLU` to the PluPlu source directory. Lux must be able to use
+Set `LOX` to the Lox executable, `FTLC` to the compiler used by PluPlu
+and `PLUPLU` to the PluPlu source directory. Lox must be able to use
 libclang. The [bridge](examples/bridge) identifies the inputs and results
 bit by bit.
 
 ```sh
 "$bx" build "$BLEAN" --only blean.kernel.pair \
-    --lux "$PLUPLU/src/fast_tc.cpp" --cpp-symbol FK::under \
+    --lox "$PLUPLU/src/fast_tc.cpp" --cpp-symbol FK::under \
     --spec examples/bridge/Spec.antt --proof examples/bridge/Proof.antt \
     --out "$out/joint"
 ```
 
-Lux preprocesses and checks the C++ unit with FTLC and extracts the
+Lox preprocesses and checks the C++ unit with FTLC and extracts the
 selected definition. Box keeps its model and word library intact apart
 from the module import. `CppWord.Bit` and `Word.Bit` stay separate. The
 companion defines the conversions between them. Two one-bit case proofs
@@ -196,7 +196,7 @@ included header. The two programs never link together.
   corresponding Boolean goal reduces to false.
 - Trust Blood's checker, Box's source reader and the model of primitive
   operations. For the optional C++ bridge also trust FTLC preprocessing,
-  libclang, Lux extraction and the chosen conversion. Review each contract.
+  libclang, Lox extraction and the chosen conversion. Review each contract.
   The proof concerns the AnTT model of the source, with no accepted
   axioms or native extensions. Code generation, machine instructions,
   stack and resource exhaustion and the rest of the application remain
@@ -213,8 +213,8 @@ cargo test --locked --manifest-path ../rox/Cargo.toml --test box_antt
 ```
 
 The ordinary Rust tests need neither Blood nor a prover. The live tests
-need the tools above. Box and Lux share
-[Rats at 4241c794](https://github.com/querygraph/rats/commit/4241c794a7a47012ce1758cffeaae2c4f7714269).
+need the tools above. Box and Lox share
+[Rats at bead6216](https://github.com/querygraph/rats/commit/bead62163c22005f31724050fd0a373268ab8383).
 `rats-layout` supplies `source_bit(width, count, out, left)` and
 `shift_block`. Box renders the AnTT pairs and compares their bit positions
 against independent signed indexing for every shift and unsigned cast.
@@ -239,14 +239,14 @@ the correctness of the translation from Blood.
 
 Run `make check` in the pinned Rats checkout to check its Rust contracts
 with Rox and Rattle. The 29 Rox postconditions cover layout (16), flow
-(7) and script (6). Lux uses flow for C++ control flow. The checker,
+(7) and script (6). Lox uses flow for C++ control flow. The checker,
 Rat packages and contract sources stay in Rats.
 
 The Rox integration test uses two real reports from the live test. Replaying
 the Rust test needs no Blood or Docker. Replaying the live test checks that
 the reports still agree with the actual compiler and kernels.
 
-With `BLEAN`, `PLUPLU`, `FTLC` and `LUX` exported, the optional integration
+With `BLEAN`, `PLUPLU`, `FTLC` and `LOX` exported, the optional integration
 test replays the joint theorem, changes the shift in a private copy of the
 C++ header and requires the exact proof boundary to fail while the Blood
 arithmetic guarantee survives.

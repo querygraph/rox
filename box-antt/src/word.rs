@@ -1,5 +1,5 @@
 //! The executable mathematical model. A W64 is (low W32, high W32),
-//! with the same order down to individual bits as in Lux. No built-in
+//! with the same order down to individual bits as in Lox. No built-in
 //! arithmetic, libraries or native extensions are used by the kernels.
 use std::collections::BTreeSet;
 use std::fmt::Write;

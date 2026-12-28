@@ -1,10 +1,10 @@
 #!/bin/bash
-# FTLC 0.4.24 has no Intel macOS executable. Lux checks a single x64 Linux
+# FTLC 0.4.24 has no Intel macOS executable. Lox checks a single x64 Linux
 # translation unit here. The real FTLC writes its usual dependency records
 # with the original absolute paths. No project directory is mounted.
 set -euo pipefail
 umask 077
-fail() { printf '%s\n' "Lux FTLC: $*" >&2; exit 2; }
+fail() { printf '%s\n' "Lox FTLC: $*" >&2; exit 2; }
 bin=$(cd -P "$(dirname "$0")" && pwd)
 compiler=$bin/ftlc-x64-linux
 expected=7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c
@@ -54,7 +54,7 @@ copy_input() {
     copy_input "$name"
   done < <(sed -nE 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"([^"]+)".*/\1/p' "$work/tree$file")
 }
-usage() { fail 'Intel preview supports Lux single-file assessment and model extraction only.'; }
+usage() { fail 'Intel preview supports Lox single-file assessment and model extraction only.'; }
 if [[ $# == 1 && "$1" == --version ]]; then
   args=(--version)
 else

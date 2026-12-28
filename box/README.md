@@ -1,6 +1,25 @@
 # Box for Blood
 
-Box is the Blood tool in Rox. `box check` shows the arithmetic and bounds checks that Blood proved, the checks that remain at runtime and the contracts that changed since review. `box antt` proves selected claims about a model of a Blood function. It can also check agreement with a C++ function extracted by Lux. The two commands keep separate evidence.
+**Blood already has built-in verification. What does Box add?** Box brings
+[Blood’s own verification](https://github.com/anomalyco/blood#readme) into Rox
+and lets you ask a question that spans languages. Does this Blood function
+return the same value as its C++ counterpart for every allowed input?
+
+For example, [`words.pair`](../box-antt/examples/words/words.blood) packs two
+32-bit words into one 64-bit key. Blood proves that the shifts are in range.
+Change the left shift from 32 to 31 and it is still in range. But for
+`(1, 0)` the key becomes `0x80000000` instead of `0x100000000`. Unpacking
+loses the high word, and the result disagrees with [C++ `FK::under`](../box-antt/examples/bridge/under.cpp).
+
+- `box check` reports which arithmetic and bounds checks Blood’s compiler
+  proved, which remain at runtime and which contracts changed since review.
+- `box antt` translates supported Blood functions into a model. Both AnTT
+  kernels check proofs about that model. Here you can prove the unpacking
+  contract and, with Lox, agreement with the C++ model for **all** pairs of
+  32-bit words. The proofs rely on both translations being faithful.
+
+Rattle checks selected Rust helpers used by Box and Lox. Blood’s compiler
+and the AnTT proofs each have their own results, which Box reports separately.
 
 ## Try the example
 
@@ -35,12 +54,12 @@ Blood discharges both shift bounds in `words.pair`. AnTT also checks that unpack
 
 Try `box antt check "$examples/words" --only one_hot` for a shift whose count comes from the caller. The guard `n < 8` keeps the operation in range. Allowing `n <= 8` produces a counterexample at `n = 8`. Restore the guard and check again.
 
-With Lux, FTLC 0.4.24, clang++ and libclang installed, name the two executables in `LUX` and `FTLC`. Check the same packing operation against C++.
+With Lox, FTLC 0.4.24, clang++ and libclang installed, name the two executables in `LOX` and `FTLC`. Check the same packing operation against C++.
 
 ```sh
 box antt build "$examples/words" --only pair --out "$out/joint" \
   --spec "$examples/bridge/Spec.antt" --proof "$examples/bridge/Proof.antt" \
-  --lux "$examples/bridge/under.cpp" --cpp-symbol FK::under
+  --lox "$examples/bridge/under.cpp" --cpp-symbol FK::under
 ```
 
 Read `antt/README.md` in the archive or [the companion guide](../box-antt/README.md) in the repository for the model, trust assumptions and replay options. The proof covers the named questions about extracted definitions. It makes no claim about memory use or either compiler’s generated machine code. A human review is independent of both checks.

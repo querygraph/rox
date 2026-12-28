@@ -110,7 +110,7 @@ export function continuous(tools: Tools<Judged>, tool: Command) {
     await show(result)
   })
   command('reviewReport', async signal => {
-    const file = await select('Select a Rox, Box, Box AnTT, Lux or portable verdicts report')
+    const file = await select('Select a Rox, Box, Box AnTT, Lox or portable verdicts report')
     if (file) await choose(await fs.readFile(file, 'utf8'), signal)
   })
   command('reviewRelease', async signal => {

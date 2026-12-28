@@ -4,7 +4,7 @@
   "extension": ".blood",
   "publisher": "querygraph",
   "displayName": "Box for Blood",
-  "description": "Inspect compiler checks, review contracts and prove selected Blood functions with AnTT. Compare a result with C++ through Lux.",
+  "description": "Inspect compiler checks, review contracts and prove selected Blood functions with AnTT. Compare a result with C++ through Lox.",
   "version": "0.1.0",
   "license": "Apache-2.0",
   "repository": {"type": "git", "url": "https://github.com/querygraph/rox.git"},
@@ -15,7 +15,7 @@
   "commands": [
     {"command": "box.proveContract", "title": "Prove Blood Function with AnTT", "category": "Box"},
     {"command": "box.proveWithSpec", "title": "Prove Against an AnTT Specification…", "category": "Box"},
-    {"command": "box.proveWithLux", "title": "Prove Agreement with C++ via Lux…", "category": "Box"},
+    {"command": "box.proveWithLox", "title": "Prove Agreement with C++ via Lox…", "category": "Box"},
     {"command": "box.replayProof", "title": "Replay the Last AnTT Proof", "category": "Box"},
     {"command": "box.openProof", "title": "Inspect AnTT Proof Files…", "category": "Box"},
     {"command": "box.saveReport", "title": "Save AnTT Verdicts for Rox…", "category": "Box"},

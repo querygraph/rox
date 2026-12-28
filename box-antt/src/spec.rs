@@ -13,7 +13,7 @@ use std::{fs, path::PathBuf};
 pub struct Companion {
     pub spec: String,
     pub proof: Option<String>,
-    pub foreign: Option<crate::lux::Foreign>,
+    pub foreign: Option<crate::lox::Foreign>,
     paths: (PathBuf, Option<PathBuf>),
 }
 
@@ -45,7 +45,7 @@ impl Companion {
     }
 
     pub fn question(&self, f: &Function) -> String {
-        let extra = self.foreign.as_ref().map(|other| format!(", Lux {} SHA-256 {}", other.symbol, other.digest())).unwrap_or_default();
+        let extra = self.foreign.as_ref().map(|other| format!(", Lox {} SHA-256 {}", other.symbol, other.digest())).unwrap_or_default();
         format!("result agrees with Spec.{} (AnTT SHA-256 {}{extra})", f.name, sha(&self.spec))
     }
 

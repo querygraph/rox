@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 /// Recompute portable verdicts from the same selected functions before using a combined report.
 pub(crate) fn read(text: &str) -> Result<(Verdicts, Option<Value>), String> {
     let mut check: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    if matches!(check["format"].as_str(), Some("box-antt-1" | "lux-assessment-1" | "box-check-1")) {
+    if matches!(check["format"].as_str(), Some("box-antt-1" | "lox-assessment-1" | "box-check-1")) {
         return Ok((crate::companion::read(&check)?, Some(check)));
     }
     if check["format"] != "rox-check-1" {

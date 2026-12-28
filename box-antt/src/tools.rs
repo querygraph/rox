@@ -89,7 +89,7 @@ fn image() -> Result<String> {
     let image = env::var("BOX_ANTT_IMAGE").unwrap_or_else(|_| IMAGE.to_owned());
     let inspect = || run(docker()?.args(["image", "inspect", "--", &image]), 15);
     let mut found = inspect();
-    // The shared extension provides the same archive as Lux and Vox. Never replace a
+    // The shared extension provides the same archive as Lox and Vox. Never replace a
     // local tag, load an unverified archive, pull an image, or ignore a tag override.
     if found.is_err()
         && image == IMAGE

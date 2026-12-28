@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
 const RATTLE: &str = "3237c1496bb7566637d2bacf51c67d8c984d4e56";
-const RATS: &str = "4241c794a7a47012ce1758cffeaae2c4f7714269";
+const RATS: &str = "bead62163c22005f31724050fd0a373268ab8383";
 
 fn output(cmd: &mut Command) -> Result<Vec<u8>> {
     let r = cmd.output().with_context(|| format!("running {cmd:?}"))?;

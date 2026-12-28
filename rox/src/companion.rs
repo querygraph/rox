@@ -1,4 +1,4 @@
-//! Read the native reports from Lux and both Box commands for review.
+//! Read the native reports from Lox and both Box commands for review.
 //! Require the same answers in the portable projection. None of these
 //! checks substitutes for rerunning the compiler and checking the proof.
 use grotto_verdicts::{Function, Verdict, Verdicts};
@@ -90,7 +90,7 @@ fn antt(detail: &Value, f: &Function) -> bool {
     })
 }
 
-fn lux(detail: &Value, f: &Function) -> bool {
+fn lox(detail: &Value, f: &Function) -> bool {
     let Some(questions) = detail["asked"].as_array() else { return false };
     if detail["id"] != f.function
         || detail["line"] != f.line
@@ -108,7 +108,7 @@ fn lux(detail: &Value, f: &Function) -> bool {
     !questions.is_empty()
         && detail.get("approval").is_none_or(|approved| approved == "approved")
         && hash(&detail["rule"]["digest"])
-        && detail["export"].as_str().is_some_and(|name| !name.is_empty() && proof["claim"] == format!("lux.checked_{name}"))
+        && detail["export"].as_str().is_some_and(|name| !name.is_empty() && proof["claim"] == format!("lox.checked_{name}"))
         && proof["kernels"] == json!(["new", "proved"])
         && proof["tools"] == json!(KERNELS)
         && ["src/Code.antt", "src/Goals.antt", "src/Lib.antt", "src/Spec.antt", "src/Word.antt", "kernels.log"].iter().all(|file| hash(&proof["sha256"][file]))
@@ -132,7 +132,7 @@ pub(crate) fn read(c: &Value) -> Result<Verdicts, String> {
                 && c["definitions"].as_object().is_some_and(|m| m.len() == count)
                 && report.functions.iter().all(|f| antt(&c["definitions"][&f.function], f))
         }
-        Some("lux-assessment-1") if report.tool == "lux" => {
+        Some("lox-assessment-1") if report.tool == "lox" => {
             let status = if report.functions.iter().any(|f| matches!(f.verdict, Verdict::Refuted | Verdict::Open)) {
                 "refused"
             } else if report.functions.iter().any(|f| f.verdict != Verdict::Proved) {
@@ -145,7 +145,7 @@ pub(crate) fn read(c: &Value) -> Result<Verdicts, String> {
                 && c["ftlc"].is_string()
                 && c["libclang"].is_string()
                 && c["status"] == status
-                && report.functions.iter().enumerate().all(|(i, f)| c["file"] == f.file && c["source"] == files[&f.file] && lux(&c["functions"][i], f))
+                && report.functions.iter().enumerate().all(|(i, f)| c["file"] == f.file && c["source"] == files[&f.file] && lox(&c["functions"][i], f))
         }
         _ => false,
     };
@@ -156,17 +156,17 @@ pub(crate) fn read(c: &Value) -> Result<Verdicts, String> {
 }
 
 pub(crate) fn sources(c: &Value) -> &Value {
-    if c["format"] == "lux-assessment-1" { &c["inputs"] } else { &c["sources"] }
+    if c["format"] == "lox-assessment-1" { &c["inputs"] } else { &c["sources"] }
 }
 
 pub(crate) fn promise(c: &Value, i: usize) -> &Value {
-    if c["format"] == "lux-assessment-1" { &c["functions"][i]["rule"] } else { &c["functions"][i]["promise"] }
+    if c["format"] == "lox-assessment-1" { &c["functions"][i]["rule"] } else { &c["functions"][i]["promise"] }
 }
 
 /// Include tool identities and selection scope, excluding the changing source.
 pub(crate) fn identity(c: &Value) -> Value {
     match c["format"].as_str() {
-        Some("lux-assessment-1") => json!({"format":c["format"],"compiler":c["compiler"],"ftlc":c["ftlc"],"libclang":c["libclang"],"file":c["file"]}),
+        Some("lox-assessment-1") => json!({"format":c["format"],"compiler":c["compiler"],"ftlc":c["ftlc"],"libclang":c["libclang"],"file":c["file"]}),
         Some("box-antt-1") => {
             json!({"format":c["format"],"version":c["version"],"blood":c["blood"]["version"],"compiler":c["blood"]["compiler_sha256"],"checker":c["checker"]})
         }

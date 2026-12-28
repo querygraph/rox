@@ -85,7 +85,7 @@ test('the editor and Box require the same complete kernel answers', () => {
 test('replay repeats the exact selection and the separate C++ and theorem inputs', () => {
   const {selected} = sample()
   const spec = {spec: '/x y/S.antt', proof: '/p.antt', cpp: {file: '/path to/helper.cpp', symbol: 'FK::under'}}
-  const end = ['--only', 'words.pair', '--json', '--spec', '/x y/S.antt', '--proof', '/p.antt', '--lux', '/path to/helper.cpp', '--cpp-symbol', 'FK::under']
+  const end = ['--only', 'words.pair', '--json', '--spec', '/x y/S.antt', '--proof', '/p.antt', '--lox', '/path to/helper.cpp', '--cpp-symbol', 'FK::under']
   assert.deepEqual(argumentsFor(selected, '/output', false, spec), ['antt', 'build', '/a package', '--out', '/output', ...end])
   assert.deepEqual(argumentsFor(selected, '/output', true, spec), ['antt', 'verify', '/a package', '/output', ...end])
   assert.throws(() => argumentsFor({...selected, id: '../wrong'}, '/output', false))

@@ -25,15 +25,15 @@ impl Foreign {
     pub fn load(input: &Path, symbol: &str, seconds: u64) -> Result<Self> {
         let source = input.canonicalize()?;
         ensure!(source.is_file() && !symbol.is_empty(), "expected a C++ translation unit and a symbol");
-        let binary = find(env::var_os("LUX").unwrap_or_else(|| "lux".into()))?;
+        let binary = find(env::var_os("LOX").unwrap_or_else(|| "lox".into()))?;
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().join("extraction");
         let emitted = run(Command::new(&binary).arg("model").arg(&source).args(["--only", symbol, "--out"]).arg(&dir), seconds)?;
         let mut report: Value = serde_json::from_slice(&fs::read(dir.join("report.json"))?)?;
         let unit = &report["units"][0];
-        let name = report["functions"][0]["name"].as_str().context("missing Lux function")?.to_string();
+        let name = report["functions"][0]["name"].as_str().context("missing Lox function")?.to_string();
         ensure!(
-            report["format"] == "lux-check-1"
+            report["format"] == "lox-check-1"
                 && report["status"] == "model"
                 && report["units"].as_array().is_some_and(|u| u.len() == 1)
                 && report["functions"].as_array().is_some_and(|fs| fs.len() == 1)
@@ -41,17 +41,17 @@ impl Foreign {
                 && unit["source"] == json!(source)
                 && symbol.rsplit("::").next() == Some(&name)
                 && name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric()),
-            "unexpected selection from Lux"
+            "unexpected selection from Lox"
         );
         let read = |path: &str| -> Result<String> {
             let s = fs::read_to_string(dir.join(path))?;
-            ensure!(report["sha256"][path] == sha(&s), "Lux model digest mismatch in {path}");
+            ensure!(report["sha256"][path] == sha(&s), "Lox model digest mismatch in {path}");
             Ok(s)
         };
         let word = read("src/Word.antt")?;
         let code = read("src/Code.antt")?;
-        ensure!(code == emitted && code.starts_with("from lux.Word use ") && code.contains(&format!("\nabbrev pub {name} : ")), "unexpected Lux code");
-        report["lux_sha256"] = json!(sha(fs::read(binary)?));
+        ensure!(code == emitted && code.starts_with("from lox.Word use ") && code.contains(&format!("\nabbrev pub {name} : ")), "unexpected Lox code");
+        report["lox_sha256"] = json!(sha(fs::read(binary)?));
         report["source_sha256"] = json!(sha(fs::read(&source)?));
         let record = crate::report::pretty(&report)?;
         Ok(Self { source, symbol: symbol.to_owned(), name, word, code, record, seconds })
@@ -60,7 +60,7 @@ impl Foreign {
     pub fn unchanged(&self) -> Result<()> {
         // Repeat preprocessing, including headers. A digest of the .cpp
         // file alone would miss a change to an inline method in a header.
-        ensure!(*self == Self::load(&self.source, &self.symbol, self.seconds)?, "Lux inputs or extraction changed during proof");
+        ensure!(*self == Self::load(&self.source, &self.symbol, self.seconds)?, "Lox inputs or extraction changed during proof");
         Ok(())
     }
 
@@ -69,10 +69,10 @@ impl Foreign {
     }
 
     pub fn emit(&self, dir: &Path) -> Result<()> {
-        write(dir, "lux.json", &self.record)?;
-        write(dir, "lux/Code.antt", &self.code)?;
+        write(dir, "lox.json", &self.record)?;
+        write(dir, "lox/Code.antt", &self.code)?;
         write(dir, "src/CppWord.antt", &self.word)?;
-        let renamed = self.code.replacen("from lux.Word use ", "from boxproof.CppWord use ", 1);
+        let renamed = self.code.replacen("from lox.Word use ", "from boxproof.CppWord use ", 1);
         write(dir, "src/Cpp.antt", renamed)
     }
 }

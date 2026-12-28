@@ -3,10 +3,10 @@
 use rox::{compare::compare, work::work};
 use serde_json::{Value, json};
 
-// Captured with Lux 0.1.0, FTLC 0.4.24 and the two kernels on Apple silicon.
+// Captured with Lox 0.1.0, FTLC 0.4.24 and the two kernels on Apple silicon.
 // The implementation changed from returning 100 to 99, keeping the same rule.
-const GOOD: &str = include_str!("lux/before.json");
-const BAD: &str = include_str!("lux/after.json");
+const GOOD: &str = include_str!("lox/before.json");
+const BAD: &str = include_str!("lox/after.json");
 const PAGES: &str = include_str!("../../box/tests/samples/pages/check.json");
 
 #[test]
@@ -14,7 +14,7 @@ fn limit_refuted_at_101_then_restored() {
     assert_eq!(work(GOOD).unwrap()["items"], json!([]));
     let bad: Value = serde_json::from_str(BAD).unwrap();
     let list = work(BAD).unwrap();
-    assert_eq!(list["tool"], "lux");
+    assert_eq!(list["tool"], "lox");
     assert_eq!(list["items"][0]["function"], "limit");
     assert_eq!(list["items"][0]["source"]["sha256"], bad["source"]);
     assert!(list["items"][0]["why"][0]["message"].as_str().unwrap().contains("101"));
@@ -26,7 +26,7 @@ fn limit_refuted_at_101_then_restored() {
 }
 
 #[test]
-fn lux_requires_the_actual_selection_compiler_and_kernel_identities() {
+fn lox_requires_the_actual_selection_compiler_and_kernel_identities() {
     let original: Value = serde_json::from_str(GOOD).unwrap();
     for field in [
         "/functions/0/verdict",

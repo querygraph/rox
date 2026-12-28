@@ -1,6 +1,6 @@
 // Test the installed commands with real tools, including the editor's proof reader.
 // node editors/box/test/proofs.ts BOX ROX [path to the directory with words/ and bridge/]
-// Set BOX_BLOOD, LUX and FTLC to use local tools. The two AnTT kernels must be available.
+// Set BOX_BLOOD, LOX and FTLC to use local tools. The two AnTT kernels must be available.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -12,7 +12,7 @@ import {bloodFiles} from '../adapter.ts'
 
 const [box, rox, examples] = process.argv.slice(2).map(s => path.resolve(s))
 if (!box || !rox) throw Error('Expected the Box and Rox binaries.')
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Box and Lux '))
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Box and Lox '))
 const project = path.join(dir, 'words')
 const source = path.join(project, 'words.blood')
 const bridge = path.join(dir, 'bridge')

@@ -40,17 +40,17 @@ async function verify(editor: vscode.TextEditor, tool: string, id: string) {
 }
 
 async function checkCpp() {
-  const filename = await runCommand('lux.openExample')
+  const filename = await runCommand('lox.openExample')
   const editor = vscode.window.activeTextEditor!
   const doc = editor.document
   assert.equal(doc.fileName, filename)
   const body = doc.getText()
-  const check = () => verify(editor, 'lux', 'limit')
+  const check = () => verify(editor, 'lox', 'limit')
   const good = await check()
   assert.deepEqual([good?.verdict, good?.rule], ['proved', 'new'], JSON.stringify(good))
-  assert.equal(await runCommand('lux.approveRule'), good.digest)
+  assert.equal(await runCommand('lox.approveRule'), good.digest)
   assert.equal((await check()).rule, 'approved')
-  const replay = await runCommand('lux.replayProof', 'limit')
+  const replay = await runCommand('lox.replayProof', 'limit')
   assert.equal(replay.functions[0].rule.digest, good.digest)
   assert.equal(replay.functions[0].verdict, 'proved')
   await focus(editor)
@@ -60,7 +60,7 @@ async function checkCpp() {
   assert.equal(bad?.verdict, 'refuted', JSON.stringify(bad))
   assert.equal(bad.facts.example.inputs[0], 101)
   assert.equal(await fs.readFile(filename, 'utf8'), body)
-  assert(vscode.languages.getDiagnostics(doc.uri).some(d => d.source === 'Lux' && d.message.includes('101')))
+  assert(vscode.languages.getDiagnostics(doc.uri).some(d => d.source === 'Lox' && d.message.includes('101')))
   await edit(editor, body.replaceAll('100u', '99u'))
   const changed = await check()
   assert.deepEqual([changed.verdict, changed.rule], ['proved', 'changed'])
@@ -68,14 +68,14 @@ async function checkCpp() {
   assert.equal((await check()).rule, 'approved')
   await focus(editor)
   const version = doc.version
-  const whole = await runCommand('lux.verifyFile')
+  const whole = await runCommand('lox.verifyFile')
   assert(whole?.functions, 'Missing whole-file result ' + JSON.stringify({whole, version, now: doc.version, closed: doc.isClosed,
     current: vscode.window.activeTextEditor?.document.fileName, dirty: doc.isDirty}))
   assert.equal(whole.functions.limit, 'proved')
   assert.equal(whole.functions.main, 'unknown')
-  assert.match(await runCommand('lux.openProof', 'limit'), /Goal_subject/)
+  assert.match(await runCommand('lox.openProof', 'limit'), /Goal_subject/)
   assert(await doc.save())
-  console.log('Lux showed the counterexample 101 and kept the original review separate.')
+  console.log('Lox showed the counterexample 101 and kept the original review separate.')
 }
 
 async function checkBridge() {
