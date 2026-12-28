@@ -1,15 +1,15 @@
 // Run a real loss and recovery through both programs. No writes to the example or to a user's project.
-// BOX_BLOOD=/path/to/blood node box/tests/continuous.ts /path/to/box /path/to/rox
+// BOX_BLOOD=/path/to/blood node box/tests/continuous.ts /path/to/box /path/to/rox [extracted/example]
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-if (process.argv.length !== 4) throw Error('Name the Box and Rox executables.')
-const [box, rox] = process.argv.slice(2).map(file => path.resolve(file))
+if (![4, 5].includes(process.argv.length)) throw Error('Name the Box and Rox executables and optionally the pages example folder.')
+const [box, rox, example] = process.argv.slice(2).map(file => path.resolve(file))
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'Box to Rox '))
-const sample = path.join(import.meta.dirname, 'samples/pages')
+const sample = example || path.join(import.meta.dirname, 'samples/pages')
 const saved = (name: string) => path.join(folder, name)
 function run(program: string, args: string[], status: number) {
   const result = spawnSync(program, args, {cwd: folder, encoding: 'utf8', timeout: 300_000})

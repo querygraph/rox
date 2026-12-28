@@ -1,19 +1,20 @@
-// node editors/vscode/test/installed/try.ts PATH.vsix
+// node editors/vscode/test/installed/try.ts PATH.vsix [COMPILED_HOST.js]
 // Use the VS Code CLI to install into a disposable profile, then start one real editor at a time.
 // Set BOX_LIVE_BLOOD to an absolute path for the live Blood 0.0.25 check.
+// The optional compiled host lets a release tester run the same checks without installing TypeScript.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {compile} from '../../../core/dev/compile.ts'
 
 const app = '/Applications/Visual Studio Code.app/Contents'
 const code = process.env.CODE_CLI || (process.platform === 'darwin' ? path.join(app, 'Resources/app/bin/code') : 'code')
 const editor = process.env.CODE || (process.platform === 'darwin' ? path.join(app, 'MacOS', execFileSync('plutil',
   ['-extract', 'CFBundleExecutable', 'raw', path.join(app, 'Info.plist')], {encoding: 'utf8'}).trim()) : code)
-if (!process.argv[2]) throw Error('Name the combined VSIX to install.')
+if (!process.argv[2] || process.argv.length > 4) throw Error('Name the combined VSIX to install and optionally its compiled host test.')
 const vsix = path.resolve(process.argv[2])
+const host = process.argv[3] && path.resolve(process.argv[3])
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'Rox install ')))
 const words = ['--user-data-dir=' + path.join(temp, 'user'), '--extensions-dir=' + path.join(temp, 'extensions'), '--disable-telemetry']
 try {
@@ -26,7 +27,13 @@ try {
   const manifest = JSON.parse(execFileSync('unzip', ['-p', vsix, 'extension/package.json'], {encoding: 'utf8'}))
   assert(listed.split(/\r?\n/).includes('querygraph.rox@' + manifest.version), listed)
   console.log(listed)
-  compile(import.meta.dirname, tests)
+  if (host) {
+    fs.mkdirSync(tests)
+    fs.copyFileSync(host, path.join(tests, 'host.js'))
+  } else {
+    const {compile} = await import('../../../core/dev/compile.ts')
+    compile(import.meta.dirname, tests)
+  }
   for (const name of ['test-driver', 'vox']) {
     const driver = path.join(temp, 'driver-' + name), project = path.join(temp, 'workspace-' + name)
     for (const dir of [driver, project]) fs.mkdirSync(dir)
