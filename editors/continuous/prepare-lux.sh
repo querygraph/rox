@@ -10,7 +10,7 @@ platform=$2
 dest=$3
 here=$(cd "$(dirname "$0")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-lux=ea61a1800b639f5fd35fe077ec98f3b6c5a4fea1
+lux=412b30cc4ca82787148e7467e58b394a0a59168d
 rats=4241c794a7a47012ce1758cffeaae2c4f7714269
 patches=("$here/lux-bundled.patch")
 case "$platform" in

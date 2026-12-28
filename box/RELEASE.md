@@ -21,6 +21,7 @@ BOX_PROGRAM="$PWD/box/target/release/box" node --test --test-concurrency=1 edito
 BOX_BLOOD=/absolute/path/to/blood node box/tests/continuous.ts box/target/release/box rox/target/release/rox
 BOX_BLOOD=/absolute/path/to/blood node editors/box/test/proofs.ts box/target/release/box rox/target/release/rox
 BOX_LIVE_BLOOD=/absolute/path/to/blood node editors/vscode/test/installed/try.ts "$VSIX"
+BOX_BLOOD=/absolute/path/to/blood ROX_TEST_JOINT=1 node editors/vscode/test/installed/try.ts "$VSIX"
 ```
 
 The proof test requires the [companion prerequisites](../box-antt/README.md), `LUX`, `FTLC`, clang++ and libclang. It compares both report types, breaks and repairs the Blood and C++ examples separately, and checks replay against stale input. Run the live and bridge tests in that guide as well. Test the installed binary with the examples extracted from the same archive by passing the absolute path to `antt/examples` as the third argument to `proofs.ts`.
@@ -58,7 +59,7 @@ An approval now preserves spaces inside a string in the signature or a clause. E
 ## Before publishing
 
 - Land the reviewed Grotto revisions and replace local adapter and program pins with publicly retrievable commits and assets. Rebuild from a clean checkout.
-- Check `box-antt/Cargo.toml`, the Box and companion locks, and both Lux dependencies against the same Rats Git revision. The current integration uses `4241c794a7a47012ce1758cffeaae2c4f7714269`. Run the Rust checker from that checkout. Keep the shared checker and Rat packages in Rats. There is no crates.io release.
+- Check `box-antt/Cargo.toml`, the Box and companion locks, and all three Lux dependencies against the same Rats Git revision. Both lockfiles for Box must contain layout and script. Lux also needs flow. The current integration uses `4241c794a7a47012ce1758cffeaae2c4f7714269`. Run `make check` from that checkout and the [locked word generator test](../box-antt/README.md#test-the-checker) in Box. Keep the shared checker and Rat packages in Rats. There is no crates.io release.
 - Repeat the install, proof and review cycle on each advertised platform. Record the CPU, compiler version and any emulation. Cross-compilation alone establishes the executable format.
-- Inspect the contents, checksums, notices and corresponding sources for the included tools. Keep a record of the exact adapters and compilers.
+- Inspect the contents, checksums, notices and corresponding sources for the included tools. Native Lux and its adapter use Apache-2.0. Include Lux’s license and notice alongside the FTLC and Rats notices. Keep a record of the exact adapters and compilers.
 - Confirm the release version and get the maintainer's approval before pushing Box to main, tagging, publishing a release or listing the extension.

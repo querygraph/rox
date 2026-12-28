@@ -23,14 +23,14 @@ const run = (cmd: string, args: string[], expected: number) => {
   assert.equal(status, expected, args.join(' ') + '\n' + err + '\n' + out.slice(-3000))
   return {out, err, status}
 }
-const selected = () => ({id: 'words.pair', snapshot: {directory: project, file: 'words.blood', dirty: false, watched: new Set<string>(),
+const selected = (id = 'words.pair') => ({id, snapshot: {directory: project, file: 'words.blood', dirty: false, watched: new Set<string>(),
   files: Object.fromEntries(bloodFiles(project).map(name => [name, fs.readFileSync(path.join(project, name))]))}})
-async function proof(name: string, expected: number, extra?: Companion, replay = false) {
-  const before = selected()
+async function proof(name: string, expected: number, extra?: Companion, replay = false, id = 'words.pair') {
+  const before = selected(id)
   const dest = path.join(dir, name)
   const args = argumentsFor(before, dest, replay, extra)
   const checked = await evidence(run(box, args, expected), before, dest, extra)
-  assert.deepEqual(before, selected())
+  assert.deepEqual(before, selected(id))
   const full = JSON.parse(run(rox, ['work', path.join(dest, 'report.json')], 0).out)
   assert.equal(full.tool, 'box-antt')
   assert.equal(full.items.length, Number(expected !== 0))
@@ -92,6 +92,19 @@ try {
   fs.writeFileSync(file, cpp)
   await proof('agreement', 0, extra, true)
   console.log('Both source edits detected and both proofs replayed after repair.')
+  const oneHot = (name: string, expected: number, replay = false) => proof(name, expected, undefined, replay, 'words.one_hot')
+  assert.equal((await oneHot('guarded', 0)).row.verdict, 'proved')
+  fs.writeFileSync(source, text.replace('requires n < 8', 'requires n <= 8'))
+  const boundary = await oneHot('boundary', 1)
+  assert.equal(boundary.row.verdict, 'refuted')
+  assert(boundary.theorems.includes('counter_safe_one_hot'))
+  assert.match(work('boundary').items[0].why[0].message, /n = 8\)/)
+  const lostClaims = compare('guarded', 'boundary', 1).lost
+  assert(lostClaims > 0)
+  fs.writeFileSync(source, text)
+  await oneHot('guarded', 0, true)
+  assert.equal(compare('boundary', 'guarded', 0).gained, lostClaims)
+  console.log('Rox reopened the unsafe shift at n = 8 and recognized the repaired guard.')
 } finally {
   fs.rmSync(dir, {recursive: true, force: true})
 }

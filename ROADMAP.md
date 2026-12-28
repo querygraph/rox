@@ -8,7 +8,7 @@
 
 **Box and Lux share a proof in the private `0.3.0-preview.2` build.** [Try the example in VS Code](editors/continuous/README.md) or [run it from the terminal](box/README.md#prove-a-function-and-check-it-again). Box asks AnTT about safety, the Blood postcondition and agreement with Lux’s C++ model. Changing only C++ reopens the last question. Replaying the original evidence against the changed input fails. Restoring the source permits replay. On Apple silicon the same comparison succeeded for BLean’s `pair` and PluPlu’s `FK::under`.
 
-**Shared Rust.** Both tools pin [Rats `4241c794`](https://github.com/querygraph/rats/commit/4241c794a7a47012ce1758cffeaae2c4f7714269). Its Rust checker accepted fresh Rox evidence for 16 layout rules, seven flow rules and six script rules. A refused rule prevented export, `rox work` and `rox compare` from treating an incomplete run as complete. Box checks the [order of the shift arguments](box-antt/src/model.rs) in both directions. The library checks cover those functions. The Blood and C++ claims require their own evidence.
+**Shared Rust.** Both tools pin [Rats `4241c794`](https://github.com/querygraph/rats/commit/4241c794a7a47012ce1758cffeaae2c4f7714269). Its Rust checker accepted fresh Rox evidence for 16 layout rules, seven flow rules and six script rules. A refused rule prevented export, `rox work` and `rox compare` from treating an incomplete run as complete. Box uses the shared shift decisions and complete proof counts. [The consumer test](box-antt/tests/rats.rs) checks the actual word generator with both locked dependencies. Independent tests reconstruct every shift and cast for 8-, 16-, 32- and 64-bit words. The Blood and C++ claims require their own evidence.
 
 **Box 0.1.0 is in the local preview.** [Run the example](box/README.md) or follow the [candidate checks](box/RELEASE.md). Blood 0.0.25 on Linux x86-64 matched the expected results for all nine packages. The test in [continuous.ts](box/tests/continuous.ts) captures a proved question, introduces an addition that remains checked at runtime, and verifies recovery against the original baseline. Rox reports the function as `partial` at every step.
 
@@ -87,11 +87,13 @@ The comparison emits `rox-compare-1` and exits 0 for retention, 1 for a loss, 2 
 
 **Grotto assembles `querygraph.rox`. Each language maintains its adapter beside its checker.**
 
+**Current Intel integration.** The private `0.3.0-preview.3` build uses [Lux `412b30c`](editors/continuous/prepare-lux.sh). Its macOS setup works with the pinned portable checker after a restart. Box uses the same compiler lookup for setup, site checks and AnTT. [The installed test](editors/continuous/host.ts) changes the `one_hot` precondition, checks the counterexample at 8 and replays the repair. The platform results below describe earlier builds.
+
 **Private second preview** with [installed integration tests](editors/continuous/host.ts).
 
 - [x] Verify a C++ function with Lux. Approve a proposed rule and inspect its proof. Verify an unsaved edit, find a counterexample, change the rule and require a new decision. Check the whole file and keep unproved neighbors visible.
 - [x] Select **Box → Try the Blood and C++ Proof**. Verify, inspect, break and repair the comparison. Reject stale proofs and unsaved Blood inputs. Keep the compiler’s site report separate from the AnTT results.
-- [x] [Prepare Lux](editors/continuous/prepare-lux.sh) from `c3ffad5` with FTLC 0.4.24 and the shared Rats pin. Exercise the Apple silicon compiler and the Linux ELF reader. Intel macOS uses a Docker runner for a single translation unit.
+- [x] [Prepare Lux](editors/continuous/prepare-lux.sh) for the second preview with FTLC 0.4.24 and the shared Rats pin. Exercise the Apple silicon compiler and the Linux ELF reader. Intel macOS uses a Docker runner for a single translation unit.
 - [x] [Build Box](box/build-release.sh) in different folders and compare the programs byte for byte. Verify the Box ZIPs match their VSIX programs. Reassemble the three VSIX and three ZIP files from stored editor inputs and the packaged programs. All six matched.
 - [x] Run the two-language proof and replay with the packaged CLI on Intel macOS, Apple silicon and Linux x86-64. Use the same named selection each time. Reject stale evidence, then verify the repair. On Linux also confirm the `limit(101)` counterexample with FTLC and clang 19.
 - [x] Install the extension in clean profiles on Intel macOS and Linux x86-64. Exercise Blood, cancel an import, reopen an approved contract and check coexistence with the standalone Vox ID. Run the live Box and Lux editor test on both. On Intel macOS repeat the mixed-workspace checks below.
@@ -109,7 +111,7 @@ The comparison emits `rox-compare-1` and exits 0 for retention, 1 for a loss, 2 
 
 **Before public release**
 
-- [ ] Choose a license for the native Lux program before bundling it publicly. The Lux maintainers confirmed this decision is open. The `c3ffad5` checkout has license files under `editors/`. Preserve the FTLC and Rats notices and the Vox checker’s corresponding sources.
+- [x] Native Lux and its adapter use Apache-2.0. Include the license and notice for both, the FTLC and Rats notices and the Vox checker’s corresponding sources.
 - [ ] Resolve [decisions #7](https://github.com/querygraph/grotto/pull/7), [validation #9](https://github.com/querygraph/grotto/pull/9), the ordered core stack [#10](https://github.com/querygraph/grotto/pull/10), [#11](https://github.com/querygraph/grotto/pull/11), [#12](https://github.com/querygraph/grotto/pull/12), [#13](https://github.com/querygraph/grotto/pull/13) and [approval comparison #14](https://github.com/querygraph/grotto/pull/14). Review `one-extension` then `packages-view`. Repin all adapters to the final compiled core including the Packages integration.
 - [ ] Replace local tool, asset and program pins with retrievable releases. Keep the existing extension ID. Repeat the upgrade on release artifacts, including the historical standalone Vox runtime. Review storage across profiles and machines. Keep Rattle setup explicit.
 - [ ] Exercise the installed VS Code extension on Apple silicon, including the live joint editor test. The packaged CLI proof and replay already passed there.

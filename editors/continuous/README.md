@@ -13,7 +13,7 @@ Rat’s archived function views currently cover Rust and OxCaml. For Blood and C
 
 ## Native tools
 
-The shared preview uses [Rats `4241c794`](https://github.com/querygraph/rats/commit/4241c794a7a47012ce1758cffeaae2c4f7714269) from Cargo Git. Box takes `rats-layout`. Lux takes `rats-layout` and `rats-flow`. The checker and its `rats-script` policy live in Rats. Both consumers use `source_bit(width, count, out, left)`. No local copy of the layout, Rat package, proof library or checker belongs in Box.
+The shared preview uses [Rats `4241c794`](https://github.com/querygraph/rats/commit/4241c794a7a47012ce1758cffeaae2c4f7714269) from Cargo Git. Box and Lux use `rats-layout` for shift decisions and `rats-script` for complete proof counts. Lux also uses `rats-flow`. Both consumers match theorem names and check both kernel summaries. The [Box replay test](../../box-antt/tests/rats.rs) uses the locked Git sources in a temporary Rat project. Maintain the shared Rust, proof library and checker in Rats.
 
 Lux requires clang++, libclang, [FTLC 0.4.24](https://github.com/rysana-os/ftlc/releases/tag/0.4.24) and the same portable Vox AnTT image used by Box. Use the machine settings `lux.clang` and `lux.libclang` for the absolute paths to the compiler and library directory. `lux.executable` and `lux.ftlc` override the installed tools. Box also honors `box.blood`. No workspace needs to specify an executable.
 
@@ -27,7 +27,7 @@ The Intel runner passes a copy of the source to FTLC. It verifies the compiler d
 
 ## Reproduce the integration checks
 
-[prepare-lux.sh](prepare-lux.sh) reads Lux `c3ffad5c700701f56a2b8c7ec3de314f779e2eed` from an existing checkout and verifies all three dependency locks. It writes a **new** directory and applies only the required platform changes. The installed build looks for FTLC next to Lux. Use a matching host or cross toolchain when compiling the result.
+[prepare-lux.sh](prepare-lux.sh) reads Lux `412b30cc4ca82787148e7467e58b394a0a59168d` from an existing checkout and verifies all three dependency locks. It writes a **new** directory and applies only the required platform changes. The installed build looks for FTLC next to Lux. Package Lux’s Apache-2.0 license and editor notice with the native CLI. Include the separate FTLC and Rats notices. Use a matching host or cross toolchain when compiling the result.
 
 ```sh
 work=$(mktemp -d)
@@ -42,8 +42,11 @@ From the repository root, with the matching combined VSIX, Node, TypeScript, a l
 ```sh
 (cd editors && npm ci)
 export BOX_BLOOD=/absolute/path/to/blood
+# Set these if LLVM is outside the default search paths.
+export CLANGXX=/absolute/path/to/clang++
+export LIBCLANG_PATH=/absolute/path/to/llvm/lib
 BOX_LIVE_BLOOD="$BOX_BLOOD" node editors/vscode/test/installed/try.ts "$VSIX"
 ROX_TEST_JOINT=1 node editors/vscode/test/installed/try.ts "$VSIX"
 ```
 
-[host.ts](host.ts) exercises live C++ and Blood actions. [proofs.ts](../box/test/proofs.ts) runs the same edit and repair cycle directly with Box and Rox. See [the release checklist](../../box/RELEASE.md) for CLI tests and release gates.
+[host.ts](host.ts) exercises live C++ and Blood actions, including the out-of-range count in `words.one_hot` and replay after restoring its guard. [proofs.ts](../box/test/proofs.ts) runs the same edit and repair cycle directly with Box and Rox. See [the release checklist](../../box/RELEASE.md) for CLI tests and release gates.

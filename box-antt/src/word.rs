@@ -31,12 +31,8 @@ pub fn path(mut name: String, mut width: u8, first: u8, size: u8) -> String {
     name
 }
 
-/// Rats classifies spans in the output word. Keep the representation of
-/// AnTT pairs here. A widening cast also has whole spans above the input.
+/// Rats classifies spans within one word. Box renders the AnTT pairs.
 fn block(width: u8, count: u8, left: bool, start: u8, size: u8) -> String {
-    if start >= width {
-        return literal(size, 0);
-    }
     let span = rats_layout::shift_block(width, count, left, start, size);
     if span.zero {
         return literal(size, 0);
@@ -49,7 +45,17 @@ fn block(width: u8, count: u8, left: bool, start: u8, size: u8) -> String {
 }
 
 fn window(width: u8, offset: i8, size: u8) -> String {
-    block(width, offset.unsigned_abs(), offset < 0, 0, size)
+    let count = offset.unsigned_abs();
+    if count >= width {
+        return literal(size, 0);
+    }
+    // Zero-extend outside the input word. Only ask shift_block about
+    // nonempty spans inside the word, as required by its Rattle contract.
+    if size > width {
+        let h = size / 2;
+        return format!("({}, {})", window(width, offset, h), literal(h, 0));
+    }
+    block(width, count, offset < 0, 0, size)
 }
 
 #[derive(Default)]

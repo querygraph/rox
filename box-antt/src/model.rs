@@ -392,6 +392,38 @@ impl Model {
 mod tests {
     use super::*;
     use crate::blood::parse;
+
+    #[test]
+    fn variable_shifts_use_every_count_bit() {
+        let mut lib = Library::default();
+        for width in [8u8, 16, 32, 64] {
+            let mask = u64::MAX >> (64 - width);
+            let input = 0x935a_c7b1_9568_3fa5 & mask;
+            let x = Value::lit(width, input);
+            for count_width in [8, 16, 32, 64].into_iter().filter(|&w| w <= width) {
+                let high = 1u64 << (count_width - 1);
+                for count in (0..=u64::from(width)).chain([high, high + 1]) {
+                    let n = Value::lit(count_width, count);
+                    for left in [false, true] {
+                        // Feed constant wires through the non-literal path so the
+                        // expected result can use just native integer operations.
+                        let got = shift(&mut Circuit::default(), &mut lib, &x, &n, left, &Kind::Var(0));
+                        let valid = count < u64::from(width);
+                        let expected = if !valid {
+                            0
+                        } else if left {
+                            (input << count) & mask
+                        } else {
+                            input >> count
+                        };
+                        assert_eq!(got.safe.wire(), usize::from(valid));
+                        assert_eq!(got.value.bits, Value::lit(width, expected).bits, "u{width}, u{count_width}, count={count}, left={left}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn shift_count_precedes_output_bit() {
         // Compare each model with an independent literal. Using another
@@ -450,6 +482,11 @@ fn traps_casts_and_caller_conditions() {
     assert_eq!(check("(x:u8)->u8 requires x<255 ensures {y=>y>x} {x+1}"), vec![None, None]);
     assert_eq!(check("(x:u8)->u8 {let y=x+1 x}"), vec![Some(vec![255])]);
     assert_eq!(check("(x:u8)->u8 { x<<8 }"), vec![Some(vec![0])]);
+    assert_eq!(check("(x:u8,n:u8)->u8 { x<<n }"), vec![Some(vec![0, 8])]);
+    assert_eq!(check("(x:u32,n:u8)->u32 { if n < 32 { x>>n } else { 0 } }"), vec![None]);
+    assert_eq!(check("(n:u8)->u8 requires n<8 ensures {y=>(y>>n)==1} { 1u8<<n }"), vec![None, None]);
+    assert!(crate::blood::parse("f", "fn f(x:u8,n:u16)->u8 { x>>n }").is_err());
+    assert!(crate::blood::parse("f", "fn f(x:u8,n:bool)->u8 { x<<n }").is_err());
     assert_eq!(check("(x:u8)->u8 {if x>0 {x-1} else {0}}"), vec![None]);
     assert_eq!(check("(x:u8)->bool { x==255 || x+1>0 }"), vec![None]);
     assert_eq!(check("(x:u8)->bool { x!=255 && x+1>0 }"), vec![None]);

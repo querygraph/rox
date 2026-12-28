@@ -4,7 +4,7 @@ Box is the Blood tool in Rox. `box check` shows the arithmetic and bounds checks
 
 ## Try the example
 
-Use `bin/box` from the archive for your platform. Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) separately. Put both programs on `PATH`, or set `BOX_BLOOD` to the absolute path of the compiler. In the source tree, build with `cargo build --locked --release --manifest-path box/Cargo.toml` and use `box/target/release/box` with `box/tests/samples/pages` as the example.
+Use `bin/box` from the archive for your platform. Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) separately. Put Box on `PATH`. Setup, site checks and AnTT use the first nonempty value of `BOX_BLOOD` and `BLOOD`, then fall back to `blood` on `PATH`. For VS Code set `box.blood` to an absolute path to override this choice. In the source tree, build with `cargo build --locked --release --manifest-path box/Cargo.toml` and use `box/target/release/box` with `box/tests/samples/pages` as the example.
 
 ```sh
 box --version
@@ -32,6 +32,8 @@ rox work "$out/pair/report.json"
 ```
 
 Blood discharges both shift bounds in `words.pair`. AnTT also checks that unpacking the result recovers both arguments. Change `<< 32` to `<< 31` in a copy. The bounds still pass, but the postcondition fails at `a = 1, b = 0`. Replaying against changed files must fail. Save the new result in a fresh directory and compare the two `report.json` files with `rox compare`.
+
+Try `box antt check "$examples/words" --only one_hot` for a shift whose count comes from the caller. The guard `n < 8` keeps the operation in range. Allowing `n <= 8` produces a counterexample at `n = 8`. Restore the guard and check again.
 
 With Lux, FTLC 0.4.24, clang++ and libclang installed, name the two executables in `LUX` and `FTLC`. Check the same packing operation against C++.
 

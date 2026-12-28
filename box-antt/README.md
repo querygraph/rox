@@ -71,6 +71,20 @@ guarantee. Rox counts the lost question and the lost whole-function
 verdict separately. [The live test](tests/live.rs) reads the actual witness
 from the report and runs it through the Blood VM on both versions.
 
+## Check a shift supplied by the caller
+
+`words.one_hot` shifts a single bit left by `n` places. Its postcondition
+shifts the result right by the same amount and requires the value 1.
+
+```sh
+"$bx" check examples/words --only one_hot
+```
+
+Change `requires n < 8` to `requires n <= 8` in a copy. At `n = 8` an
+eight-bit shift traps. The [live test](tests/live.rs) checks the witness
+with both kernels and reproduces `shift_out_of_bounds` in the Blood VM.
+A branch that skips the shift for out-of-range counts can also prove safe.
+
 ## Commands and evidence
 
 | Command | Result |
@@ -163,9 +177,11 @@ included header. The two programs never link together.
 - Box parses one complete compiler-selected definition and checks that
   the declaration is present in the source file. It accepts pure free
   functions with Boolean and unsigned 8-, 16-, 32- and 64-bit words,
-  explicit casts, comparisons, bitwise operations, literal shifts, checked
-  and wrapping addition and subtraction, short-circuit conditions, local
-  immutable bindings and branches. Numeric expressions need a known
+  explicit casts, comparisons, bitwise operations, shifts, checked and
+  wrapping addition and subtraction, short-circuit conditions, local
+  immutable bindings and branches. An unsigned shift count can be a
+  literal or an expression no wider than the shifted word. Box checks
+  the full count against the word width before accepting the shift. Numeric expressions need a known
   width. Unsupported syntax, effects, mutation, loops and unknown calls
   receive no proof. Computation resources are bounded.
 - Entry predicates must be safe to evaluate. An unsatisfiable precondition
@@ -197,26 +213,34 @@ cargo test --locked --manifest-path ../rox/Cargo.toml --test box_antt
 ```
 
 The ordinary Rust tests need neither Blood nor a prover. The live tests
-need the tools above. The shift wiring and bit ranks come from the
-`rats-layout` dependency pinned in [Cargo.toml](Cargo.toml). Both Box
-and Lux call `source_bit(width, count, out, left)`. Keep its code,
-contracts, tests and the Rust report checker in
+need the tools above. Box and Lux share
 [Rats at 4241c794](https://github.com/querygraph/rats/commit/4241c794a7a47012ce1758cffeaae2c4f7714269).
-The Box model also checks asymmetric shifts against literal expected values.
+`rats-layout` supplies `source_bit(width, count, out, left)` and
+`shift_block`. Box renders the AnTT pairs and compares their bit positions
+against independent signed indexing for every shift and unsigned cast.
+`rats-script` supplies `complete`. Box matches each requested theorem to its
+goal exactly once, checks the two kernel summaries in order and requires
+every theorem to be free of axioms and native answers. The CLI and editor
+test the [same malformed logs](tests/reports/kernel-cases.json).
 
-To replay the shared checks, use a checkout of Rats at the exact Git
-revision in the manifest. From that checkout run
+For a direct Rattle check, put Rat on PATH and prepare its offline
+toolchain. From this directory run
 
 ```sh
-make prove
-cargo run --locked --bin check-rox -- --crate crates/layout
+cargo test --locked --test rats -- --ignored --nocapture
 ```
 
-The Rust checker requires the expected sources, manifest, prover,
-termination and all 16 layout postconditions. Rox rejects full Rust reports
-that contain refused inputs. A portable report alone cannot establish that
-every source rule was accepted. This scope excludes the host
-CLI, Blood parser, subprocesses and Docker.
+The test reads the locked Cargo Git sources, checks them against the
+pinned commit and builds a temporary Rat project with the actual
+[Box word generator](src/word.rs). It requires a distinct passing result
+for `box_word`, `rats_layout` and `rats_script`. This check excludes the
+host CLI, Blood parser, subprocesses and Docker. It does not establish
+the correctness of the translation from Blood.
+
+Run `make check` in the pinned Rats checkout to check its Rust contracts
+with Rox and Rattle. The 29 Rox postconditions cover layout (16), flow
+(7) and script (6). Lux uses flow for C++ control flow. The checker,
+Rat packages and contract sources stay in Rats.
 
 The Rox integration test uses two real reports from the live test. Replaying
 the Rust test needs no Blood or Docker. Replaying the live test checks that
