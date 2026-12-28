@@ -175,6 +175,13 @@ fn after_parameters(all: &[Token], open: usize) -> Option<usize> {
     None
 }
 
+/// A precondition or postcondition in a function head, in bytes. The condition follows the keyword.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContractClause {
+    pub keyword: std::ops::Range<usize>,
+    pub end: usize,
+}
+
 /// A function as its file declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Declared {
@@ -190,6 +197,8 @@ pub struct Declared {
     pub name_bytes: (usize, usize),
     /// Where its head ends, in bytes: at the `{` of its body, or where it ends if it has none.
     pub head_end: usize,
+    /// Its `requires` and `ensures` in source order, excluding words inside types, comments and strings.
+    pub clauses: Vec<ContractClause>,
     /// `pub`, `priv`, or nothing if it says neither.
     pub visibility: String,
     /// Whether it has type parameters.
@@ -264,9 +273,18 @@ const HOLDERS: [&str; 5] = ["impl", "trait", "service", "layer", "bundle"];
 /// The words that begin something else than the rest of a function's first lines.
 const STARTS: [&str; 14] = ["fn", "pub", "priv", "test", "namespace", "struct", "enum", "type", "const", "extern", "impl", "trait", "service", "layer"];
 
-/// The text with one space for each run of white space.
-fn words(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+/// Normalize gaps between tokens. A string, including any spaces inside it, is a single token.
+pub(crate) fn words(text: &str) -> String {
+    let mut result = String::new();
+    let mut end = 0;
+    for token in tokens(text) {
+        if end > 0 && end < token.at {
+            result.push(' ');
+        }
+        result.push_str(token.text);
+        end = token.end();
+    }
+    result
 }
 
 /// Whether the piece `at` is one of these words of Blood, and not a part of a name with dots that reads the same.
@@ -297,10 +315,25 @@ fn function(source: &str, all: &[Token], at: usize, namespace: &str, inside: Opt
     i = closed(all, i)?;
     // What it returns and its clauses, up to the body. The braces of a clause follow its word at once, so any other `{` is the body.
     let mut body = None;
+    let mut clauses = Vec::new();
+    let mut requires = None;
     while let Some(token) = all.get(i) {
         let is_type = token.is("fn") && all.get(i + 1).is_some_and(|next| next.is("("));
-        if is_keyword(all, i, &CLAUSES) && token.text != "requires" && all.get(i + 1).is_some_and(|next| next.is("{")) {
+        let clause = is_keyword(all, i, &CLAUSES);
+        // An unbraced precondition ends at the next clause or the body.
+        if (clause || token.is("{"))
+            && let Some(keyword) = requires.take()
+        {
+            clauses.push(ContractClause { keyword, end: token.at });
+        }
+        if clause && token.is("requires") {
+            requires = Some(token.at..token.end());
+            i += 1;
+        } else if clause && all.get(i + 1).is_some_and(|next| next.is("{")) {
             i = closed(all, i + 1)?;
+            if token.is("ensures") {
+                clauses.push(ContractClause { keyword: token.at..token.end(), end: all[i - 1].end() });
+            }
         } else if token.is("{") {
             body = Some(i);
             break;
@@ -325,6 +358,7 @@ fn function(source: &str, all: &[Token], at: usize, namespace: &str, inside: Opt
         bytes: (before.map_or(all[at].at, |token| token.at), end),
         name_bytes,
         head_end: body.map_or(end, |open| all[open].at),
+        clauses,
         visibility: before.map_or("", |token| token.text).to_string(),
         is_generic,
         has_body: body.is_some(),

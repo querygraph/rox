@@ -35,7 +35,9 @@ The script verifies the archive digest and builds a local image. The prerequisit
 3. Choose **Box → Export Approved Rules…**. Save `box-approvals.json` beside the package or in a parent folder. Keep it under review with the project. A shared extension with **Import Approved Rules…** compares an earlier export against the verified code and lets you choose each matching rule.
 4. Run `box contracts . --require-reviewed box-approvals.json --json` to check every stated contract without invoking Blood. Add `box check . --require-reviewed box-approvals.json --json` to check the saved package with the compiler as well.
 
-The optional `--approved FILE` mode compares only the named contracts. It reports unrelated files as unchecked. The stricter `--require-reviewed FILE` needs a nonempty review and rejects missing, changed, deleted or unchecked entries. A matching digest covers the name, signature and clauses after whitespace and comment normalization. Changes to the body or to definitions behind a named type can change behavior while the digest stays the same. Treat the export as reviewed source and control who can change it.
+The optional `--approved FILE` mode compares only the named contracts. It reports unrelated files as unchecked. The stricter `--require-reviewed FILE` needs a nonempty review and rejects missing, changed, deleted or unchecked entries. A matching digest covers the name, signature and clauses. Box ignores comments and normalizes spaces between tokens. Spaces inside string literals matter. If you used an earlier preview, review contracts containing strings once more.
+
+Changes to the body or to definitions behind a named type can change behavior while the digest stays the same. Treat the export as reviewed source and control who can change it.
 
 ## For agents and CI
 
@@ -63,4 +65,4 @@ BOX_BLOOD=/absolute/path/to/blood cargo test --locked --test all live_blood_025 
 
 The ordinary tests use saved compiler answers and need no Blood installation. The last command runs the real 0.0.25 compiler on temporary copies of the nine samples. It also runs the passing `pages` tests on both engines and checks that the failing `wrong` tests prevent a registry report. Review generated fixture changes before accepting them.
 
-Box is distributed under Apache-2.0. The compiler is a separate project and is absent from these archives.
+Box is distributed under Apache-2.0. The `pages` example carries its own MIT license. The compiler is a separate project and is absent from these archives.

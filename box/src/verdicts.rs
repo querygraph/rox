@@ -7,7 +7,7 @@
 use crate::Unavailable;
 use crate::blood::{self, Blood, Def, LIMIT, Site};
 use crate::package::{Package, is_test};
-use crate::report::{Clause, clauses, joined};
+use crate::report::Clause;
 use crate::source::{self, Declared};
 use grotto_verdicts::{Asked, Function, Verdict, Verdicts, Why, approved};
 use serde_json::{Value, json};
@@ -92,16 +92,21 @@ pub struct Found {
     pub head: String,
 }
 
-/// A function's head without its `requires` and `ensures`. `blank` is its file without the comments.
-fn head(blank: &str, declared: &Declared, clauses: &[Clause]) -> String {
+/// Use Blood tokens for reviews. Only the registry report follows its older, text-based reader.
+fn contract(blank: &str, declared: &Declared) -> (String, Vec<(Clause, u64)>) {
     let (mut kept, mut from) = (String::new(), declared.bytes.0);
-    for clause in clauses.iter().filter(|clause| declared.bytes.0 <= clause.at && clause.end <= declared.head_end) {
-        kept.push_str(&blank[from..clause.at]);
+    let mut clauses = Vec::new();
+    for rule in &declared.clauses {
+        let (at, end) = (rule.keyword.start, rule.end);
+        kept.push_str(&blank[from..at]);
         kept.push(' ');
-        from = clause.end;
+        from = end;
+        let condition = source::words(&blank[rule.keyword.end..end]);
+        let said = format!("{} {condition}", &blank[rule.keyword.clone()]);
+        clauses.push((Clause { said, at, end }, source::line_at(blank, at)));
     }
-    kept.push_str(&blank[from..declared.head_end.max(from)]);
-    joined(&kept)
+    kept.push_str(&blank[from..declared.head_end]);
+    (source::words(&kept), clauses)
 }
 
 /// What a file declares, and what of that Box reports on.
@@ -150,9 +155,7 @@ fn scanned(package: &Package) -> Result<Scanned, Unavailable> {
         }
         let with_body: Vec<Declared> = declared.into_iter().filter(|each| each.has_body).collect();
         for (each, name) in with_body.iter().zip(names(&with_body)) {
-            let said = clauses(&blank, each.name_bytes.1);
-            let head = head(&blank, each, &said);
-            let clauses = said.into_iter().map(|clause| (source::line_at(&text, clause.at), clause)).map(|(line, clause)| (clause, line)).collect();
+            let (head, clauses) = contract(&blank, each);
             all.found.push(Found { file: file.clone(), name, declared: each.clone(), clauses, head });
         }
     }
@@ -213,8 +216,8 @@ impl Found {
         ensures.map(|(clause, line)| self.why("an `ensures` that Blood's prover doesn't report on", &said(clause), *line)).collect()
     }
 
-    /// What a person approves of a function: its head and each `requires` and `ensures`, word for word but for the comments
-    /// and the white space. The digest is of those and of the function's name. A function without such a clause has nothing
+    /// What a person approves of a function: its head and each `requires` and `ensures`, ignoring comments and normalizing
+    /// gaps between tokens. The digest is of those and of the function's name. A function without such a clause has nothing
     /// that Blood holds it to, and so nothing to approve.
     ///
     /// A type that the head names can have a condition of its own, as in `type Percent = u64 where self <= 100`. That
@@ -224,7 +227,13 @@ impl Found {
             return None;
         }
         let rules: Vec<&str> = self.clauses.iter().map(|(clause, _)| clause.said.as_str()).collect();
-        let digest = approved::digest(&json!({"function": self.name, "signature": self.head, "rules": rules}));
+        let mut reviewed = json!({"function": self.name, "signature": self.head, "rules": rules});
+        // Earlier previews folded spaces inside strings. Even a one-space literal could match an old
+        // approval of a two-space literal. Require one fresh review for contracts containing strings.
+        if self.head.contains('"') || rules.iter().any(|rule| rule.contains('"')) {
+            reviewed["literal_spaces"] = json!("preserved");
+        }
+        let digest = approved::digest(&reviewed);
         Some(json!({"digest": digest, "signature": self.head, "rules": rules}))
     }
 

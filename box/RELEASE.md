@@ -22,7 +22,7 @@ BOX_LIVE_BLOOD=/absolute/path/to/blood node editors/vscode/test/installed/try.ts
 
 The continuous proving test adds a rounding step to a temporary copy of `pages.count`. It checks that `rox compare` catches the lost guarantee about the listed sites and recognizes its recovery after restoring the original body. The whole function stays `partial`.
 
-The installation test uses a disposable profile. It exercises the installed extension with a separate test driver, then repeats activation beside an extension with the standalone Vox ID. Set `BOX_LIVE_BLOOD` to run the Blood review and CLI interoperability test. The driver edits temporary files only.
+The installation test uses a disposable profile. With `BOX_LIVE_BLOOD` set, it verifies a Blood package, exports a reviewed contract, checks the export in a relocated package and rejects a stronger precondition. It cancels the import picker and confirms that a comparison cannot grant approval. After local approval it reopens the editor with the same profile to verify persistence. A separate pass checks activation beside an extension with the standalone Vox ID. The driver edits temporary files only.
 
 Run the assembled extension's shared-core and adapter suites as well. Include a dirty sibling file, an unsupported compiler, an interrupted run and a failed test. Confirm that a rejected package, an unavailable tool and a successful proof of a listed check stay distinguishable.
 
@@ -36,6 +36,10 @@ BOX_OUT="$PWD/_build/preview/box" node box/package.ts _build/preview/rox-*.vsix
 ```
 
 Each archive contains that same `bin/box`, the license and notice, the walkthrough, the optional x86-64 Linux helper and the `pages` example. Install [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.25) separately. Keep the release small by leaving compiler archives, package caches and other projects' examples outside the distribution.
+
+## Compatibility
+
+An approval now preserves spaces inside a string in the signature or a clause. Earlier local builds could treat two different strings as the same. Box requires a fresh decision for contracts containing strings, including the version with a single space. The regression test checks both directions and a raw string containing clause keywords. The registry report keeps the registry's own formatting. Use `box contracts` for review digests.
 
 ## Before publishing
 

@@ -465,6 +465,55 @@ fn a_contract_is_the_head_and_the_clauses_word_for_word() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+#[test]
+fn a_review_distinguishes_spaces_inside_blood_strings() {
+    let folder = copy_of("pages", "literal-review");
+    let file = folder.join("approved.json");
+    let read = |text: &str, reviewed: bool| {
+        std::fs::write(folder.join("pages.blood"), text).unwrap();
+        check::inventory(&folder, reviewed.then_some(file.as_path()), reviewed).unwrap()
+    };
+    let source = r#"namespace pages
+pub fn admit(name: str) -> u64
+    requires name == "Morro Bay"
+    ensures { n => n == 1 }
+{ 1 }
+"#;
+    let first = read(source, false).found[0].promise().unwrap();
+    let approve = |digest: &Value| {
+        let entry = json!({"file":"pages.blood", "function":"pages.admit", "digest":digest});
+        let approved = json!({"format":"approved-rules-1", "tool":"box", "rules":[entry]});
+        std::fs::write(&file, approved.to_string()).unwrap();
+    };
+    // The old reader gave both versions the digest of the first. A previous approval is ambiguous.
+    let old = approved::digest(&json!({"function":"pages.admit", "signature":first["signature"], "rules":first["rules"]}));
+    approve(&json!(old));
+    assert_eq!(read(source, true).status(), 1);
+    approve(&first["digest"]);
+    assert_eq!(read(&source.replace("requires name", "requires    name").replace("== 1 }", "== 1 } // fine"), true).status(), 0);
+    let changed = read(&source.replace("Morro Bay", "Morro  Bay"), true);
+    assert_eq!(changed.status(), 1);
+    assert_eq!(changed.report()["approvals"][0]["standing"], "changed");
+    assert_eq!(changed.found[0].promise().unwrap()["rules"][0], r#"requires name == "Morro  Bay""#);
+    approve(&changed.found[0].promise().unwrap()["digest"]);
+    assert_eq!(read(source, true).status(), 1);
+    let raw = r##"r#"a " } requires //  b"#"##;
+    let string = source.replace(r#""Morro Bay""#, raw);
+    let promise = read(&string, false).found[0].promise().unwrap();
+    assert_eq!(promise["rules"], json!([format!("requires name == {raw}"), "ensures { n => n == 1 }"]));
+    approve(&promise["digest"]);
+    assert_eq!(read(&string.replace("//  b", "// b"), true).status(), 1);
+    let default = source.replace("name: str", r#"name: str = "a b""#);
+    let promise = read(&default, false).found[0].promise().unwrap();
+    approve(&promise["digest"]);
+    assert_eq!(read(&default.replace("a b", "a  b"), true).status(), 1);
+    let post = source.replace("n == 1", r#"n == 1 && name == "a b""#);
+    let promise = read(&post, false).found[0].promise().unwrap();
+    approve(&promise["digest"]);
+    assert_eq!(read(&post.replace("a b", "a  b"), true).status(), 1);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// What `box check --json` writes for each sample is kept in `check.json`, so that a change in any word of it shows.
 /// `BOX_KEEP=1 cargo test` writes these files anew, and then the change is to be read before it is committed.
 #[test]
