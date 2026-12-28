@@ -12,6 +12,8 @@ anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
 grotto-verdicts = { git = "https://github.com/querygraph/grotto", rev = "2559c7e3cfde195b91403f962e5554646ebf687d" }
 rats-layout = { git = "https://github.com/querygraph/rats", rev = "4241c794a7a47012ce1758cffeaae2c4f7714269" }
+rats-script = { git = "https://github.com/querygraph/rats", rev = "4241c794a7a47012ce1758cffeaae2c4f7714269" }
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

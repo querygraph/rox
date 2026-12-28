@@ -22,33 +22,43 @@ pub fn literal(n: u8, x: u64) -> String {
     format!("({}, {})", literal(h, x & ((1u64 << h) - 1)), literal(h, x >> h))
 }
 
-/// For a shift or unsigned conversion, give one aligned output block
-/// as a tree of projections from x. No C or host shift semantics here.
-fn window(width: u8, start: i16, size: u8) -> String {
-    let end = start + i16::from(size);
-    if end <= 0 || start >= i16::from(width) {
+/// Follow the low/high pairs to an aligned subtree or a single bit.
+pub fn path(mut name: String, mut width: u8, first: u8, size: u8) -> String {
+    while width > size {
+        width /= 2;
+        name.push_str(if first & width == 0 { ".0" } else { ".1" });
+    }
+    name
+}
+
+/// Rats classifies spans in the output word. Keep the representation of
+/// AnTT pairs here. A widening cast also has whole spans above the input.
+fn block(width: u8, count: u8, left: bool, start: u8, size: u8) -> String {
+    if start >= width {
         return literal(size, 0);
     }
-    if start >= 0 && end <= i16::from(width) && start % i16::from(size) == 0 {
-        let mut path = "x".to_owned();
-        let mut n = width;
-        while n > size {
-            n /= 2;
-            path.push_str(if (start as u8) & n == 0 { ".0" } else { ".1" });
-        }
-        return path;
+    let span = rats_layout::shift_block(width, count, left, start, size);
+    if span.zero {
+        return literal(size, 0);
+    }
+    if span.full && span.first & (size - 1) == 0 {
+        return path("x".into(), width, span.first, size);
     }
     let h = size / 2;
-    format!("({}, {})", window(width, start, h), window(width, start + i16::from(h), h))
+    format!("({}, {})", block(width, count, left, start, h), block(width, count, left, start + h, h))
+}
+
+fn window(width: u8, offset: i8, size: u8) -> String {
+    block(width, offset.unsigned_abs(), offset < 0, 0, size)
 }
 
 #[derive(Default)]
 pub struct Library {
-    windows: BTreeSet<(u8, i16, u8)>,
+    windows: BTreeSet<(u8, i8, u8)>,
 }
 
 impl Library {
-    pub fn projection(&mut self, from: u8, offset: i16, to: u8) -> String {
+    pub fn projection(&mut self, from: u8, offset: i8, to: u8) -> String {
         self.windows.insert((from, offset, to));
         window_name(from, offset, to)
     }
@@ -94,7 +104,7 @@ impl Library {
     }
 }
 
-fn window_name(from: u8, offset: i16, to: u8) -> String {
+fn window_name(from: u8, offset: i8, to: u8) -> String {
     if from != to || offset == 0 {
         return format!("cast{from}_{to}");
     }
@@ -104,6 +114,46 @@ fn window_name(from: u8, offset: i16, to: u8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Decode the printed projections into input bit numbers. This oracle
+    // doesn't use either Rats function or Box's symbolic circuit.
+    fn wiring(width: u8, text: &str) -> Vec<Option<u8>> {
+        let mut bits = Vec::new();
+        for leaf in text.split(['(', ')', ',', ' ']).filter(|s| !s.is_empty()) {
+            if leaf == "off" {
+                bits.push(None);
+            } else if let Some(n) = leaf.strip_prefix("zero") {
+                bits.resize(bits.len() + n.parse::<usize>().unwrap(), None);
+            } else {
+                let mut range = 0..width;
+                for step in leaf.strip_prefix('x').unwrap().split('.').skip(1) {
+                    let mid = (range.start + range.end) / 2;
+                    assert!(mid > range.start);
+                    range = match step {
+                        "0" => range.start..mid,
+                        "1" => mid..range.end,
+                        _ => panic!("bad projection {leaf}"),
+                    };
+                }
+                bits.extend(range.map(Some));
+            }
+        }
+        bits
+    }
+
+    #[test]
+    fn every_shift_and_unsigned_cast_matches_signed_indexing() {
+        let widths = [8, 16, 32, 64];
+        for from in widths {
+            for to in widths {
+                let limit = if from == to { i16::from(from) } else { 0 };
+                for offset in -limit..=limit {
+                    let expected = (0..to).map(|i| i16::from(i) + offset).map(|j| (0..i16::from(from)).contains(&j).then_some(j as u8)).collect::<Vec<_>>();
+                    assert_eq!(wiring(from, &window(from, offset as i8, to)), expected, "{from} to {to}, offset {offset}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn layout() {

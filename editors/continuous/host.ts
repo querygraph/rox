@@ -106,9 +106,11 @@ async function checkBridge() {
   await edit(editor, text.replace('<< 32', '<< 31'))
   await assert.rejects(async () => runCommand('box.proveContract'), /saved Blood file/)
   assert(await doc.save())
-  const prove = async () => {
+  const prove = async (name = 'pair') => {
     await focus(editor)
-    const at = doc.positionAt(doc.getText().indexOf('fn pair'))
+    const index = doc.getText().indexOf('fn ' + name + '(')
+    assert.ok(index >= 0, 'Missing ' + name)
+    const at = doc.positionAt(index)
     editor.selection = new vscode.Selection(at, at)
     return runCommand('box.proveContract')
   }
@@ -122,6 +124,18 @@ async function checkBridge() {
   assert.equal((await replay()).verdict, 'proved')
   assert.equal((await verify(editor, 'box', 'words.pair')).rule, 'new')
   console.log('Box proved the C++ agreement, refused stale inputs and reopened the edited Blood claim.')
+  assert.equal((await prove('one_hot')).verdict, 'proved')
+  await edit(editor, text.replace('requires n < 8', 'requires n <= 8'))
+  assert(await doc.save())
+  const boundary = await prove('one_hot')
+  assert.equal(boundary.id, 'words.one_hot')
+  assert.equal(boundary.questions[0].verdict, 'refuted')
+  assert.match(boundary.reasons[0].message, /n = 8\)/)
+  await edit(editor, text)
+  assert(await doc.save())
+  assert.equal((await prove('one_hot')).verdict, 'proved')
+  assert.equal((await replay()).replayed, true)
+  console.log('Box caught an out-of-bounds variable shift and replayed the repaired proof.')
 }
 
 export async function run() {

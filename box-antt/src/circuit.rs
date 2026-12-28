@@ -20,13 +20,7 @@ struct Input {
 
 impl Input {
     fn name(self) -> String {
-        let mut out = format!("x{}", self.arg);
-        let mut n = self.width;
-        while n > 1 {
-            n /= 2;
-            out.push_str(if self.bit & n == 0 { ".0" } else { ".1" });
-        }
-        out
+        crate::word::path(format!("x{}", self.arg), self.width, self.bit, 1)
     }
 }
 

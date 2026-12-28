@@ -98,9 +98,9 @@ fn reader<R: Read + Send + 'static>(from: Option<R>) -> std::thread::JoinHandle<
 }
 
 impl Program {
-    /// Blood for this folder: the program that `BOX_BLOOD` names, or `blood` as the system finds it.
+    /// Use the same compiler as `box antt`, including the editor override.
     pub fn at(folder: &Path) -> Program {
-        let executable = std::env::var_os("BOX_BLOOD").filter(|named| !named.is_empty()).map_or_else(|| "blood".into(), PathBuf::from);
+        let executable = box_antt::blood_program();
         Program { executable, folder: folder.to_path_buf() }
     }
 }

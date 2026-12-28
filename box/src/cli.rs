@@ -38,7 +38,7 @@ Options of `box check` and `box contracts`:
 Option of `box functions`:
   --visible         read a JSON object from standard input, with the text of files by full path, and use it in place of what is saved
 
-Box runs the program `blood`, or the one that `BOX_BLOOD` names. It reads the answers of Blood 0.0.24 and 0.0.25, and of no other
+Box uses `BOX_BLOOD`, then `BLOOD`, then `blood` on PATH. It reads the answers of Blood 0.0.24 and 0.0.25, and of no other
 version, because they change from one version to the next.
 
 For check and verdicts, exit 0 means Blood read every function and proved every listed check. Exit 1 includes open checks,

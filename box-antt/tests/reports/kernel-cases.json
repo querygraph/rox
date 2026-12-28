@@ -1,0 +1,36 @@
+{
+  "claims": ["safe_pair", "post_pair"],
+  "lines": [
+    "kernel: new",
+    "\"cache\": 4 modules checked; left for last: 1 large proof; not checked: 0 files with statements alone, 0 second files with the same items; not read: 1 other file, the folder \"cache/records\"",
+    "kernel: proved",
+    "\"cache\": 4 modules checked; left for last: 1 large proof; not checked: 0 files with statements alone, 0 second files with the same items; not read: 1 other file, the folder \"cache/records\"",
+    "checked: 136 items",
+    "native extensions enabled: none; items that took an answer from native code: 0",
+    "\"boxproof.checked_safe_pair\" : \"boxproof.Goals.Goal_safe_pair\"",
+    "-- it rests on 26 other items; items that took an answer from native code: 0; axioms: none",
+    "\"boxproof.checked_post_pair\" : \"boxproof.Goals.Goal_post_pair\"",
+    "-- it rests on 59 other items; items that took an answer from native code: 0; axioms: none",
+    "passed"
+  ],
+  "reject": [
+    ["kernel: proved", "kernel: new"],
+    ["4 modules", "3 modules"],
+    ["not checked: 0 files", "not checked: 1 file"],
+    ["0 second files", "1 second file"],
+    ["checked: 136 items", "checked: 0 items"],
+    ["native extensions enabled: none", "native extensions enabled: some"],
+    ["from native code: 0", "from native code: 1"],
+    ["26 other items", "unknown"],
+    ["axioms: none", "axioms: unchecked"],
+    ["Goal_post_pair", "Goal_safe_pair"],
+    ["checked_post_pair", "checked_counter_post_pair"],
+    ["passed\n", ""],
+    ["passed\n", "passed\nmore\n"],
+    ["passed\n", "failed\npassed\n"],
+    ["passed\n", "not checked: 1 file with statements alone\npassed\n"],
+    ["passed\n", "native extensions enabled: some\npassed\n"],
+    ["passed\n", "-- it rests on 1 other item; items that took an answer from native code: 0; axioms: X\npassed\n"],
+    ["passed\n", "\"boxproof.checked_extra\" : \"boxproof.Goals.Goal_extra\"\n-- it rests on 1 other item; items that took an answer from native code: 0; axioms: none\npassed\n"]
+  ]
+}

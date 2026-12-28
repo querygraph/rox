@@ -25,7 +25,7 @@ impl Foreign {
     pub fn load(input: &Path, symbol: &str, seconds: u64) -> Result<Self> {
         let source = input.canonicalize()?;
         ensure!(source.is_file() && !symbol.is_empty(), "expected a C++ translation unit and a symbol");
-        let binary = find(&env::var("LUX").unwrap_or_else(|_| "lux".to_owned()))?;
+        let binary = find(env::var_os("LUX").unwrap_or_else(|| "lux".into()))?;
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().join("extraction");
         let emitted = run(Command::new(&binary).arg("model").arg(&source).args(["--only", symbol, "--out"]).arg(&dir), seconds)?;

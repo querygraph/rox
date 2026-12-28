@@ -33,8 +33,8 @@ impl Value {
     fn yes() -> Self {
         Self::bit("W.on".into(), ON)
     }
-    fn bind(self, name: &str, v: &str) -> Self {
-        Self { text: format!("(let {name} = {v} in {})", self.text), bits: self.bits }
+    fn bind(self, name: &str, width: u8, v: &str) -> Self {
+        Self { text: format!("(let {name} : W.{} = {v} in {})", word::ty(width), self.text), bits: self.bits }
     }
 }
 
@@ -118,7 +118,50 @@ fn arithmetic(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Eval {
     Eval { value: Value { text, bits }, safe }
 }
 
-fn operation(c: &mut Circuit, lib: &mut Library, op: &str, a: &Value, b: &Value) -> Result<Eval> {
+fn fixed_shift(lib: &mut Library, x: &Value, count: u8, left: bool) -> Value {
+    let w = x.width();
+    let offset = if left { -(count as i8) } else { count as i8 };
+    let name = lib.projection(w, offset, w);
+    let bits = (0..w)
+        .map(|out| {
+            let src = rats_layout::source_bit(w, count, out, left);
+            x.bits.get(usize::from(src)).copied().unwrap_or(OFF)
+        })
+        .collect();
+    Value { text: format!("(W.{name} {})", x.text), bits }
+}
+
+fn shift(c: &mut Circuit, lib: &mut Library, x: &Value, count: &Value, left: bool, kind: &Kind) -> Eval {
+    let w = x.width();
+    let bound = Value::lit(count.width(), u64::from(w));
+    let safe = cmp(c, count, &bound, false);
+    if let Kind::Lit(n) = *kind {
+        let value = if rats_layout::shift_ok(w, n) { fixed_shift(lib, x, n as u8, left) } else { Value::lit(w, 0) };
+        return Eval { value, safe };
+    }
+
+    // A barrel shifter needs only log2(w) stages. Bind each stage once
+    // so the AnTT term stays small even when the input is another shift.
+    let mut text = format!("(let stage0 : W.W{w} = {} in let amount : W.W{} = {} in ", x.text, count.width(), count.text);
+    let amount = Value { text: "amount".into(), bits: count.bits.clone() };
+    let mut stage = Value { text: "stage0".into(), bits: x.bits.clone() };
+    for i in 0..w.ilog2() {
+        let selector = Value::bit(word::path("amount".into(), count.width(), i as u8, 1), count.bits[i as usize]);
+        let moved = fixed_shift(lib, &stage, 1 << i, left);
+        let next = choose(c, &selector, &moved, &stage);
+        let name = format!("stage{}", i + 1);
+        write!(text, "let {name} = {} in ", next.text).unwrap();
+        stage = Value { text: name, bits: next.bits };
+    }
+    // Keep high count bits in the bound. The value on a trapping path
+    // is zero in the model and cannot discharge the safety question.
+    let valid = cmp(c, &amount, &bound, false);
+    let mut value = choose(c, &valid, &stage, &Value::lit(w, 0));
+    value.text = format!("{text}{})", value.text);
+    Eval { value, safe }
+}
+
+fn operation(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Result<Eval> {
     let w = a.width();
     let value = match op {
         "==" | "!=" => {
@@ -140,22 +183,6 @@ fn operation(c: &mut Circuit, lib: &mut Library, op: &str, a: &Value, b: &Value)
             Value { text, bits }
         }
         "+" | "-" | "wrapping_add" | "wrapping_sub" => return Ok(arithmetic(c, op, a, b)),
-        "<<" | ">>" => {
-            let n = b.bits.iter().enumerate().fold(0u64, |r, (i, &b)| r | ((b as u64) << i));
-            let safe = cmp(c, b, &Value::lit(w, u64::from(w)), false);
-            if n >= w.into() {
-                return Ok(Eval { value: Value::lit(w, 0), safe });
-            }
-            let k = if op == "<<" { -(n as i16) } else { n as i16 };
-            let name = lib.projection(w, k, w);
-            let bits = (0..w)
-                .map(|out| {
-                    let src = rats_layout::source_bit(w, n as u8, out, op == "<<");
-                    a.bits.get(usize::from(src)).copied().unwrap_or(OFF)
-                })
-                .collect();
-            return Ok(Eval { value: Value { text: format!("(W.{name} {})", a.text), bits }, safe });
-        }
         _ => bail!("unsupported operator {op}"),
     };
     Ok(Eval::pure(value))
@@ -182,7 +209,10 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Value>) -> R
         Kind::Binary(op, x, y) => {
             let a = eval(c, lib, x, env)?;
             let b = eval(c, lib, y, env)?;
-            let Eval { value, safe } = operation(c, lib, op, &a.value, &b.value)?;
+            let Eval { value, safe } = match op.as_str() {
+                "<<" | ">>" => shift(c, lib, &a.value, &b.value, op == "<<", &y.kind),
+                _ => operation(c, op, &a.value, &b.value)?,
+            };
             let rhs = match op.as_str() {
                 "&&" => implies(c, &a.value, b.safe),
                 "||" if b.safe.text != "W.on" => choose(c, &a.value, &Value::yes(), &b.safe),
@@ -205,8 +235,8 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Value>) -> R
             env.push(Value { text: name.clone(), bits: a.value.bits });
             let b = eval(c, lib, body, env)?;
             env.pop();
-            let value = b.value.bind(&name, &a.value.text);
-            let safe = if b.safe.text == "W.on" { b.safe } else { b.safe.bind(&name, &a.value.text) };
+            let value = b.value.bind(&name, init.width, &a.value.text);
+            let safe = if b.safe.text == "W.on" { b.safe } else { b.safe.bind(&name, init.width, &a.value.text) };
             Eval { value, safe: conj(c, a.safe, safe) }
         }
     })

@@ -66,16 +66,20 @@ test('a failed companion can only keep the separately checked claims', () => {
   assert.throws(() => parseProof(ended(1), selected))
 })
 
-test('the verifier requires both kernels and a checked theorem without axioms', () => {
-  const log = ['kernel: new','not checked: 0 files with statements alone, 0 second files',
-    'kernel: proved','not checked: 0 files with statements alone, 0 second files',
-    'native extensions enabled: none; items that took an answer from native code: 0',
-    '"boxproof.checked_safe_pair" : "boxproof.Goals.Goal_safe_pair"',
-    '-- it rests on 3 other items; items that took an answer from native code: 0; axioms: none', 'passed', ''].join('\n')
-  checkLog(log, ['safe_pair'])
-  for (const removed of ['kernel: proved', 'checked_safe_pair', 'axioms: none', 'passed', '0 second files']) {
-    assert.throws(() => checkLog(log.replace(removed, ''), ['safe_pair']))
+test('the editor and Box require the same complete kernel answers', () => {
+  const {lines, claims, reject} = JSON.parse(fs.readFileSync(path.join(here, 'tests/reports/kernel-cases.json'), 'utf8'))
+  const log = lines.join('\n') + '\n'
+  checkLog(log, claims)
+  for (const [old, replacement] of reject) {
+    assert.ok(log.includes(old))
+    assert.throws(() => checkLog(log.replace(old, replacement), claims), old)
   }
+  assert.throws(() => checkLog(log, []))
+  assert.throws(() => checkLog(log, claims.slice(0, 1)))
+  assert.throws(() => checkLog(log, [claims[0], claims[0]]))
+  assert.throws(() => checkLog(log.replaceAll('post_pair', 'safe_pair'), claims))
+  ;[lines[2], lines[3]] = [lines[3], lines[2]]
+  assert.throws(() => checkLog(lines.join('\n') + '\n', claims))
 })
 
 test('replay repeats the exact selection and the separate C++ and theorem inputs', () => {

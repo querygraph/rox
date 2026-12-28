@@ -22,7 +22,7 @@ fn ox() -> Command {
     Command::new(env::var_os("ROX").unwrap_or_else(|| "rox".into()))
 }
 fn blood() -> Command {
-    Command::new(env::var_os("BLOOD").unwrap_or_else(|| "blood".into()))
+    Command::new(box_antt::blood_program())
 }
 
 fn copy(tmp: &Path) -> PathBuf {
@@ -53,7 +53,7 @@ fn all_embedded_clauses_and_both_kernels() {
     let tmp = tempfile::tempdir().unwrap();
     let package = copy(tmp.path());
     let out = tmp.path().join("good");
-    let names = ["pair", "smaller", "next", "previous", "low", "cycle", "positive"];
+    let names = ["pair", "smaller", "next", "previous", "low", "cycle", "positive", "one_hot"];
     let r = build(&package, &out, &names, 0);
     assert_eq!(r["verdicts"]["functions"].as_array().unwrap().len(), names.len());
     for name in names {
@@ -70,6 +70,39 @@ fn all_embedded_clauses_and_both_kernels() {
         }
         assert_eq!(log.matches("axioms: none").count(), 2);
     }
+}
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn variable_shift_boundary_reproduces_in_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    let file = package.join("words.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    assert_eq!(source.matches("requires n < 8").count(), 1);
+    fs::write(&file, source.replace("requires n < 8", "requires n <= 8")).unwrap();
+    fs::write(
+        package.join("wide.blood"),
+        "namespace words
+        pub fn wide(n: u32) -> u64 requires n < 64 ensures { r => r > 0 } { 1u64 << n }
+        pub fn pick(x: u8, n: u8) -> u8 ensures { r => r <= 1 } { if n < 8 { (x >> n) & 1 } else { 0 } }
+    ",
+    )
+    .unwrap();
+    let report = build(&package, &tmp.path().join("shift"), &["one_hot", "wide", "pick"], 1);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|r| r["verdict"].as_str().unwrap()).collect::<Vec<_>>(), ["refuted", "proved", "proved"]);
+    let safety = &report["definitions"]["words.one_hot"]["claims"][0];
+    assert_eq!(safety["theorem"], "boxproof.checked_counter_safe_one_hot");
+    let n = safety["counterexample"]["n"].as_str().unwrap().parse::<u8>().unwrap();
+    assert_eq!(n, 8);
+    fs::write(package.join("test.blood"), format!("namespace words\ntest \"Shift boundary\" {{ assert one_hot({n}) == 0 }}\n")).unwrap();
+    let mut cmd = blood();
+    let vm = execute(cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", "Shift boundary"]), 1);
+    let result: Value = serde_json::from_slice(&vm.stdout).unwrap();
+    let observation = &result["choices"][0]["observation"];
+    assert_eq!(observation["ran"], 1);
+    assert_eq!(observation["detail"], "shift_out_of_bounds");
 }
 
 #[test]

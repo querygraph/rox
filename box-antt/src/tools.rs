@@ -1,9 +1,11 @@
 //! Use a fresh store and a fresh proof project on each replay. Only the
 //! generated project crosses the Docker boundary, never a source checkout.
 use anyhow::{Context, Result, bail, ensure};
+use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeSet,
     env,
     fs::{self, File},
     io::{Read, Seek},
@@ -22,15 +24,15 @@ const ARCHIVE: &str = "9eed10cb494f9a5b7b0c7551765ea4f341ee1efc4f582ee9faee5582c
 pub fn sha(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes.as_ref()))
 }
-pub fn find(executable: &str) -> Result<PathBuf> {
-    let p = Path::new(executable);
+pub fn find(executable: impl AsRef<Path>) -> Result<PathBuf> {
+    let p = executable.as_ref();
     if p.components().count() > 1 {
         return Ok(p.canonicalize()?);
     }
     env::split_paths(&env::var_os("PATH").unwrap_or_default())
         .map(|d| d.join(p))
         .find(|file| file.is_file())
-        .with_context(|| format!("{executable} missing on PATH"))?
+        .with_context(|| format!("{} missing on PATH", p.display()))?
         .canonicalize()
         .map_err(Into::into)
 }
@@ -144,32 +146,44 @@ pub fn check_evidence(log: &str, claims: &[String]) -> Result<String> {
     for (hash, binary) in TOOLS.iter().zip(["antt", "antt-core"]) {
         ensure!(start.next() == Some(format!("{hash}  /antt/bin/{binary}").as_str()), "AnTT binary identity mismatch");
     }
-    let kernels: Vec<_> = core.lines().filter_map(|s| s.strip_prefix("kernel: ")).collect();
-    ensure!(
-        kernels == ["new", "proved"]
-            && core.ends_with("\npassed\n")
-            && core.matches("not checked: 0 files with statements alone, 0 second files").count() == 2
-            && core.contains("native extensions enabled: none; items that took an answer from native code: 0"),
-        "incomplete or untrusted kernel replay"
-    );
-    let lines: Vec<_> = core.lines().collect();
-    ensure!(
-        !claims.is_empty() && lines.iter().filter(|s| s.starts_with("\"boxproof.checked_") && s.contains("\" : ")).count() == claims.len(),
-        "unexpected kernel theorem count"
-    );
-    for claim in claims {
-        let signature = format!("\"boxproof.checked_{claim}\" : \"boxproof.Goals.Goal_{claim}\"");
-        ensure!(
-            lines
-                .windows(2)
-                .filter(|pair| pair[0] == signature
-                    && pair[1].starts_with("-- it rests on ")
-                    && pair[1].ends_with("; items that took an answer from native code: 0; axioms: none"))
-                .count()
-                == 1,
-            "missing or untrusted theorem checked_{claim}"
-        );
+    // Parse the two ordered summaries separately. Two clean lines from one
+    // kernel cannot stand in for a missing or incomplete second check.
+    let summary = Regex::new(concat!(
+        r#"^"cache": ([1-9][0-9]*) modules checked; (?:left for last: [1-9][0-9]* large proofs?; )?"#,
+        r#"not checked: 0 files with statements alone, 0 second files with the same items"#,
+        r#"(?:; not read: 1 other file, the folder "cache/records")?$"#
+    ))?;
+    let mut lines = core.strip_suffix("\npassed\n").context("kernel replay did not pass")?.lines();
+    let mut modules = None;
+    for kernel in ["kernel: new", "kernel: proved"] {
+        ensure!(lines.next() == Some(kernel), "expected {kernel}");
+        let counts = lines.next().and_then(|s| summary.captures(s)).with_context(|| format!("incomplete check by {kernel}"))?;
+        let count = counts[1].parse::<u64>()?;
+        ensure!(*modules.get_or_insert(count) == count, "kernels checked different module counts");
     }
+    let items = Regex::new(r"^checked: [1-9][0-9]* items$")?;
+    ensure!(lines.next().is_some_and(|s| items.is_match(s)), "missing checked items");
+    ensure!(lines.next() == Some("native extensions enabled: none; items that took an answer from native code: 0"), "unexpected native answers");
+
+    let trust = Regex::new(r"^-- it rests on [0-9]+ other items?; items that took an answer from native code: 0; axioms: none$")?;
+    let reserved = Regex::new(
+        r#"^\s*(?:kernel:|checked:|"cache":|"boxproof\.checked_|-- it rests on|===== Box kernel replay|passed|failed)|not checked:|native extensions enabled:|from native code:|axioms:"#,
+    )?;
+    let mut pending: BTreeSet<_> = claims.iter().map(|id| format!("\"boxproof.checked_{id}\" : \"boxproof.Goals.Goal_{id}\"")).collect();
+    ensure!(pending.len() == claims.len(), "duplicate requested theorem");
+    let (mut reported, mut proved) = (0, 0);
+    while let Some(line) = lines.next() {
+        if line.starts_with("\"boxproof.checked_") {
+            reported += 1;
+            ensure!(pending.remove(line), "unexpected, duplicate or mistyped theorem: {line}");
+            if lines.next().is_some_and(|s| trust.is_match(s)) {
+                proved += 1;
+            }
+        } else {
+            ensure!(!reserved.is_match(line), "unexpected kernel report line: {line}");
+        }
+    }
+    ensure!(rats_script::complete(claims.len() as u64, reported, proved), "incomplete or untrusted theorem set");
     Ok(core.to_owned())
 }
 
@@ -233,38 +247,34 @@ pub fn write(dir: &Path, file: &str, bytes: impl AsRef<[u8]>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn replay_text() -> String {
-        let modules = "\"cache\": 4 modules checked; not checked: 0 files with statements alone, 0 second files with the same items";
-        format!(
-            "{}  /antt/bin/antt\n{}  /antt/bin/antt-core\n===== Box kernel replay =====\nkernel: new\n{modules}\nkernel: proved\n{modules}\nnative extensions enabled: none; items that took an answer from native code: 0\n\"boxproof.checked_post_f\" : \"boxproof.Goals.Goal_post_f\"\n-- it rests on 4 other items; items that took an answer from native code: 0; axioms: none\npassed\n",
-            TOOLS[0], TOOLS[1]
-        )
-    }
 
     #[test]
     fn only_an_exact_both_kernel_answer_counts() {
-        let claims = vec!["post_f".to_owned()];
-        let log = replay_text();
-        assert!(check_evidence(&log, &claims).is_ok());
-        for (old, new) in [
-            (TOOLS[0], "unknown"),
-            (TOOLS[1], "unknown"),
-            ("kernel: new", ""),
-            ("kernel: proved", "kernel: new"),
-            ("not checked: 0 files", "not checked: 1 file"),
-            ("0 second files", "1 second file"),
-            ("native extensions enabled: none", "native extensions enabled: something"),
-            ("items that took an answer from native code: 0", "items that took an answer from native code: 3"),
-            ("axioms: none", "axioms: X"),
-            ("Goal_post_f", "Goal_safe_f"),
-            ("checked_post_f", "checked_counter_post_f"),
-            ("passed\n", ""),
-            ("passed\n", "passed\nand another log\n"),
-        ] {
-            assert!(log.contains(old));
-            assert!(check_evidence(&log.replacen(old, new, 1), &claims).is_err(), "accepted {old} -> {new}");
+        // Run the same log mutations in the VS Code reader.
+        #[derive(serde::Deserialize)]
+        struct Cases {
+            claims: Vec<String>,
+            lines: Vec<String>,
+            reject: Vec<[String; 2]>,
+        }
+        let Cases { claims, mut lines, reject } = serde_json::from_str(include_str!("../tests/reports/kernel-cases.json")).unwrap();
+        let prefix = format!("{}  /antt/bin/antt\n{}  /antt/bin/antt-core\n===== Box kernel replay =====\n", TOOLS[0], TOOLS[1]);
+        let log = format!("{prefix}{}\n", lines.join("\n"));
+        check_evidence(&log, &claims).unwrap();
+        for [old, new] in reject {
+            assert!(log.contains(&old));
+            assert!(check_evidence(&log.replacen(&old, &new, 1), &claims).is_err(), "accepted {old} -> {new}");
+        }
+        for hash in TOOLS {
+            assert!(check_evidence(&log.replacen(hash, "unknown", 1), &claims).is_err());
         }
         assert!(check_evidence(&log, &[]).is_err());
-        assert!(check_evidence(&log, &["post_f".into(), "post_g".into()]).is_err());
+        assert!(check_evidence(&log, &claims[..1]).is_err());
+        assert!(check_evidence(&log, &[claims[0].clone(), claims[0].clone()]).is_err());
+        let duplicate = log.replace("post_pair", "safe_pair");
+        assert!(check_evidence(&duplicate, &claims).is_err());
+        // Two clean summaries, both belonging to the first kernel.
+        lines.swap(2, 3);
+        assert!(check_evidence(&format!("{prefix}{}\n", lines.join("\n")), &claims).is_err());
     }
 }

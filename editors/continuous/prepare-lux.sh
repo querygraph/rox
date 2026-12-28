@@ -10,7 +10,7 @@ platform=$2
 dest=$3
 here=$(cd "$(dirname "$0")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-lux=c3ffad5c700701f56a2b8c7ec3de314f779e2eed
+lux=ea61a1800b639f5fd35fe077ec98f3b6c5a4fea1
 rats=4241c794a7a47012ce1758cffeaae2c4f7714269
 patches=("$here/lux-bundled.patch")
 case "$platform" in
@@ -30,8 +30,9 @@ check_lock() {
   test "$(grep -Fxc "source = \"git+https://github.com/querygraph/rats?rev=$rats#$rats\"" "$lock")" -eq "$count"
 }
 check_dependency "$root/box-antt/Cargo.toml" rats-layout
-check_lock "$root/box-antt/Cargo.lock" 1
-check_lock "$root/box/Cargo.lock" 1
+check_dependency "$root/box-antt/Cargo.toml" rats-script
+check_lock "$root/box-antt/Cargo.lock" 2
+check_lock "$root/box/Cargo.lock" 2
 mkdir "$dest"
 git -C "$source_repo" archive "$lux" | tar -xf - -C "$dest"
 cd "$dest"
@@ -42,5 +43,6 @@ git apply "${patches[@]}"
 grep -Fq 'env::current_exe()?.with_file_name("ftlc")' src/main.rs
 check_dependency Cargo.toml rats-layout
 check_dependency Cargo.toml rats-flow
-check_lock Cargo.lock 2
+check_dependency Cargo.toml rats-script
+check_lock Cargo.lock 3
 echo "Prepared Lux $lux with Rats $rats for $platform."

@@ -49,3 +49,11 @@ pub fn smaller(a: u8, b: u8) -> u8
 {
     if a < b { a } else { b }
 }
+
+/// A count supplied by the caller is checked before shifting.
+pub fn one_hot(n: u8) -> u8
+    requires n < 8
+    ensures { mask => (mask >> n) == 1 }
+{
+    1u8 << n
+}

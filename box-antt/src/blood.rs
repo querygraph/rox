@@ -91,6 +91,15 @@ impl Expr {
         Ok(self)
     }
     fn binary(self, op: &str, rhs: Self) -> Result<Self> {
+        if matches!(op, "<<" | ">>") {
+            // Blood can widen a smaller unsigned count. Never infer the
+            // shifted word's width from the count or truncate a count.
+            let width = self.width;
+            ensure!(width > 1, "a shift needs a word of known width");
+            let rhs = if rhs.width == 0 { rhs.resolve(width)? } else { rhs };
+            ensure!(rhs.width > 1 && rhs.width <= width, "unsupported shift count type");
+            return Ok(Expr { width, kind: Kind::Binary(op.into(), Box::new(self), Box::new(rhs)) });
+        }
         let w = self.width.max(rhs.width);
         if matches!(op, "&&" | "||") {
             ensure!(w == 1, "logical operands must be Boolean");
@@ -99,9 +108,6 @@ impl Expr {
         }
         let a = self.resolve(w)?;
         let b = rhs.resolve(w)?;
-        if matches!(op, "<<" | ">>") {
-            ensure!(matches!(b.kind, Kind::Lit(_)), "shift count must be a literal");
-        }
         Ok(Expr { width: if prec(op) == 3 { 1 } else { w }, kind: Kind::Binary(op.into(), Box::new(a), Box::new(b)) })
     }
 }

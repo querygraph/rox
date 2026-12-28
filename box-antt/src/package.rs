@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -19,7 +19,8 @@ fn record(root: &Path, dir: &Path, out: &mut Files) -> Result<()> {
         let ent = ent?;
         let path = ent.path();
         let ty = ent.file_type()?;
-        if ent.file_name() == ".git" || ent.file_name() == ".tools" {
+        // Same visible files as the Box connector, VS Code and linux-blood.sh.
+        if ent.file_name().as_encoded_bytes().starts_with(b".") {
             continue;
         }
         ensure!(!ty.is_symlink(), "symlink in package: {}", path.display());
@@ -93,7 +94,7 @@ fn is_hash(s: &str) -> bool {
 pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
     let root = dir.canonicalize()?;
     let files = sources(&root)?;
-    let compiler = tools::find(&env::var("BOX_BLOOD").or_else(|_| env::var("BLOOD")).unwrap_or_else(|_| "blood".to_owned()))?;
+    let compiler = tools::find(crate::blood_program())?;
     let digest = sha(fs::read(&compiler)?);
     let version = tools::run(Command::new(&compiler).arg("--version").current_dir(&root), seconds)?.trim().to_string();
     ensure!(version.split_ascii_whitespace().take(2).eq(["blood", "0.0.25"]), "expected Blood 0.0.25, found {version}");
@@ -103,6 +104,7 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
             Command::new(&compiler)
                 .current_dir(&root)
                 .env("BLOOD_NO_VERDICT_CACHE", "1")
+                .env("BLOOD_CALLS", "off")
                 .env("BLOOD_THREADS", "1")
                 .env("BLOOD_JOBS", "1")
                 .arg("--db")

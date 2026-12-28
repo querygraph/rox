@@ -18,6 +18,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Keep setup, compiler checks, AnTT and the VM witness on one compiler.
+pub fn blood_program() -> PathBuf {
+    ["BOX_BLOOD", "BLOOD"].into_iter().filter_map(std::env::var_os).find(|p| !p.is_empty()).map_or_else(|| "blood".into(), PathBuf::from)
+}
+
 #[derive(Copy, Clone, ValueEnum, PartialEq, Eq)]
 enum Action {
     /// Extract the executable AnTT model and generate proof candidates.

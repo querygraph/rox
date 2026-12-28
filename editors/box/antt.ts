@@ -98,16 +98,31 @@ export function parseProof({status, out, err}: Ended, {snapshot, id}: Selection,
 }
 
 export function checkLog(log: string, goals: string[]) {
-  requireThat(same([...log.matchAll(/^kernel: (.+)$/gm)].map(m => m[1]), checker.kernels) && log.endsWith('\npassed\n') &&
-    log.split('not checked: 0 files with statements alone, 0 second files').length === 3 &&
-    log.includes('native extensions enabled: none; items that took an answer from native code: 0'), 'Incomplete kernel log.')
-  const lines = log.split('\n')
-  for (const goal of goals) {
-    const line = '"boxproof.checked_' + goal + '" : "boxproof.Goals.Goal_' + goal + '"'
-    const i = lines.indexOf(line)
-    requireThat(i >= 0 && i === lines.lastIndexOf(line) && lines[i+1]?.startsWith('-- it rests on ') &&
-      lines[i+1].endsWith('; items that took an answer from native code: 0; axioms: none'), 'Unconfirmed theorem ' + goal)
+  // Match the pinned antt-core output read by box-antt/src/tools.rs.
+  requireThat(log.endsWith('\npassed\n'), 'Kernel replay did not pass.')
+  const lines = log.slice(0, -'\npassed\n'.length).split('\n')
+  const summary = /^"cache": ([1-9][0-9]*) modules checked; (?:left for last: [1-9][0-9]* large proofs?; )?not checked: 0 files with statements alone, 0 second files with the same items(?:; not read: 1 other file, the folder "cache\/records")?$/
+  let modules: string | undefined
+  let i = 0
+  for (const kernel of checker.kernels) {
+    requireThat(lines[i++] === 'kernel: ' + kernel, 'Missing kernel ' + kernel)
+    const count = summary.exec(lines[i++])?.[1]
+    requireThat(count && (!modules || count === modules), 'Incomplete check by ' + kernel)
+    modules = count
   }
+  requireThat(/^checked: [1-9][0-9]* items$/.test(lines[i++]) &&
+    lines[i++] === 'native extensions enabled: none; items that took an answer from native code: 0', 'Incomplete kernel log.')
+  const pending = new Set(goals.map(goal => '"boxproof.checked_' + goal + '" : "boxproof.Goals.Goal_' + goal + '"'))
+  requireThat(pending.size > 0 && pending.size === goals.length, 'Empty or duplicate theorem request.')
+  const trust = /^-- it rests on [0-9]+ other items?; items that took an answer from native code: 0; axioms: none$/
+  const reserved = /^\s*(?:kernel:|checked:|"cache":|"boxproof\.checked_|-- it rests on|===== Box kernel replay|passed|failed)|not checked:|native extensions enabled:|from native code:|axioms:/
+  while (i < lines.length) {
+    const line = lines[i++]
+    if (line.startsWith('"boxproof.checked_')) {
+      requireThat(pending.delete(line) && trust.test(lines[i++]), 'Unconfirmed or unexpected theorem.')
+    } else requireThat(!reserved.test(line), 'Unexpected kernel report line.')
+  }
+  requireThat(pending.size === 0, 'Missing theorem.')
 }
 
 // Only read fixed names derived from the selected function. The inventory
