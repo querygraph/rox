@@ -1,0 +1,49 @@
+{
+  "format": "verdicts-1",
+  "tool": "rox",
+  "functions": [
+    {
+      "file": "demo.rs",
+      "function": "half",
+      "line": 1,
+      "verdict": "proved",
+      "given": [],
+      "asked": [
+        {
+          "text": "safe",
+          "verdict": "proved"
+        },
+        {
+          "text": "never panics",
+          "verdict": "proved"
+        }
+      ],
+      "why": []
+    },
+    {
+      "file": "demo.rs",
+      "function": "next",
+      "line": 2,
+      "verdict": "partial",
+      "given": [],
+      "asked": [
+        {
+          "text": "safe",
+          "verdict": "proved"
+        },
+        {
+          "text": "never panics",
+          "verdict": "open"
+        }
+      ],
+      "why": [
+        {
+          "cause": "the addition may overflow, when `..` doesn't fit in `..`",
+          "message": "the addition may overflow, when `x + 1` doesn't fit in `u8`",
+          "file": "demo.rs",
+          "line": 2
+        }
+      ]
+    }
+  ]
+}
