@@ -1,10 +1,18 @@
 # Rox roadmap
 
-27 December 2026 · Proposed build order · [Engineering review and evidence](ASTRA-REVIEW1.md)
+28 December 2026 · Local progress and release gates · [Engineering review and evidence](ASTRA-REVIEW1.md)
 
 **First milestone.** A person opens a dependency in VS Code, chooses an open claim, reviews an agent's proof and verifies it on the selected inputs. After release, a failed Den recheck returns that same claim to the affected project. The agent can perform the same inspection, comparison and replay from a terminal. Neither path can silently change the promise.
 
 ## Implementation in the working tree
+
+**Box and Lux share a proof in the private `0.3.0-preview.2` build.** [Try the example in VS Code](editors/continuous/README.md) or [run it from the terminal](box/README.md#prove-a-function-and-check-it-again). Box asks AnTT about safety, the Blood postcondition and agreement with Lux’s C++ model. Changing only C++ reopens the last question. Replaying the original evidence against the changed input fails. Restoring the source permits replay. On Apple silicon the same comparison succeeded for BLean’s `pair` and PluPlu’s `FK::under`.
+
+**Shared Rust.** Both tools pin [Rats `4241c794`](https://github.com/querygraph/rats/commit/4241c794a7a47012ce1758cffeaae2c4f7714269). Its Rust checker accepted fresh Rox evidence for 16 layout rules, seven flow rules and six script rules. A refused rule prevented export, `rox work` and `rox compare` from treating an incomplete run as complete. Box checks the [order of the shift arguments](box-antt/src/model.rs) in both directions. The library checks cover those functions. The Blood and C++ claims require their own evidence.
+
+**Box 0.1.0 is in the local preview.** [Run the example](box/README.md) or follow the [candidate checks](box/RELEASE.md). Blood 0.0.25 on Linux x86-64 matched the expected results for all nine packages. The test in [continuous.ts](box/tests/continuous.ts) captures a proved question, introduces an addition that remains checked at runtime, and verifies recovery against the original baseline. Rox reports the function as `partial` at every step.
+
+**The ferry run.** In a disposable copy of [Brattle `ed91aba`](https://github.com/firstpair/brattle/tree/ed91abac2f6d477546f4057fe02d773e67612527/examples/blood), Blood proved two checks in `reserve`, one in `decode` and two in `load`. The other three functions had no listed checks. `box report` counted three contracts and six passing tests on each of the native and VM engines. `rox work` retained all six functions for inspection.
 
 Use the [CLI walkthrough](README.md#continuous-proving-from-source) and [VS Code commands](editors/vscode/README.md#review-and-replay-in-a-source-build) with a matching source build. The checkboxes here track the Rox portion. The shared release gates below remain open.
 
@@ -17,7 +25,9 @@ Use the [CLI walkthrough](README.md#continuous-proving-from-source) and [VS Code
 
 **Real Rat replay.** The [disposable shelf test](rox/tests/replay.ts) ran Rat `ff19df5` against the `orleans_nat` 0.1.0 archive in Den `75b11d1`. Rox reported `no-observation → proved → unfinished → proved → withdrawn`. The timeout retained the previous conclusive result. The [Rust tests](rox/tests/continuous.rs) cover a failed check followed by a timeout and recovery. Public history was untouched.
 
-**Boundaries.** These local commands do not change Grotto's pinned core, update Den badges, schedule rechecks, publish packages or install the other language adapters. The job format is local to Rox. Grotto still needs to agree on the shared evidence and review formats. An archived function name alone cannot locate the source in a consumer.
+**Rats through a temporary Den.** The [independent client test](https://github.com/querygraph/rats/blob/4241c794a7a47012ce1758cffeaae2c4f7714269/tests/den.rs) checked the signed archive contents for layout, flow and script, ran the locked client and repeated the 29 Rox postconditions. The [script test](https://github.com/querygraph/rats/blob/4241c794a7a47012ce1758cffeaae2c4f7714269/scripts/tests/den.rs) marked two out of two claims complete and one out of two incomplete. It used a separate Rat build at `a610761`. The bundled Rat lacks that script command.
+
+**Boundaries.** The combined VSIX uses local Grotto and adapter revisions. The checked-in editor core keeps its existing pin. The local commands leave Den badges and publication untouched. Scheduling and common evidence formats still need agreement across the projects. An archived function name alone cannot locate the source in a consumer.
 
 ## First changes in Rox
 
@@ -25,10 +35,10 @@ These changes begin the first milestone. They are available from source and are 
 
 | Change | Where to review | What remains to establish |
 | --- | --- | --- |
-| `rox compare BASE NOW` reads two `verdicts-1` files from the same tool. It compares proved functions and individual obligations, including those inside partial functions. Added assumptions can lose a proof. | [Comparison](rox/src/compare.rs), [CLI](rox/src/cli.rs), [integration test](rox/tests/all/verdicts.rs) | Run with real Vox output and check renames and version changes across shelves. |
-| `rox check PATH --require-reviewed FILE` requires a nonempty set of approved caller-facing promises and flags missing, changed, gone or unchecked entries. `--approved` remains selective. | [Approvals](rox/src/approvals.rs), [tests](rox/tests/all/answers.rs) | Test a real editor export, deletion and recovery. A file argument limits the proof requirement while strict review covers the crate. Use the crate directory in CI. |
+| `rox work` and `rox compare` read portable answers and native `rox-check-1`, `box-check-1`, `box-antt-1` and `lux-assessment-1` reports. Compare matching tools, formats and selections. Added assumptions can lose a proof. | [Comparison](rox/src/compare.rs), [CLI](rox/src/cli.rs), [integration test](rox/tests/all/verdicts.rs) | Run with real Vox output and check renames and version changes across shelves. |
+| `rox check PATH --require-reviewed FILE` requires a nonempty set of approved caller-facing promises and flags missing, changed, gone or unchecked entries. `--approved` remains selective. | [Approvals](rox/src/approvals.rs), [tests](rox/tests/all/answers.rs) | A real editor export passed a fresh CLI check. Repeat with contract deletion and recovery across a crate. A file argument limits the proof requirement while strict review covers the crate. Use the crate directory in CI. |
 | `rox check --json` adds verification details including prover, selected file, options, saved answers loaded and batches sent. `rox.fresh` requests a cache bypass in VS Code. | [Report](rox/src/report.rs), [cache](rox/src/memory.rs), [adapter](editors/vscode/adapter.ts), [tests](editors/vscode/test/adapter.test.ts) | Extend the fresh and warm checks to mixed runs on real projects. Counts include speculative work. They cannot date an individual proof. |
-| The Rust adapter treats unfamiliar statuses and incomplete panic evidence conservatively. A stopped CLI cannot supply a green result just by leaving JSON on stdout. | [Adapter](editors/vscode/adapter.ts) | Finish mixed-version and installed-extension checks. The analogous Box and Packages fixes belong in their own adapters. |
+| The Rust adapter treats unfamiliar statuses and incomplete panic evidence conservatively. A stopped CLI cannot supply a green result just by leaving JSON on stdout. | [Adapter](editors/vscode/adapter.ts) | Repeat the 0.2.1 upgrade on release builds. The preview includes corresponding checks for Box and Packages. |
 
 The comparison uses exact file, function and question text. A renamed question loses its old identity. It does not prove logical equivalence, authenticate reports, or establish that the two builds are comparable. The totals include whole functions and their individual questions. Never advertise the sum as a function count.
 
@@ -51,7 +61,7 @@ The comparison emits `rox-compare-1` and exits 0 for retention, 1 for a loss, 2 
 
 - [ ] Rat returns admission, latest attempt, last conclusive result, last matching success, evidence availability, withdrawal and an applicability decision with reasons. The CLI, Den pages, badges, Packages and CI consume that decision.
 - [ ] Compare package identity, dependency edges, revisions and hashes, features, target, profile, generated files and toolchain. Include the effect of workspace members and parent Cargo configuration. A missing input means unknown.
-- [ ] Validate tool, command, exit status, schema and snapshot together. Keep failed checks, time limits, a blocked dependency and a job that never ran distinct. Do not count a Blood function as proved.
+- [ ] Validate tool, command, exit status, schema and snapshot together. Keep failed checks, time limits, a blocked dependency and a job that never ran distinct. Count each Blood compiler check at its own site. Claim a function’s postcondition only when the proof covers that statement.
 - [ ] Keep imported comparison markers out of approval exports. Require an explicit local review, preserve unrelated entries and show callers that depend on changed promises.
 
 **Exit test.** Admit, recheck successfully twice, fail, time out, recover, withdraw. Every view preserves the failure. Only the matching recovery restores the proof. Repeat with an unavailable history, the same version at another revision, the wrong target and a manifest edited in flight. No false green is acceptable.
@@ -77,13 +87,37 @@ The comparison emits `rox-compare-1` and exits 0 for retention, 1 for a loss, 2 
 
 **Grotto assembles `querygraph.rox`. Each language maintains its adapter beside its checker.**
 
+**Private second preview** with [installed integration tests](editors/continuous/host.ts).
+
+- [x] Verify a C++ function with Lux. Approve a proposed rule and inspect its proof. Verify an unsaved edit, find a counterexample, change the rule and require a new decision. Check the whole file and keep unproved neighbors visible.
+- [x] Select **Box → Try the Blood and C++ Proof**. Verify, inspect, break and repair the comparison. Reject stale proofs and unsaved Blood inputs. Keep the compiler’s site report separate from the AnTT results.
+- [x] [Prepare Lux](editors/continuous/prepare-lux.sh) from `c3ffad5` with FTLC 0.4.24 and the shared Rats pin. Exercise the Apple silicon compiler and the Linux ELF reader. Intel macOS uses a Docker runner for a single translation unit.
+- [x] [Build Box](box/build-release.sh) in different folders and compare the programs byte for byte. Verify the Box ZIPs match their VSIX programs. Reassemble the three VSIX and three ZIP files from stored editor inputs and the packaged programs. All six matched.
+- [x] Run the two-language proof and replay with the packaged CLI on Intel macOS, Apple silicon and Linux x86-64. Use the same named selection each time. Reject stale evidence, then verify the repair. On Linux also confirm the `limit(101)` counterexample with FTLC and clang 19.
+- [x] Install the extension in clean profiles on Intel macOS and Linux x86-64. Exercise Blood, cancel an import, reopen an approved contract and check coexistence with the standalone Vox ID. Run the live Box and Lux editor test on both. On Intel macOS repeat the mixed-workspace checks below.
+- [x] Start an offline Debian 13 VM with an empty Docker engine. Install the Linux VSIX in VS Code 1.151.1 and let the extension load its included AnTT checker. Verify the two edits and repairs again with the packaged CLIs. In a second clean guest, give Box an archive with one added byte. It returned 2 without loading an image. The original archive loaded the same checker as the editor.
+- [x] Upgrade from the released Rox 0.2.1 VSIX on Intel macOS. Reopen the old workspace before upgrading to establish that both decisions were saved. The Rust approval survived. The standalone Vox 0.7.2 editor used the native 0.8 executable. Its approval survived the move to the standalone 0.8 editor. After switching to bundled Vox, importing a legacy review marked a changed rule for comparison. Only an explicit decision approved the restored rule. Both decisions survived reopening.
+- [x] Exercise the packaged Vox adapter with the TypeSec examples on Intel macOS. Check all 11 programs and four rules with both kernels. Inspect `leak` and `hint`, reject a weakened rule as a match for an earlier approval, cancel a check, then verify again. Leave the user’s policy file and clipboard untouched.
+
+**First preview** tested on Intel macOS with `querygraph.rox@0.3.0-preview.1` and VS Code 1.93.
+
+- [x] Choose [Continuous Proving…](editors/vscode/actions.ts) in a mixed workspace. Verify a Rust function, check an exported review with `rox check --fresh --require-reviewed`, disable the Blood compiler and verify that Rust still works.
+- [x] [Verify Blood](editors/box/adapter.ts), edit a sibling test file without saving and see the package diagnostics clear. Verify OxCaml and open its AnTT proof. Check a lock with bundled Rat, fail a [saved Rattle package](editors/vscode/rattle.ts), repair it and obtain a fresh proof. The Rust approval survives.
+- [x] [Install the VSIX](editors/vscode/test/installed/try.ts) in a separate profile. Use real Blood, export the contract, check it after moving the package and reject an edited precondition. Cancel an import and confirm it grants no approval. Close and reopen the editor to check that an explicit approval persists. With the standalone Vox ID present, just the bundled Vox adapter steps aside.
+
+**Review storage in the preview.** Repeatedly forgetting and importing a decision exposed a delayed VS Code state update. The local Grotto change writes each new decision atomically outside the project and reads untouched decisions from the previous store. Five successive review cycles passed. An imported comparison mark stays out of the next export.
+
+**Before public release**
+
+- [ ] Choose a license for the native Lux program before bundling it publicly. The Lux maintainers confirmed this decision is open. The `c3ffad5` checkout has license files under `editors/`. Preserve the FTLC and Rats notices and the Vox checker’s corresponding sources.
 - [ ] Resolve [decisions #7](https://github.com/querygraph/grotto/pull/7), [validation #9](https://github.com/querygraph/grotto/pull/9), the ordered core stack [#10](https://github.com/querygraph/grotto/pull/10), [#11](https://github.com/querygraph/grotto/pull/11), [#12](https://github.com/querygraph/grotto/pull/12), [#13](https://github.com/querygraph/grotto/pull/13) and [approval comparison #14](https://github.com/querygraph/grotto/pull/14). Review `one-extension` then `packages-view`. Repin all adapters to the final compiled core including the Packages integration.
-- [ ] Populate real tool, asset and program pins. Preserve the Rox ID and approvals. Expose Vox's adapter with its proof and TypeSec commands, examples, Aurox assets and AnTT image. Test coexistence and explicit approval migration before retiring standalone Vox. Keep Rattle setup explicit. Validate live Blood versions and licensing of fixtures.
-- [ ] Start with read-only Packages. Add exact release details, open matching source, compare evidence and prove locally. Show a preview before any lock, configuration or package change. Keep publication a separate deliberate action.
-- [ ] Add Rattle `.rt` support through Rat. First provide package verification and source diagnostics on saved inputs. Add function links when the outline and snapshots are trustworthy. Keep trials visibly labeled. Add opam and Blood package discovery alongside Cargo and Rat.
+- [ ] Replace local tool, asset and program pins with retrievable releases. Keep the existing extension ID. Repeat the upgrade on release artifacts, including the historical standalone Vox runtime. Review storage across profiles and machines. Keep Rattle setup explicit.
+- [ ] Exercise the installed VS Code extension on Apple silicon, including the live joint editor test. The packaged CLI proof and replay already passed there.
+- [ ] Extend the read-only Packages view with exact release details, matching source, evidence comparison and local proof. Preview any lock, configuration or package change. Keep publication a separate deliberate action.
+- [ ] Add Rattle function links once Rat has a reliable outline and source snapshots. Keep trials visibly labeled. Add opam and Blood package discovery alongside Cargo and Rat.
 - [ ] Show Review statement, Inspect proof, Edit rule or companion, Verify again and Verify fresh. Never overwrite generated files or the author's source during verification. Make script execution and example runs explicit choices.
 
-**Exit test.** Install a built VSIX in a clean profile. Exercise Rust, OxCaml, Blood and Rattle in a mixed workspace. Change an unsaved dependency, cancel a run, disable one tool, migrate an approval and verify again. Check Intel Mac, Apple silicon and x86-64 Linux separately. Report unsupported setups explicitly.
+**Exit test.** Install a built VSIX in a clean profile. Exercise Rust, OxCaml, Blood, C++ and Rattle in a mixed workspace. Change an unsaved dependency, cancel a run, disable one tool, migrate an approval and verify again. Check Intel Mac, Apple silicon and x86-64 Linux separately. Report unsupported setups explicitly.
 
 ## 4. Close the loop per language
 
@@ -91,9 +125,10 @@ The comparison emits `rox-compare-1` and exits 0 for retention, 1 for a loss, 2 
 | --- | --- |
 | Rust · `percent-encoding`, then `bytes` and mini-redis | Resolve the exact revision. Navigate to the open panic claim, try a fix in a private copy and rerun the crate's own tests. Schedule rechecks of whole proofs and partial reports separately. |
 | Rattle · `orleans_nat` | Verify the package, test proofs and independent consumer in CI. Compare the packed archive with a disposable Den, then replay admission and latest dependencies separately. |
-| Blood · `brattle_ferry` | Match Box against real compiler output, including skipped functions. Recount on a compiler change in an isolated worker. Show the charter test, runtime clauses, effects and static sites separately. |
+| Blood · `brattle_ferry` | Live 0.0.25 baseline recorded above. Repeat on compiler changes in an isolated worker. Surface individual test outcomes, effects and their coverage alongside the existing static checks and runtime clauses. |
+| C++ · Lux and PluPlu | Keep the [Blood comparison](editors/box/test/proofs.ts) in the installed tests. Record compiler settings and included sources. Recheck on FTLC changes and explain each unsupported construct. Broader project linking is open. |
 | OxCaml · Aurox and a small upstream library | Build the patched opam source offline, retain switch and kernel identities, list open functions, and record a later refusal alongside earlier success. Rehearse two rechecks before requesting publication. |
-| Lean artifacts · four checkers | Add a replay view for the same export, checker path and axiom policy. Keep disagreement visible. Decide separately whether Lean source or general C++ verification needs a new adapter. |
+| Lean artifacts · four checkers | Add a replay view for the same export, checker path and axiom policy. Keep disagreement visible. Assess Lean source separately from the implementations of the checkers. |
 
 **Exit test.** Each supported shelf has a successful observation, a deliberate loss or refusal and a recovery on a disposable copy. Verify the complete eligible set, immutable archives and monotonic history with `rat den check --base`. No proof worker needs a signing key.
 

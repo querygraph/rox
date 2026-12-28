@@ -6,6 +6,10 @@ Build Rox as a practical version of Rust with proofs from Rattle.
 
 Continuous proving should let a person and an agent inspect the same open question, preserve earlier proofs and bring changes to caller promises back to a person. [The roadmap](ROADMAP.md) tracks the source implementation and the remaining language integrations.
 
+The [Box walkthrough](box/README.md) demonstrates this with Blood. A person reviews a contract in VS Code and exports the decision. An agent checks it with `box contracts --require-reviewed FILE --json`, asks Blood to verify the saved code, then uses `rox work` and `rox compare` on Box's portable verdicts. A green mark on a reviewed contract records the reader's decision. The proof covers individual sites listed by the compiler.
+
+The same loop can span languages. In the [Box and Lux example](box/README.md#prove-a-function-and-check-it-again), prove the two Blood claims and the agreement with C++ in one run. A change to C++ can leave both Blood claims true. Keep the outstanding equality visible until replay confirms it again.
+
 ## What we hold to
 
 - **Claim only what a passing build proved.** A function is "never panics" only if one Rattle build proved it along with everything it calls. Anything else is "may panic" or "not confirmed".

@@ -395,14 +395,14 @@ ends.rs
   ! digits  safe, may panic
       line 5: the addition may overflow, when `count + 1` doesn't fit in `u32`
         count += 1;
-  ✓ wait    safe, never panics, may not end
+  ! wait    safe, never panics, may not end
       line 11: may not end: say what falls on each turn of this loop, as in `//@ decreases high - low`
         while !ready.first().copied().unwrap_or(false) {}
 2 functions: 2 safe, 1 never panics. 10 seconds.
 This covers Rattle's build of the code, and not rustc's. Running out of stack or memory isn't covered.
 ```
 
-`wait` spins forever if the first flag is false. Without `--ends`, it would only have its tick.
+`wait` spins forever if the first flag is false. With `--ends`, the exclamation mark flags the open termination question. Without that option the tick covers safety and freedom from panics.
 
 `digits` does end, and Rox saw that without help, since `n` falls each time. But it doesn't know that a `u32` has at most ten digits, so it can't rule out that `count` overflows. This is a "may panic" where the line is fine. If you want the tick, `count.saturating_add(1)` gets it.
 
