@@ -10,13 +10,12 @@ platform=$2
 dest=$3
 here=$(cd "$(dirname "$0")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
-lux=0073bbecfdef6380647d4b992e4ac26dc0ec604d
+lux=c3ffad5c700701f56a2b8c7ec3de314f779e2eed
 rats=4241c794a7a47012ce1758cffeaae2c4f7714269
 patches=("$here/lux-bundled.patch")
 case "$platform" in
-  darwin-arm64) ;;
-  linux-x64) patches+=("$here/lux-elf.patch");;
-  darwin-x64) patches+=("$here/lux-elf.patch" "$here/lux-intel.patch");;
+  darwin-arm64|linux-x64) ;;
+  darwin-x64) patches+=("$here/lux-intel.patch");;
   *) echo 'Expected darwin-arm64, darwin-x64 or linux-x64.' >&2; exit 2;;
 esac
 test "$(git -C "$source_repo" rev-parse --verify "$lux^{commit}")" = "$lux"

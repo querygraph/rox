@@ -27,7 +27,7 @@ The Intel runner passes a copy of the source to FTLC. It verifies the compiler d
 
 ## Reproduce the integration checks
 
-[prepare-lux.sh](prepare-lux.sh) reads Lux `0073bbecfdef6380647d4b992e4ac26dc0ec604d` from an existing checkout and verifies all three dependency locks. It writes a **new** directory and applies only the required platform changes. The installed build looks for FTLC next to Lux. Use a matching host or cross toolchain when compiling the result.
+[prepare-lux.sh](prepare-lux.sh) reads Lux `c3ffad5c700701f56a2b8c7ec3de314f779e2eed` from an existing checkout and verifies all three dependency locks. It writes a **new** directory and applies only the required platform changes. The installed build looks for FTLC next to Lux. Use a matching host or cross toolchain when compiling the result.
 
 ```sh
 work=$(mktemp -d)
