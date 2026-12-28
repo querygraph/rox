@@ -38,7 +38,7 @@ impl Value {
     }
 }
 
-fn qualify(s: &str) -> String {
+pub(crate) fn qualify(s: &str) -> String {
     s.replace("zero", "W.zero").replace("off", "W.off").replace("on", "W.on")
 }
 
@@ -258,6 +258,8 @@ pub struct Claim {
     pub id: String,
     pub text: String,
     pub cert: Result<Certificate>,
+    /// Both results, for an equality that fails at the certificate's input.
+    pub results: Option<(u64, u64)>,
 }
 
 fn args(f: &Function, named: bool) -> String {
@@ -303,7 +305,7 @@ pub fn lower(f: &Function) -> Result<Model> {
             let witnesses = f.args.iter().zip(values).map(|((_, w), v)| format!(" ({})", qualify(&word::literal(*w, *v)))).collect::<String>();
             writeln!(goals, "\nabbrev pub Goal_counter_{id} : Type 0\nGoal_counter_{id} = W.Same (Code.{id}{witnesses}) W.off").unwrap();
         }
-        claims.push(Claim { id, text, cert });
+        claims.push(Claim { id, text, cert, results: None });
     };
     claim(
         "safe",
@@ -373,7 +375,13 @@ impl Model {
         for claim in &self.claims {
             let id = &claim.id;
             if let Ok(Certificate { answer: Err(_), .. }) = &claim.cert {
-                writeln!(s, "\nchecked_counter_{id} : Goals.Goal_counter_{id}\nchecked_counter_{id} = same").unwrap();
+                // An equality states both results, their difference and any precondition.
+                let term = match (claim.results.is_some(), self.extra.is_empty()) {
+                    (false, _) => "same",
+                    (true, true) => "(same, same, same)",
+                    (true, false) => "(same, same, same, same)",
+                };
+                writeln!(s, "\nchecked_counter_{id} : Goals.Goal_counter_{id}\nchecked_counter_{id} = {term}").unwrap();
             } else if let Ok(Certificate { answer: Ok(term), .. }) = &claim.cert {
                 writeln!(
                     s,

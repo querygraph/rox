@@ -96,11 +96,14 @@ Changes to the body or to definitions behind a named type can change behavior wh
 | `box check [FOLDER] --json` | `box-check-1` with source hashes, compiler identity, portable verdicts, contract and review data, and per-function `checks.proved` and `checks.remaining`. Two zeroes mean no listed checks. `null` means no count. |
 | `box verdicts [FOLDER]` | `verdicts-1` for `rox work` or `rox compare`. A proved question is about the listed checks only. |
 | `box antt check FOLDER --only NAME --json` | `box-antt-1` with named claims and a `verdicts-1` projection under the distinct tool name `box-antt`. Use `build` to keep evidence and `verify` to replay it. |
+| `box claims REQUEST.json --out DIR` | For Rat. `engine-claims-1` in `DIR/result.json`, and one `engine-run-1` line on standard output, with an answer of its own for each claim of the request: Blood's listed checks, safety, the postcondition, or equality with a companion or a C++ function. The request supplies Lox's model, so Box starts no Lox. |
 | `box report [FOLDER]` | A registry report with API, test results, contracts and static checks. **Runs package code** with the native and VM test engines. Only run this on trusted code or in an isolated environment. |
 
 For `box check` and `box verdicts` a function can be `partial`, `open` or `unknown`. For example, a function with all listed sites proved remains `partial`. Generic functions, methods and other functions skipped by Blood are `unknown`. These commands accept Blood 0.0.24 and 0.0.25. The companion requires 0.0.25.
 
 For `check` and `verdicts`, exit 0 means the prover read all functions and discharged every listed check, with the requested reviews satisfied. Exit 1 means an open check, skipped function, rejected package or failing review. Exit 2 means no usable answer. Read the structured report even on failure. `contracts` asks no prover and exits 0 or 1 according to the requested review, or 2 on an input error.
+
+For `claims`, exit 0 means that every claim is proved. Exit 1 means that each has an answer and at least one is open or refuted. Exit 2 means that an answer is missing or that a replay differs from what was saved. A claim about code that Box or Blood can't read is `unknown` beside the answers of the others. If a tool fails, there is no folder. No listed check at all counts as a missing answer.
 
 ## Reproduce the checks
 

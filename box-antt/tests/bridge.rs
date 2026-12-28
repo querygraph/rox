@@ -56,9 +56,11 @@ fn one_equality_over_two_extractions() {
                 assert!(log.contains(key), "missing {key}");
             }
         } else {
-            assert_eq!(row["verdict"], "partial");
-            assert_eq!(row["asked"][1]["verdict"], "open");
-            assert!(row["why"][0]["message"].as_str().unwrap().contains("BoundaryMismatch"));
+            assert_eq!(row["verdict"], "refuted");
+            assert_eq!(row["asked"][1]["verdict"], "refuted");
+            let claim = &v["definitions"]["blean.kernel.pair"]["claims"][1];
+            assert_eq!(claim["theorem"], "boxproof.checked_counter_exact_pair");
+            assert_eq!(claim["results"], serde_json::json!({"blood":"4294967296","specification":"2147483648"}));
         }
     };
     run("initial", false, 0);

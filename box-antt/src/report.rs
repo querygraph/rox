@@ -5,7 +5,7 @@ use crate::{
     model::{self, Model},
     package::{Definition, Package},
     spec::Companion,
-    tools,
+    tools, witness,
 };
 use anyhow::{Result, ensure};
 use grotto_verdicts::{Asked, Function as Row, Verdict, Verdicts, Why};
@@ -38,6 +38,33 @@ fn combine(row: &Row) -> Verdict {
     }
 }
 
+fn decimal(width: u8, value: u64) -> String {
+    if width == 1 { (value != 0).to_string() } else { value.to_string() }
+}
+
+/// Settle an equality by a checked difference, if a simple input shows one.
+/// A refusal here says nothing about the equality, so try its proof next.
+fn difference(d: &Definition, f: &Function, c: &Companion, dir: &Path, timeout: u64) -> Result<Option<(Row, Value)>> {
+    let mut m = model::lower(f)?;
+    m.foreign = c.foreign.clone();
+    let Some(found) = witness::find(f, &m, &c.spec) else { return Ok(None) };
+    c.contradict(f, &found, &mut m);
+    let trial = tempfile::tempdir()?;
+    write_project(trial.path(), &m)?;
+    let result = match evidence(d, f, &m, trial.path(), timeout) {
+        Ok(result) => result,
+        Err(error) if format!("{error:#}").contains("exit status: 3\n") => return Err(error.context("the kernels disagree with AnTT")),
+        Err(_) => return Ok(None),
+    };
+    write_project(dir, &m)?;
+    tools::write(dir, "kernels.log", fs::read(trial.path().join("kernels.log"))?)?;
+    // Keep the authored proof with the evidence, outside the checked project.
+    if let Some(proof) = &c.proof {
+        tools::write(dir, "unused/Proof.antt", proof)?;
+    }
+    Ok(Some(result))
+}
+
 fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -> Result<(Row, Value)> {
     let mut row = empty(d);
     // The typed domain is part of what was assumed. Widening a type
@@ -58,25 +85,36 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
             }
             Ok(c) => {
                 let mut witness = BTreeMap::new();
+                let mut results_at = None;
                 let verdict = match &c.answer {
                     Ok(_) => Verdict::Proved,
                     Err(vs) => {
                         id = format!("counter_{id}");
                         let mut call = vec![];
                         for ((arg, w), value) in f.args.iter().zip(vs) {
-                            let literal = if *w == 1 { (*value != 0).to_string() } else { value.to_string() };
+                            let literal = decimal(*w, *value);
                             witness.insert(arg, literal.clone());
                             call.push(format!("{arg} = {literal}"));
                         }
-                        row.why.push(reason(d, "counterexample", format!("{}({}) breaks {text} in the Blood model", d.name, call.join(", "))));
+                        let call = format!("{}({})", d.name, call.join(", "));
+                        let message = match claim.results {
+                            None => format!("{call} breaks {text} in the Blood model"),
+                            Some((blood, other)) => {
+                                let (blood, other) = (decimal(f.ret, blood), decimal(f.ret, other));
+                                results_at = Some(json!({"blood":blood,"specification":other}));
+                                format!("{call} gives {blood} in the Blood model and {other} in Spec.{}", f.name)
+                            }
+                        };
+                        row.why.push(reason(d, "counterexample", message));
                         Verdict::Refuted
                     }
                 };
                 ids.push(id.clone());
-                (
-                    verdict,
-                    json!({"theorem":format!("boxproof.checked_{id}"),"type":format!("boxproof.Goals.Goal_{id}"),"verdict":verdict,"counterexample":witness,"nodes":c.nodes,"steps":c.steps}),
-                )
+                let mut record = json!({"theorem":format!("boxproof.checked_{id}"),"type":format!("boxproof.Goals.Goal_{id}"),"verdict":verdict,"counterexample":witness,"nodes":c.nodes,"steps":c.steps});
+                if let Some(both) = results_at {
+                    record["results"] = both;
+                }
+                (verdict, record)
             }
         };
         results.push(record);
@@ -143,11 +181,14 @@ pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Com
         let prepared = blood::parse(&d.name, &d.text).and_then(|f| model::lower(&f).map(|m| (f, m)));
         let result = match prepared {
             Ok((f, mut m)) => {
+                let refuted = companion.map(|c| difference(d, &f, c, &dir, timeout)).transpose()?.flatten();
                 if let Some(c) = companion {
                     c.extend(&f, &mut m);
                 }
-                write_project(&dir, &m)?;
-                let mut checked = evidence(d, &f, &m, &dir, timeout);
+                if refuted.is_none() {
+                    write_project(&dir, &m)?;
+                }
+                let mut checked = refuted.map_or_else(|| evidence(d, &f, &m, &dir, timeout), Ok);
                 // An unfinished companion needn't hide proofs already made for
                 // the embedded clauses. Recreate those in a separate clean project.
                 if let (Err(error), Some(c)) = (&checked, companion) {
@@ -156,7 +197,7 @@ pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Com
                     let base = model::lower(&f)?;
                     write_project(&standalone, &base)?;
                     if let Ok((mut row, mut results)) = evidence(d, &f, &base, &standalone, timeout) {
-                        let verdict = if diagnostic.contains("exit status: 1") { Verdict::Open } else { Verdict::Unknown };
+                        let verdict = if diagnostic.contains("exit status: 1\n") { Verdict::Open } else { Verdict::Unknown };
                         row.asked.push(Asked { text: c.question(&f), verdict });
                         row.why.push(reason(d, "unproved specification", diagnostic));
                         row.verdict = combine(&row);

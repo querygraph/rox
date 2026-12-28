@@ -1,0 +1,43 @@
+format = "rox-project-1"
+
+[[unit]]
+name = "pair"
+engine = "box"
+source = "words/words.blood"
+symbol = "words.pair"
+
+[[unit]]
+name = "under"
+engine = "lox"
+source = "bridge/under.cpp"
+symbol = "FK::under"
+
+# Blood's own checks of arithmetic and bounds in the compiled function.
+[[claim]]
+name = "pair_checks"
+owner = "box"
+kind = "checks"
+units = ["pair"]
+
+# In the AnTT model, no admitted input can trap.
+[[claim]]
+name = "pair_safe"
+owner = "box"
+kind = "safety"
+units = ["pair"]
+
+# In the AnTT model, the result satisfies the `ensures` of the function.
+[[claim]]
+name = "pair_post"
+owner = "box"
+kind = "postcondition"
+units = ["pair"]
+
+# The two languages return the same word for every pair of inputs.
+[[claim]]
+name = "pair_is_under"
+owner = "box"
+kind = "equality"
+units = ["pair", "under"]
+spec = "bridge/Spec.antt"
+proof = "bridge/Proof.antt"

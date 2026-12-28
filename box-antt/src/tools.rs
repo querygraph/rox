@@ -129,7 +129,9 @@ fn image() -> Result<String> {
 }
 
 // No caller-controlled shell substitutions. The cache starts empty, and the
-// names passed to --show come from the generated theorem list.
+// names passed to --show come from the generated theorem list. AnTT refuses
+// a wrong proof with 1. Status 3 means that a kernel refused what AnTT took,
+// so the tools disagree and nobody has an answer.
 const REPLAY: &str = r#"
 set -eu
 tar xf -
@@ -137,7 +139,7 @@ export ANTT_CACHE_DIR=/tmp/cache
 sha256sum /antt/bin/antt /antt/bin/antt-core
 /antt/bin/antt check -j 1 src
 echo '===== Box kernel replay ====='
-/antt/bin/antt-core --kernel both -j 1 "$@" cache
+/antt/bin/antt-core --kernel both -j 1 "$@" cache || exit 3
 "#;
 
 pub fn check_evidence(log: &str, claims: &[String]) -> Result<String> {
