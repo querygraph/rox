@@ -33,14 +33,23 @@ Run the assembled extension's shared-core and adapter suites as well. Include a 
 
 ## Assemble the CLI archives
 
+From a checkout and again from the unpacked source archive, run [the release builder](build-release.sh) with a new output directory. Use the same Rust toolchain, SDK and targets for both. Compare the results with `cmp`. The builder uses a temporary workspace so moving the local `box-antt` dependency does not change the compiled program. Cargo may warn that it ignores the two package profiles. The workspace itself enables the same overflow checks.
+
+```sh
+bash box/build-release.sh "$PWD/box-programs" \
+  x86_64-apple-darwin aarch64-apple-darwin x86_64-unknown-linux-musl
+```
+
+Use the resulting `box-programs/TARGET/box` for each matching VSIX. A host with a single target can give just that target to the script.
+
 Use only the candidate VSIX files you built and verified. The packaging script executes the program for the local platform. It checks the Box version, processor architecture and the binary digest recorded in each extension's `contents.json`.
 
 ```sh
-BOX_OUT="$PWD/_build/preview/box" node box/package.ts _build/preview/rox-*.vsix
-(cd _build/preview/box && shasum -a 256 -c SHA256SUMS)
+BOX_OUT="$PWD/_build/continuous/box" node box/package.ts _build/continuous/rox-*.vsix
+(cd _build/continuous/box && shasum -a 256 -c SHA256SUMS)
 ```
 
-Each archive contains that same `bin/box`, the license and notice, the walkthrough, the optional x86-64 Linux helper and the `pages` example. Install [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.25) separately. Keep the release small by leaving compiler archives, package caches and other projects' examples outside the distribution.
+Each archive contains that same `bin/box`, the licenses and notices, the walkthrough, the optional x86-64 Linux helper, `pages` and the Blood and C++ proof examples. Install [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.25) separately. Keep the compiler archives and package caches outside the distribution.
 
 ## Compatibility
 

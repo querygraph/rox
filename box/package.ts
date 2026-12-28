@@ -1,5 +1,5 @@
 // From a verified shared VSIX, package its exact Box program, documentation and example for CLI users.
-// node box/package.ts _build/preview/rox-*.vsix
+// node box/package.ts _build/continuous/rox-*.vsix
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import fs from 'node:fs'
