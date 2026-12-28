@@ -99,11 +99,13 @@ try {
   assert.equal(boundary.row.verdict, 'refuted')
   assert(boundary.theorems.includes('counter_safe_one_hot'))
   assert.match(work('boundary').items[0].why[0].message, /n = 8\)/)
-  const lostClaims = compare('guarded', 'boundary', 1).lost
-  assert(lostClaims > 0)
+  assert(compare('guarded', 'boundary', 1).lost > 0)
   fs.writeFileSync(source, text)
   await oneHot('guarded', 0, true)
-  assert.equal(compare('boundary', 'guarded', 0).gained, lostClaims)
+  // Both claims were refuted at the boundary. Rox needs a proved
+  // baseline, so compare a fresh repair against the original guarantee.
+  await oneHot('repaired', 0)
+  assert.equal(compare('guarded', 'repaired', 0).lost, 0)
   console.log('Rox reopened the unsafe shift at n = 8 and recognized the repaired guard.')
 } finally {
   fs.rmSync(dir, {recursive: true, force: true})
