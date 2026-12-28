@@ -27,15 +27,46 @@ The Intel runner passes a copy of the source to FTLC. It verifies the compiler d
 
 ## Reproduce the integration checks
 
-[prepare-lux.sh](prepare-lux.sh) reads Lux `412b30cc4ca82787148e7467e58b394a0a59168d` from an existing checkout and verifies all three dependency locks. It writes a **new** directory and applies only the required platform changes. The installed build looks for FTLC next to Lux. Package Lux’s Apache-2.0 license and editor notice with the native CLI. Include the separate FTLC and Rats notices. Use a matching host or cross toolchain when compiling the result.
+[prepare-lux.sh](prepare-lux.sh) reads Lux `5ece7824f8b18d065f4a603631bc37df727c8a4a` from an existing checkout and verifies all three dependency locks. It writes a **new** directory and applies only the required platform changes. The installed build looks for FTLC next to Lux. Package Lux’s Apache-2.0 license and editor notice with the native CLI. Include the separate FTLC and Rats notices. Use a matching host or cross toolchain when compiling the result.
 
 ```sh
 work=$(mktemp -d)
 bash editors/continuous/prepare-lux.sh "$LUX_REPOSITORY" "$PLATFORM" "$work/lux"
-cargo build --locked --release --manifest-path "$work/lux/Cargo.toml" --bin lux
+RUSTFLAGS="--remap-path-prefix=$HOME=/home/build --remap-path-prefix=$work=/build" \
+  cargo build --locked --release --target-dir "$work/target" --manifest-path "$work/lux/Cargo.toml" --bin lux
 ```
 
 Use `darwin-arm64`, `darwin-x64` or `linux-x64` for `PLATFORM`. The shared editor build uses one Grotto core with multi-suffix file matching and whole-file requests. Its exact local commits, program hashes, FTLC assets and packaging recipe travel with the private test build. Upstream publication and public asset pins remain release work.
+
+## Rebuild the Intel VSIX
+
+The standalone `editors/vscode/build.ts` packages Rox for Rust. Grotto assembles the combined extension. For the Intel build above, set `PLATFORM=darwin-x64`, use an Intel Mac with Rust 1.100.1 and set `PREVIEW` to the private 0.3.0-preview.4 directory containing `recipe/`, the reference VSIX and `SHA256SUMS`. These inputs include the other tools and their adapter snapshots. They stay outside Git.
+
+Run these commands in the same shell as the Lux build. The recipe checks its inputs and reconstructs the reference package in a temporary directory. The second assembly uses the newly compiled Lux. Both comparisons must pass.
+
+```sh
+TMPDIR="$work" bash "$PREVIEW/recipe/rebuild.sh"
+cd "$work"/rox-rebuild.*
+cmp "$work/target/release/lux" target/x86_64-apple-darwin/release/lux
+cp "$work/target/release/lux" target/x86_64-apple-darwin/release/lux
+mv packages reference
+node --no-warnings trial.ts darwin-x64
+VSIX="$PWD/packages/rox-0.3.0-preview.4-darwin-x64.vsix"
+cmp "$VSIX" "$PREVIEW/$(basename "$VSIX")"
+```
+
+With Docker running and LLVM available, verify the packaged tools against Lux’s live edit and repair test. Set `CLANGXX` and `LIBCLANG_PATH` first if needed.
+
+```sh
+unzip -q "$VSIX" -d "$work/installed"
+tools="$work/installed/extension"
+LUX_ANTT_IMAGE="$tools/vox/tool/vox-antt-linux-amd64.tar.gz" \
+  make -C "$work/lux" lux-interop FTLC="$tools/lux/tool/bin/ftlc" ROX="$tools/rox/tool/bin/rox"
+```
+
+The test uses a relative `--out` directory. The Intel compiler runner requires an absolute object path. Both `lux-assessment-1` and `verdicts-1` must show a lost verdict and rule after the bad edit, then no losses after repair. The two kernels check the selected C++ model against its rule. Other functions in the translation unit may remain unchecked.
+
+## Test the installed extension
 
 From the repository root, with the matching combined VSIX, Node, TypeScript, a local Docker engine and a trusted Blood executable, run the two installed tests separately. They use disposable profiles. The joint run needs the real compilers and both kernels.
 

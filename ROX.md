@@ -1,10 +1,10 @@
 # Rox handoff
 
-2026-12-28 · The local `box/rats-interop` branch builds on the `astra/box-release` handoff at `34c0383`. The current Intel integration uses a private `0.3.0-preview.3` build with the existing `querygraph.rox` ID. Keep the published version at 0.2.1 until the [release checks](box/RELEASE.md) are complete.
+2026-12-28 · The Intel integration builds on the Box and Rox work at `3aae249`. The private [combined build](editors/continuous/README.md#rebuild-the-intel-vsix) is `querygraph.rox` 0.3.0-preview.4. Keep the published version at 0.2.1 until the [release checks](box/RELEASE.md) are complete.
 
 - [The Box example](box-antt/README.md#check-a-shift-supplied-by-the-caller) now includes a variable shift. Changing the guard to admit 8 gives a checked counterexample and a Blood VM trap. The [CLI](editors/box/test/proofs.ts) and [installed editor](editors/continuous/host.ts) also test the two-language proof after separate changes to Blood and C++. Keep Blood compiler sites, AnTT theorems and human approvals separate.
 - Box and Lux pin [Rats `4241c794`](https://github.com/querygraph/rats/commit/4241c794a7a47012ce1758cffeaae2c4f7714269). Keep layout, script, flow and their proof sources there. Box uses layout for shift decisions and script to check the complete set of matched theorems. Lux also uses flow. [The Rat test](box-antt/tests/rats.rs) requires three results with the pinned Rattle revision. The proof of the shared rules does not certify either compiler.
-- [Prepare Lux](editors/continuous/prepare-lux.sh) from `412b30cc4ca82787148e7467e58b394a0a59168d`. It uses the verified portable image on macOS after a restart. The native CLI and editor use Apache-2.0. Keep the FTLC and Rats notices with the [combined extension](editors/continuous/README.md). The `c3ffad5` preview and the `ea61a18` Intel trial predate this setup.
+- [Prepare Lux](editors/continuous/prepare-lux.sh) from [`5ece782`](https://github.com/querygraph/lux/commit/5ece7824f8b18d065f4a603631bc37df727c8a4a). It resolves relative output paths before calling FTLC and uses the pinned portable image on macOS after a restart. The native CLI and editor use Apache-2.0. Keep the FTLC and Rats notices with the combined extension.
 
 ## Private second preview
 

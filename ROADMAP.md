@@ -87,7 +87,7 @@ The comparison emits `rox-compare-1` and exits 0 for retention, 1 for a loss, 2 
 
 **Grotto assembles `querygraph.rox`. Each language maintains its adapter beside its checker.**
 
-**Current Intel integration.** The private `0.3.0-preview.3` build uses [Lux `412b30c`](editors/continuous/prepare-lux.sh). Its macOS setup works with the pinned portable checker after a restart. Box uses the same compiler lookup for setup, site checks and AnTT. [The installed test](editors/continuous/host.ts) changes the `one_hot` precondition, checks the counterexample at 8 and replays the repair. The platform results below describe earlier builds.
+**Current Intel integration.** The private [0.3.0-preview.4 build](editors/continuous/README.md#rebuild-the-intel-vsix) uses Lux `5ece782`. Its setup passed with the portable checker and both kernels. The CLI test covers relative output paths and both Lux report formats. [The installed test](editors/continuous/host.ts) checks unsaved C++ edits, replays the Blood and C++ agreement, changes the `one_hot` precondition, checks the counterexample at 8 and replays the repair. The platform results below describe earlier builds.
 
 **Private second preview** with [installed integration tests](editors/continuous/host.ts).
 
