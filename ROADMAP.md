@@ -4,13 +4,28 @@
 
 **First milestone.** A person opens a dependency in VS Code, chooses an open claim, reviews an agent's proof and verifies it on the selected inputs. After release, a failed Den recheck returns that same claim to the affected project. The agent can perform the same inspection, comparison and replay from a terminal. Neither path can silently change the promise.
 
+## Implementation in the working tree
+
+Use the [CLI walkthrough](README.md#continuous-proving-from-source) and [VS Code commands](editors/vscode/README.md#review-and-replay-in-a-source-build) with a matching source build. The checkboxes here track the Rox portion. The shared release gates below remain open.
+
+- [x] [Inspect Rat evidence](rox/src/status.rs) with `rox status`. Check identity, library scope, target, input digests, admission dependency versions and revisions, withdrawal, cached results and an optional minimum time. Keep the most recent attempt, last conclusive result and last matching success distinct. A missing check history cannot pass.
+- [x] [Select work](rox/src/work.rs) with `rox work`. Read archived portable verdicts or the selected functions from the same Rust check. Recompute local verdicts before use. Keep evidence of what is already proved beside the open questions, assumptions and reasons. Give a local job its source digest, promise and recorded build settings.
+- [x] [Compare two local runs](rox/src/compare.rs) with `rox compare`. Refuse mismatched recorded settings and return explicit promise changes for human review even if all prior proofs survive. Keep the portable mode for archived reports.
+- [x] [Connect the Rust extension](editors/vscode/continuous.ts) to local jobs, saved reports, Rat's Rust and Vox queries, comparisons, replay status and locked Rattle package checks. Recheck the active source hash before jumping to a local job. Archived reports stay detached from the workspace.
+
+**Observed on Intel macOS.** A fresh Rust check and a warm check agreed. Changing division by two to division by zero lost the function and its panic guarantee. Reverting restored both. A changed Rox binary was rejected. The Den report for `percent-encoding` 2.3.2 revision 2 gave 13 partial functions out of 25. The Box sample for `brattle_ferry` gave six unfinished functions and three proved questions. The [VS Code smoke test](editors/vscode/test/small/host.ts) used the built Rox executable and a stand-in Rat that timed out.
+
+**Real Rat replay.** The [disposable shelf test](rox/tests/replay.ts) ran Rat `ff19df5` against the `orleans_nat` 0.1.0 archive in Den `75b11d1`. Rox reported `no-observation → proved → unfinished → proved → withdrawn`. The timeout retained the previous conclusive result. The [Rust tests](rox/tests/continuous.rs) cover a failed check followed by a timeout and recovery. Public history was untouched.
+
+**Boundaries.** These local commands do not change Grotto's pinned core, update Den badges, schedule rechecks, publish packages or install the other language adapters. The job format is local to Rox. Grotto still needs to agree on the shared evidence and review formats. An archived function name alone cannot locate the source in a consumer.
+
 ## First changes in Rox
 
 These changes begin the first milestone. They are available from source and are outside the 0.2.1 release.
 
 | Change | Where to review | What remains to establish |
 | --- | --- | --- |
-| `rox compare BASE NOW` reads two `verdicts-1` files from the same tool. It compares proved functions and individual obligations, including those inside partial functions. Added assumptions can lose a proof. | [Comparison](rox/src/compare.rs), [CLI](rox/src/cli.rs), [integration test](rox/tests/all/verdicts.rs) | Run with real Rox, Vox, Box and archived Rat output. Check duplicate or ambiguous questions, renames, version changes and scope differences. |
+| `rox compare BASE NOW` reads two `verdicts-1` files from the same tool. It compares proved functions and individual obligations, including those inside partial functions. Added assumptions can lose a proof. | [Comparison](rox/src/compare.rs), [CLI](rox/src/cli.rs), [integration test](rox/tests/all/verdicts.rs) | Run with real Vox output and check renames and version changes across shelves. |
 | `rox check PATH --require-reviewed FILE` requires a nonempty set of approved caller-facing promises and flags missing, changed, gone or unchecked entries. `--approved` remains selective. | [Approvals](rox/src/approvals.rs), [tests](rox/tests/all/answers.rs) | Test a real editor export, deletion and recovery. A file argument limits the proof requirement while strict review covers the crate. Use the crate directory in CI. |
 | `rox check --json` adds verification details including prover, selected file, options, saved answers loaded and batches sent. `rox.fresh` requests a cache bypass in VS Code. | [Report](rox/src/report.rs), [cache](rox/src/memory.rs), [adapter](editors/vscode/adapter.ts), [tests](editors/vscode/test/adapter.test.ts) | Extend the fresh and warm checks to mixed runs on real projects. Counts include speculative work. They cannot date an individual proof. |
 | The Rust adapter treats unfamiliar statuses and incomplete panic evidence conservatively. A stopped CLI cannot supply a green result just by leaving JSON on stdout. | [Adapter](editors/vscode/adapter.ts) | Finish mixed-version and installed-extension checks. The analogous Box and Packages fixes belong in their own adapters. |

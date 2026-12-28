@@ -16,9 +16,12 @@ const HELP: &str = "Prove things about ordinary Rust, using Rattle and AnTT.
 rox setup            download Rattle, once, and have Docker unpack it
 rox check PATH       say which functions are safe, and which can panic
 rox verdicts PATH    say the same for other programs, as `verdicts-1`: a verdict for each function, what was asked of it, and why
-rox compare BASE NOW compare two verdicts-1 files from the same tool, and print rox-compare-1 JSON.
+rox compare BASE NOW compare two verdicts-1 files from the same tool or two Rox check reports, and print rox-compare-1 JSON.
                      Exit 0 if the proved claims were kept, 1 on loss, 2 for invalid inputs. This runs no prover.
 rox functions PATH   list the functions of a file, for an editor
+rox work REPORT      turn verdicts-1 or a Rox check report into a rox-work-1 list for review. Use - to read standard input
+rox status REPLAY INFO [--since UNIX_SECONDS]
+                     compare rat-replay-1 and rat-info-1. Exit 0 only for a matching successful recheck
 rox roxify NAME      copy a crate that your project uses into its folder `roxified`, changed so that Rattle can check more of it.
                      It builds the copy with Cargo, which runs build scripts
 
@@ -68,6 +71,7 @@ struct Options {
     name: String,
     path: Option<PathBuf>,
     baseline: Option<PathBuf>,
+    since: u64,
     approved: Option<PathBuf>,
     require_reviewed: Option<PathBuf>,
     minutes: Option<u32>,
@@ -83,10 +87,10 @@ impl Options {
             "check" => &["--build-scripts", "--ends", "--examples", "--fresh", "--json", "--listed", "--progress", "--visible"],
             "verdicts" => &["--build-scripts", "--ends", "--examples", "--fresh", "--progress", "--visible"],
             "functions" => &["--build-scripts", "--visible"],
-            "compare" => &[],
+            "compare" | "work" | "status" => &[],
             "setup" => &[],
             "roxify" => &["--build-scripts", "--fresh", "--repo", "--smaller"],
-            "" => return Err("Say `setup`, `check`, `verdicts`, `compare`, `functions` or `roxify`.".to_string()),
+            "" => return Err("Say `setup`, `check`, `verdicts`, `compare`, `work`, `status`, `functions` or `roxify`.".to_string()),
             other => return Err(format!("Rox has no command `{other}`.")),
         };
         let checks = ["check", "verdicts"].contains(&options.command.as_str());
@@ -111,9 +115,11 @@ impl Options {
                 options.budget = Some(minutes.ok_or("`--budget` needs a number of minutes from 1 to 6000.")?);
             } else if word == "--approved" && options.command == "check" {
                 options.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
-            } else if word.starts_with('-') || options.path.is_some() || options.command == "setup" {
+            } else if options.command == "status" && word == "--since" {
+                options.since = words.next().and_then(|v| v.parse().ok()).ok_or("Expected Unix seconds after --since.")?;
+            } else if (word.starts_with('-') && !(word == "-" && options.command == "work")) || options.path.is_some() || options.command == "setup" {
                 return Err(format!("Rox doesn't expect `{word}` there."));
-            } else if options.command == "compare" && options.baseline.is_none() {
+            } else if matches!(options.command.as_str(), "compare" | "status") && options.baseline.is_none() {
                 options.baseline = Some(word.into());
             } else if options.command == "roxify" && options.name.is_empty() {
                 options.name = word;
@@ -123,6 +129,8 @@ impl Options {
         }
         match options.command.as_str() {
             "compare" if options.path.is_none() => Err("Say `rox compare BASE NOW` with two verdicts-1 files.".to_string()),
+            "status" if options.path.is_none() => Err("Say `rox status REPLAY INFO`.".into()),
+            "work" if options.path.is_none() => Err("Say `rox work REPORT`.".into()),
             "roxify" if options.has("--repo") && options.path.is_none() => Err("Say which repository to copy, and where to.".to_string()),
             "roxify" if options.name.is_empty() => Err("Say which crate.".to_string()),
             "check" | "verdicts" | "functions" if options.path.is_none() => Err("Say which file or folder.".to_string()),
@@ -184,8 +192,21 @@ pub fn stop_with_us() -> Result<(), Unavailable> {
 }
 
 fn run(options: &Options) -> Result<u8, Unavailable> {
+    if options.command == "work" {
+        let path = options.path.as_ref().unwrap();
+        let data = if path.as_os_str() == "-" { std::io::read_to_string(std::io::stdin()) } else { std::fs::read_to_string(path) }.map_err(crate::at(path))?;
+        say(crate::work::work(&data).map_err(Unavailable)?);
+        return Ok(0);
+    }
     if let (Some(base), Some(now)) = (&options.baseline, &options.path) {
         let read = |path: &PathBuf| std::fs::read_to_string(path).map_err(crate::at(path));
+        if options.command == "status" {
+            let parse = |path: &PathBuf| serde_json::from_str(&read(path)?).map_err(|e| Unavailable(e.to_string()));
+            let result = crate::status::status(&parse(base)?, &parse(now)?, options.since).map_err(Unavailable)?;
+            let passed = result["status"] == "proved";
+            say(result);
+            return Ok(u8::from(!passed));
+        }
         let compared = crate::compare::compare(&read(base)?, &read(now)?).map_err(Unavailable)?;
         say(serde_json::to_string_pretty(&compared).map_err(|e| Unavailable(e.to_string()))?);
         return Ok(u8::from(!compared.passed));
@@ -293,7 +314,16 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
             return Err(Unavailable(why));
         }
     } else if options.has("--json") {
-        say(serde_json::to_string_pretty(&report).map_err(|error| Unavailable(error.to_string()))?);
+        // One run supplies both the editor snapshot and the portable questions.
+        let mut output = serde_json::to_value(&report).map_err(|e| Unavailable(e.to_string()))?;
+        match verdicts::listed(&of.unit, &of.from_home(""), &shown, &report) {
+            Ok(list) => {
+                output["verdicts_folder"] = json!(of.from_home(""));
+                output["verdicts"] = json!(list);
+            }
+            Err(why) => output["verdicts_error"] = json!(why),
+        }
+        say(serde_json::to_string_pretty(&output).map_err(|e| Unavailable(e.to_string()))?);
     } else {
         if is_other {
             say(format!("{}, as {} uses it", of.name, path.display()));

@@ -21,6 +21,17 @@ pub struct Comparison {
     pub lost: usize,
     pub gained: usize,
     pub changes: Vec<Change>,
+    /// Portable reports omit the text of caller-facing promises.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<Vec<PromiseChange>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PromiseChange {
+    pub file: String,
+    pub function: String,
+    pub before: Option<serde_json::Value>,
+    pub after: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -38,13 +49,18 @@ pub struct Change {
 type Key<'a> = (&'a str, &'a str, Option<&'a str>);
 type Entries<'a> = BTreeMap<Key<'a>, (Verdict, &'a [String])>;
 
-fn entries(report: &Verdicts) -> Result<Entries<'_>, String> {
+pub(crate) fn entries(report: &Verdicts) -> Result<Entries<'_>, String> {
     let mut entries = Entries::new();
     for f in &report.functions {
         let key = |claim| (f.file.as_str(), f.function.as_str(), claim);
-        entries.insert(key(None), (f.verdict, &f.given));
+        if f.file.trim().is_empty() || f.function.trim().is_empty() || entries.insert(key(None), (f.verdict, &f.given)).is_some() {
+            return Err("Missing or ambiguous function identity".into());
+        }
+        if report.tool == "box" && f.verdict == Verdict::Proved {
+            return Err("Blood site checks cannot prove a whole function".into());
+        }
         for asked in &f.asked {
-            if entries.insert(key(Some(&asked.text)), (asked.verdict, &f.given)).is_some() {
+            if asked.text.trim().is_empty() || entries.insert(key(Some(&asked.text)), (asked.verdict, &f.given)).is_some() {
                 return Err(format!("{} {} asks {:?} twice.", f.file, f.function, asked.text));
             }
         }
@@ -52,11 +68,62 @@ fn entries(report: &Verdicts) -> Result<Entries<'_>, String> {
     Ok(entries)
 }
 
+fn promises(check: &serde_json::Value, report: &Verdicts) -> BTreeMap<(String, String), serde_json::Value> {
+    report
+        .functions
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let promise = &check["functions"][i]["promise"];
+            (!promise.is_null()).then(|| ((f.file.clone(), f.function.clone()), promise.clone()))
+        })
+        .collect()
+}
+
 /// A new assumption can invalidate an earlier proof even when both verdicts say proved.
 /// Dropping assumptions is allowed. New proofs never offset losses elsewhere.
 pub fn compare(before: &str, after: &str) -> Result<Comparison, String> {
-    let before = Verdicts::read(before).map_err(|why| format!("Baseline: {why}"))?;
-    let after = Verdicts::read(after).map_err(|why| format!("Current report: {why}"))?;
+    let (before, left) = crate::work::read(before).map_err(|why| format!("Baseline: {why}"))?;
+    let (after, right) = crate::work::read(after).map_err(|why| format!("Current report: {why}"))?;
+    let review = match (left, right) {
+        (Some(a), Some(b)) => {
+            for field in ["target", "features", "program", "uses", "verdicts_folder"] {
+                if a[field].is_null() || a[field] != b[field] {
+                    return Err(format!("Different or missing Rust check field: {field}"));
+                }
+            }
+            for field in ["cfgs", "generated", "workspace"] {
+                if a.get(field) != b.get(field) {
+                    return Err(format!("Different Rust check field: {field}"));
+                }
+            }
+            let earlier = promises(&a, &before);
+            let later = promises(&b, &after);
+            let (a, b) = (&a["verification"], &b["verification"]);
+            for field in ["rattle", "prover_sha256", "ends", "examples", "build_scripts"] {
+                if a[field].is_null() || a[field] != b[field] {
+                    return Err(format!("Different or missing verification field: {field}"));
+                }
+            }
+            if a.get("selected_file") != b.get("selected_file") {
+                return Err("Different file selections".into());
+            }
+            let keys: BTreeSet<_> = earlier.keys().chain(later.keys()).collect();
+            Some(
+                keys.into_iter()
+                    .filter(|key| earlier.get(*key) != later.get(*key))
+                    .map(|key| PromiseChange {
+                        file: key.0.clone(),
+                        function: key.1.clone(),
+                        before: earlier.get(key).cloned(),
+                        after: later.get(key).cloned(),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        (None, None) => None,
+        _ => return Err("Compare two check reports or two portable reports".into()),
+    };
     if before.tool != after.tool {
         return Err(format!("Different tools: {} and {}.", before.tool, after.tool));
     }
@@ -101,7 +168,8 @@ pub fn compare(before: &str, after: &str) -> Result<Comparison, String> {
         tool: before.tool,
         before_unit: before.unit,
         after_unit: after.unit,
-        passed: lost == 0,
+        passed: lost == 0 && review.as_ref().is_none_or(Vec::is_empty),
+        review,
         proved_before,
         proved_after,
         lost,
@@ -193,8 +261,9 @@ mod tests {
     #[test]
     fn reports_of_one_tool_may_change_order_lines_and_unit_labels() {
         for tool in ["rox", "vox", "box"] {
-            let before = function("proved", &["a", "b"], &[("ends", "proved"), ("safe", "proved")]);
-            let mut after = function("proved", &["b", "a"], &[("safe", "proved"), ("ends", "proved")]);
+            let outcome = if tool == "box" { "partial" } else { "proved" };
+            let before = function(outcome, &["a", "b"], &[("ends", "proved"), ("safe", "proved")]);
+            let mut after = function(outcome, &["b", "a"], &[("safe", "proved"), ("ends", "proved")]);
             after["line"] = json!(47);
             let report = |unit: &str, f| json!({"tool":tool, "format":"verdicts-1", "unit":unit, "functions":[f]}).to_string();
             let result = compare(&report("lib 1", before), &report("lib 2", after)).unwrap();

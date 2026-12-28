@@ -32,5 +32,24 @@ export async function run() {
   const link = (id: string) => until(async () => (await links()).find(l => l.command?.arguments?.[2] === id)?.command, 'no link for ' + id)
   for (const id of ['half', 'twice']) assert.equal((await link(id)).command, 'rox.verifyFunction')
   assert.match(await execute('rox.openExample'), /tank\.rs$/)
+  const commands = await vscode.commands.getCommands()
+  for (const name of ['reviewCurrent', 'reviewReport', 'reviewRelease', 'verifyRattle', 'compareReports', 'checkReplay'])
+    assert.ok(commands.includes('rox.' + name), 'missing command ' + name)
+  if (process.platform !== 'win32') {
+    const rat = path.join(folder, 'fake rat')
+    const report = {format: 'rat-prove-1', packages: [{name: 'demo', version: '1.0.0', result: 'unfinished', proved: false, cached: false}]}
+    await fs.writeFile(rat, '#!/bin/sh\n[ "$*" = "prove --locked --json --fresh" ] && [ -f rat.toml ] || exit 3\necho \'' + JSON.stringify(report) + '\'\nexit 2\n', {mode: 0o700})
+    await fs.writeFile(path.join(folder, 'rat.toml'), '')
+    const rt = path.join(folder, 'demo.rt')
+    await fs.writeFile(rt, '')
+    const config = vscode.workspace.getConfiguration('rox')
+    await config.update('ratExecutable', rat, vscode.ConfigurationTarget.Global)
+    await config.update('fresh', true, vscode.ConfigurationTarget.Global)
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(rt))
+    await execute('rox.verifyRattle')
+    const shown = JSON.parse(vscode.window.activeTextEditor!.document.getText())
+    assert.equal(shown.exit, 2)
+    assert.deepEqual(shown.report, report)
+  }
   await fs.writeFile(path.join(folder, 'success'), '')
 }

@@ -14,7 +14,16 @@
     "tool"
   ],
   "offers": ["verifyFile", "checkSetup", "openExample"],
+  "commands": [
+    {"command":"rox.reviewCurrent","title":"Review Open Claims from the Last Rust Check","category":"Rox"},
+    {"command":"rox.compareReports","title":"Compare Saved Verdicts…","category":"Rox"},
+    {"command":"rox.checkReplay","title":"Check Replay against Saved Den History…","category":"Rox"},
+    {"command":"rox.reviewReport","title":"Review Open Claims from a Report…","category":"Rox"},
+    {"command":"rox.reviewRelease","title":"Review Open Claims from the Den…","category":"Rox"},
+    {"command":"rox.verifyRattle","title":"Verify Saved Rattle Package","category":"Rox","enablement":"resourceExtname == .rt && isWorkspaceTrusted"}
+  ],
   "settings": {
+    "rox.ratExecutable": {"type":"string","scope":"machine","default":"","description":"Absolute path to Rat. Leave empty to use PATH."},
     "rox.fresh": {
       "type": "boolean",
       "default": false,

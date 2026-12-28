@@ -36,10 +36,12 @@ pub mod rules;
 pub mod scripts;
 pub mod setup;
 pub mod source;
+pub mod status;
 pub mod through;
 pub mod trial;
 pub mod verdicts;
 pub mod without;
+pub mod work;
 pub mod written;
 
 /// Why a check couldn't run, so that nothing is known.

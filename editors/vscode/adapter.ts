@@ -1,3 +1,4 @@
+import {continuous, reports} from './continuous.ts'
 // What the shared editor needs to know about Rust and Rox.
 import os from 'node:os'
 import path from 'node:path'
@@ -191,7 +192,9 @@ function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'> & Parti
       {label: 'Stack and memory', icon: 'eye-closed', detail: 'Not covered'},
       ...(report.functions.some(f => f.ends !== 'not asked') ? [] : [{label: 'Endless loops', icon: 'eye-closed', detail: 'Covered when rox.ends is on'}]),
       {label: 'Rattle is a research preview', icon: 'info', detail: 'It has known holes'}]}]
-  return {functions, problems, rows}
+  const result = {functions, problems, rows}
+  reports.set(result, report)
+  return result
 }
 
 // A person reads the signature, the rules and the types that they lead to.
@@ -219,5 +222,6 @@ async function setup({options, signal, progress}: {options: Options, signal: Abo
 }
 
 export const adapter = {
+  commands: tools => continuous(tools, tool),
   id: 'rox', name: 'Rox', extension: '.rs', example: 'example/tank.rs', outline, capture, check, read, rule, setup, dispose: () => old.clear(),
 } satisfies Adapter<Outline, Report, Judged>

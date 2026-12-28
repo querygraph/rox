@@ -4,6 +4,8 @@ Build Rox as a practical version of Rust with proofs from Rattle.
 
 **Practical** means that you keep writing Rust in your own `.rs` files, with your own editor and `rustc`. Rox tells you something useful before you write a single rule, and asks for a rule only when it can say what the rule buys.
 
+Continuous proving should let a person and an agent inspect the same open question, preserve earlier proofs and bring changes to caller promises back to a person. [The roadmap](ROADMAP.md) tracks the source implementation and the remaining language integrations.
+
 ## What we hold to
 
 - **Claim only what a passing build proved.** A function is "never panics" only if one Rattle build proved it along with everything it calls. Anything else is "may panic" or "not confirmed".

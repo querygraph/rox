@@ -104,6 +104,40 @@ A file is named from the folder of its package, as in `src/lib.rs`. A function t
 
 Both commands end with status 0 only if every function is proved, with 2 if there is no answer, and with 1 otherwise.
 
+## Continuous proving from source
+
+Use a source build for these commands. They are outside the 0.2.1 release. The [editor commands](editors/vscode/README.md#review-and-replay-in-a-source-build) use the same readers.
+
+Keep a separately reviewed baseline outside the candidate checkout. A check with open questions can still provide a report. Preserve its exit code for your proof policy.
+
+```sh
+result=0
+rox check . --fresh --json > candidate.json || result=$?
+case "$result" in
+  0|1) rox work candidate.json > jobs.json || exit 2 ;;
+  *) exit "$result" ;;
+esac
+rox compare "$BASELINE" candidate.json
+```
+
+- **Select work.** `rox work` reads one saved report or `-` for standard input. Each `rox-work-1` item carries the questions to preserve, open questions, assumptions, waits and reasons. The digest identifies the exact input bytes. Local checks also provide source hashes, promises and verification settings. Keep these private for local projects. The list can be empty even if a tool saw no functions.
+- **Review a change.** Paired `rox-check-1` reports include the selected functions as `verdicts-1` when their paths are portable. Rox regenerates those verdicts before using them. It checks the recorded tool, target, features, dependencies, generated files, workspace and options for agreement. Source edits are expected. The `review` array lists changed, added and removed explicit promises. Exit 1 means lost proof or review needed, 2 means unusable comparison. Exit 0 allows pre-existing open work. Run `rox check . --fresh --require-reviewed rox-approvals.json --json` separately for full proof and approval coverage.
+- **Review a dependency.** Save `rat info rox:percent-encoding@2.3.2 --functions --json` and pass the result to `rox work`. Two portable reports from one tool can also be compared. This compares exact names and questions only. The caller must establish build comparability and approval separately. Box site checks cannot establish a whole Blood function.
+
+For a Rattle library, use a Rat build that supports replay receipts and recheck input hashes. Supply a trusted shelf, package, version and minimum observation time in Unix seconds.
+
+```sh
+rat den replay "$SHELF" "$NAME" "$VERSION" --json > replay.json || exit $?
+rat info "$NAME" --json > history.json || exit $?
+rox status replay.json history.json --since "$MIN_TIME"
+```
+
+`rox-status-1` separates admission, the latest attempt, the last conclusive answer and the last success matching the replay. Exit 0 requires an unwithdrawn release, a fresh uncached library replay and matching latest success. The optional cutoff applies to replay start and latest observation. An unfinished attempt leaves the previous failure visible. A missing observation, unrecorded inputs, extra axioms, unproved modules or a different revision cannot pass. Exit 1 means the evidence does not meet that policy. Exit 2 signals unusable input.
+
+These offline readers trust their input files. They cannot authenticate a shelf, detect a rolled-back history, reconstruct missing Cargo configuration, establish equivalence of rewritten rules or certify a consumer, its tests or its executable.
+
+To exercise the local history reader with real proofs, run `node rox/tests/replay.ts ROX RAT DEN` with paths to both binaries and a Den checkout containing `orleans_nat` 0.1.0. This opt-in test needs Docker and Rat’s Rattle library. It copies the index and archive into a temporary shelf, rechecks with normal and one-second timeouts, and withdraws only the temporary release. It expects a one-second proof to time out.
+
 ## Setup
 
 You need Docker and a Rust toolchain. Install Rox, and then run `rox setup` once:
