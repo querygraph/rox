@@ -5,6 +5,7 @@ use grotto_verdicts::{Function, Verdict, Verdicts};
 use serde_json::{Value, json};
 
 const LAYER: &str = "sha256:3dd03629a8f8903a0cfb1ab12579dc3ad9ed61d02e6adc1a16690d1c9fa6e80f";
+const SAFETY: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate";
 const KERNELS: [&str; 2] =
     ["61008ed2c260628a2a73fdce1643d9cdcaeb02d94f9e0acd66c128da80c577f8", "388fc89b22a125f72d275cb5bb737d1a2d8ff206ea02c2fe69ac8119aa8a3be7"];
 
@@ -36,6 +37,9 @@ fn antt(detail: &Value, f: &Function) -> bool {
     }
     let claims = &detail["claims"];
     let answers = f.asked.iter().map(|q| q.verdict).collect::<Vec<_>>();
+    if !answers.is_empty() && (f.given.is_empty() || f.asked[0].text != SAFETY) {
+        return false;
+    }
     let combined = if answers.contains(&Refuted) {
         Refuted
     } else if answers.iter().all(|a| *a == Unknown) {
@@ -56,13 +60,17 @@ fn antt(detail: &Value, f: &Function) -> bool {
         return false;
     }
     let name = f.function.rsplit('.').next().unwrap_or_default();
+    let exact = format!("result agrees with Spec.{name} (AnTT SHA-256 ");
+    if embedded && !f.asked.last().is_some_and(|q| q.text.starts_with(&exact)) {
+        return false;
+    }
     let mut seen = std::collections::BTreeSet::new();
     rows.iter().zip(&f.asked).enumerate().all(|(index, (row, q))| {
         let kind = if index == 0 {
             "safe"
-        } else if q.text.starts_with("returns and satisfies ") {
+        } else if index == 1 && q.text.starts_with("returns and satisfies ensures ") {
             "post"
-        } else if q.text.starts_with("result agrees with Spec.") {
+        } else if !embedded && index + 1 == answers.len() && q.text.starts_with(&exact) {
             "exact"
         } else {
             return false;
@@ -117,6 +125,7 @@ pub(crate) fn read(c: &Value) -> Result<Verdicts, String> {
         Some("box-check-1") if report.tool == "box" => length == Some(count) && report.functions.iter().enumerate().all(|(i, f)| sites(&c["functions"][i], f)),
         Some("box-antt-1") if report.tool == "box-antt" => {
             c["version"] == "0.1.0"
+                && c["selection"] == "named Blood definitions"
                 && blood["version"].as_str().is_some_and(|v| v.split_ascii_whitespace().take(2).eq(["blood", "0.0.25"]))
                 && ["compiler_sha256", "head", "bindings", "roots"].iter().all(|k| hash(&blood[k]))
                 && c["checker"] == json!({"kernels":["new","proved"],"image_layer":LAYER,"binaries":KERNELS})

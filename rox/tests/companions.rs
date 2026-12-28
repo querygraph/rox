@@ -73,7 +73,7 @@ fn full_box_proofs_require_named_terms_for_every_positive_answer() {
         "type":format!("boxproof.Goals.Goal_{kind}_pair"),"verdict":"proved"})
         })
         .into();
-    let check = json!({"format":"box-antt-1","version":"0.1.0","sources":{"words.blood":digest,"package.blood":digest},
+    let check = json!({"format":"box-antt-1","version":"0.1.0","selection":"named Blood definitions","sources":{"words.blood":digest,"package.blood":digest},
         "definitions":{"words.pair":{"binding":digest,"project":"words.pair","claims":claims}},
         "blood":{"version":"blood 0.0.25","head":digest,"bindings":digest,"roots":digest,"compiler_sha256":digest},
         "checker":{"kernels":["new","proved"],"image_layer":"sha256:3dd03629a8f8903a0cfb1ab12579dc3ad9ed61d02e6adc1a16690d1c9fa6e80f",
@@ -81,7 +81,15 @@ fn full_box_proofs_require_named_terms_for_every_positive_answer() {
         "verdicts":verdicts});
     let text = check.to_string();
     assert!(compare(&text, &text).unwrap().passed);
-    for key in ["/definitions/words.pair/claims/1/theorem", "/definitions/words.pair/claims/0/type", "/checker/kernels/1", "/blood/version"] {
+    for key in [
+        "/definitions/words.pair/claims/1/theorem",
+        "/definitions/words.pair/claims/0/type",
+        "/checker/kernels/1",
+        "/blood/version",
+        "/selection",
+        "/verdicts/functions/0/asked/0/text",
+        "/verdicts/functions/0/asked/1/text",
+    ] {
         let mut bad = check.clone();
         *bad.pointer_mut(key).unwrap() = json!("stale");
         assert!(work(&bad.to_string()).is_err());
