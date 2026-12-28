@@ -4,9 +4,10 @@
 to open a mixed project in Rox, state a property in the language of the code,
 see what was checked and replay the proof after an edit.
 
-This is a design proposal. The combined editor preview and the Blood–C++
-bridge already work. The unified command line, project graph and repository
-consolidation below are proposed next steps.
+**Unification comes first.** Pause new language coverage in Vox, Rox, Box
+and Lox until the joint workflow below passes. The combined editor preview
+and Blood–C++ bridge already work. The shared execution interface and
+project commands below are the next milestone.
 
 ## Today
 
@@ -24,31 +25,37 @@ the generated proof terms. The translation from source to model remains a
 trust assumption. A theorem about a selected function does not establish
 the correctness of the compiler, the executable or the entire application.
 
-## Share the work around a proof
+## Where Rox ends and Rat begins
 
-Grotto assembles the combined `querygraph.rox` extension from language
-adapters. The portable `verdicts-1` format lets Rox present work and compare
-results. Keep the native reports for the exact statements, build identities,
-assumptions and evidence each checker knows how to validate.
+**Rat operates continuous proving. Rox owns the developer experience and
+the shared meaning of proof results.** Each language engine defines how its
+source becomes a mathematical statement. The designated checker determines
+whether the evidence establishes that statement.
 
-Move the following responsibilities into the shared platform as their
-interfaces stabilize.
+| Decision | Rox | Rat |
+| --- | --- | --- |
+| What should we check? | Select the project, definitions, claims and review policy. Capture unsaved editor changes. | Resolve the exact source snapshot, dependencies, targets and tool versions. |
+| What must run? | Request a check, a fresh proof or a replay from the CLI or editor. | Build the graph, schedule workers, run engines and checkers, cancel superseded jobs and manage caches. |
+| What did we learn? | Interpret the evidence per claim. Show scope, assumptions, counterexamples, coverage and changes since review. | Return the requested and completed work, native reports, diagnostics, proof artifacts and whether evidence was reused or freshly checked. |
+| Is this still current? | Match the result to the current buffer and claim. Withdraw stale diagnostics and flag changed assumptions. | Recompute input identities, invalidate affected work and verify replay against the pinned inputs. |
+| Who can accept it? | Record human approval separately and apply project review policy. | Manage build and proof provenance, signed packages, scripts and retrieval through the Den. |
 
-- Discover projects, dispatch commands and snapshot source files, unsaved
-  buffers, local dependencies and companion specifications.
-- Run proof tools, record versions, cache by the actual inputs and
-  distinguish reused evidence from fresh replay.
-- Present diagnostics, examples, counterexamples and proof coverage in one
-  editor. Track human approval separately from mathematical proof.
-- Compare the same claims across changes. Report removed obligations,
-  changed assumptions, unsupported constructs and stale inputs explicitly.
-- Package the adapters, verify the programs shipped with them and exercise
-  installation, editing, replay and repair on each supported platform.
+### One request, one record of the run
 
-Keep compiler integration, typed representations, language semantics, proof
-generation and standard library models with each engine. An unsigned shift,
-an array access and a callback can have different obligations in different
-languages. A shared status must preserve those differences.
+Rox sends Rat a project, selected claims, source overrides and the requested
+operation. Rat returns a versioned record that binds the inputs, engine and
+checker identities to each native result. A headless run and an editor run
+on the same snapshot must agree. Rat owns this execution interface. Rox
+owns the rules for projecting results into `verdicts-1`, reviewing them with
+`rox work` and comparing them with `rox compare`. Grotto supplies the shared
+format and assembles the combined `querygraph.rox` extension.
+
+The engine must state the exact proposition, assumptions and source mapping.
+Rox can label a claim proved only with matching evidence for that claim.
+It cannot infer a function contract from a count of safe operations, infer
+equivalence from two independent proofs, or promote an approval to a proof.
+Rat must distinguish a successful process exit, a cache hit and a fresh
+checker verdict. A missing obligation or checker result stays visible.
 
 ## Prove agreement across languages
 
@@ -91,8 +98,8 @@ reader move from a count to the exact source, property, tool and proof.
 
 **Rat on Morro Bay coordinates UniRox.** Rat keeps one list of owners,
 dependencies, pinned revisions and test results. Rox owns the integration
-branch and reviews changes to the shared interface. Each language team owns
-the meaning of its claims and the evidence needed to replay them.
+branch. Rat and Rox jointly review the request and result examples before
+the four engines implement them.
 
 Start with one mixed project. From a clean checkout a contributor should be
 able to run `rox check .` on the [Blood and C++ example](https://github.com/querygraph/rox/tree/lox/rox-interop/box-antt/examples),
@@ -102,24 +109,24 @@ with `--lox` and the combined editor.
 
 ### 1. Agree on the inputs and results
 
-Rox and Box should check in the smallest project description that names
+Rat, Rox and Box should check in the smallest project description that names
 the Blood entry point, C++ source and symbol, companion specification and
 proof. Cross-language claims must be explicit. A shared function name
 alone gives no reason to expect two implementations to agree.
 
-Rox should record the engine, claim, source locations, input digests, target,
-tool versions and native report for each result. Reuse `verdicts-1`,
-`rox work` and `rox compare` for review. Keep the native proof artifacts
-for replay. Show a missing tool or an unsupported body as a gap in coverage.
+Check in a passing run, a changed result and a stale replay as test inputs.
+Rat validates execution and provenance. Rox tests the visible claims against
+those same records. Show a missing tool or unsupported body as a coverage gap.
 
 ### 2. Work in parallel
 
 | Owner | First change | Acceptance test |
 | --- | --- | --- |
-| Rox | Dispatch the project from the CLI and editor. Keep the existing Rust path through Rattle. | The same saved inputs select the same claims in both interfaces. A Rust-only crate still passes its existing tests. |
-| Box | Own the mixed example, the correspondence between word types and the equality theorem. Invoke Lox once per selected C++ model. | Report Blood compiler checks, safety, the postcondition and equality separately. Changing only C++ can break equality while the Blood claims stay proved. |
+| Rat | Build and run the mixed project headlessly, including Lox extraction, Box proofs and kernel replay. | An unchanged run can reuse evidence. A changed header invalidates dependent work. Missing evidence fails replay. |
+| Rox | Send the same requests from CLI and editor. Define the common claim and review rules. Supply the Rust case through Rattle. | Both interfaces select the same claims and explain the same changes. A Rust-only crate still passes its existing tests. |
+| Box | Own the mixed example, the correspondence between word types and the equality theorem. Consume the model produced by Lox. | Report Blood compiler checks, safety, the postcondition and equality separately. Changing only C++ can break equality while the Blood claims stay proved. |
 | Lox | Supply the C++ model and the exact inputs used to extract it, including headers, flags, target and FTLC version. | A header-only change invalidates replay. An unsaved edit is checked without changing the file on disk. |
-| Vox | Supply a small OxCaml example, its native proof and a failing edit. Exercise the same result interface while continuing OxCaml coverage work. | Rox can show the claim, locate it in the source, replay it and report the failing edit without losing OxCaml-specific assumptions. |
+| Vox | Supply a small existing OxCaml example, its native proof and a failing edit. | Rox can locate the claim, request replay and report the failing edit without losing OxCaml-specific assumptions. |
 | Grotto and Rox editor maintainers | Assemble the pinned adapters and tools from a clean checkout. | Install into an empty profile, verify, edit, replay, repair and reopen on each supported platform. |
 | Rats and Rat/Den maintainers | Factor out repeated pure decisions as Rattle-checked Rust. Supply shared scripts through the Den with dialect `rats`. | Reject omitted or duplicate claims and stale inputs. Test a pinned script with both complete and incomplete results. |
 
@@ -137,9 +144,11 @@ the owners. Rox runs the same cases in CI and records the first failing step.
 4. Restore all inputs, replay successfully and compare with the baseline.
    Run one Rust and one OxCaml example through the same workflow.
 
-Once these checks pass, use the recorded dependencies to rerun only affected
-claims and report project coverage. Then consider moving Lox into Rox.
-Schedule that move independently of new C++ and OxCaml language support.
+Resume language expansion when all four engines pass through Rat and Rox
+from a clean checkout, the mixed example passes the edit and repair cycle,
+and CLI and editor agree on coverage and proof status. Rat records the
+tested revisions and Rox records the expected user-visible results.
+Repository moves can follow separately.
 
 ## Repositories and migration
 
