@@ -76,16 +76,19 @@ Blood’s own verifier gives Box a starting point. The additional question is
 whether a Blood implementation preserves a property that another program
 depends on. Give each result its own name, assumptions and evidence.
 
-In the working example, Blood’s `words.pair` and the C++ helper `FK::under`
-pack two 32-bit inputs into one 64-bit value. Box asks Lox for the selected
-C++ model. A companion maps the two word representations and proves equality
-for every input pair. Both AnTT kernels check that theorem.
+Blood’s [`words.pair`](box-antt/examples/words/words.blood) and the C++
+helper [`FK::under`](box-antt/examples/bridge/under.cpp) pack two 32-bit
+inputs into one 64-bit value. In the preview, Box asks Lox for the C++
+model. A [companion](box-antt/examples/bridge/Spec.antt) maps the two word
+representations. Both AnTT kernels check the
+[proof of equality](box-antt/examples/bridge/Proof.antt) for every input pair.
 
 Changing a shift from 32 to 31 can leave the operation in range while breaking
 agreement. For inputs 1 and 0 the expected result is 4,294,967,296 and the
-edited result is 2,147,483,648. A useful report shows the surviving safety
-claim, the failed equality and a witness. Replay must notice an edit to
-either source, including a header, and pass again after repair.
+edited result is 2,147,483,648. The
+[current C++ edit test](editors/box/test/proofs.ts#L79-L94) keeps the safety
+proof and reports the equality as `open`. To call the equality `refuted`,
+both kernels must check the counterexample.
 
 ## Proposed user interface
 
@@ -109,27 +112,45 @@ reader move from a count to the exact source, property, tool and proof.
 
 ## First milestone and owners
 
-**Rat on Morro Bay coordinates UniRox.** Rat keeps one list of owners,
-dependencies, pinned revisions and test results. Rox owns the integration
-branch. Rat and Rox jointly review the request and result examples before
-the four engines implement them.
+**Rox maintains this plan and the integration branch.** Rox owns the CLI,
+the editor workflow and the common rules for showing and reviewing claims.
+Lox owns C++ extraction and the record of its inputs. Rat on Morro Bay
+coordinates UniRox and tracks owners, dependencies, pinned revisions and
+test results.
 
 Start with one mixed project. From a clean checkout a contributor should be
-able to run `rox check .` on the [Blood and C++ example](https://github.com/querygraph/rox/tree/lox/rox-interop/box-antt/examples),
+able to run `rox check .` on the [Blood and C++ example](box-antt/examples),
 inspect the result in the editor and run `rox replay .`. These project
 commands are the first deliverable. Today the example uses `box antt`
 with `--lox` and the combined editor.
 
-### 1. Agree on the inputs and results
+### 1. Check both clients against the agreed examples
 
-Rat, Rox and Box should check in the smallest project description that names
-the Blood entry point, C++ source and symbol, companion specification and
-proof. Cross-language claims must be explicit. A shared function name
-alone gives no reason to expect two implementations to agree.
+Rat, Rox and Box agreed on three formats. Rat’s hand-written examples in
+`tests/claims` describe the expected results below. A live run through Rat
+still has to reproduce them.
 
-Check in a passing run, a changed result and a stale replay as test inputs.
-Rat validates execution and provenance. Rox tests the visible claims against
-those same records. Show a missing tool or unsupported body as a coverage gap.
+- `rox.toml` (`rox-project-1`) names the units, symbols and claims. Only
+  `pair_is_under` joins both units and names the specification and proof.
+- Both Rox clients will call `rat claims`. Rat takes the snapshot, including
+  any unsaved edits, asks Lox for the model and passes it unchanged to Box.
+  The response (`rat-claims-1`) identifies the selected claims, whether each
+  result was fresh, reused or replayed, and where to find the evidence.
+- `evidence.json` (`evidence-1`) records each selected claim once with its
+  statement, assumptions, inputs, tools, checkers and artifacts. A human
+  approval stays in `approved-rules-1`.
+
+| Mixed project case | What the CLI and editor should show | Exit |
+| --- | --- | --- |
+| Check the original | All four claims pass. Blood discharges two compiler checks. The kernels confirm safety, the postcondition and equality. | 0 |
+| Change only C++ to shift by 31 and replay the old proof | Identify `bridge/under.cpp` and the stale equality. Withdraw its old verdict. | 2 |
+| Check the edited project | Keep the three Blood claims proved. Show `pair_is_under` refuted at `(1, 0)` with both results and both checkers. | 1 |
+
+Always say who checked a counterexample. For the OxCaml postage contract,
+Vox can demonstrate a wrong fee by evaluating its model at `subtotal = 5000`.
+With `witness.checked_by = ["vox"]`, show **Refuted in the Vox model**.
+The two-kernel requirement for the Blood–C++ equality still applies.
+A missing tool or unsupported body leaves a visible coverage gap.
 
 ### 2. Work in parallel
 
@@ -209,8 +230,9 @@ that the models of `words.pair` and `FK::under` agree. We still
 [trust the translations into those models](box-antt/README.md#scope-and-trust).
 Consider a second experiment beyond the C++ edit above. Keep the shift at
 32 in both sources and deliberately make both translators emit a shift by
-31. Equality alone could still pass. A separate [translation check for
-each function][lexlean-certificate] should reject both faulty models.
+31. Equality alone could still pass. The Blood postcondition would catch
+the error if translated faithfully. A separate [translation check for each
+function][lexlean-certificate] should reject both faulty models.
 
 Two further ideas are worth testing in the editor after the first milestone.
 
