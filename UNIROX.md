@@ -185,6 +185,54 @@ Start with shared reports, command dispatch and reproducible builds. Then
 share the project graph and replay rules. Move code only when the same
 positive and negative examples still pass from a fresh checkout.
 
+## Related Work
+
+### LexLean
+
+[LexLean][lexlean] starts with a document in a controlled language. It
+generates both readable LaTeX and a Lean 4 program from one typed
+representation. `lexlean verify` checks the generated modules, replays them
+with `leanchecker` from the same toolchain, audits the axioms each declaration
+uses and records the evidence.
+
+LexLean uses [translation validation][lexlean-validation] for functions
+selected for Rust generation. Its [`checkedSum` example][lexlean-sum] adds
+two `UInt32` values and returns `Option UInt32` to account for overflow.
+For each entry point Lean checks a chain of proofs relating the source
+definition to an intermediate program and then to the generated Rust syntax
+tree. The composed theorem covers representable inputs under LexLean’s Rust
+semantics. The text printer, export wrappers and `rustc` are outside the
+theorem. LexLean tests them separately by comparing results.
+
+UniRox starts with independently written programs. Both AnTT kernels check
+that the models of `words.pair` and `FK::under` agree. We still
+[trust the translations into those models](box-antt/README.md#scope-and-trust).
+Consider a second experiment beyond the C++ edit above. Keep the shift at
+32 in both sources and deliberately make both translators emit a shift by
+31. Equality alone could still pass. A separate [translation check for
+each function][lexlean-certificate] should reject both faulty models.
+
+Two further ideas are worth testing in the editor after the first milestone.
+
+- **What did the reviewer approve?** LexLean’s [statement ID][lexlean-id]
+  omits the proof and includes the declarations the statement refers to.
+  Today a definition behind a named type can change without changing
+  [Box’s review digest](box/README.md#review-a-change). Rox could ask for
+  review again when that definition changes, while letting Rat recheck a
+  proof-only edit without asking a human to approve the same claim twice.
+- **Did a suggested repair work?** LexLean tries an
+  [`unfold` edit][lexlean-repair] on a copy and offers it only if Lean
+  accepts it. The original run still fails. Rat could check an agent’s
+  proposed edit on a separate snapshot. Rox could show the diff and its
+  result alongside the original failure, leaving approval to the reviewer.
+
+[lexlean]: https://github.com/UOR-Foundation/lexlean/blob/b77bae8666b8d502a2df987f8e86f816d232dfa0/README.md#what-it-does
+[lexlean-sum]: https://github.com/UOR-Foundation/lexlean/blob/b77bae8666b8d502a2df987f8e86f816d232dfa0/examples/production/src/Main.lex.tex#L7-L15
+[lexlean-validation]: https://github.com/UOR-Foundation/lexlean/blob/b77bae8666b8d502a2df987f8e86f816d232dfa0/CONFORMANCE.md?plain=1#L408-L418
+[lexlean-certificate]: https://github.com/UOR-Foundation/lexlean/blob/b77bae8666b8d502a2df987f8e86f816d232dfa0/crates/lexlean/src/production/certificate.rs#L1-L20
+[lexlean-id]: https://github.com/UOR-Foundation/lexlean/blob/b77bae8666b8d502a2df987f8e86f816d232dfa0/crates/lexlean/src/artifact/declaration_id.rs#L176-L201
+[lexlean-repair]: https://github.com/UOR-Foundation/lexlean/blob/b77bae8666b8d502a2df987f8e86f816d232dfa0/crates/lexlean/src/verify/repair.rs#L1-L15
+
 ## How to contribute
 
 Pick a real function the engine cannot yet model or a property it cannot
