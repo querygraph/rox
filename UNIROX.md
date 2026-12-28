@@ -87,6 +87,60 @@ Project verification should identify the chosen engine for each definition
 and the owner of each cross-language claim. A project summary should let a
 reader move from a count to the exact source, property, tool and proof.
 
+## First milestone and owners
+
+**Rat on Morro Bay coordinates UniRox.** Rat keeps one list of owners,
+dependencies, pinned revisions and test results. Rox owns the integration
+branch and reviews changes to the shared interface. Each language team owns
+the meaning of its claims and the evidence needed to replay them.
+
+Start with one mixed project. From a clean checkout a contributor should be
+able to run `rox check .` on the [Blood and C++ example](https://github.com/querygraph/rox/tree/lox/rox-interop/box-antt/examples),
+inspect the result in the editor and run `rox replay .`. These project
+commands are the first deliverable. Today the example uses `box antt`
+with `--lox` and the combined editor.
+
+### 1. Agree on the inputs and results
+
+Rox and Box should check in the smallest project description that names
+the Blood entry point, C++ source and symbol, companion specification and
+proof. Cross-language claims must be explicit. A shared function name
+alone gives no reason to expect two implementations to agree.
+
+Rox should record the engine, claim, source locations, input digests, target,
+tool versions and native report for each result. Reuse `verdicts-1`,
+`rox work` and `rox compare` for review. Keep the native proof artifacts
+for replay. Show a missing tool or an unsupported body as a gap in coverage.
+
+### 2. Work in parallel
+
+| Owner | First change | Acceptance test |
+| --- | --- | --- |
+| Rox | Dispatch the project from the CLI and editor. Keep the existing Rust path through Rattle. | The same saved inputs select the same claims in both interfaces. A Rust-only crate still passes its existing tests. |
+| Box | Own the mixed example, the correspondence between word types and the equality theorem. Invoke Lox once per selected C++ model. | Report Blood compiler checks, safety, the postcondition and equality separately. Changing only C++ can break equality while the Blood claims stay proved. |
+| Lox | Supply the C++ model and the exact inputs used to extract it, including headers, flags, target and FTLC version. | A header-only change invalidates replay. An unsaved edit is checked without changing the file on disk. |
+| Vox | Supply a small OxCaml example, its native proof and a failing edit. Exercise the same result interface while continuing OxCaml coverage work. | Rox can show the claim, locate it in the source, replay it and report the failing edit without losing OxCaml-specific assumptions. |
+| Grotto and Rox editor maintainers | Assemble the pinned adapters and tools from a clean checkout. | Install into an empty profile, verify, edit, replay, repair and reopen on each supported platform. |
+| Rats and Rat/Den maintainers | Factor out repeated pure decisions as Rattle-checked Rust. Supply shared scripts through the Den with dialect `rats`. | Reject omitted or duplicate claims and stale inputs. Test a pinned script with both complete and incomplete results. |
+
+### 3. Run the joint test before moving repositories
+
+Rat schedules the shared workers and collects the following evidence from
+the owners. Rox runs the same cases in CI and records the first failing step.
+
+1. Prove and replay the original pair with both AnTT kernels. Record the
+   native reports, selected claims and tool revisions.
+2. Change only the C++ shift to 31. Reject the previous replay, recheck and
+   show the difference at `(1, 0)`. Keep the independent Blood results.
+3. Restore the C++ code. Repeat with an edit to Blood, a changed companion
+   and a missing proof artifact. Each must invalidate the affected evidence.
+4. Restore all inputs, replay successfully and compare with the baseline.
+   Run one Rust and one OxCaml example through the same workflow.
+
+Once these checks pass, use the recorded dependencies to rerun only affected
+claims and report project coverage. Then consider moving Lox into Rox.
+Schedule that move independently of new C++ and OxCaml language support.
+
 ## Repositories and migration
 
 - [Rox](https://github.com/querygraph/rox) owns the product, Rust integration
