@@ -57,6 +57,19 @@ equivalence from two independent proofs, or promote an approval to a proof.
 Rat must distinguish a successful process exit, a cache hit and a fresh
 checker verdict. A missing obligation or checker result stays visible.
 
+## Loxies in the Den
+
+A **loxie** is a versioned C++ source package prepared for verification
+with Lox and distribution through the Den. It can contain a header-only
+library or a project built from several translation units. The proposed
+name `lox:fmt` illustrates the Den namespace.
+
+The package carries its build recipe, dependencies, contracts and available
+proof evidence. Rat records the target, compiler and build inputs for each
+run. Rox shows which claims were proved, which remain open and which code
+was outside the check. Calling a package a loxie makes no claim about its
+proof coverage.
+
 ## Prove agreement across languages
 
 Blood’s own verifier gives Box a starting point. The additional question is
