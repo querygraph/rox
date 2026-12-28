@@ -61,7 +61,8 @@
       "function": "impls.Row.weight",
       "sentence": "Blood's prover reads no function inside an `impl`",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     },
     {
       "file": "impls.blood",
@@ -70,7 +71,11 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 0,
+        "remaining": 1
+      }
     }
   ],
   "approvals": []

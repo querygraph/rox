@@ -283,13 +283,18 @@ fn tests(blood: &dyn Blood) -> Result<Value, Stop> {
             }
             Err(silent) => return Err(Unavailable(silent.said(&words)).into()),
         };
-        let choices: Vec<Value> = answer["choices"].as_array().cloned().unwrap_or_default();
+        let malformed = || Unavailable(format!("Blood gave an incomplete or inconsistent {engine} test report."));
+        let choices = answer["choices"].as_array().ok_or_else(malformed)?;
         let mut counts = Map::new();
         for key in ["picked", "passed", "failed", "refused", "cached"] {
-            counts.insert(key.to_string(), answer.get(key).cloned().unwrap_or(json!(0)));
+            counts.insert(key.to_string(), json!(answer[key].as_u64().ok_or_else(malformed)?));
+        }
+        if answer["ok"] == true && (counts["failed"] != 0 || counts["refused"] != 0 || counts["passed"] != counts["picked"]) {
+            return Err(malformed().into());
         }
         let picked = truthy(&counts["picked"]);
-        counts.insert("cases".to_string(), json!(choices.iter().map(|choice| choice["observation"]["ran"].as_u64().unwrap_or(0)).sum::<u64>()));
+        let cases = choices.iter().try_fold(0u64, |sum, choice| sum.checked_add(choice["observation"]["ran"].as_u64().unwrap_or(0)));
+        counts.insert("cases".to_string(), json!(cases.ok_or_else(malformed)?));
         all.insert(engine.to_string(), Value::Object(counts));
         for (key, from) in [("compiler", "compiler_hash"), ("target", "target")] {
             let value = Some(&answer[from]).filter(|value| truthy(value)).or(all.get(key)).cloned().unwrap_or(Value::Null);

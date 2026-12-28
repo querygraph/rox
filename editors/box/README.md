@@ -1,5 +1,7 @@
 # Box for Blood
 
+In the shared Rox preview, open a trusted package folder and choose **Rox → Continuous Proving…** or the **Verify** link above a function. Run **Box → Check Setup** to check which compiler answered. See [the CLI walkthrough](../../box/README.md) for the example, strict review mode and agent commands.
+
 Box shows what Blood's compiler proved about each function of a package. It asks Blood and proves nothing by itself.
 
 Blood's compiler proves in advance that a check of arithmetic or of bounds can't fail, and then takes that check out of the program. Every other check stays, and stops the program when it fails. Click **Box: Verify** above a function, and Box says how many of the checks that Blood lists in it are proved. Each check that stays is marked at its line. **Box: Verify Every Function in This File** lists them all.

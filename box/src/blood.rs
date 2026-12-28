@@ -212,13 +212,25 @@ pub fn start(text: &str) -> String {
     stripped(text).chars().take(900).collect()
 }
 
-/// An answer as JSON, with the status and what Blood wrote beside the answer. An answer that is no JSON object counts as one
-/// that isn't ok, with what Blood wrote as its message.
+/// A complete JSON answer and the status of the process that wrote it. A stopped compiler can leave a whole document
+/// on stdout. Treat that as no observation, even when it looks like a passing test or a refusal of the package.
 pub fn told(blood: &dyn Blood, words: &[&str], limit: u64) -> Result<(Value, Said), Silent> {
     let said = blood.ask(&[words, &["--json"]].concat(), limit)?;
-    let read = serde_json::from_str::<Value>(&said.out).ok().filter(Value::is_object);
-    let unread = || serde_json::json!({"ok": false, "message": start(if said.err.is_empty() { &said.out } else { &said.err })});
-    Ok((read.unwrap_or_else(unread), said))
+    let command = words.first().copied().unwrap_or_default();
+    let failed = |why: &str| Silent::Missing(format!("`blood {}` ended with status {}. {why}", words.join(" "), said.status));
+    // A test that Blood refused can have status 2. An ordinary failed test or check has status 1.
+    if !(matches!(said.status, 0 | 1) || command == "test" && said.status == 2) {
+        return Err(failed("No result was recorded."));
+    }
+    let Some(answer) = serde_json::from_str::<Value>(&said.out).ok().filter(Value::is_object) else {
+        let reason = start(if said.err.is_empty() { &said.out } else { &said.err });
+        return Err(failed(&format!("Expected a JSON object. {reason}")));
+    };
+    // `map` omits the flag. `profile` has its own refusal and no-check forms.
+    if matches!(command, "test" | "check") && answer["ok"] != (said.status == 0) || said.status != 0 && answer["ok"] == true {
+        return Err(failed("Its answer disagrees with that status."));
+    }
+    Ok((answer, said))
 }
 
 /// An answer as JSON, with the status.
@@ -320,7 +332,7 @@ pub struct Proved {
 /// The answer of Blood's prover, or why there is none that Box can read. An answer that says it failed because there was
 /// nothing to prove is read: it lists each function that the prover read, with no check.
 pub fn proved(answer: &Value, status: i32) -> Result<Proved, String> {
-    let nothing_to_prove = answer["ok"] == false && had_nothing_to_prove(answer);
+    let nothing_to_prove = status == 1 && answer["ok"] == false && had_nothing_to_prove(answer);
     if !(nothing_to_prove || status == 0 && answer["ok"] == true) {
         let said = why(answer);
         return Err(if said.is_empty() { "Blood's prover ended without a result".to_string() } else { said });
@@ -402,6 +414,10 @@ mod tests {
         // Nothing in the package has a check: Blood counts that as a failure, and its list is whole.
         let none = json!({"schema_version": 1, "ok": false, "proved": 0, "checked": 0, "cold": 1, "skipped_fns": 0, "defs": [{"name": "a.f", "file": "a.blood", "sites": []}]});
         assert_eq!(proved(&none, 1).unwrap().defs.len(), 1);
+        // A stopped process can leave a complete-looking document. Only Blood's documented refusal is special.
+        for status in [0, 2, 101, 137] {
+            assert!(proved(&none, status).is_err());
+        }
         // Any other failure is one.
         let mut failed = good.clone();
         failed["ok"] = json!(false);

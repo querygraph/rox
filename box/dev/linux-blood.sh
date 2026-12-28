@@ -1,0 +1,73 @@
+#!/bin/bash
+# A local Blood for Box on an x86-64 Docker host. Build it once from the official archive.
+# bash dev/linux-blood.sh prepare blood-0.0.25-linux-x86_64.tar.gz OUTPUT_DIRECTORY
+set -euo pipefail
+
+if [[ "${1:-}" == prepare ]]; then
+  [[ $# == 3 ]] || { echo "Expected an archive and an output directory." >&2; exit 64; }
+  archive=$2
+  expected=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+  if command -v shasum >/dev/null; then actual=$(shasum -a 256 < "$archive")
+  else actual=$(sha256sum < "$archive")
+  fi
+  [[ "$actual" == "$expected  -" ]] || { echo "Wrong Blood 0.0.25 Linux x86-64 archive digest." >&2; exit 1; }
+  mkdir -p "$3"
+  out=$(cd "$3" && pwd)
+  [[ ! -e "$out/box-blood" && ! -e "$out/box-blood.image" ]] || { echo "Choose a new output directory." >&2; exit 1; }
+  # Only this prerequisite build needs a network. It receives no archive or project files.
+  if [[ -z "${BOX_CLANG_IMAGE:-}" ]]; then
+    BOX_CLANG_IMAGE=$(docker build --platform linux/amd64 -q - <<'DOCKER'
+FROM debian:13.8
+RUN apt-get -q update && DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends clang-19 libc6-dev git ca-certificates \
+ && ln -s /usr/bin/clang-19 /usr/local/bin/clang && ln -s /usr/bin/clang++-19 /usr/local/bin/clang++ && rm -rf /var/lib/apt/lists/*
+DOCKER
+    )
+  fi
+  temp=$(mktemp -d)
+  cleanup() {
+    if [[ -s "$temp/container" ]]; then docker rm "$(cat "$temp/container")" >/dev/null || true; fi
+    rm -rf "$temp"
+  }
+  trap cleanup EXIT
+  docker run --platform linux/amd64 --pull=never --network=none --cidfile="$temp/container" -i "$BOX_CLANG_IMAGE" \
+    sh -ec 'mkdir -p /opt/blood && tar -xzf - --no-same-owner -C /opt/blood && chmod +x /opt/blood/blood /opt/blood/blood-dev' < "$archive"
+  id=$(docker commit "$(cat "$temp/container")")
+  tag=rox-local-blood:0.0.25-$(echo "$id" | cut -c8-19)
+  docker image tag "$id" "$tag"
+  cp "$0" "$temp/box-blood"
+  chmod +x "$temp/box-blood"
+  echo "$id" > "$temp/box-blood.image"
+  "$temp/box-blood" --version | grep '^blood 0\.0\.25 '
+  mv "$temp/box-blood.image" "$temp/box-blood" "$out/"
+  echo "Local image $tag"
+  echo "Set BOX_BLOOD or box.blood to $out/box-blood"
+  exit 0
+fi
+
+# Pass only the operations Box asks for. The compiler receives a copy of the package's visible Blood files.
+case "$*" in
+  "--version") ;;
+  "test --engine native --json"|"test --engine vm --json") limit=55 ;;
+  "check --json"|"map . --sig --json"|"profile --prove . --json") limit=280 ;;
+  *) echo "Use this program as BOX_BLOOD for a self-contained package." >&2; exit 64 ;;
+esac
+image=$(cat "$0.image")
+[[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+run=(docker run --platform linux/amd64 --pull=never --rm --init --network=none --read-only --cap-drop=ALL
+  --security-opt=no-new-privileges --user=10001:10001 --cpus=1 --memory=3g --pids-limit=160
+  --tmpfs /tmp:rw,exec,size=2600m,nosuid,nodev,mode=1777 -e HOME=/tmp/box -e BLOOD_NO_VERDICT_CACHE=1 -e BLOOD_CALLS=off)
+if [[ "$1" == --version ]]; then exec "${run[@]}" "$image" /opt/blood/blood --version; fi
+[[ -f package.blood && ! -L package.blood ]] || { echo "Expected a saved package.blood." >&2; exit 1; }
+project=$(mktemp)
+trap 'rm -f "$project"' EXIT
+find . ! -name . -name '.*' -prune -o -type f -name '*.blood' -print0 |
+  COPYFILE_DISABLE=1 tar -cf "$project" --null -T -
+"${run[@]}" -i "$image" timeout --kill-after=2 "$limit" sh -ec '
+  export PATH=/opt/blood:$PATH
+  mkdir -p "$HOME/.blood/toolchains" "$HOME/.blood/bin" "$HOME/project"
+  ln -s /opt/blood "$HOME/.blood/toolchains/v0.0.25"
+  ln -s /opt/blood/blood "$HOME/.blood/bin/blood"
+  cd "$HOME/project"
+  tar -xf -
+  exec blood "$@"
+' sh "$@" < "$project"

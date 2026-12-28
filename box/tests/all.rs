@@ -16,6 +16,49 @@ use serde_json::{Value, json};
 
 const SAMPLES: [&str; 9] = ["broken", "forms", "hidden", "impls", "pages", "pick", "plain", "refused", "wrong"];
 
+/// Opt in with a real compiler. Each run uses copies of our small packages and never edits the sample files.
+#[test]
+#[ignore = "needs a real Blood 0.0.25 compiler"]
+fn live_blood_025() {
+    for sample in SAMPLES {
+        let folder = copy_of(sample, &format!("live-{sample}"));
+        let blood = blood_box::blood::Program::at(&folder);
+        let version = verdicts::tried(&blood).expect("a supported Blood");
+        assert_eq!(verdicts::version(&version), Some("0.0.25"));
+        let package = Package::read(&folder).expect("a package");
+        let actual = said(&blood, &package);
+        assert_eq!(actual, right(sample), "{sample} with {version}");
+        let checked = check::check(&blood, &folder, None).expect("a live check");
+        assert_eq!(checked.status(), actual.1, "{sample}");
+        let expected: Value = serde_json::from_slice(&std::fs::read(samples().join(sample).join("check.json")).unwrap()).unwrap();
+        let found = checked.report();
+        assert_eq!(expected["sources"], found["sources"], "{sample}");
+        for field in ["file", "function", "checks", "promise"] {
+            let items = |report: &Value| report["functions"].as_array().unwrap().iter().map(|f| f[field].clone()).collect::<Vec<_>>();
+            assert_eq!(items(&found), items(&expected), "{sample} {field}");
+        }
+        // These packages have the same functions and opposite test outcomes. Verification runs no tests.
+        if matches!(sample, "pages" | "wrong") {
+            let run = std::process::Command::new(env!("CARGO_BIN_EXE_box")).arg("report").arg(&folder).output().expect("box report");
+            let error = String::from_utf8_lossy(&run.stderr);
+            if sample == "pages" {
+                assert!(run.status.success(), "{error}");
+                let report: Value = serde_json::from_slice(&run.stdout).expect("a registry report");
+                assert_eq!(report["compiler"], version);
+                for engine in ["native", "vm"] {
+                    assert_eq!(report["tests"][engine]["passed"], 1, "{engine}");
+                    assert_eq!(report["tests"][engine]["failed"], 0, "{engine}");
+                }
+            } else {
+                assert_eq!(run.status.code(), Some(1), "{error}");
+                assert!(error.contains("its tests fail") && run.stdout.is_empty(), "{error}");
+            }
+        }
+        eprintln!("{sample} · {} functions · exit {}", actual.0.len(), actual.1);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
+
 /// Kept answers, but for one command, to which this says something else.
 struct Changed<'a> {
     kept: Kept,
@@ -231,6 +274,8 @@ fn without_an_answer_every_function_is_listed_and_the_status_is_2() {
     let silent = [
         ("check", Err(Silent::Missing("Box can't run `blood`.".to_string())), "Blood gave no answer"),
         ("check", Err(Silent::Late(300)), "Blood gave no answer"),
+        ("check", says(&json!({"ok": true}), 137), "Blood gave no answer"),
+        ("check", says(&json!({}), 0), "Blood gave no answer"),
         ("map", Err(Silent::Late(300)), "Blood gave no list of its functions"),
         ("profile", Err(Silent::Late(300)), "Blood's prover gave no result"),
         ("profile", says(&json!({"schema_version": 2, "ok": true, "defs": []}), 0), "Blood's prover gave no result"),
@@ -518,6 +563,33 @@ fn a_contract_that_changed_fails_a_check_that_would_pass() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+#[test]
+fn a_stopped_process_cannot_leave_a_successful_registry_report() {
+    for command in ["check", "map", "test", "profile"] {
+        let (package, kept) = kept("pages", "0.0.24");
+        let name = if command == "test" { "test-native" } else { command };
+        let out = std::fs::read_to_string(kept.answers.join(format!("{name}.json"))).unwrap();
+        let blood = Changed { kept, command, instead: Ok(Said { status: 137, out, err: String::new() }) };
+        assert!(matches!(report::look(&blood, &package), Err(Stop::Unavailable(why)) if why.contains("137")), "{command}");
+    }
+}
+
+#[test]
+fn an_unreadable_test_run_is_not_a_run_with_no_tests() {
+    let incomplete = json!({"ok":true,"picked":1,"passed":0,"failed":0,"refused":0,"cached":0,"choices":[]});
+    for instead in [
+        says(&json!({"ok": true}), 1),
+        says(&json!({"ok": true}), 0),
+        says(&incomplete, 0),
+        says(&json!({}), 0),
+        Ok(Said { status: 0, out: "{".into(), err: String::new() }),
+    ] {
+        let (package, kept) = kept("pages", "0.0.24");
+        let blood = Changed { kept, command: "test", instead };
+        assert!(matches!(report::look(&blood, &package), Err(Stop::Unavailable(_))));
+    }
+}
+
 /// The registry's checker refuses an answer of the prover whose counts don't agree with its list, and takes an answer that
 /// Blood refused for none. `tests/changed` has such answers for the sample `pages`, each with what that checker makes of it.
 #[test]
@@ -582,7 +654,7 @@ pages.blood
   ✗ pages.twice   Blood didn't prove its 1 check, which can stop the program
       Blood didn't prove that the check of an addition at line 15, column 27 can't fail.
   ! pages.sheets  Blood lists no check in it
-4 functions: 1 in which Blood proved every check that it lists, 3 with a check that can stop the program, 0 without an answer.
+4 functions · 6 listed checks · 3 proved · 3 at runtime · 1 function with no checks · 0 without an answer.
 Blood lists checks of arithmetic and of bounds, and proves nothing else. It checks a `requires` and an `ensures` while the program runs.
 ";
         assert_eq!((text(&ended.stdout).as_str(), text(&ended.stderr).as_str(), ended.status.code()), (right, "", Some(1)));
@@ -647,6 +719,86 @@ Blood lists checks of arithmetic and of bounds, and proves nothing else. It chec
     }
 
     #[test]
+    fn strict_review_catches_new_changed_missing_and_unchecked_contracts() {
+        let folder = copy_of("pages", "strict");
+        let approvals = folder.join("approved.json");
+        let file = approvals.to_string_lossy();
+        let folder_name = folder.to_string_lossy();
+        let review = |rules: Value| {
+            std::fs::write(&approvals, json!({"format":"approved-rules-1", "tool":"box", "rules":rules}).to_string()).unwrap();
+        };
+        let inventory = |status: i32| {
+            let out = Command::new(env!("CARGO_BIN_EXE_box"))
+                .arg("contracts")
+                .arg(&folder)
+                .args(["--json", "--require-reviewed"])
+                .arg(&approvals)
+                .env("BOX_BLOOD", "/nowhere/blood")
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(status), "{}", text(&out.stderr));
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        review(json!([]));
+        let first = inventory(1);
+        assert_eq!(first["format"], "box-contracts-1");
+        assert_eq!(first["proof"], false);
+        assert_eq!(first["functions"].as_array().unwrap().len(), 4);
+        assert_eq!(first["review"], json!({"passed":false,"empty":true,"missing":[{"file":"pages.blood","function":"pages.count"}]}));
+        let digest = &first["functions"][0]["promise"]["digest"];
+        assert_eq!(digest.as_str().unwrap().len(), 64);
+        let entry = json!({"file":"pages.blood","function":"pages.count","digest":digest});
+        review(json!([entry]));
+        assert_eq!(inventory(0)["review"]["passed"], true);
+        // Passing a review cannot turn an arithmetic warning into a proof.
+        let checked = run(&["check", &folder_name, "--require-reviewed", &file, "--json"], "pages", "0.0.24");
+        assert_eq!(checked.status.code(), Some(1));
+        let result: Value = serde_json::from_slice(&checked.stdout).unwrap();
+        assert_eq!(result["review"]["passed"], true);
+        assert_eq!(result["sources"], first["sources"]);
+        assert_eq!(result["functions"][0]["promise"], first["functions"][0]["promise"]);
+        assert_eq!(result["functions"][0]["checks"], json!({"proved":3, "remaining":1}));
+        assert_eq!(result["functions"][3]["checks"], json!({"proved":0, "remaining":0}));
+        review(json!([entry, {"file":"pages_tests.blood","function":"test.ignore","digest":"d"}]));
+        assert_eq!(inventory(1)["approvals"][1]["standing"], "not checked");
+        review(json!([entry]));
+        let source = folder.join("pages.blood");
+        let text = std::fs::read_to_string(&source).unwrap();
+        std::fs::write(&source, text.replace("size > 0", "size > 1")).unwrap();
+        assert_eq!(inventory(1)["approvals"][0]["standing"], "changed");
+        std::fs::write(&source, text.replace("fn count(", "fn renamed(")).unwrap();
+        let renamed = inventory(1);
+        assert_eq!(renamed["approvals"][0]["standing"], "gone");
+        assert_eq!(renamed["review"]["missing"][0]["function"], "pages.renamed");
+        let bad = run(&["contracts", &folder_name, "--approved", &file, "--require-reviewed", &file], "pages", "0.0.24");
+        assert_eq!(bad.status.code(), Some(2));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn an_empty_review_cannot_pass_a_package_even_when_there_are_no_static_checks() {
+        let folder = copy_of("plain", "empty");
+        let approvals = folder.join("approved.json");
+        std::fs::write(&approvals, json!({"format":"approved-rules-1", "tool":"box", "rules":[]}).to_string()).unwrap();
+        let check = run(&["check", &folder.to_string_lossy(), "--json", &format!("--require-reviewed={}", approvals.display())], "plain", "0.0.25");
+        assert_eq!(check.status.code(), Some(1));
+        let result: Value = serde_json::from_slice(&check.stdout).unwrap();
+        assert_eq!(result["review"], json!({"passed":false,"empty":true,"missing":[]}));
+        let unavailable = Command::new(env!("CARGO_BIN_EXE_box"))
+            .arg("check")
+            .arg(&folder)
+            .args(["--require-reviewed"])
+            .arg(approvals)
+            .arg("--json")
+            .env("BOX_BLOOD", "/nowhere/blood")
+            .output()
+            .unwrap();
+        assert_eq!(unavailable.status.code(), Some(2));
+        assert!(serde_json::from_slice::<Value>(&unavailable.stdout).unwrap()["functions"][0]["checks"].is_null());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
     fn it_says_which_blood_is_here() {
         let ended = run(&["setup"], "pages", "0.0.24");
         let right = concat!("box ", env!("CARGO_PKG_VERSION"), "\nblood 0.0.24 (store vintage #e480e909), which is a version that this Box was tried with\n");
@@ -662,7 +814,7 @@ Blood lists checks of arithmetic and of bounds, and proves nothing else. It chec
     fn an_option_that_it_does_not_know_is_refused() {
         let folder = samples().join("pages").to_string_lossy().into_owned();
         for words in
-            [vec!["check", &folder, "--fast"], vec!["contracts", &folder, "--json"], vec!["check", &folder, "--approved"], vec!["check", &folder, &folder]]
+            [vec!["check", &folder, "--fast"], vec!["contracts", &folder, "--fast"], vec!["check", &folder, "--approved"], vec!["check", &folder, &folder]]
         {
             let ended = run(&words, "pages", "0.0.24");
             assert_eq!((ended.status.code(), text(&ended.stdout)), (Some(2), String::new()), "{words:?}: {}", text(&ended.stderr));

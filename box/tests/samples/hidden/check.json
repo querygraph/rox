@@ -166,14 +166,16 @@
       "function": "hidden.Heavy.twice",
       "sentence": "Blood's prover reads no function inside a `trait`",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     },
     {
       "file": "hidden.blood",
       "function": "hidden.Row.weight",
       "sentence": "Blood's prover reads no function inside an `impl`",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     },
     {
       "file": "hidden.blood",
@@ -182,14 +184,19 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 2,
+        "remaining": 1
+      }
     },
     {
       "file": "hidden.blood",
       "function": "hidden.generic",
       "sentence": "Blood's prover skips a function with type parameters",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     },
     {
       "file": "hidden.blood",
@@ -198,21 +205,27 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 0,
+        "remaining": 1
+      }
     },
     {
       "file": "hidden.blood",
       "function": "hidden.Meter.Plain.read",
       "sentence": "Blood's prover reads no function inside a `layer`",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     },
     {
       "file": "hidden.blood",
       "function": "hidden.metered",
       "sentence": "Blood's prover left it out",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     }
   ],
   "approvals": []

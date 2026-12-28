@@ -40,7 +40,8 @@
       "function": "refused.one",
       "sentence": "Blood refuses the package",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     }
   ],
   "approvals": []

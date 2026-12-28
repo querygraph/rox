@@ -116,7 +116,11 @@
       },
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 3,
+        "remaining": 1
+      }
     },
     {
       "file": "pages.blood",
@@ -125,7 +129,11 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 0,
+        "remaining": 1
+      }
     },
     {
       "file": "pages.blood",
@@ -134,14 +142,22 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 0,
+        "remaining": 1
+      }
     },
     {
       "file": "pages.blood",
       "function": "pages.sheets",
       "sentence": "Blood lists no check in it",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": {
+        "proved": 0,
+        "remaining": 0
+      }
     }
   ],
   "approvals": []

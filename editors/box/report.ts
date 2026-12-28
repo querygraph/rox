@@ -38,7 +38,8 @@ export interface Report {
   said: string | null
   verdicts: {format: 'verdicts-1', tool: string, unit?: string, functions: FunctionVerdict[]}
   /** One for each function of `verdicts`, in the same order. `stops` has which of its reasons, counted from 0, name a check that stays in the program. */
-  functions: {file: string, function: string, sentence: string, promise: Promised | null, stops: number[]}[]
+  functions: {file: string, function: string, sentence: string, promise: Promised | null, stops: number[],
+    checks?: {proved: number, remaining: number} | null}[]
   /** How each approved contract stands, if Box was given a file of them. The editor gives none: it keeps the approvals itself. */
   approvals: {file: string, function: string, standing: string}[]
 }

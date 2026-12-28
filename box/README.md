@@ -1,34 +1,66 @@
-# Box
+# Box for Blood
 
-Box says what Blood's compiler proved about each function of a package, in the forms that Rox and Vox use. It asks Blood and proves nothing by itself.
+Box is the Blood tool in Rox. It shows which arithmetic and bounds checks Blood proved in advance, where the remaining checks can stop the program, and which runtime contracts changed since review. It reads Blood’s own compiler output. A result covers the listed sites in the saved package. It gives no guarantee about an entire function, termination or memory use.
 
-Blood's compiler proves in advance that a check of arithmetic or of bounds can't fail, and then takes that check out of the program. Every other check stays, and stops the program when it fails. `blood profile --prove` lists the checks of both kinds for each function. Box finds the functions in the source by itself and reports that list for each of them, also for one that Blood's prover says nothing about.
+## Try the example
 
+Use `bin/box` from the archive for your platform. Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) separately. Put both programs on `PATH`, or set `BOX_BLOOD` to the absolute path of the compiler. In the source tree, build with `cargo build --locked --release --manifest-path box/Cargo.toml` and use `box/target/release/box` with `box/tests/samples/pages` as the example.
+
+```sh
+box --version
+box setup
+box check example
+box contracts example --json
+box verdicts example
 ```
-box check [FOLDER]       for a person: a line for each function, and each check that stays in the program
-box verdicts [FOLDER]    for other programs, as `verdicts-1`
-box contracts [FOLDER]   each function's `requires` and `ensures`, with the digest that a person approves
-box functions FILE       the functions of a file, for an editor
-box report [FOLDER]      what a registry keeps about the package
-box setup                which Blood is here, and whether this Box was tried with it
+
+The example deliberately leaves three checks at runtime, so the check and verdict commands exit 1. In `pages.count`, three of four listed checks are proved. Blood keeps the addition on line 9. The precondition and postcondition are also checked at runtime. `pages.sheets` has no listed checks. This says nothing about the functions it calls.
+
+## Using Linux Blood from an Intel Mac
+
+Blood 0.0.25 has no native Intel Mac archive. With a local x86-64 Docker engine, download `blood-0.0.25-linux-x86_64.tar.gz` from the [release](https://github.com/anomalyco/blood/releases/tag/v0.0.25). From the extracted Box archive or the `box` source directory, run the following once.
+
+```sh
+bash dev/linux-blood.sh prepare "$HOME/Downloads/blood-0.0.25-linux-x86_64.tar.gz" "$HOME/.local/box/0.0.25"
+export BOX_BLOOD="$HOME/.local/box/0.0.25/box-blood"
+box setup
 ```
 
-`box --help` says what each takes and what the exit status means.
+The script verifies the archive digest and builds a local image. The prerequisite build downloads Debian and Clang. Each compiler call runs without a network or a mounted project directory and receives a copy of the visible `.blood` files. Use this helper for self-contained packages. Packages with external dependencies or extra input files need their own environment. For VS Code, set `box.blood` to the absolute path of `box-blood`. Keep `box-blood.image` beside it.
 
-## What a verdict means
+## Review a change
 
-Box never calls a function proved. Blood proves the checks that it lists and nothing else, so a function whose listed checks are all proved is `partial`, with the reason. One with some of them proved is `partial` too, and one with none is `open`, each with a reason for every check that stays. A function that the prover doesn't read is `unknown`, with the cause: it is inside an `impl`, or it has type parameters, or the prover left it out. So is every function of a package that Blood refuses.
+1. Open the folder containing `package.blood` in a trusted VS Code workspace. The shared Rox extension includes Box. Run **Box → Check Setup**. If necessary, set `box.blood` to the absolute compiler path.
+2. Save your edits and choose **Verify** over a function. Read the signature and each `requires` and `ensures`. **Approve this rule** records your decision about the contract. It cannot discharge an arithmetic check.
+3. Choose **Box → Export Approved Rules…**. Save `box-approvals.json` beside the package or in a parent folder. Keep it under review with the project. A shared extension with **Import Approved Rules…** compares an earlier export against the verified code and lets you choose each matching rule.
+4. Run `box contracts . --require-reviewed box-approvals.json --json` to check every stated contract without invoking Blood. Add `box check . --require-reviewed box-approvals.json --json` to check the saved package with the compiler as well.
 
-## Contracts that a person approved
+The optional `--approved FILE` mode compares only the named contracts. It reports unrelated files as unchecked. The stricter `--require-reviewed FILE` needs a nonempty review and rejects missing, changed, deleted or unchecked entries. A matching digest covers the name, signature and clauses after whitespace and comment normalization. Changes to the body or to definitions behind a named type can change behavior while the digest stays the same. Treat the export as reviewed source and control who can change it.
 
-Blood checks a function's `requires` and `ensures` while the program runs. So whoever deletes an `ensures` deletes a check, and nothing says so. A person can approve a function's contract in the editor, which is its head and those clauses, and export what was approved to a file for the project to keep. Then `box check --approved box-approvals.json` fails a build in which an approved contract has changed or gone. `box contracts --approved` does the same without asking Blood.
+## For agents and CI
 
-## Blood
+| Command | What it gives |
+| --- | --- |
+| `box functions FILE` | `box-functions-1` with function positions. Pass `--visible` and a JSON map from absolute paths to buffer text on standard input to scan unsaved text. |
+| `box contracts [FOLDER] --json` | `box-contracts-1` with `proof: false`, source digests and all function names. A stated `promise` contains a digest, signature and clauses. A function without one has `null`. |
+| `box check [FOLDER] --json` | `box-check-1` with source hashes, compiler identity, portable verdicts, contract and review data, and per-function `checks.proved` and `checks.remaining`. Two zeroes mean no listed checks. `null` means no count. |
+| `box verdicts [FOLDER]` | `verdicts-1` for `rox work` or `rox compare`. A proved question is about the listed checks only. |
+| `box report [FOLDER]` | A registry report with API, test results, contracts and static checks. **Runs package code** with the native and VM test engines. Only run this on trusted code or in an isolated environment. |
 
-Box runs the `blood` that the system finds, or the one that `BOX_BLOOD` names. It reads the answers of Blood 0.0.24 and 0.0.25, and of no other version: they change from one version to the next, and Box would have to guess at what changed. With another version, every function is `unknown` and the reason says so.
+A function can be `partial`, `open` or `unknown`. For example, a function with all listed sites proved remains `partial`. Generic functions, methods and other functions skipped by Blood are `unknown`. Box accepts the report formats from Blood 0.0.24 and 0.0.25. Other versions require a compatibility check.
 
-## Tests
+For `check` and `verdicts`, exit 0 means the prover read all functions and discharged every listed check, with the requested reviews satisfied. Exit 1 means an open check, skipped function, rejected package or failing review. Exit 2 means no usable answer. Read the structured report even on failure. `contracts` asks no prover and exits 0 or 1 according to the requested review, or 2 on an input error.
 
-`cargo test` needs neither Blood nor a network. `tests/samples` has small packages. Each has what a version of Blood answered about it, under `answers`, and what Box has to make of that: `verdicts.json`, `check.json`, and a `report-VERSION.txt`, which the registry's own checker wrote from the same answers. `BOX_KEEP=1 cargo test` writes the first two again. Read the change before you commit it. `tests/changed` has answers of the prover that were changed by hand, each with what that checker says to it.
+## Reproduce the checks
 
-`editors/box` has Box's part of the editor.
+```sh
+cd box
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+BOX_BLOOD=/absolute/path/to/blood cargo test --locked --test all live_blood_025 -- --ignored --exact --nocapture
+```
+
+The ordinary tests use saved compiler answers and need no Blood installation. The last command runs the real 0.0.25 compiler on temporary copies of the nine samples. It also runs the passing `pages` tests on both engines and checks that the failing `wrong` tests prevent a registry report. Review generated fixture changes before accepting them.
+
+Box is distributed under Apache-2.0. The compiler is a separate project and is absent from these archives.

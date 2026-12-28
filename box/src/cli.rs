@@ -16,7 +16,7 @@ box check [FOLDER]       say it for a person: a line for each function, and each
 box verdicts [FOLDER]    say it for other programs, as `verdicts-1`: a verdict for each function, what was asked of it, and why
 box contracts [FOLDER]   list each function's `requires` and `ensures`, with the digest that a person approves. This asks Blood nothing
 box functions FILE       list the functions of a file, for an editor. This asks Blood nothing
-box report [FOLDER]      say what a registry keeps about the package: its public functions, what its tests did, and the checks
+box report [FOLDER]      run package tests and report the API and checks. Use an isolated environment for untrusted packages
 box setup                say which Blood is here, and whether this Box was tried with it
 
 FOLDER is the folder of a package, which has its `package.blood`. Without it, Box takes the folder that it is run in.
@@ -30,18 +30,20 @@ approve a contract in the editor, and the editor can export what was approved to
 
 Options of `box check` and `box contracts`:
   --approved FILE   also fail if a contract isn't the one that was approved, going by a file that the editor exported
-Option of `box check`:
-  --json            write all of it for another program, as `box-check-1`
+  --require-reviewed FILE
+                    require a nonempty review of every stated contract, with no unchecked entries
+  --json            write `box-check-1` or `box-contracts-1` for another program
 Option of `box functions`:
   --visible         read a JSON object from standard input, with the text of files by full path, and use it in place of what is saved
 
 Box runs the program `blood`, or the one that `BOX_BLOOD` names. It reads the answers of Blood 0.0.24 and 0.0.25, and of no other
 version, because they change from one version to the next.
 
-Exit status: 0 if Blood's prover read every function and proved every check that it lists, 1 if not, which includes a package
-that Blood refuses, and 2 if there is no answer. With `--approved`, `box check` gives 1 also if an approved contract has changed
-or gone. `box contracts` asks Blood nothing: it gives 1 if an approved contract has changed or gone, and 0 if not. `box setup`
-gives 0 if Blood is here in a version that this Box was tried with, and 2 if not.
+For check and verdicts, exit 0 means Blood read every function and proved every listed check. Exit 1 includes open checks,
+skipped functions and a refused package. Exit 2 means there is no usable answer.
+For check and contracts, a failed review gives 1. With --approved, a changed or deleted contract fails the review.
+With --require-reviewed, an empty review, a missing contract or an unchecked entry also fails. Contracts asks Blood nothing.
+Setup gives 0 for a supported Blood and 2 otherwise.
 ";
 
 fn say(line: &str) {
@@ -67,18 +69,23 @@ struct Asked {
     folder: PathBuf,
     /// A file of approved rules to hold the package to.
     approved: Option<PathBuf>,
+    strict: bool,
     json: bool,
 }
 
-fn asked(words: &[String], takes_json: bool) -> Result<Asked, String> {
-    let mut found = Asked { folder: PathBuf::from("."), approved: None, json: false };
+fn asked(words: &[String]) -> Result<Asked, String> {
+    let mut found = Asked { folder: PathBuf::from("."), approved: None, strict: false, json: false };
     let (mut words, mut folders) = (words.iter(), 0);
     while let Some(word) = words.next() {
-        if let Some(file) = word.strip_prefix("--approved=") {
-            found.approved = Some(file.into());
-        } else if word == "--approved" {
-            found.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
-        } else if word == "--json" && takes_json {
+        let (option, value) = word.split_once('=').map_or((word.as_str(), None), |(key, value)| (key, Some(value)));
+        if matches!(option, "--approved" | "--require-reviewed") {
+            if found.approved.is_some() {
+                return Err("Choose one of `--approved` and `--require-reviewed` once.".into());
+            }
+            let file = value.or_else(|| words.next().map(String::as_str)).filter(|f| !f.is_empty() && !f.starts_with("--"));
+            found.approved = Some(file.ok_or_else(|| format!("`{option}` needs a file."))?.into());
+            found.strict = option == "--require-reviewed";
+        } else if word == "--json" {
             found.json = true;
         } else if word.starts_with('-') {
             return Err(format!("This has no option `{word}`. `box --help` lists what it takes."));
@@ -125,12 +132,17 @@ fn show(checked: &Checked) {
         }
     }
     checked.approvals.iter().for_each(|each| say(&check::standing(each)));
-    let is_settled = |each: &&grotto_verdicts::Function| each.verdict == Verdict::Partial && each.asked.iter().all(|asked| asked.verdict == Verdict::Proved);
-    let (settled, unknown) = (all.iter().filter(is_settled).count(), all.iter().filter(|each| each.verdict == Verdict::Unknown).count());
+    let listed = outcome.beside.iter().filter_map(|each| each.checks);
+    let proved: usize = listed.clone().map(|checks| checks.proved).sum();
+    let remaining: usize = listed.clone().map(|checks| checks.remaining).sum();
+    let none = listed.clone().filter(|checks| checks.proved + checks.remaining == 0).count();
+    let unknown = all.len() - listed.count();
+    let total = proved + remaining;
+    let label = if total == 1 { "check" } else { "checks" };
     say(&format!(
-        "{}: {settled} in which Blood proved every check that it lists, {} with a check that can stop the program, {unknown} without an answer.",
+        "{} · {total} listed {label} · {proved} proved · {remaining} at runtime · {} with no checks · {unknown} without an answer.",
         functions(all.len()),
-        all.len() - settled - unknown
+        functions(none)
     ));
     say("Blood lists checks of arithmetic and of bounds, and proves nothing else. It checks a `requires` and an `ensures` while the program runs.");
 }
@@ -152,6 +164,17 @@ fn list(found: &[verdicts::Found], approvals: &[grotto_verdicts::approved::Appro
     }
     approvals.iter().for_each(|each| say(&check::standing(each)));
     say(&format!("{stated} of {} state{} a contract.", functions(found.len()), if stated == 1 { "s" } else { "" }));
+}
+
+fn missing(required: Option<&check::Required>, empty: bool) {
+    if let Some(required) = required {
+        if empty {
+            say("The file has no approved contracts. A strict review needs at least one.");
+        }
+        for (file, function) in &required.missing {
+            say(&format!("The contract of `{function}` in {file} needs review."));
+        }
+    }
 }
 
 /// The functions of one file, with their places in bytes. This proves nothing.
@@ -176,12 +199,13 @@ pub fn outline(file: &Path, visible: Option<&Value>) -> Result<Value, Unavailabl
 fn run(command: &str, words: &[String]) -> Result<u8, Stop> {
     match command {
         "check" => {
-            let asked = asked(words, true).map_err(Unavailable)?;
-            let checked = check::check(&Program::at(&asked.folder), &asked.folder, asked.approved.as_deref())?;
+            let asked = asked(words).map_err(Unavailable)?;
+            let checked = check::check_with_review(&Program::at(&asked.folder), &asked.folder, asked.approved.as_deref(), asked.strict)?;
             if asked.json {
                 say(&serde_json::to_string_pretty(&checked.report()).unwrap_or_default());
             } else {
                 show(&checked);
+                missing(checked.required.as_ref(), checked.approvals.is_empty());
             }
             if let Some(said) = &checked.outcome.said {
                 complain(said);
@@ -189,14 +213,19 @@ fn run(command: &str, words: &[String]) -> Result<u8, Stop> {
             Ok(checked.status())
         }
         "contracts" => {
-            let asked = asked(words, false).map_err(Unavailable)?;
-            let (found, approvals) = check::contracts(&asked.folder, asked.approved.as_deref())?;
-            list(&found, &approvals);
-            Ok(u8::from(!approvals.iter().all(|each| each.standing.holds())))
+            let asked = asked(words).map_err(Unavailable)?;
+            let inventory = check::inventory(&asked.folder, asked.approved.as_deref(), asked.strict)?;
+            if asked.json {
+                say(&serde_json::to_string_pretty(&inventory.report()).unwrap_or_default());
+            } else {
+                list(&inventory.found, &inventory.approvals);
+                missing(inventory.required.as_ref(), inventory.approvals.is_empty());
+            }
+            Ok(inventory.status())
         }
         "verdicts" => {
-            let package = Package::read(&folder(words).map_err(Unavailable)?)?;
-            let outcome = verdicts::of(&Program::at(&package.folder), &package)?;
+            let folder = folder(words).map_err(Unavailable)?;
+            let outcome = check::check(&Program::at(&folder), &folder, None)?.outcome;
             say(outcome.verdicts.write().trim_end());
             if let Some(said) = &outcome.said {
                 complain(said);
@@ -205,7 +234,14 @@ fn run(command: &str, words: &[String]) -> Result<u8, Stop> {
         }
         "report" => {
             let package = Package::read(&folder(words).map_err(Unavailable)?)?;
-            let found = report::look(&Program::at(&package.folder), &package)?;
+            let before = check::sources(&package)?;
+            let blood = Program::at(&package.folder);
+            // A registry report runs the package's tests. Refuse unsupported compilers before that happens.
+            let version = verdicts::tried(&blood).map_err(|untried| Unavailable(untried.said))?;
+            let found = report::look(&blood, &package)?;
+            if found["compiler"] != version || check::sources(&Package::read(&package.folder)?)? != before {
+                return Err(Unavailable("The compiler or the package changed during the report. Run it again.".into()).into());
+            }
             // A registry's report ends without a line end, and so does this.
             let _ = write!(std::io::stdout(), "{}", report::dump(&found));
             Ok(0)

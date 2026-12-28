@@ -82,14 +82,16 @@
       "function": "pick.first_or",
       "sentence": "Blood's prover skips a function with type parameters",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     },
     {
       "file": "pick.blood",
       "function": "pick.same",
       "sentence": "Blood's prover skips a function with type parameters",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     },
     {
       "file": "pick.blood",
@@ -98,7 +100,11 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 0,
+        "remaining": 1
+      }
     }
   ],
   "approvals": []

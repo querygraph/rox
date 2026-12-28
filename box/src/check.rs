@@ -12,7 +12,7 @@ use grotto_verdicts::Function;
 use grotto_verdicts::approved::{self, Approval};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The name of the form that `box check --json` writes.
@@ -44,6 +44,33 @@ fn digests<'a>(all: impl Iterator<Item = (&'a str, &'a str, Option<Value>)>) -> 
 /// The file names each source by its path from the file's own folder. A source that exists and isn't one of the package's own
 /// files that are no tests is no part of what Box read, so its contracts aren't compared, and Box says so.
 pub fn compare(path: &Path, package: &Package, now: &Digests) -> Result<Vec<Approval>, Unavailable> {
+    Ok(review(Some(path), package, now, false)?.0)
+}
+
+/// A strict review covers every stated contract and admits no unchecked entries.
+#[derive(Clone, Debug)]
+pub struct Required {
+    pub missing: Vec<(String, String)>,
+}
+
+impl Required {
+    pub fn passed(&self, approvals: &[Approval]) -> bool {
+        !approvals.is_empty() && self.missing.is_empty() && approvals.iter().all(|a| a.standing == approved::Standing::Approved)
+    }
+
+    fn report(&self, approvals: &[Approval]) -> Value {
+        let missing: Vec<_> = self.missing.iter().map(|(file, function)| json!({"file": file, "function": function})).collect();
+        json!({"passed": self.passed(approvals), "empty": approvals.is_empty(), "missing": missing})
+    }
+}
+
+fn review(path: Option<&Path>, package: &Package, now: &Digests, strict: bool) -> Result<(Vec<Approval>, Option<Required>), Unavailable> {
+    let Some(path) = path else {
+        if strict {
+            return Err(Unavailable("A strict review needs a file of approved contracts.".into()));
+        }
+        return Ok((vec![], None));
+    };
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let text = std::fs::read_to_string(path).map_err(|error| Unavailable(format!("Box can't read {}: {error}.", path.display())))?;
     let real = |path: &Path| std::fs::canonicalize(path).map_err(|error| Unavailable(format!("Box can't find {}: {error}.", path.display())));
@@ -57,7 +84,32 @@ pub fn compare(path: &Path, package: &Package, now: &Digests) -> Result<Vec<Appr
     };
     let digest = |file: &str, function: &str| now.get(&(own(file)?, function.to_string())).cloned();
     let elsewhere = |file: &str| beside.join(file).exists() && own(file).is_none();
-    approved::compare(&text, TOOL, digest, elsewhere).map_err(|why| Unavailable(format!("{name} {why}")))
+    let approvals = approved::compare(&text, TOOL, digest, elsewhere).map_err(|why| Unavailable(format!("{name} {why}")))?;
+    let required = if strict {
+        let mut listed = BTreeSet::new();
+        for entry in &approvals {
+            if let Some(file) = own(&entry.file)
+                && !listed.insert((file, entry.function.clone()))
+            {
+                return Err(Unavailable(format!("{name} names the same contract twice.")));
+            }
+        }
+        Some(Required { missing: now.keys().filter(|key| !listed.contains(*key)).cloned().collect() })
+    } else {
+        None
+    };
+    Ok((approvals, required))
+}
+
+fn approval_rows(approvals: &[Approval]) -> Vec<Value> {
+    approvals.iter().map(|each| json!({"file": each.file, "function": each.function, "standing": each.standing.word()})).collect()
+}
+
+fn holds(approvals: &[Approval], required: Option<&Required>) -> bool {
+    match required {
+        Some(review) => review.passed(approvals),
+        None => approvals.iter().all(|each| each.standing.holds()),
+    }
 }
 
 /// What a check of a package gave.
@@ -68,13 +120,14 @@ pub struct Checked {
     pub sources: BTreeMap<String, String>,
     /// How each approved contract stands, if a file of them was given.
     pub approvals: Vec<Approval>,
+    pub required: Option<Required>,
 }
 
 impl Checked {
     /// 0 if Blood's prover read every function and proved every check that it lists, and no approved contract has changed
     /// or gone. 1 if not, and 2 if Blood gave no answer.
     pub fn status(&self) -> u8 {
-        let held = self.approvals.iter().all(|each| each.standing.holds());
+        let held = holds(&self.approvals, self.required.as_ref());
         if self.outcome.status == 0 && !held { 1 } else { self.outcome.status }
     }
 
@@ -87,19 +140,26 @@ impl Checked {
     /// contract stands, if a file of them was given.
     pub fn report(&self) -> Value {
         let outcome = &self.outcome;
-        let one = |(each, beside): (&Function, &Beside)| json!({"file": each.file, "function": each.function, "sentence": beside.sentence, "promise": beside.promise, "stops": beside.stops});
+        let one = |(each, beside): (&Function, &Beside)| {
+            json!({
+                "file": each.file, "function": each.function, "sentence": beside.sentence, "promise": beside.promise,
+                "stops": beside.stops, "checks": beside.checks,
+            })
+        };
         let functions: Vec<Value> = outcome.verdicts.functions.iter().zip(&outcome.beside).map(one).collect();
-        let approvals: Vec<Value> =
-            self.approvals.iter().map(|each| json!({"file": each.file, "function": each.function, "standing": each.standing.word()})).collect();
-        json!({
+        let mut report = json!({
             "format": FORMAT,
             "blood": outcome.blood,
             "sources": self.sources,
             "said": outcome.said,
             "verdicts": outcome.verdicts,
             "functions": functions,
-            "approvals": approvals,
-        })
+            "approvals": approval_rows(&self.approvals),
+        });
+        if let Some(required) = &self.required {
+            report["review"] = required.report(&self.approvals);
+        }
+        report
     }
 }
 
@@ -107,35 +167,73 @@ impl Checked {
 ///
 /// Blood reads the files by itself. So Box looks at them before and after, and has no answer if they aren't the same then.
 pub fn check(blood: &dyn Blood, folder: &Path, approved: Option<&Path>) -> Result<Checked, Unavailable> {
+    check_with_review(blood, folder, approved, false)
+}
+
+pub fn check_with_review(blood: &dyn Blood, folder: &Path, approved: Option<&Path>, strict: bool) -> Result<Checked, Unavailable> {
     let package = Package::read(folder)?;
     let before = sources(&package)?;
     let outcome = verdicts::of(blood, &package)?;
     let stated =
         outcome.verdicts.functions.iter().zip(&outcome.beside).map(|(each, beside)| (each.file.as_str(), each.function.as_str(), beside.promise.clone()));
-    let approvals = match approved {
-        Some(path) => compare(path, &package, &digests(stated))?,
-        None => vec![],
-    };
+    let (approvals, required) = review(approved, &package, &digests(stated), strict)?;
     if sources(&Package::read(folder)?)? != before {
         return Err(Unavailable("The package's files changed while Box and Blood read them. Check again.".to_string()));
     }
-    Ok(Checked { outcome, sources: before, approvals })
+    Ok(Checked { outcome, sources: before, approvals, required })
 }
 
 /// The functions of a package with their contracts, and how each approved one stands. This asks Blood nothing.
 pub fn contracts(folder: &Path, approved: Option<&Path>) -> Result<(Vec<Found>, Vec<Approval>), Unavailable> {
+    let inventory = inventory(folder, approved, false)?;
+    Ok((inventory.found, inventory.approvals))
+}
+
+/// The saved source and every function with a body, including those with no contract.
+pub struct Inventory {
+    unit: String,
+    sources: BTreeMap<String, String>,
+    pub found: Vec<Found>,
+    pub approvals: Vec<Approval>,
+    pub required: Option<Required>,
+}
+
+impl Inventory {
+    pub fn status(&self) -> u8 {
+        u8::from(!holds(&self.approvals, self.required.as_ref()))
+    }
+
+    pub fn report(&self) -> Value {
+        let functions: Vec<_> = self
+            .found
+            .iter()
+            .map(|f| {
+                json!({
+                    "file": f.file, "line": f.declared.line, "function": f.name, "promise": f.promise(),
+                })
+            })
+            .collect();
+        let mut report = json!({
+            "format": "box-contracts-1", "tool": TOOL, "proof": false, "unit": self.unit,
+            "sources": self.sources, "functions": functions, "approvals": approval_rows(&self.approvals),
+        });
+        if let Some(required) = &self.required {
+            report["review"] = required.report(&self.approvals);
+        }
+        report
+    }
+}
+
+pub fn inventory(folder: &Path, approved: Option<&Path>, strict: bool) -> Result<Inventory, Unavailable> {
     let package = Package::read(folder)?;
     let before = sources(&package)?;
     let found = verdicts::scan(&package)?;
     let stated = found.iter().map(|each| (each.file.as_str(), each.name.as_str(), each.promise()));
-    let approvals = match approved {
-        Some(path) => compare(path, &package, &digests(stated))?,
-        None => vec![],
-    };
+    let (approvals, required) = review(approved, &package, &digests(stated), strict)?;
     if sources(&Package::read(folder)?)? != before {
         return Err(Unavailable("The package's files changed while Box read them. Read them again.".to_string()));
     }
-    Ok((found, approvals))
+    Ok(Inventory { unit: package.unit(), sources: before, found, approvals, required })
 }
 
 /// How an approved contract stands, in a sentence.

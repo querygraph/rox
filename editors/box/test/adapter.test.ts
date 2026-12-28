@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import {adapter, bloodFiles} from '../adapter.ts'
+import {adapter, bloodFiles, parsed} from '../adapter.ts'
 import {manifest} from '../core/manifest.ts'
 import {hash} from '../core/text.ts'
 import type {Options, Snapshot} from '../core/types.ts'
@@ -169,6 +169,30 @@ test('the program answers the editor with kept answers of Blood', {skip: !proces
     for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]
     fs.rmSync(folder, {recursive: true, force: true})
   }
+})
+
+test('a stopped Box, a foreign tool or a whole-function success cannot supply a verdict', () => {
+  const report = kept('pages'), out = JSON.stringify(report)
+  for (const status of [2, 101, null]) assert.throws(() => parsed({status, out, err: ''}, true), /stopped/)
+  assert.throws(() => parsed({status: 1, out, err: ''}), /stopped/)
+  assert.deepEqual(parsed({status: 1, out, err: ''}, true), report)
+  report.verdicts.tool = 'another'
+  assert.throws(() => adapter.read(report, shown('pages')), /another version/)
+  report.verdicts.tool = 'box'
+  report.verdicts.functions[0].verdict = 'proved'
+  assert.throws(() => adapter.read(report, shown('pages')), /individual checks/)
+})
+
+test('whole-file counts separate sites, empty functions and skipped functions', () => {
+  const read = pages()
+  assert.equal(read.fileSummary, '3 of 6 listed checks proved · 3 at runtime · 1 with no checks')
+  assert.deepEqual(read.rows.find(row => row.label === 'Test files')?.children?.map(row => row.label), ['pages_tests.blood'])
+  const report = kept('pages')
+  report.functions[0].checks = {proved: 4, remaining: 0}
+  assert.throws(() => adapter.read(report, shown('pages')), /counts and verdict/)
+  delete report.functions[0].checks
+  assert.equal(adapter.read(report, shown('pages')).fileSummary, undefined)
+  assert.match(adapter.read(kept('refused'), shown('refused')).fileSummary!, /without an answer/)
 })
 
 test('package.json is up to date', () => {

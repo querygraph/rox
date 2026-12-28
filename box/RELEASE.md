@@ -1,0 +1,42 @@
+# Box 0.1.0 release checklist
+
+Box connects Blood to Rox. Use the [walkthrough](README.md) to try the CLI and the editor on the same package. The shared extension keeps the ID `querygraph.rox`. A standalone Box installation is optional for people using VS Code.
+
+## What a passing check means
+
+Blood reports specific arithmetic and bounds checks. Box records whether each one was discharged and where a check remains at runtime. The strongest verdict for a function is `partial`. A skipped body remains `unknown`. A human approval records a decision about a signature and its clauses. Even a fully reviewed contract still needs its runtime checks.
+
+On the `pages` example, check that the file shows three of six listed checks proved. The warning on line 9 should identify the addition in `pages.count`. After approving and exporting its contract, a stricter precondition must fail `box contracts . --require-reviewed approved.json --json`. A source edit must clear old results in the editor.
+
+## Test the candidate
+
+Run the commands in [Reproduce the checks](README.md#reproduce-the-checks). Also run the editor tests from the repository root, with Node 24 or later and the appropriate platform VSIX.
+
+```sh
+(cd editors && npm ci)
+editors/node_modules/.bin/tsc -p editors
+BOX_PROGRAM="$PWD/box/target/release/box" node --test --test-concurrency=1 editors/box/test/*.test.ts
+BOX_LIVE_BLOOD=/absolute/path/to/blood node editors/vscode/test/installed/try.ts "$VSIX"
+```
+
+The installation test uses a disposable profile. It exercises the installed extension with a separate test driver, then repeats activation beside an extension with the standalone Vox ID. Set `BOX_LIVE_BLOOD` to run the Blood review and CLI interoperability test. The driver edits temporary files only.
+
+Run the assembled extension's shared-core and adapter suites as well. Include a dirty sibling file, an unsupported compiler, an interrupted run and a failed test. Confirm that a rejected package, an unavailable tool and a successful proof of a listed check stay distinguishable.
+
+## Assemble the CLI archives
+
+Use only the candidate VSIX files you built and verified. The packaging script executes the program for the local platform. It checks the Box version, processor architecture and the binary digest recorded in each extension's `contents.json`.
+
+```sh
+BOX_OUT="$PWD/_build/preview/box" node box/package.ts _build/preview/rox-*.vsix
+(cd _build/preview/box && shasum -a 256 -c SHA256SUMS)
+```
+
+Each archive contains that same `bin/box`, the license and notice, the walkthrough, the optional x86-64 Linux helper and the `pages` example. Install [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.25) separately. Keep the release small by leaving compiler archives, package caches and other projects' examples outside the distribution.
+
+## Before publishing
+
+- Land the reviewed Grotto revisions and replace local adapter and program pins with publicly retrievable commits and assets. Rebuild from a clean checkout.
+- Repeat the install, proof and review cycle on each advertised platform. Record the CPU, compiler version and any emulation. Cross-compilation alone establishes the executable format.
+- Inspect the contents, checksums, notices and corresponding sources for the included tools. Keep a record of the exact adapters and compilers.
+- Confirm the release version and get the maintainer's approval before pushing Box to main, tagging, publishing a release or listing the extension.

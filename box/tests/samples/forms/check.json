@@ -205,7 +205,8 @@
       "function": "forms.Line.size",
       "sentence": "Blood's prover reads no function inside an `impl`",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     },
     {
       "file": "forms.blood",
@@ -214,7 +215,11 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 0,
+        "remaining": 1
+      }
     },
     {
       "file": "forms.blood",
@@ -223,21 +228,30 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 0,
+        "remaining": 1
+      }
     },
     {
       "file": "forms.blood",
       "function": "forms.seen",
       "sentence": "Blood lists no check in it",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": {
+        "proved": 0,
+        "remaining": 0
+      }
     },
     {
       "file": "forms.blood",
       "function": "forms.tell",
       "sentence": "Blood's prover left it out",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": null
     },
     {
       "file": "forms.blood",
@@ -250,14 +264,22 @@
           "requires n > 0"
         ]
       },
-      "stops": []
+      "stops": [],
+      "checks": {
+        "proved": 1,
+        "remaining": 0
+      }
     },
     {
       "file": "forms.blood",
       "function": "forms.half",
       "sentence": "Blood proved its 1 check in advance",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": {
+        "proved": 1,
+        "remaining": 0
+      }
     },
     {
       "file": "forms.blood",
@@ -266,7 +288,11 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 0,
+        "remaining": 1
+      }
     },
     {
       "file": "forms.blood",
@@ -275,7 +301,11 @@
       "promise": null,
       "stops": [
         0
-      ]
+      ],
+      "checks": {
+        "proved": 0,
+        "remaining": 1
+      }
     }
   ],
   "approvals": []

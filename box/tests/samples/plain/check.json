@@ -35,7 +35,11 @@
       "function": "plain.same",
       "sentence": "Blood lists no check in it",
       "promise": null,
-      "stops": []
+      "stops": [],
+      "checks": {
+        "proved": 0,
+        "remaining": 0
+      }
     }
   ],
   "approvals": []

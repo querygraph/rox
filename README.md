@@ -4,6 +4,8 @@
 
 Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.com/querygraph/vox) is to OxCaml, and [COMMON.md](COMMON.md) has the ideas that they share. [GOAL.md](GOAL.md) says where it is going.
 
+**Blood support in the source preview.** [Box](box/README.md) reports the checks Blood proves and the checks that remain at runtime. Try `box check box/tests/samples/pages` from the repository root. The [VS Code commands](editors/vscode/README.md#review-and-replay-in-a-source-build) put proof inspection, human review and package checks in one menu. The public 0.2.1 extension still targets Rust.
+
 **[Get started](https://querygraph.github.io/rox/)** · **[Read The Rox Guide](https://firstpair.org/read/rox/)** · [Chapters](https://firstpair.org/read/rox/chapters/) · [PDF](https://firstpair.org/rox/pdf/) · [EPUB](https://firstpair.org/rox/epub/) · [In this checkout](GUIDE.md)
 
 ```
