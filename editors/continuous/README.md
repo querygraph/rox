@@ -33,14 +33,16 @@ The Intel runner passes a copy of the source to FTLC. It verifies the compiler d
 work=$(mktemp -d)
 bash editors/continuous/prepare-lux.sh "$LUX_REPOSITORY" "$PLATFORM" "$work/lux"
 RUSTFLAGS="--remap-path-prefix=$HOME=/home/build --remap-path-prefix=$work=/build" \
-  cargo build --locked --release --target-dir "$work/target" --manifest-path "$work/lux/Cargo.toml" --bin lux
+  cargo +stable build --locked --release --target-dir "$work/target" --manifest-path "$work/lux/Cargo.toml" --bin lux
 ```
 
 Use `darwin-arm64`, `darwin-x64` or `linux-x64` for `PLATFORM`. The shared editor build uses one Grotto core with multi-suffix file matching and whole-file requests. Its exact local commits, program hashes, FTLC assets and packaging recipe travel with the private test build. Upstream publication and public asset pins remain release work.
 
 ## Rebuild the Intel VSIX
 
-The standalone `editors/vscode/build.ts` packages Rox for Rust. Grotto assembles the combined extension. For the Intel build above, set `PLATFORM=darwin-x64`, use an Intel Mac with Rust 1.100.1 and set `PREVIEW` to the private 0.3.0-preview.4 directory containing `recipe/`, the reference VSIX and `SHA256SUMS`. These inputs include the other tools and their adapter snapshots. They stay outside Git.
+The standalone `editors/vscode/build.ts` packages Rox for Rust. Grotto assembles the combined extension. Set `PREVIEW` to the private 0.3.0-preview.4 directory containing `recipe/`, the reference VSIX and `SHA256SUMS`. These inputs include the other tools and their adapter snapshots. They stay outside Git.
+
+For the Intel build above, use `PLATFORM=darwin-x64` on an Intel Mac. The reference build used the rustup toolchain `stable-x86_64-apple-darwin` at Rust 1.100.1 with `rust-src` installed. Check `rustc +stable --version` and `rustup component list --toolchain stable --installed`. The named 1.100.1 toolchain without `rust-src` embedded different standard library paths and produced a different binary.
 
 Run these commands in the same shell as the Lux build. The recipe checks its inputs and reconstructs the reference package in a temporary directory. The second assembly uses the newly compiled Lux. Both comparisons must pass.
 
