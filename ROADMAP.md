@@ -87,7 +87,7 @@ The comparison emits `rox-compare-1` and exits 0 for retention, 1 for a loss, 2 
 
 **Grotto assembles `querygraph.rox`. Each language maintains its adapter beside its checker.**
 
-**Current Intel integration.** The private `0.3.0-preview.3` build uses [Lux `412b30c`](editors/continuous/prepare-lux.sh). Its macOS setup works with the pinned portable checker after a restart. Box uses the same compiler lookup for setup, site checks and AnTT. [The installed test](editors/continuous/host.ts) changes the `one_hot` precondition, checks the counterexample at 8 and replays the repair. The platform results below describe earlier builds.
+**Current macOS integration.** The private `0.3.0-preview.3` build for Intel and Apple silicon uses [Lux `412b30c`](editors/continuous/prepare-lux.sh). Its macOS setup works with the pinned portable checker after a restart. Box uses the same compiler lookup for setup, site checks and AnTT. [The installed test](editors/continuous/host.ts) changes the `one_hot` precondition, checks the counterexample at 8 and replays the repair. The platform results below describe earlier builds.
 
 **Private second preview** with [installed integration tests](editors/continuous/host.ts).
 
@@ -114,7 +114,7 @@ The comparison emits `rox-compare-1` and exits 0 for retention, 1 for a loss, 2 
 - [x] Native Lux and its adapter use Apache-2.0. Include the license and notice for both, the FTLC and Rats notices and the Vox checker’s corresponding sources.
 - [ ] Resolve [decisions #7](https://github.com/querygraph/grotto/pull/7), [validation #9](https://github.com/querygraph/grotto/pull/9), the ordered core stack [#10](https://github.com/querygraph/grotto/pull/10), [#11](https://github.com/querygraph/grotto/pull/11), [#12](https://github.com/querygraph/grotto/pull/12), [#13](https://github.com/querygraph/grotto/pull/13) and [approval comparison #14](https://github.com/querygraph/grotto/pull/14). Review `one-extension` then `packages-view`. Repin all adapters to the final compiled core including the Packages integration.
 - [ ] Replace local tool, asset and program pins with retrievable releases. Keep the existing extension ID. Repeat the upgrade on release artifacts, including the historical standalone Vox runtime. Review storage across profiles and machines. Keep Rattle setup explicit.
-- [ ] Exercise the installed VS Code extension on Apple silicon, including the live joint editor test. The packaged CLI proof and replay already passed there.
+- [x] Exercise the installed VS Code extension on Apple silicon, including the live joint editor test. Passed on 28 December 2026 with the `0.3.0-preview.3` build in VS Code 1.151.1. The packaged CLI proof and replay passed there with the same build.
 - [ ] Extend the read-only Packages view with exact release details, matching source, evidence comparison and local proof. Preview any lock, configuration or package change. Keep publication a separate deliberate action.
 - [ ] Add Rattle function links once Rat has a reliable outline and source snapshots. Keep trials visibly labeled. Add opam and Blood package discovery alongside Cargo and Rat.
 - [ ] Show Review statement, Inspect proof, Edit rule or companion, Verify again and Verify fresh. Never overwrite generated files or the author's source during verification. Make script execution and example runs explicit choices.
