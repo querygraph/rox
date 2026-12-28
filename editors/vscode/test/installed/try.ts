@@ -1,6 +1,7 @@
 // node editors/vscode/test/installed/try.ts PATH.vsix [COMPILED_HOST.js]
 // Use the VS Code CLI to install into a disposable profile, then start one real editor at a time.
 // Set BOX_LIVE_BLOOD to an absolute path for the live Blood 0.0.25 check.
+// Set ROX_TEST_JOINT=1 for a dedicated live Lux and Box proof run in the installed extension.
 // The optional compiled host lets a release tester run the same checks without installing TypeScript.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
@@ -15,6 +16,7 @@ const editor = process.env.CODE || (process.platform === 'darwin' ? path.join(ap
 if (!process.argv[2] || process.argv.length > 4) throw Error('Name the combined VSIX to install and optionally its compiled host test.')
 const vsix = path.resolve(process.argv[2])
 const host = process.argv[3] && path.resolve(process.argv[3])
+const joint = process.env.ROX_TEST_JOINT === '1'
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'Rox install ')))
 const words = ['--user-data-dir=' + path.join(temp, 'user'), '--extensions-dir=' + path.join(temp, 'extensions'), '--disable-telemetry']
 try {
@@ -32,9 +34,9 @@ try {
     fs.copyFileSync(host, path.join(tests, 'host.js'))
   } else {
     const {compile} = await import('../../../core/dev/compile.ts')
-    compile(import.meta.dirname, tests)
+    compile(joint ? path.resolve(import.meta.dirname, '../../../continuous') : import.meta.dirname, tests)
   }
-  for (const name of ['test-driver', 'vox']) {
+  for (const name of joint ? ['joint-driver'] : ['test-driver', 'vox']) {
     const driver = path.join(temp, 'driver-' + name), project = path.join(temp, 'workspace-' + name)
     for (const dir of [driver, project]) fs.mkdirSync(dir)
     fs.writeFileSync(path.join(driver, 'package.json'), JSON.stringify({
@@ -47,7 +49,7 @@ try {
       fs.rmSync(success, {force: true})
       const output = execFileSync(editor, [...words, '--disable-workspace-trust', '--disable-gpu', '--skip-welcome', '--skip-release-notes',
         '--extensionDevelopmentPath=' + driver, '--extensionTestsPath=' + path.join(tests, 'host.js'), project],
-      {timeout: 300_000, maxBuffer: 1 << 25, encoding: 'utf8', env: {...process.env, ROX_TEST_PASS: pass}})
+      {timeout: joint ? 900_000 : 300_000, maxBuffer: 1 << 25, encoding: 'utf8', env: {...process.env, ROX_TEST_PASS: pass}})
       if (!fs.existsSync(success)) throw Error(output.slice(-3000))
       console.log('Installed build passed with ' + name + ' (' + pass + ')')
     }

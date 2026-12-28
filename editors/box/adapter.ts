@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import * as process_ from './core/process.ts'
 import {hash} from './core/text.ts'
-import type {Adapter, Options, Problem, Question, Result, Row, Rule, Snapshot, Verdict} from './core/types.ts'
+import type {Adapter, Options, Problem, Question, Result, Row, Rule, Snapshot, Tools, Verdict} from './core/types.ts'
 import type {Judged, Outline, Report} from './report.ts'
 
 function tool(options: Options, args: string[]): process_.Tool {
@@ -166,6 +166,14 @@ async function setup({options, signal, progress}: {options: Options, signal: Abo
   return out.split('\n').filter(Boolean).map(label => ({label, icon: 'pass'}))
 }
 
-export const adapter = {id: 'box', name: 'Box', extension: '.blood', outline, capture, check, read, rule, setup,
+// Keep the adapter and the proof reader usable in Node without a VS Code host.
+function commands(tools: Tools<Judged>) {
+  const handlers = import('./commands.ts').then(m => m.handlers(tools, tool, bloodFiles))
+  for (const key of ['proveContract', 'proveWithSpec', 'proveWithLux', 'openProofExample', 'tryBridge', 'replayProof', 'openProof', 'saveReport'] as const) {
+    tools.register(key, async () => (await handlers)[key]())
+  }
+}
+
+export const adapter = {id: 'box', name: 'Box', extension: '.blood', outline, capture, check, read, rule, setup, commands,
   // A package is known by its `package.blood`, so a new one changes which package a file belongs to.
   affectsOutline: (file: string) => path.basename(file) === 'package.blood'} satisfies Adapter<Outline, Report, Judged>

@@ -1,0 +1,92 @@
+// Test the installed commands with real tools, including the editor's proof reader.
+// node editors/box/test/proofs.ts BOX ROX [path to the directory with words/ and bridge/]
+// Set BOX_BLOOD, LUX and FTLC to use local tools. The two AnTT kernels must be available.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {spawnSync} from 'node:child_process'
+import {argumentsFor, evidence} from '../antt.ts'
+import type {Companion} from '../antt.ts'
+import {bloodFiles} from '../adapter.ts'
+
+const [box, rox, examples] = process.argv.slice(2).map(s => path.resolve(s))
+if (!box || !rox) throw Error('Expected the Box and Rox binaries.')
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Box and Lux '))
+const project = path.join(dir, 'words')
+const source = path.join(project, 'words.blood')
+const bridge = path.join(dir, 'bridge')
+const file = path.join(bridge, 'under.cpp')
+const run = (cmd: string, args: string[], expected: number) => {
+  const {stdout: out, stderr: err, status, error} = spawnSync(cmd, args, {encoding: 'utf8', timeout: 340_000, maxBuffer: 32 << 20})
+  if (error) throw error
+  assert.equal(status, expected, args.join(' ') + '\n' + err + '\n' + out.slice(-3000))
+  return {out, err, status}
+}
+const selected = () => ({id: 'words.pair', snapshot: {directory: project, file: 'words.blood', dirty: false, watched: new Set<string>(),
+  files: Object.fromEntries(bloodFiles(project).map(name => [name, fs.readFileSync(path.join(project, name))]))}})
+async function proof(name: string, expected: number, extra?: Companion, replay = false) {
+  const before = selected()
+  const dest = path.join(dir, name)
+  const args = argumentsFor(before, dest, replay, extra)
+  const checked = await evidence(run(box, args, expected), before, dest, extra)
+  assert.deepEqual(before, selected())
+  const full = JSON.parse(run(rox, ['work', path.join(dest, 'report.json')], 0).out)
+  assert.equal(full.tool, 'box-antt')
+  assert.equal(full.items.length, Number(expected !== 0))
+  if (full.items.length) assert.equal(full.items[0].source.sha256, checked.report.sources['words.blood'])
+  console.log(name, replay ? 'replay' : 'build', checked.row.verdict, checked.theorems.join(' '))
+  return checked
+}
+function sites() {
+  const check = JSON.parse(run(box, ['check', project, '--json'], 0).out)
+  assert.equal(check.verdicts.tool, 'box')
+  const ix = check.verdicts.functions.findIndex((f: {function: string}) => f.function === 'words.pair')
+  assert.equal(check.verdicts.functions[ix]?.verdict, 'partial')
+  const counts = check.functions[ix].checks
+  assert.equal(counts.remaining, 0)
+  assert.ok(counts.proved > 0)
+  console.log('Blood sites', counts)
+  return counts
+}
+const portable = (name: string) => path.join(dir, name, 'verdicts.json')
+const work = (name: string) => JSON.parse(run(rox, ['work', portable(name)], 0).out)
+const compare = (a: string, b: string, status: number) => JSON.parse(run(rox, ['compare', portable(a), portable(b)], status).out)
+try {
+  fs.cpSync(examples || path.join(import.meta.dirname, '../../../box-antt/examples'), dir, {recursive: true})
+  const text = fs.readFileSync(source, 'utf8')
+  const before = sites()
+  const good = await proof('good', 0)
+  assert.equal(good.row.verdict, 'proved')
+  assert.equal(work('good').items.length, 0)
+  await proof('good', 0, undefined, true)
+  fs.writeFileSync(source, text.replace('<< 32', '<< 31'))
+  assert.deepEqual(sites(), before)
+  const bad = await proof('bad', 1)
+  assert.equal(bad.row.verdict, 'refuted')
+  assert.match(work('bad').items[0].why[0].message, /a = 1, b = 0/)
+  assert.equal(compare('good', 'bad', 1).lost, 2)
+  assert.equal(JSON.parse(run(rox, ['compare', path.join(dir, 'good/report.json'), path.join(dir, 'bad/report.json')], 1).out).lost, 2)
+  assert.match(run(box, argumentsFor(selected(), good.directory, true), 2).err, /changed|stale/)
+  fs.writeFileSync(source, text)
+  await proof('good', 0, undefined, true)
+  assert.equal(compare('bad', 'good', 0).gained, 2)
+  const extra = {spec: path.join(bridge, 'Spec.antt'), proof: path.join(bridge, 'Proof.antt'), cpp: {file, symbol: 'FK::under'}}
+  const cpp = fs.readFileSync(file, 'utf8')
+  const joint = await proof('agreement', 0, extra)
+  assert.ok(joint.inputs.has(file))
+  assert.ok(joint.theorems.includes('exact_pair'))
+  await proof('agreement', 0, extra, true)
+  fs.writeFileSync(file, cpp.replace('<< 32', '<< 31'))
+  const lost = await proof('different', 1, extra)
+  assert.ok(lost.embedded)
+  assert.equal(lost.row.verdict, 'partial')
+  assert.equal(lost.row.asked.at(-1)?.verdict, 'open')
+  assert.equal(lost.row.asked[0]?.verdict, 'proved')
+  assert.ok(compare('agreement', 'different', 1).lost > 0)
+  fs.writeFileSync(file, cpp)
+  await proof('agreement', 0, extra, true)
+  console.log('Both source edits detected and both proofs replayed after repair.')
+} finally {
+  fs.rmSync(dir, {recursive: true, force: true})
+}

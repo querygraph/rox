@@ -19,12 +19,14 @@ You need Docker. The prover is for x86-64, and nobody has tried it on an Apple c
 
 ## Review and replay in a source build
 
-Open a trusted folder and run **Rox → Continuous Proving…**. The menu follows the active file and the tools included in your build. The shared preview also lists Vox actions for OxCaml, Box actions for Blood and the Packages view for Rat. The standalone build includes the Rust adapter and the Rat commands below.
+Open a trusted folder and run **Rox → Continuous Proving…**. The menu follows the active file and the tools included in your build. The [combined preview](../continuous/README.md) also lists Vox for OxCaml, Box for Blood, Lux for C++ and Rat’s Packages view. The standalone build includes the Rust adapter and the Rat commands below.
+
+In the combined preview, try **Box → Try the Blood and C++ Proof**. Read the named safety, postcondition and agreement claims. The proof view offers replay and a portable report. A checkmark records a separate decision by a person. The [Blood guide](../box/README.md) explains how to inspect and repeat the check.
 
 Use the matching Rox binary. The Den and Rattle commands need Rat with JSON proof results. They use the machine setting `rox.ratExecutable` first, then the shared extension's `rat.executable`, then bundled Rat, then PATH. Use absolute paths for overrides. The Packages view uses `rat.executable` independently of the Rox override.
 
 - **Review Open Claims from the Last Rust Check** lists the selected file's unfinished work. Choose a function to see the source and its job side by side. Edit the Rust file, verify again and review any changed promise separately. Enable `rox.fresh` for a fresh run.
-- **Review Open Claims from a Report** reads a saved Rox check or portable `verdicts-1` report, including Vox and Box reports. **Review Open Claims from the Den** asks Rat for a Rust or OxCaml report, for example `rox:percent-encoding@2.3.2`. Archived jobs have no link to local source.
+- **Review Open Claims from a Report** reads a full Rox, Box, Box AnTT or Lux check or a portable `verdicts-1` report. Resolve any refused Rust inputs before creating a work list. **Review Open Claims from the Den** asks Rat for a Rust or OxCaml report, for example `rox:percent-encoding@2.3.2`. Archived jobs have no link to local source.
 - **Compare Saved Verdicts** takes the independent baseline first. **Check Replay against Saved Den History** takes the Rat replay receipt first. Both open the CLI result, including any losses. The history command applies no age cutoff.
 - **Verify Saved Rattle Package** runs `rat prove --locked --json` from the nearest enclosing `rat.toml` in the workspace of the active `.rt` file. Save local changes first. With `rox.fresh` it also passes `--fresh`. Look for this action above the editor or in its context menu. A failed proof points to the saved source only when the package digest matches and Rat names a file in it. Editing clears the diagnostics. Run it again after editing. A package result cannot certify an individual buffer.
 

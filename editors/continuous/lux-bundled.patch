@@ -1,0 +1,24 @@
+diff --git a/src/main.rs b/src/main.rs
+index 3bc694f..b7c0203 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -130,15 +130,10 @@ fn compiler(opt: &Options) -> Result<PathBuf> {
+             bail!("cannot find {}", path.display());
+         }
+     } else {
+-        for base in [
+-            PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+-            env::current_dir()?,
+-            opt.input.clone(),
+-        ] {
+-            let path = base.join(".tools/ftlc/bin/ftlc");
+-            if path.is_file() {
+-                return Ok(path.canonicalize()?);
+-            }
++        // Distribute the matching compiler beside the installed executable.
++        let path = env::current_exe()?.with_file_name("ftlc");
++        if path.is_file() {
++            return Ok(path.canonicalize()?);
+         }
+     }
+     let name = opt.ftlc.as_deref().unwrap_or(Path::new("ftlc"));

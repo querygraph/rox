@@ -1,0 +1,35 @@
+diff --git a/src/frontend.rs b/src/frontend.rs
+index 0bda492..e3d067e 100644
+--- a/src/frontend.rs
++++ b/src/frontend.rs
+@@ -401,13 +401,20 @@ fn find<'a>(scope: Entity<'a>, target: &str, found: &mut Vec<Entity<'a>>) {
+     }
+ }
+
++// Intel macOS uses the x64 Linux FTLC via Rox's single-unit runner.
++// Apple silicon has a native FTLC with the arm64 value of O_DIRECT.
++const FTLC_DIRECT: u32 = if cfg!(target_arch = "x86_64") { 16384 } else { 65536 };
++
+ /// FTLC's built-in POSIX headers can provide macros absent from the host
+ /// SDK. Ask FTLC to validate the compatibility values, without executing
+ /// anything from a translation unit or the project being checked.
+ pub fn check_platform(ftlc: &Path) -> Result<()> {
+     if cfg!(target_os = "macos") {
+         let mut file = tempfile::NamedTempFile::new()?;
+-        std::io::Write::write_all(&mut file, b"#include <fcntl.h>\n#include <sys/mman.h>\nstatic_assert(O_DIRECT == 65536 && MADV_HUGEPAGE == 14);\n")?;
++        std::io::Write::write_fmt(
++            &mut file,
++            format_args!("#include <fcntl.h>\n#include <sys/mman.h>\nstatic_assert(O_DIRECT == {FTLC_DIRECT} && MADV_HUGEPAGE == 14);\n"),
++        )?;
+         output(
+             Command::new(ftlc)
+                 .args(FLAGS)
+@@ -441,7 +448,7 @@ pub fn parse<T>(
+     let mut flags = flags()?;
+     if cfg!(target_os = "macos") {
+         if text.contains("#include <fcntl.h>") {
+-            flags.push("-DO_DIRECT=65536".into());
++            flags.push(format!("-DO_DIRECT={FTLC_DIRECT}"));
+         }
+         if text.contains("#include <sys/mman.h>") {
+             flags.push("-DMADV_HUGEPAGE=14".into());

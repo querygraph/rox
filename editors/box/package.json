@@ -1,7 +1,7 @@
 {
   "publisher": "querygraph",
   "displayName": "Box for Blood",
-  "description": "See which checks Blood's compiler proved in each function, and hold a function to the contract that you approved.",
+  "description": "Inspect compiler checks, review contracts and prove selected Blood functions with AnTT. Compare a result with C++ through Lux.",
   "version": "0.1.0",
   "license": "Apache-2.0",
   "repository": {
@@ -94,6 +94,46 @@
         "command": "box.checkSetup",
         "title": "Check Setup",
         "category": "Box"
+      },
+      {
+        "command": "box.proveContract",
+        "title": "Prove Blood Function with AnTT",
+        "category": "Box"
+      },
+      {
+        "command": "box.proveWithSpec",
+        "title": "Prove Against an AnTT Specification…",
+        "category": "Box"
+      },
+      {
+        "command": "box.proveWithLux",
+        "title": "Prove Agreement with C++ via Lux…",
+        "category": "Box"
+      },
+      {
+        "command": "box.replayProof",
+        "title": "Replay the Last AnTT Proof",
+        "category": "Box"
+      },
+      {
+        "command": "box.openProof",
+        "title": "Inspect AnTT Proof Files…",
+        "category": "Box"
+      },
+      {
+        "command": "box.saveReport",
+        "title": "Save AnTT Verdicts for Rox…",
+        "category": "Box"
+      },
+      {
+        "command": "box.openProofExample",
+        "title": "Open the Blood Packing Example",
+        "category": "Box"
+      },
+      {
+        "command": "box.tryBridge",
+        "title": "Try the Blood and C++ Proof",
+        "category": "Box"
       }
     ],
     "menus": {
@@ -119,6 +159,11 @@
           "command": "box.verifyFile",
           "when": "resourceScheme == file && resourceExtname == .blood && isWorkspaceTrusted",
           "group": "1_modification@3"
+        },
+        {
+          "command": "box.proveContract",
+          "when": "resourceScheme == file && resourceExtname == .blood && isWorkspaceTrusted",
+          "group": "1_modification@4"
         }
       ],
       "view/title": [
@@ -172,6 +217,9 @@
     "adapter.js",
     "core",
     "tool",
+    "commands.js",
+    "antt.js",
+    "example",
     "README.md"
   ]
 }

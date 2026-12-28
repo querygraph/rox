@@ -24,7 +24,8 @@ export async function run() {
   const {failed} = await ext.activate()
   assert.deepEqual(failed, sibling ? ['vox'] : [])
   const commands = new Set(await vscode.commands.getCommands(true))
-  for (const key of ['rox.verifyFunction', 'rox.continuousProving', 'box.verifyFunction', 'rat.check', 'rox.verifyRattle'])
+  for (const key of ['rox.verifyFunction', 'rox.continuousProving', 'box.verifyFunction', 'rat.check', 'rox.verifyRattle',
+    'lux.verifyFunction', 'lux.verifyFile', 'lux.openProof', 'lux.replayProof', 'box.proveContract', 'box.tryBridge', 'box.replayProof'])
     assert(commands.has(key), key)
   const open = async (name: string, text: string) => {
     const file = path.join(folder, name)

@@ -8,6 +8,8 @@ import path from 'node:path'
 import {build, writeManifest} from '../core/dev/build.ts'
 
 const here = import.meta.dirname, root = path.join(here, '../..'), box = path.join(root, 'box')
+const example = Object.fromEntries(['words/package.blood', 'words/words.blood', 'bridge/Spec.antt', 'bridge/Proof.antt', 'bridge/under.cpp']
+  .map(name => ['example/' + name, path.join(root, 'box-antt/examples', name)]))
 const TARGETS: Record<string, string> = {'darwin-x64': 'x86_64-apple-darwin', 'darwin-arm64': 'aarch64-apple-darwin', 'linux-x64': 'x86_64-unknown-linux-musl'}
 
 function program(platform: string) {
@@ -32,7 +34,7 @@ if (process.argv.includes('--manifest')) {
     if (platform === own) process.env.BOX_PROGRAM = made
     else delete process.env.BOX_PROGRAM
     console.log(build({
-      folder: here, types: path.join(here, '..'), files: {'LICENSE.txt': path.join(root, 'LICENSE'), 'NOTICE.txt': path.join(root, 'NOTICE'), 'tool/bin/box': made},
+      folder: here, types: path.join(here, '..'), files: {...example, 'LICENSE.txt': path.join(root, 'LICENSE'), 'NOTICE.txt': path.join(root, 'NOTICE'), 'tool/bin/box': made},
       programs: ['tool/bin/box'], platform, out: path.join(root, '_build'),
     }))
   }

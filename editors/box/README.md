@@ -1,13 +1,20 @@
 # Box for Blood
 
-In the shared Rox preview, open a trusted package folder and choose **Rox → Continuous Proving…** or the **Verify** link above a function. Run **Box → Check Setup** to check which compiler answered. See [the CLI walkthrough](../../box/README.md) for the example, strict review mode and agent commands.
+Open a trusted package containing `package.blood`. Set `box.blood` to an absolute compiler path if `blood` is outside your PATH. Run **Box → Check Setup**. The combined preview also offers these actions in **Rox → Continuous Proving…**. Save the package before checking it.
 
-Box shows what Blood's compiler proved about each function of a package. It asks Blood and proves nothing by itself.
+## Review compiler checks and contracts
 
-Blood's compiler proves in advance that a check of arithmetic or of bounds can't fail, and then takes that check out of the program. Every other check stays, and stops the program when it fails. Click **Box: Verify** above a function, and Box says how many of the checks that Blood lists in it are proved. Each check that stays is marked at its line. **Box: Verify Every Function in This File** lists them all.
+Click **Verify** above a function or run **Box → Verify Every Function in This File**. Box reads Blood 0.0.24 or 0.0.25. The results show the arithmetic and bounds checks that Blood proved and the checks that remain at runtime. Compiler coverage is at most **partial**. Functions Blood skips, including generics and methods, stay **unknown**.
 
-Box never calls a function proved. Blood proves the checks that it lists and nothing else: it checks a `requires` and an `ensures` while the program runs. So whoever deletes an `ensures` deletes a check, and nothing says so. Once you have read a function's contract, choose **Approve this rule**. If the head of the function, a `requires` or an `ensures` changes later, Box tells you. **Box: Export Approved Rules…** writes what you approved to a file for the project to keep, and `box check --approved box-approvals.json` fails a build in which an approved contract has changed or gone.
+Blood checks `requires` and `ensures` at runtime. Read the clauses and approve a rule to record a human decision. Changing the signature or clauses requires another review. **Box → Export Approved Rules…** saves your decisions. Use `box check --require-reviewed approved.json` in CI to require a complete review. Editing a body can break a contract even when this review still matches.
 
-You need Blood. Box runs the `blood` that the system finds, or the one that the setting `box.blood` names. Blood reads the files from the disk, so save them before you verify. Box reads the answers of Blood 0.0.24 and 0.0.25, and of no other version, because they change from one version to the next. **Box: Check Setup** says which Blood is there.
+## Prove a selected definition
 
-Blood's prover says nothing about a function inside an `impl`, or about one with type parameters. Box lists such a function without a verdict, and says why.
+Use Blood 0.0.25 and a local Docker engine that runs Linux amd64. The combined preview carries both AnTT kernels. The commands use a saved package and a new proof directory. They never grant approval.
+
+1. Run **Box → Open the Blood Packing Example**. Put the cursor in `pair` and run **Box → Prove Blood Function with AnTT**. Inspect the safety and result questions in the read-only summary.
+2. Run **Box → Inspect AnTT Proof Files…** to read the generated model, goals and kernel log. **Box → Replay the Last AnTT Proof** builds fresh evidence for comparison.
+3. Change `<< 32` to `<< 31` in the body and save. Both shift bounds still hold. A new proof identifies `a = 1, b = 0` as a counterexample. Restore `32` and prove again.
+4. Use **Box → Save AnTT Verdicts for Rox…** for a portable report. An agent can read it with `rox work FILE`. For persistent replay evidence use `box antt build` and `box antt verify` in [the CLI walkthrough](../../box/README.md).
+
+To compare Blood with C++, install clang++ and libclang and run **Box → Try the Blood and C++ Proof**. Lux extracts `FK::under` and both kernels check its agreement with `words.pair`. For your own inputs use **Prove Against an AnTT Specification…** or **Prove Agreement with C++ via Lux…**. Review the specification as carefully as the implementation. Failure of the companion may leave independent Blood questions proved. Changes to any proof input require a fresh check.
