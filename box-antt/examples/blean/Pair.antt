@@ -1,0 +1,5 @@
+from boxproof.Word use W32, W64
+
+-- The low word comes first in the AnTT representation.
+abbrev pub pair : W32 → W32 → W64
+pair high low = (low, high)

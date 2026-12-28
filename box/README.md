@@ -1,6 +1,6 @@
 # Box for Blood
 
-Box is the Blood tool in Rox. It shows which arithmetic and bounds checks Blood proved in advance, where the remaining checks can stop the program, and which runtime contracts changed since review. It reads Blood’s own compiler output. A result covers the listed sites in the saved package. It gives no guarantee about an entire function, termination or memory use.
+Box is the Blood tool in Rox. `box check` shows the arithmetic and bounds checks that Blood proved, the checks that remain at runtime and the contracts that changed since review. `box antt` proves selected claims about a model of a Blood function. It can also check agreement with a C++ function extracted by Lux. The two commands keep separate evidence.
 
 ## Try the example
 
@@ -15,6 +15,33 @@ box verdicts example
 ```
 
 The example deliberately leaves three checks at runtime, so the check and verdict commands exit 1. In `pages.count`, three of four listed checks are proved. Blood keeps the addition on line 9. The precondition and postcondition are also checked at runtime. `pages.sheets` has no listed checks. This says nothing about the functions it calls.
+
+## Prove a function and check it again
+
+For this part use Blood 0.0.25, a local Docker engine that can run Linux amd64, and the [Vox AnTT archive](https://github.com/querygraph/vox/releases/download/v0.7.0/vox-antt-linux-amd64.tar.gz). Set `BOX_ANTT_ARCHIVE` to its absolute path if the checker image is not already loaded. The shared VS Code preview carries this archive. The standalone Box ZIP requires it separately.
+
+Run from the extracted ZIP. In the source checkout set `examples=box-antt/examples` instead.
+
+```sh
+examples=antt/examples
+out=$(mktemp -d)
+box check "$examples/words" --json
+box antt build "$examples/words" --only pair --out "$out/pair"
+box antt verify "$examples/words" "$out/pair" --only pair
+rox work "$out/pair/report.json"
+```
+
+Blood discharges both shift bounds in `words.pair`. AnTT also checks that unpacking the result recovers both arguments. Change `<< 32` to `<< 31` in a copy. The bounds still pass, but the postcondition fails at `a = 1, b = 0`. Replaying against changed files must fail. Save the new result in a fresh directory and compare the two `report.json` files with `rox compare`.
+
+With Lux, FTLC 0.4.24, clang++ and libclang installed, name the two executables in `LUX` and `FTLC`. Check the same packing operation against C++.
+
+```sh
+box antt build "$examples/words" --only pair --out "$out/joint" \
+  --spec "$examples/bridge/Spec.antt" --proof "$examples/bridge/Proof.antt" \
+  --lux "$examples/bridge/under.cpp" --cpp-symbol FK::under
+```
+
+Read `antt/README.md` in the archive or [the companion guide](../box-antt/README.md) in the repository for the model, trust assumptions and replay options. The proof covers the named questions about extracted definitions. It makes no claim about memory use or either compiler’s generated machine code. A human review is independent of both checks.
 
 ## Using Linux Blood from an Intel Mac
 
@@ -47,9 +74,10 @@ Changes to the body or to definitions behind a named type can change behavior wh
 | `box contracts [FOLDER] --json` | `box-contracts-1` with `proof: false`, source digests and all function names. A stated `promise` contains a digest, signature and clauses. A function without one has `null`. |
 | `box check [FOLDER] --json` | `box-check-1` with source hashes, compiler identity, portable verdicts, contract and review data, and per-function `checks.proved` and `checks.remaining`. Two zeroes mean no listed checks. `null` means no count. |
 | `box verdicts [FOLDER]` | `verdicts-1` for `rox work` or `rox compare`. A proved question is about the listed checks only. |
+| `box antt check FOLDER --only NAME --json` | `box-antt-1` with named claims and a `verdicts-1` projection under the distinct tool name `box-antt`. Use `build` to keep evidence and `verify` to replay it. |
 | `box report [FOLDER]` | A registry report with API, test results, contracts and static checks. **Runs package code** with the native and VM test engines. Only run this on trusted code or in an isolated environment. |
 
-A function can be `partial`, `open` or `unknown`. For example, a function with all listed sites proved remains `partial`. Generic functions, methods and other functions skipped by Blood are `unknown`. Box accepts the report formats from Blood 0.0.24 and 0.0.25. Other versions require a compatibility check.
+For `box check` and `box verdicts` a function can be `partial`, `open` or `unknown`. For example, a function with all listed sites proved remains `partial`. Generic functions, methods and other functions skipped by Blood are `unknown`. These commands accept Blood 0.0.24 and 0.0.25. The companion requires 0.0.25.
 
 For `check` and `verdicts`, exit 0 means the prover read all functions and discharged every listed check, with the requested reviews satisfied. Exit 1 means an open check, skipped function, rejected package or failing review. Exit 2 means no usable answer. Read the structured report even on failure. `contracts` asks no prover and exits 0 or 1 according to the requested review, or 2 on an input error.
 

@@ -45,12 +45,29 @@ DOCKER
 fi
 
 # Pass only the operations Box asks for. The compiler receives a copy of the package's visible Blood files.
-case "$*" in
-  "--version") ;;
-  "test --engine native --json"|"test --engine vm --json") limit=55 ;;
-  "check --json"|"map . --sig --json"|"profile --prove . --json") limit=280 ;;
-  *) echo "Use this program as BOX_BLOOD for a self-contained package." >&2; exit 64 ;;
-esac
+usage() { echo "Use this program as BOX_BLOOD for a self-contained package." >&2; exit 64; }
+if [[ $# -ge 4 && "$1" == --db && "$3" == --json ]]; then
+  # Box AnTT requests an isolated store. Never mount or forward a host database.
+  shift 3
+  limit=115
+  case "$1" in
+    check) [[ $# == 2 && "$2" == . ]] || usage ;;
+    show)
+      [[ $# -ge 2 && $# -le 65 ]] || usage
+      for name in "${@:2}"; do [[ "$name" =~ ^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)*$ ]] || usage; done ;;
+    profile) [[ $# == 3 && "$2" == --prove && "$3" == . ]] || usage ;;
+    test) [[ $# == 5 && "$2" == --engine && "$3" == vm && "$4" == -k && "$5" != -* ]] || usage ;;
+    *) usage ;;
+  esac
+  set -- --db /tmp/box/store --json "$@"
+else
+  case "$*" in
+    "--version") ;;
+    "test --engine native --json"|"test --engine vm --json") limit=55 ;;
+    "check --json"|"map . --sig --json"|"profile --prove . --json") limit=280 ;;
+    *) usage ;;
+  esac
+fi
 image=$(cat "$0.image")
 [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
 run=(docker run --platform linux/amd64 --pull=never --rm --init --network=none --read-only --cap-drop=ALL
@@ -69,5 +86,10 @@ find . ! -name . -name '.*' -prune -o -type f -name '*.blood' -print0 |
   ln -s /opt/blood/blood "$HOME/.blood/bin/blood"
   cd "$HOME/project"
   tar -xf -
+  if [ "$1" = --db ]; then
+    mkdir -p "$2"
+    # Each call starts fresh. Populate this store from the same files before asking for a definition.
+    if [ "$4" = show ]; then blood --db "$2" --json check . > /dev/null; fi
+  fi
   exec blood "$@"
 ' sh "$@" < "$project"

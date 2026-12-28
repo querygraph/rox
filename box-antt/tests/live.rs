@@ -1,0 +1,175 @@
+//! Run explicitly with Blood 0.0.25 and the local Vox checker image.
+//! See README.md. Nothing is written into the user's package.
+use serde_json::Value;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+const BOX: &str = env!("CARGO_BIN_EXE_box-antt");
+
+fn execute(cmd: &mut Command, exit: i32) -> Output {
+    let r = cmd.output().expect("starting command");
+    assert_eq!(r.status.code(), Some(exit), "{cmd:?}\n{}\n{}", String::from_utf8_lossy(&r.stdout), String::from_utf8_lossy(&r.stderr));
+    r
+}
+
+fn read(p: impl AsRef<Path>) -> Value {
+    serde_json::from_slice(&fs::read(p).unwrap()).unwrap()
+}
+fn ox() -> Command {
+    Command::new(env::var_os("ROX").unwrap_or_else(|| "rox".into()))
+}
+fn blood() -> Command {
+    Command::new(env::var_os("BLOOD").unwrap_or_else(|| "blood".into()))
+}
+
+fn copy(tmp: &Path) -> PathBuf {
+    let package = tmp.join("words");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "words.blood"] {
+        fs::copy(Path::new("examples/words").join(name), package.join(name)).unwrap();
+    }
+    package
+}
+
+fn build(package: &Path, out: &Path, functions: &[&str], rc: i32) -> Value {
+    let mut cmd = Command::new(BOX);
+    cmd.arg("build").arg(package).arg("--out").arg(out).arg("--json");
+    for name in functions {
+        cmd.arg("--only").arg(name);
+    }
+    let r = execute(&mut cmd, rc);
+    let report: Value = serde_json::from_slice(&r.stdout).unwrap();
+    assert_eq!(report, read(out.join("report.json")));
+    assert_eq!(report["verdicts"], read(out.join("verdicts.json")));
+    report
+}
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn all_embedded_clauses_and_both_kernels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    let out = tmp.path().join("good");
+    let names = ["pair", "smaller", "next", "previous", "low", "cycle", "positive"];
+    let r = build(&package, &out, &names, 0);
+    assert_eq!(r["verdicts"]["functions"].as_array().unwrap().len(), names.len());
+    for name in names {
+        let def = format!("words.{name}");
+        let claims = r["definitions"][&def]["claims"].as_array().unwrap();
+        assert_eq!(claims.len(), 2);
+        let log = fs::read_to_string(out.join(def).join("kernels.log")).unwrap();
+        for which in ["new", "proved"] {
+            assert_eq!(log.matches(&format!("kernel: {which}\n")).count(), 1);
+        }
+        for claim in claims {
+            assert_eq!(claim["verdict"], "proved");
+            assert!(log.contains(claim["theorem"].as_str().unwrap()));
+        }
+        assert_eq!(log.matches("axioms: none").count(), 2);
+    }
+}
+
+#[test]
+#[ignore = "uses Blood, Docker, the pinned AnTT image and Rox"]
+fn lost_guarantee_is_visible_in_rox_and_in_blood() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    let good = tmp.path().join("good");
+    let bad = tmp.path().join("bad");
+    let file = package.join("words.blood");
+    let before = fs::read_to_string(&file).unwrap();
+    let after = before.replace("<< 32", "<< 31");
+    assert_ne!(before, after);
+    let vm = |status: i32, witness: &str| {
+        let run = tempfile::tempdir().unwrap();
+        let package = copy(run.path());
+        if status == 1 {
+            fs::write(package.join("words.blood"), &after).unwrap();
+        }
+        fs::write(package.join("test.blood"), witness).unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let mut cmd = blood();
+        let j: Value =
+            serde_json::from_slice(&execute(cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "profile", "--prove", "."]), 0).stdout)
+                .unwrap();
+        let pair = j["defs"].as_array().unwrap().iter().find(|d| d["name"] == "words.pair").unwrap();
+        assert_eq!(pair["proved"], 2);
+        assert_eq!(pair["checked"], 0);
+        let mut cmd = blood();
+        let tested = execute(cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "Box witness"]), status);
+        let check: Value = serde_json::from_slice(&tested.stdout).unwrap();
+        let result = &check["choices"][0]["observation"];
+        assert_eq!(result["ran"], 1);
+        assert_eq!(result["detail"], if status == 0 { "" } else { "ensures_violation" });
+    };
+    let base = build(&package, &good, &["pair"], 0);
+    assert_eq!(base["verdicts"], serde_json::from_str::<Value>(include_str!("reports/pair.json")).unwrap());
+    execute(Command::new(BOX).arg("verify").arg(&package).arg(&good).args(["--only", "pair"]), 0);
+    fs::write(&file, &after).unwrap();
+    let r = build(&package, &bad, &["words.pair"], 1);
+    assert_eq!(r["verdicts"], serde_json::from_str::<Value>(include_str!("reports/shift31.json")).unwrap());
+    let counter = &r["definitions"]["words.pair"]["claims"][1]["counterexample"];
+    let arg = |key: &str| counter[key].as_str().unwrap().parse::<u32>().unwrap();
+    let (a, b) = (arg("a"), arg("b"));
+    assert_ne!((u64::from(a) << 31) | u64::from(b), (u64::from(a) << 32) | u64::from(b));
+    let witness = format!("namespace words\ntest \"Box witness\" {{ assert pair({a}, {b}) >> 32 == {a} }}\n");
+    vm(0, &witness);
+    vm(1, &witness);
+    let check = execute(ox().arg("compare").arg(good.join("verdicts.json")).arg(bad.join("verdicts.json")), 1);
+    let comparison: Value = serde_json::from_slice(&check.stdout).unwrap();
+    assert_eq!(comparison["lost"], 2); // the result guarantee and the whole function
+    let work = execute(ox().arg("work").arg(bad.join("verdicts.json")), 0);
+    let list: Value = serde_json::from_slice(&work.stdout).unwrap();
+    assert_eq!(list["items"][0]["verdict"], "refuted");
+    assert_eq!(list["items"][0]["preserve"][0]["verdict"], "proved");
+    execute(Command::new(BOX).arg("verify").arg(&package).arg(&good).args(["--only", "pair"]), 2);
+    fs::write(&file, before).unwrap();
+    fs::write(good.join("words.pair/src/Code.antt"), "changed").unwrap();
+    execute(Command::new(BOX).arg("verify").arg(&package).arg(&good).args(["--only", "pair"]), 2);
+    execute(Command::new(BOX).arg("build").arg(package).args(["--only", "pair", "--out"]).arg(good), 2);
+}
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn a_refused_proof_preserves_only_the_embedded_claims() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    let spec = Path::new("examples/blean/Pair.antt");
+    let attempt = |proof: &Path, rc: i32| {
+        let r = execute(Command::new(BOX).arg("verdicts").arg(&package).args(["--only", "pair", "--spec"]).arg(spec).arg("--proof").arg(proof), rc);
+        let j: Value = serde_json::from_slice(&r.stdout).unwrap();
+        let row = &j["functions"][0];
+        assert_eq!(row["verdict"], if rc == 0 { "proved" } else { "partial" });
+        assert_eq!(row["asked"][0]["verdict"], "proved");
+        assert_eq!(row["asked"][1]["verdict"], "proved");
+        assert_eq!(row["asked"][2]["verdict"], if rc == 0 { "proved" } else { "open" });
+    };
+    attempt(Path::new("examples/blean/Proof.antt"), 0);
+    let proof = tmp.path().join("Proof.antt");
+    for body in [
+        "pub proof_pair : Goals.Goal_exact_pair\nproof_pair = ?",
+        "pub axiom proof_pair : Goals.Goal_exact_pair",
+        "pub proof_pair : Goals.Goal_exact_pair\nproof_pair a b = Word.same",
+    ] {
+        fs::write(&proof, format!("use boxproof.Goals\nuse boxproof.Word\n{body}\n")).unwrap();
+        attempt(&proof, 1);
+    }
+}
+
+#[test]
+#[ignore = "uses Blood and Docker"]
+fn mixed_coverage_never_hides_the_unsupported_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(package.join("other.blood"), "namespace words\npub fn length(s:str)->u64 { s.len() }\n").unwrap();
+    let j = build(&package, &tmp.path().join("mixed"), &["pair", "length"], 2);
+    let rows = j["verdicts"]["functions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["verdict"], "unknown");
+    assert_eq!(rows[1]["verdict"], "proved");
+    let missing = execute(Command::new(BOX).arg("verdicts").arg(package).args(["--only", "absent"]), 2);
+    assert!(missing.stdout.is_empty());
+}

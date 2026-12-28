@@ -4,7 +4,9 @@ Box connects Blood to Rox. Use the [walkthrough](README.md) to try the CLI and t
 
 ## What a passing check means
 
-Blood reports specific arithmetic and bounds checks. Box records whether each one was discharged and where a check remains at runtime. The strongest verdict for a function is `partial`. A skipped body remains `unknown`. A human approval records a decision about a signature and its clauses. Even a fully reviewed contract still needs its runtime checks.
+Blood reports specific arithmetic and bounds checks. In `box check` the strongest verdict for a function is `partial`. A skipped body remains `unknown`. A human approval records a decision about a signature and its clauses. Even a fully reviewed contract still needs its runtime checks.
+
+`box antt` checks a separate model of a selected definition. Confirm that a failed C++ agreement can leave the independent Blood questions proved. A compiler site report must never substitute for `box-antt` evidence. An unsigned local preview is for testing only.
 
 On the `pages` example, check that the file shows three of six listed checks proved. The warning on line 9 should identify the addition in `pages.count`. After approving and exporting its contract, a stricter precondition must fail `box contracts . --require-reviewed approved.json --json`. A source edit must clear old results in the editor.
 
@@ -17,8 +19,11 @@ Run the commands in [Reproduce the checks](README.md#reproduce-the-checks). Also
 editors/node_modules/.bin/tsc -p editors
 BOX_PROGRAM="$PWD/box/target/release/box" node --test --test-concurrency=1 editors/box/test/*.test.ts
 BOX_BLOOD=/absolute/path/to/blood node box/tests/continuous.ts box/target/release/box rox/target/release/rox
+BOX_BLOOD=/absolute/path/to/blood node editors/box/test/proofs.ts box/target/release/box rox/target/release/rox
 BOX_LIVE_BLOOD=/absolute/path/to/blood node editors/vscode/test/installed/try.ts "$VSIX"
 ```
+
+The proof test requires the [companion prerequisites](../box-antt/README.md), `LUX`, `FTLC`, clang++ and libclang. It compares both report types, breaks and repairs the Blood and C++ examples separately, and checks replay against stale input. Run the live and bridge tests in that guide as well. Test the installed binary with the examples extracted from the same archive by passing the absolute path to `antt/examples` as the third argument to `proofs.ts`.
 
 The continuous proving test adds a rounding step to a temporary copy of `pages.count`. It checks that `rox compare` catches the lost guarantee about the listed sites and recognizes its recovery after restoring the original body. The whole function stays `partial`.
 
@@ -44,6 +49,7 @@ An approval now preserves spaces inside a string in the signature or a clause. E
 ## Before publishing
 
 - Land the reviewed Grotto revisions and replace local adapter and program pins with publicly retrievable commits and assets. Rebuild from a clean checkout.
+- Check `box-antt/Cargo.toml`, the Box and companion locks, and both Lux dependencies against the same Rats Git revision. The current integration uses `4241c794a7a47012ce1758cffeaae2c4f7714269`. Run the Rust checker from that checkout. Keep the shared checker and Rat packages in Rats. There is no crates.io release.
 - Repeat the install, proof and review cycle on each advertised platform. Record the CPU, compiler version and any emulation. Cross-compilation alone establishes the executable format.
 - Inspect the contents, checksums, notices and corresponding sources for the included tools. Keep a record of the exact adapters and compilers.
 - Confirm the release version and get the maintainer's approval before pushing Box to main, tagging, publishing a release or listing the extension.

@@ -1,0 +1,5 @@
+from boxproof.Word use W32, W64, zero4, zero8, zero16
+
+-- Preserve the highest four bits and clear all lower bits.
+abbrev pub tag_of : W64 → W32
+tag_of x = (zero16, (zero8, (zero4, x.1.1.1.1)))

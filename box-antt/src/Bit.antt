@@ -1,0 +1,65 @@
+pub data Bit : Type 0 where
+  off on : Bit
+
+abbrev pub Same : {A : Type 0} → A → A → Type 0
+Same {A = A} a b = (i : 𝕀) → A [ i = 0 ↦ a | i = 1 ↦ b ]
+
+abbrev pub same : {A : Type 0} {a : A} → Same a a
+same {a = a} = λ _. a
+
+abbrev pub sel : Bit → Bit → Bit → Bit
+sel off l h = l
+sel on l h = h
+
+pub merge : (b y : Bit) → Same (sel b y y) y
+merge off y = same
+merge on y = same
+
+pub ident : (b : Bit) → Same b (sel b off on)
+ident off = same
+ident on = same
+
+pub progress : {c l h c' l' h' r : Bit} → Same c c' → Same l l' → Same h h' → Same (sel c' l' h') r → Same (sel c l h) r
+progress {c = c} {l = l} {h = h} p q s t = λ i. hcom 0 1 (sel (p i) (q i) (s i)) [ i = 0 ↦ _. sel c l h | i = 1 ↦ j. t j ]
+
+pub split : (c l h : Bit → Bit) (a b : Bit) → Same (sel (c off) (l off) (h off)) a → Same (sel (c on) (l on) (h on)) b → (x : Bit) → Same (sel (c x) (l x) (h x)) (sel x a b)
+split c l h a b p q off = p
+split c l h a b p q on = q
+
+-- An identical answer on both sides removes a test.
+pub agree : (c l h : Bit → Bit) (a : Bit) → Same (sel (c off) (l off) (h off)) a → Same (sel (c on) (l on) (h on)) a → (x : Bit) → Same (sel (c x) (l x) (h x)) a
+agree c l h a p q off = p
+agree c l h a p q on = q
+
+pub branch : (c : Bit) → Same (sel c off on) c
+branch off = same
+branch on = same
+
+abbrev pub inv1 : Bit → Bit
+inv1 x = sel x on off
+
+abbrev pub and1 : Bit → Bit → Bit
+and1 x y = sel y off x
+
+abbrev pub or1 : Bit → Bit → Bit
+or1 x y = sel y x on
+
+abbrev pub xor1 : Bit → Bit → Bit
+xor1 x y = sel y x (inv1 x)
+
+abbrev pub eq1 : Bit → Bit → Bit
+eq1 x y = sel y (inv1 x) x
+
+abbrev pub cmp1 : Bit → Bit → Bit → Bit
+cmp1 x y z = sel x (sel y z on) (sel y off z)
+
+abbrev pub adc1 : Bit → Bit → Bit → Bit × Bit
+adc1 x y c = (xor1 (xor1 x y) c, or1 (and1 x y) (and1 (xor1 x y) c))
+
+abbrev pub choose1 : Bit → Bit → Bit → Bit
+choose1 c x y = sel c y x
+-- Split a postcondition on a branch without enumerating all the
+-- combinations of bits in the conditional result.
+pub byTest : (b : Bit) (p : Bit → Bit) → Same (sel b on (p on)) on → Same (sel b (p off) on) on → Same (p b) on
+byTest off p first second = second
+byTest on p first second = first

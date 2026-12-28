@@ -1,0 +1,22 @@
+from boxproof.Word use W2, W4, W8, W16, W32, branch, Same,
+  or2, or4, or8, or16, or32, zero2, zero4, zero8, zero16, zero32
+use boxproof.Goals
+
+-- Lift the single-bit identity "zero OR b = b" through each pair of halves.
+left2 : (x : W2) → Same (or2 zero2 x) x
+left2 x = λ i. (branch x.0 i, branch x.1 i)
+
+left4 : (x : W4) → Same (or4 zero4 x) x
+left4 x = λ i. (left2 x.0 i, left2 x.1 i)
+
+left8 : (x : W8) → Same (or8 zero8 x) x
+left8 x = λ i. (left4 x.0 i, left4 x.1 i)
+
+left16 : (x : W16) → Same (or16 zero16 x) x
+left16 x = λ i. (left8 x.0 i, left8 x.1 i)
+
+left32 : (x : W32) → Same (or32 zero32 x) x
+left32 x = λ i. (left16 x.0 i, left16 x.1 i)
+
+pub proof_pair : Goals.Goal_exact_pair
+proof_pair high low = λ i. (left32 low i, high)

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-const HELP: &str = "Say what Blood's compiler proved about each function of a package.
+const HELP: &str = "Review Blood compiler checks and prove selected function contracts.
 
 box check [FOLDER]       say it for a person: a line for each function, and each check that stays in the program
 box verdicts [FOLDER]    say it for other programs, as `verdicts-1`: a verdict for each function, what was asked of it, and why
@@ -18,12 +18,14 @@ box contracts [FOLDER]   list each function's `requires` and `ensures`, with the
 box functions FILE       list the functions of a file, for an editor. This asks Blood nothing
 box report [FOLDER]      run package tests and report the API and checks. Use an isolated environment for untrusted packages
 box setup                say which Blood is here, and whether this Box was tried with it
+box antt --help          prove or replay selected Blood definitions with AnTT, optionally against a C++ model from Lux
 
 FOLDER is the folder of a package, which has its `package.blood`. Without it, Box takes the folder that it is run in.
 
 Blood's compiler proves that a check of arithmetic or of bounds can't fail, and then takes the check out. `blood profile --prove`
-lists those checks for each function. Box reports that list and proves nothing by itself, so it never calls a function proved:
-a function whose listed checks are all proved is `partial`, with the reason.
+lists those checks for each function. In `box check` and `box verdicts` a function whose listed checks are all proved
+is `partial`, with the reason. `box antt` uses Blood 0.0.25 and two kernels to check separate claims about a model of
+the selected source. Its reports use the tool name `box-antt`. Compare each report with one from the same tool.
 
 Blood checks a function's `requires` and `ensures` while the program runs, so whoever deletes one deletes a check. A person can
 approve a contract in the editor, and the editor can export what was approved to a file for the project to keep.
@@ -273,6 +275,11 @@ fn run(command: &str, words: &[String]) -> Result<u8, Stop> {
 
 /// Runs the command line, and gives the exit status.
 pub fn main() -> u8 {
+    // Preserve OS paths and let the companion handle its own help and exit codes.
+    if std::env::args_os().nth(1).is_some_and(|word| word == "antt") {
+        let args = std::iter::once("box antt".into()).chain(std::env::args_os().skip(2));
+        return box_antt::run(args).try_into().unwrap_or(2);
+    }
     let words: Vec<String> = std::env::args_os().skip(1).map(|word| word.to_string_lossy().into_owned()).collect();
     if words.is_empty() || words.iter().any(|word| word == "--help" || word == "-h") {
         say(HELP.trim_end());

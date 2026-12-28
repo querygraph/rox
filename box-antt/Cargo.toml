@@ -1,0 +1,23 @@
+[package]
+name = "box-antt"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+description = "Prove contracts of ordinary Blood functions with AnTT"
+repository = "https://github.com/querygraph/rox"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.6", features = ["derive"] }
+grotto-verdicts = { git = "https://github.com/querygraph/grotto", rev = "2559c7e3cfde195b91403f962e5554646ebf687d" }
+rats-layout = { git = "https://github.com/querygraph/rats", rev = "4241c794a7a47012ce1758cffeaae2c4f7714269" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+wait-timeout = "0.2"
+
+[profile.release]
+overflow-checks = true

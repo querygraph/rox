@@ -1,0 +1,232 @@
+# Box with AnTT
+
+Ask what an ordinary Blood function returns, for every input its caller
+is allowed to supply. Box checks Blood code, translates a small pure subset
+and produces terms for both AnTT kernels. It can also check that a Blood
+and C++ helper agree. The application stays ordinary Blood.
+
+The existing Box connector in Rox reports the bounds and arithmetic sites
+that Blood's prover lists. Its portable tool name is `box`. This companion
+uses `box-antt` and declares each question separately. A site count never
+enters a function proof. `rox work` and `rox compare` already understand
+both streams of `verdicts-1` and full `box-check-1` and `box-antt-1` reports.
+Keep the same tool and report format for both sides of a comparison.
+The Box executable includes this companion. Use `box antt` wherever
+these source examples use `"$bx"`. In the CLI archive, run from `antt/`
+and skip the Cargo build.
+
+## See the difference
+
+You need Blood 0.0.25 (`BOX_BLOOD` takes precedence over `BLOOD` and
+then `blood` on PATH), the pinned Rust toolchain for source builds,
+Docker with a local Unix socket, and the
+[portable Vox AnTT image](https://github.com/querygraph/vox/releases/download/v0.7.0/vox-antt-linux-amd64.tar.gz)
+loaded or named in `BOX_ANTT_ARCHIVE`. Box verifies the archive’s SHA-256
+before loading it when the default tag is absent. The checker uses
+`vox-antt:3dd03629a8f8903a0cfb`.
+An alternate local tag can be given in `BOX_ANTT_IMAGE`. The layer,
+configuration, architecture and the two executable hashes must match
+[src/tools.rs](src/tools.rs). The command never pulls an image. Each
+proof runs in a new container, with networking off, a read-only root,
+private temporary storage and no host mounts. Only the generated AnTT
+project goes to the checker.
+
+Run from this folder.
+
+```sh
+cargo build --locked --release
+bx="$PWD/target/release/box-antt"
+out=$(mktemp -d)
+"$bx" build examples/words --only pair --out "$out/good"
+"$bx" verify examples/words "$out/good" --only pair
+rox work "$out/good/verdicts.json"
+```
+
+The [example](examples/words/words.blood) packs two unsigned coordinates.
+
+```blood
+pub fn pair(a: u32, b: u32) -> u64
+    ensures { key => (key >> 32) == a.to_u64() && (key & 0xffff_ffff) == b.to_u64() }
+{
+    (a.to_u64() << 32) | b.to_u64()
+}
+```
+
+Now change the packing shift in a copy. The two commands marked below
+must each return 1.
+
+```sh
+cp -R examples/words "$out/words"
+sed 's/<< 32/<< 31/' examples/words/words.blood > "$out/words/words.blood"
+"$bx" build "$out/words" --only pair --out "$out/bad"  # 1
+rox work "$out/bad/verdicts.json"
+rox compare "$out/good/verdicts.json" "$out/bad/verdicts.json"  # 1
+```
+
+Blood can discharge both shift bounds in either version. With the bad
+shift, `pair(1, 0)` yields a pattern whose top word is zero. The exit
+contract traps. AnTT checks the concrete counterexample, and Rox retains
+the question about safe primitive operations and reopens the result
+guarantee. Rox counts the lost question and the lost whole-function
+verdict separately. [The live test](tests/live.rs) reads the actual witness
+from the report and runs it through the Blood VM on both versions.
+
+## Commands and evidence
+
+| Command | Result |
+| --- | --- |
+| `model DIR --only NAME [--out NEW]` | Print the AnTT equations. Optionally write the project with proof candidates. No verdict. |
+| `check DIR --only NAME [--json]` | Type-check Blood and check the generated terms with both kernels. |
+| `verdicts DIR --only NAME` | Print a portable `verdicts-1` report for review. |
+| `build DIR --only NAME --out NEW` | Keep the exact project, compiler definition, source hashes, kernel log, report and file inventory in a new folder. |
+| `verify DIR SAVED --only NAME` | Independently extract and prove again, then compare files and tool identities. Repeat all options that identify inputs. |
+
+Repeat `--only` for several functions. A short name means a member of
+the package namespace. Use the complete name for nested namespaces.
+These are selected-function verdicts. Unselected declarations have no
+verdict here. A compiler error, missing name or changed source prevents
+the report. Unsupported selected definitions are named as unknown.
+`--timeout N` sets the time limit in seconds per compiler and kernel
+invocation.
+
+Exit 0 means the requested action succeeded. For a checking command
+every requested claim passed. Exit 1 means at least one claim is open
+or refuted. Exit 2 means the command lacks an answer or evidence is
+stale. A missing proof is never evidence of a counterexample. Keep exit
+status together with the report, including in a CI pipeline.
+
+For the previous build, inspect `$out/good/words.pair/`.
+
+| File | What it establishes |
+| --- | --- |
+| `definition.json` | The checked Blood binding, its compiler hash and the source read back by `blood show`. |
+| `src/Word.antt` and `src/Code.antt` | The primitive semantics and the executable translation. |
+| `src/Goals.antt` | The precise type asked of each theorem. |
+| `src/Lib.antt` | The generated proof terms. |
+| `kernels.log` | The kernel replay including the exact theorem names, types and trust reports. |
+
+The parent `report.json` includes file digests and compiler and checker
+identities. `verdicts.json` is for review. Neither JSON file is a proof.
+`verify` constructs fresh files without executing the saved project.
+Any difference, including edits to a proof, fails comparison.
+
+## Existing code without a postcondition
+
+Box can take an independent specification and an optional proof. The
+specification defines `Spec.NAME` with the argument order of the Blood
+function. Without `--proof`, Box tries definitional equality. With it, Box
+requires `Proof.proof_NAME` at the generated `Goals.Goal_exact_NAME` type.
+Supply only trusted source projects and review specifications as part
+of the program. A theorem only means what the specification says.
+
+The [BLean examples](examples/blean) need the Blood 0.0.25 BLean source
+tree. `BLEAN` below is that package directory. No edits to BLean are
+needed.
+
+```sh
+"$bx" check "$BLEAN" --only blean.kernel.pair \
+    --spec examples/blean/Pair.antt --proof examples/blean/Proof.antt
+"$bx" check "$BLEAN" --only blean.kernel.tag_of --spec examples/blean/Tag.antt
+```
+
+The first establishes which argument occupies which half of a key. The
+second keeps exactly the top four bits of the header, in the top four
+positions of the 32-bit result. The mathematical product stores the low
+half first. A rejected companion proof is reported separately. Box checks
+the embedded claims again in a clean project before retaining them.
+
+## One theorem across Blood and C++
+
+Set `LUX` to the Lux executable, `FTLC` to the compiler used by PluPlu
+and `PLUPLU` to the PluPlu source directory. Lux must be able to use
+libclang. The [bridge](examples/bridge) identifies the inputs and results
+bit by bit.
+
+```sh
+"$bx" build "$BLEAN" --only blean.kernel.pair \
+    --lux "$PLUPLU/src/fast_tc.cpp" --cpp-symbol FK::under \
+    --spec examples/bridge/Spec.antt --proof examples/bridge/Proof.antt \
+    --out "$out/joint"
+```
+
+Lux preprocesses and checks the C++ unit with FTLC and extracts the
+selected definition. Box keeps its model and word library intact apart
+from the module import. `CppWord.Bit` and `Word.Bit` stay separate. The
+companion defines the conversions between them. Two one-bit case proofs
+lift through the pairs of halves to a path between the two results.
+Both kernels must accept the one theorem. The replay must include the
+selected C++ function. Box repeats extraction to catch changes in an
+included header. The two programs never link together.
+
+## Scope and trust
+
+- Box parses one complete compiler-selected definition and checks that
+  the declaration is present in the source file. It accepts pure free
+  functions with Boolean and unsigned 8-, 16-, 32- and 64-bit words,
+  explicit casts, comparisons, bitwise operations, literal shifts, checked
+  and wrapping addition and subtraction, short-circuit conditions, local
+  immutable bindings and branches. Numeric expressions need a known
+  width. Unsupported syntax, effects, mutation, loops and unknown calls
+  receive no proof. Computation resources are bounded.
+- Entry predicates must be safe to evaluate. An unsatisfiable precondition
+  earns no green verdict. For an admitted input, Box checks the selected
+  branches and the safety of operations in the body and postcondition.
+  The truth of the result contract is a separate question. A function
+  without an `ensures` clause or companion gets only a safety question.
+- A symbolic bit circuit searches for proofs with a reduced ordered
+  binary decision diagram. The kernels check the generated paths against
+  separately generated word equations. The decision diagram is a proof
+  search aid. A falsifying assignment likewise needs a theorem that the
+  corresponding Boolean goal reduces to false.
+- Trust Blood's checker, Box's source reader and the model of primitive
+  operations. For the optional C++ bridge also trust FTLC preprocessing,
+  libclang, Lux extraction and the chosen conversion. Review each contract.
+  The proof concerns the AnTT model of the source, with no accepted
+  axioms or native extensions. Code generation, machine instructions,
+  stack and resource exhaustion and the rest of the application remain
+  outside this statement. The prover is a research preview.
+
+## Test the checker
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+ROX=/path/to/rox cargo test --locked --release --test live -- --ignored --test-threads=1
+cargo test --locked --manifest-path ../rox/Cargo.toml --test box_antt
+```
+
+The ordinary Rust tests need neither Blood nor a prover. The live tests
+need the tools above. The shift wiring and bit ranks come from the
+`rats-layout` dependency pinned in [Cargo.toml](Cargo.toml). Both Box
+and Lux call `source_bit(width, count, out, left)`. Keep its code,
+contracts, tests and the Rust report checker in
+[Rats at 4241c794](https://github.com/querygraph/rats/commit/4241c794a7a47012ce1758cffeaae2c4f7714269).
+The Box model also checks asymmetric shifts against literal expected values.
+
+To replay the shared checks, use a checkout of Rats at the exact Git
+revision in the manifest. From that checkout run
+
+```sh
+make prove
+cargo run --locked --bin check-rox -- --crate crates/layout
+```
+
+The Rust checker requires the expected sources, manifest, prover,
+termination and all 16 layout postconditions. Rox rejects full Rust reports
+that contain refused inputs. A portable report alone cannot establish that
+every source rule was accepted. This scope excludes the host
+CLI, Blood parser, subprocesses and Docker.
+
+The Rox integration test uses two real reports from the live test. Replaying
+the Rust test needs no Blood or Docker. Replaying the live test checks that
+the reports still agree with the actual compiler and kernels.
+
+With `BLEAN`, `PLUPLU`, `FTLC` and `LUX` exported, the optional integration
+test replays the joint theorem, changes the shift in a private copy of the
+C++ header and requires the exact proof boundary to fail while the Blood
+arithmetic guarantee survives.
+
+```sh
+cargo test --locked --release --test bridge -- --ignored --test-threads=1
+```

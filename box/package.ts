@@ -44,10 +44,23 @@ for (const archive of archives) {
   }
   const prefix = 'box-' + version + '-' + platform
   const files = ['package.blood', 'pages.blood', 'pages_tests.blood', 'LICENSE']
+  const proof = ['words/package.blood', 'words/words.blood', 'bridge/Spec.antt', 'bridge/Proof.antt', 'bridge/under.cpp']
   const bytes = zip([
     {name: prefix + '/bin/box', data, program: true},
     ...['LICENSE', 'NOTICE'].map(file => ({name: prefix + '/' + file, data: own('../' + file)})),
+    ...['LICENSE', 'NOTICE'].map(file => {
+      const name = 'RATS-' + file + '.txt'
+      const data = get('box/' + name)
+      assert.equal(hash(data), box.program.files[name])
+      return {name: prefix + '/' + name, data}
+    }),
     {name: prefix + '/README.md', data: own('README.md')},
+    {name: prefix + '/antt/README.md', data: own('../box-antt/README.md')},
+    ...proof.map(file => {
+      const data = get('box/example/' + file)
+      assert.deepEqual(data, own('../box-antt/examples/' + file))
+      return {name: prefix + '/antt/examples/' + file, data}
+    }),
     {name: prefix + '/dev/linux-blood.sh', data: own('dev/linux-blood.sh')},
     ...files.map(file => ({name: prefix + '/example/' + file, data: own('tests/samples/pages/' + file)}))
   ])

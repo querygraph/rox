@@ -1,0 +1,26 @@
+use std::process::Command;
+
+#[test]
+fn the_companion_has_its_own_help_and_requires_a_selection() {
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_box")).arg("antt").args(args).output().unwrap();
+    let help = run(&["--help"]);
+    assert!(help.status.success());
+    let text = String::from_utf8(help.stdout).unwrap();
+    assert!(text.contains("--only") && text.contains("--lux") && text.contains("verify"));
+    assert_eq!(run(&["check"]).status.code(), Some(2));
+    assert_eq!(run(&["build", ".", "--only", "pair"]).status.code(), Some(2));
+    assert_eq!(run(&["verify", ".", "--only", "pair"]).status.code(), Some(2));
+}
+
+#[test]
+fn antt_honours_box_blood_and_does_not_return_a_proof_if_the_compiler_is_missing() {
+    let result = Command::new(env!("CARGO_BIN_EXE_box"))
+        .args(["antt", "check", "../box-antt/examples/words", "--only", "pair", "--json"])
+        .env("BLOOD", "/this-path-must-not-be-selected")
+        .env("BOX_BLOOD", "missing-box-test-compiler")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("missing-box-test-compiler"));
+}
