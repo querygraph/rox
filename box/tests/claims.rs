@@ -169,6 +169,7 @@ fn a_change_in_one_language_breaks_only_the_shared_claim() {
     assert_eq!(witness["inputs"], json!({"a": "1", "b": "0"}));
     assert_eq!(witness["results"], json!({"pair": "4294967296", "specification": "2147483648"}));
     assert_eq!(witness["checked_by"], json!(["antt-new", "antt-proved"]));
+    assert!(witness["traps"].is_null());
     assert_eq!(claims(&project, &at("lox31"), &at("same"), Some(&at("bad"))).exit, Some(1), "a refutation replays too");
 
     edit(&project.join("bridge/under.cpp"), "<< 31", "<< 32");
@@ -199,7 +200,7 @@ fn an_equality_needs_a_result_that_is_returned() {
     let claim = &trap.result["claims"][0];
     assert_eq!((trap.exit, claim["verdict"].as_str()), (Some(1), Some("refuted")), "{claim}");
     let a: u32 = claim["witness"]["inputs"]["a"].as_str().unwrap().parse().unwrap();
-    assert!(a >= 32 && claim["witness"]["results"].is_null() && claim["returns"].is_null(), "{claim}");
+    assert!(a >= 32 && claim["witness"]["results"].is_null() && claim["witness"]["traps"] == true && claim["returns"].is_null(), "{claim}");
     assert_eq!(claim["theorem"], "boxproof.checked_counter_safe_pair");
     assert_eq!(claim["why"].as_array().unwrap().len(), 1, "only the reason of this claim: {claim}");
     edit(&blood, &format!("    let extra = 1u32 << a;\n{line}"), line);
