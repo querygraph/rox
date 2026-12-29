@@ -93,6 +93,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "signal-hook",
+ "tempfile",
 ]
 
 [[package]]
