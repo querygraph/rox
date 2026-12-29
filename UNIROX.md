@@ -4,10 +4,10 @@
 to open a mixed project in Rox, state a property in the language of the code,
 see what was checked and replay the proof after an edit.
 
-**Unification comes first.** Pause new language coverage in Vox, Rox, Box
-and Lox until the joint workflow below passes. The combined editor preview
-and Blood–C++ bridge already work. The shared execution interface and
-project commands below are the next milestone.
+**Rox leads integration.** Box and Lox can continue language work on their
+own branches. Keep the joint test on the revisions in the
+[UniRox roadmap](#unirox-roadmap) while the shared workflow takes shape.
+The combined editor preview and the Blood–C++ bridge already work.
 
 ## Today
 
@@ -178,11 +178,82 @@ the owners. Rox runs the same cases in CI and records the first failing step.
 4. Restore all inputs, replay successfully and compare with the baseline.
    Run one Rust and one OxCaml example through the same workflow.
 
-Resume language expansion when all four engines pass through Rat and Rox
-from a clean checkout, the mixed example passes the edit and repair cycle,
-and CLI and editor agree on coverage and proof status. Rat records the
-tested revisions and Rox records the expected user-visible results.
-Repository moves can follow separately.
+The milestone passes when all four engines work through Rat and Rox from
+a clean checkout, the mixed example passes the edit and repair cycle, and
+CLI and editor agree on coverage and proof status. Rat records the tested
+revisions and Rox records the expected user-visible results.
+
+## UniRox roadmap
+
+Each checkmark covers the named test or deliverable. A client test with
+sample data establishes how Rox reads a result. Only a live run can
+establish that the tools produced it. Keep the same cases for both.
+
+### Engines and evidence
+
+- [x] Agree on the [manifest, run and evidence formats](#1-check-both-clients-against-the-agreed-examples).
+  Rat supplied the passing, changed and stale examples at `942a638`.
+- [x] Integrate Box `ef299a4` and the [mixed project](box-antt/examples/rox.toml).
+  Box tested the four claims, stale replay, checked witness and repair on Apple silicon.
+- [x] Pin Lox `9555ea1` for the joint run. On Apple silicon Lox tested
+  relative model paths, header dependencies and handing the unmodified
+  output to Box.
+- [x] Check the Vox postage contract and its failing edit with `vox claims`.
+  Vox tested `28a9133` on Intel macOS, including replay and a weakened rule.
+- [ ] Exercise the [Lox to Box handoff](box/tests/claims.rs) on Intel macOS
+  with Linux FTLC, Blood and both kernels, without rewriting a report.
+- [ ] Exercise a Rust crate and a failing edit through Rattle under the
+  engine request, preserving target, assumptions and review scope.
+- [ ] Rat runs `claims check`, `prove` and `replay` headlessly. Verify
+  snapshots, tool identities, reuse, cancellation and stale evidence.
+
+### Rox CLI and shared claim rules
+
+- [ ] Read `rox.toml`, validate explicit units and claims and preserve
+  manifest order for `--claim`. Keep ordinary Rust projects working.
+- [ ] Route `rox check .`, `rox prove .` and `rox replay .` through Rat.
+  Support saved evidence, source overlays, text and JSON for agents.
+- [ ] Match the exact selection, evidence digest, inputs and artifacts.
+  Reject missing, duplicate, stale and conflicting results with exit 2.
+- [ ] Project claims into `verdicts-1`. Distinguish site counts, safety,
+  contracts and equality. Identify who checked each counterexample.
+- [ ] Expose selected claim coverage, open work and comparison with a
+  baseline. Keep human review separate from the proof result.
+- [ ] Test the CLI with Rat’s example records, including both failing
+  exits, invalid records and unchanged Rust behavior.
+
+### VS Code
+
+- [ ] Add project check, fresh proof and replay to **Continuous Proving**.
+  Use the same Rox command, Rat executable and selection as the CLI.
+- [ ] Capture unsaved files in an overlay, keep the project untouched,
+  cancel superseded requests and withdraw results on edits.
+- [ ] Show each claim, assumptions, source, evidence and witness. Keep
+  the original human approval separate when a proof changes.
+- [ ] Exercise the editor with controlled records. Compare selections,
+  verdicts and diagnostics with the CLI, including stale replay and repair.
+- [ ] Assemble the combined extension with the tested tools and run the
+  same cases in an empty VS Code profile. Reopen and verify again.
+
+### Joint acceptance
+
+- [ ] Run the [mixed test](#3-run-the-joint-test-before-moving-repositories)
+  from a clean checkout through Rat, the Rox CLI and VS Code. Compare
+  the original, C++ edit, checked refutation and repair.
+- [ ] Reject stale evidence after a header, Blood or companion edit or a
+  missing artifact. Keep unrelated answers and show unsupported code.
+- [ ] Repeat with Rust and OxCaml. Record the exact tools, target and
+  first failure for each platform before advancing the integration pins.
+- [ ] Add the shared regression cases to CI. Keep the
+  [public release checks](ROADMAP.md#3-ship-one-vs-code-extension) separate.
+
+### After the joint milestone
+
+- [ ] Select project claims by source file and show definition coverage
+  separately from the number of claims proved.
+- [ ] Evaluate the [LexLean experiments](#lexlean) on translation errors,
+  statement identity and proposed proof repairs.
+- [ ] Revisit repository moves once independent builds and replay agree.
 
 ## Repositories and migration
 

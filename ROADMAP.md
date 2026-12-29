@@ -2,6 +2,14 @@
 
 28 December 2026 · Local progress and release gates · [Engineering review and evidence](ASTRA-REVIEW1.md)
 
+## UniRox roadmap
+
+Track the work in the [UniRox checklist](UNIROX.md#unirox-roadmap).
+It covers the [engines and Rat](UNIROX.md#engines-and-evidence),
+[CLI and claim rules](UNIROX.md#rox-cli-and-shared-claim-rules),
+[VS Code](UNIROX.md#vs-code) and [joint acceptance](UNIROX.md#joint-acceptance).
+The first joint project pairs Blood’s `words.pair` with C++’s `FK::under`.
+
 **First milestone.** A person opens a dependency in VS Code, chooses an open claim, reviews an agent's proof and verifies it on the selected inputs. After release, a failed Den recheck returns that same claim to the affected project. The agent can perform the same inspection, comparison and replay from a terminal. Neither path can silently change the promise.
 
 ## Implementation in the working tree
