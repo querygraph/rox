@@ -11,22 +11,43 @@ struct Item {
     symbol: String,
     verdict: Verdict,
     meaning: Value,
+    build: Value,
 }
 
 fn named(report: &Value) -> Result<BTreeMap<String, Item>, String> {
     let project = Project::read(report["manifest"].as_str().ok_or("Missing rox.toml")?)?;
+    let evidence = &report["evidence"];
     let mut items = BTreeMap::new();
-    for answer in report["evidence"]["claims"].as_array().ok_or("Missing claims.")? {
+    for answer in evidence["claims"].as_array().ok_or("Missing claims.")? {
         let claim = project.claim.iter().find(|c| c.name == answer["name"]).ok_or("Unknown claim.")?;
         let units: Vec<_> = claim.units.iter().map(|n| project.unit(n)).collect();
-        let meaning = json!({"owner":claim.owner,"kind":claim.kind,"subjects":units,"spec":claim.spec,
+        let spec = claim.spec.as_ref().and_then(|path| evidence["inputs"].as_array()?.iter().find(|i| i["path"] == *path));
+        let meaning = json!({"owner":claim.owner,"kind":claim.kind,"subjects":units,"spec":spec,
             "statement":answer["statement"],"given":answer["given"]});
+        let used = answer["tools"].as_array().ok_or("Missing claim tools.")?;
+        let tools: BTreeMap<_, _> = evidence["tools"]
+            .as_array()
+            .ok_or("Missing tools.")?
+            .iter()
+            .filter(|t| used.contains(&t["name"]))
+            .map(|t| (t["name"].as_str().unwrap_or_default(), t))
+            .collect();
+        // A C++ compiler or target can change the equality without affecting
+        // the independent Blood claims. Ignore the order of the tool table.
+        let calls: BTreeSet<_> = evidence["calls"]
+            .as_array()
+            .ok_or("Missing engine calls.")?
+            .iter()
+            .filter(|call| units.iter().any(|u| call["engine"] == u.engine && call["units"].as_array().is_some_and(|names| names.iter().any(|n| *n == u.name))))
+            .map(|call| json!([call["engine"], call["target"], call["flags"], call["search"]]).to_string())
+            .collect();
         items.insert(
             claim.name.clone(),
             Item {
                 file: units[0].source.clone(),
                 symbol: units[0].symbol.clone(),
                 meaning,
+                build: json!([tools, calls]),
                 verdict: serde_json::from_value(answer["verdict"].clone()).map_err(|e| e.to_string())?,
             },
         );
@@ -44,16 +65,6 @@ pub(crate) fn compare(before: &Value, after: &Value) -> Result<Comparison, Strin
     let mut changes = vec![];
     let mut review = vec![];
     let mut gained = 0;
-    let tools_changed = before["evidence"]["tools"] != after["evidence"]["tools"];
-    let targets = |report: &Value| {
-        report["evidence"]["calls"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|call| json!([call["engine"], call["target"], call["flags"], call["search"]]))
-            .collect::<Vec<_>>()
-    };
-    let build_changed = tools_changed || targets(before) != targets(after);
     for name in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
         let (was, now) = (a.get(name), b.get(name));
         let (old, new) = (was.map(|i| i.verdict), now.map(|i| i.verdict));
@@ -71,7 +82,7 @@ pub(crate) fn compare(before: &Value, after: &Value) -> Result<Comparison, Strin
             (None, _) => "added",
             (_, None) => "missing",
             _ if old != new => "verdict changed",
-            _ if build_changed => "build changed",
+            (Some(x), Some(y)) if x.build != y.build => "build changed",
             _ => continue,
         };
         gained += usize::from(old != Some(Verdict::Proved) && new == Some(Verdict::Proved));

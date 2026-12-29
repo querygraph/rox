@@ -6,6 +6,7 @@ use grotto_verdicts::Verdict;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -87,16 +88,62 @@ pub(super) struct Source {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Witness {
     pub inputs: BTreeMap<String, String>,
     pub results: Option<BTreeMap<String, String>>,
-    #[serde(default)]
-    pub traps: bool,
+    pub traps: Option<bool>,
     pub checked_by: Vec<String>,
 }
 
 fn digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn measured(tool: &Value) -> bool {
+    ["sha256", "blake2b256"].iter().any(|key| tool[key].as_str().is_some_and(digest))
+        || tool["image"].as_str().and_then(|s| s.strip_prefix("sha256:")).is_some_and(digest)
+}
+
+// Rat owns the snapshot. Before displaying it, account for a file opened,
+// created or removed while the editor was waiting, including in an overlay.
+fn listing(root: &Path, overlay: Option<&Path>, folder: &str, suffix: &str) -> Result<String, String> {
+    fn visit(dir: &Path, prefix: &str, suffix: &str, files: &mut BTreeSet<String>) -> Result<(), String> {
+        for item in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let item = item.map_err(|e| e.to_string())?;
+            let kind = item.file_type().map_err(|e| e.to_string())?;
+            let name = item.file_name().into_string().map_err(|_| "Invalid filename in listing.")?;
+            if kind.is_symlink() || !relative(&name) {
+                return Err(format!("Unsupported name or link in input listing: {name}."));
+            }
+            if kind.is_dir() {
+                visit(&item.path(), &format!("{prefix}{name}/"), suffix, files)?;
+            } else if kind.is_file() && name.ends_with(suffix) {
+                files.insert(format!("{prefix}{name}\n"));
+            }
+        }
+        Ok(())
+    }
+    let mut names = BTreeSet::new();
+    for base in std::iter::once(root).chain(overlay) {
+        let mut dir = base.to_owned();
+        let mut found = true;
+        for part in folder.split('/').filter(|s| *s != ".") {
+            dir.push(part);
+            match dir.symlink_metadata() {
+                Ok(m) if m.is_dir() => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    found = false;
+                    break;
+                }
+                _ => return Err(format!("Expected a folder in the project at {folder}.")),
+            }
+        }
+        if found {
+            visit(&dir, "", suffix, &mut names)?;
+        }
+    }
+    Ok(sha256(names.into_iter().collect::<String>().as_bytes()))
 }
 
 pub(super) fn read(root: &Path, file: &str) -> Result<Vec<u8>, String> {
@@ -184,7 +231,16 @@ impl Evidence {
         let inputs = unique(self.inputs.iter().map(|i| i.path.as_str()))?;
         let artifacts = unique(self.artifacts.iter().map(|a| a.path.as_str()))?;
         let tools = unique(self.tools.iter().map(|t| t["name"].as_str().unwrap_or_default()))?;
-        if self.calls.is_empty() || self.calls.iter().any(|call| call["target"].as_str().is_none_or(str::is_empty)) {
+        if self.tools.iter().any(|tool| !measured(tool)) {
+            return Err("Missing or malformed tool identity.".into());
+        }
+        if self.calls.is_empty()
+            || self.calls.iter().any(|call| {
+                call["target"].as_str().is_none_or(str::is_empty)
+                    || call["engine"].as_str().is_none_or(str::is_empty)
+                    || call["units"].as_array().is_none_or(Vec::is_empty)
+            })
+        {
             return Err("Missing per-engine build target.".into());
         }
         if !self.inputs.iter().any(|i| i.path == "rox.toml" && i.sha256.as_deref() == Some(&sha256(manifest.as_bytes()))) {
@@ -192,7 +248,9 @@ impl Evidence {
         }
         for input in &self.inputs {
             let path = &input.path;
-            if !(relative(path) || path == "." && input.listing.is_some())
+            let toolchain = path.strip_prefix("toolchain:").is_some_and(relative);
+            if !(relative(path) || toolchain || path == "." && input.listing.is_some())
+                || input.listing.as_ref().is_some_and(|s| s.is_empty() || s.contains(['/', '\\', '\0', '\n', '\r']))
                 || (input.absent && (input.sha256.is_some() || input.listing.is_some()))
                 || (!input.absent && !input.sha256.as_deref().is_some_and(digest))
             {
@@ -221,8 +279,15 @@ impl Evidence {
                     return Err(format!("Missing evidence reference for {}.", claim.name));
                 }
             }
-            if !self.calls.iter().any(|call| call["engine"] == unit.engine && unit.target.as_ref().is_none_or(|t| call["target"] == *t)) {
-                return Err(format!("No matching engine call for {}.", claim.name));
+            for name in &claim.units {
+                let subject = project.unit(name);
+                if !self.calls.iter().any(|call| {
+                    call["engine"] == subject.engine
+                        && call["units"].as_array().is_some_and(|units| units.iter().any(|u| *u == *name))
+                        && subject.target.as_ref().is_none_or(|t| call["target"] == *t)
+                }) {
+                    return Err(format!("No matching engine call for {} in {}.", subject.name, claim.name));
+                }
             }
             if matches!(answer.verdict, Verdict::Proved | Verdict::Refuted) {
                 let required = claim.units.iter().map(|n| &project.unit(n).source).chain(&claim.spec).chain(&claim.proof);
@@ -242,7 +307,7 @@ impl Evidence {
     pub fn sources(&self) -> BTreeMap<&str, &str> {
         self.inputs
             .iter()
-            .filter(|i| !i.absent && i.listing.is_none() && !i.path.contains(':'))
+            .filter(|i| !i.absent && i.listing.is_none() && !i.path.starts_with("toolchain:"))
             .filter_map(|i| Some((i.path.as_str(), i.sha256.as_deref()?)))
             .collect()
     }
@@ -253,10 +318,17 @@ impl Evidence {
                 return Err(format!("Stale input {file}. Check again."));
             }
         }
-        for input in self.inputs.iter().filter(|i| i.absent && !i.path.contains(':')) {
-            let dir = source(root, overlay, &input.path)?;
-            if dir.join(&input.path).try_exists().map_err(|e| e.to_string())? {
-                return Err(format!("A new input appeared at {}. Check again.", input.path));
+        for input in self.inputs.iter().filter(|i| !i.path.starts_with("toolchain:")) {
+            if let Some(suffix) = &input.listing {
+                if Some(listing(root, overlay, &input.path, suffix)?) != input.sha256 {
+                    return Err(format!("The input listing changed under {}. Check again.", input.path));
+                }
+            } else if input.absent {
+                let dir = source(root, overlay, &input.path)?;
+                match dir.join(&input.path).symlink_metadata() {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    _ => return Err(format!("A new input appeared at {}. Check again.", input.path)),
+                }
             }
         }
         for artifact in &self.artifacts {

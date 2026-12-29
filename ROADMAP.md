@@ -11,7 +11,7 @@ establish that the tools produced it. Keep the same cases for both.
 ### Engines and evidence
 
 - [x] Agree on the [manifest, run and evidence formats](UNIROX.md#1-check-both-clients-against-the-agreed-examples).
-  Rat updated the passing, changed and stale examples at `4b9fed0`.
+  Rat updated the passing, changed and stale examples at `f1b0b82`.
 - [x] Integrate the [mixed project](box-antt/examples/rox.toml) and update
   Box to `47a0d58`. This supersedes `ef299a4` after the
   [review of functions that trap](ASTRA-REVIEW2.md).
@@ -27,8 +27,10 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Repeat on Box `47a0d58` and test an equality requested on its own.
   Both live Intel tests passed in 204 seconds. A proved equality required
   the return theorem. The tests distinguished a trap from unequal results.
-- [ ] Exercise a Rust crate and a failing edit through Rattle under the
-  engine request, preserving target, assumptions and review scope.
+- [ ] Implement `rox claims REQUEST.json --out DIR` for one small Rust
+  crate. Name the target, Rattle build, inputs, assumptions and source.
+- [ ] Check the Rust crate, a failing edit, replay and repair through
+  Rattle. Distinguish an unproved panic claim from a counterexample.
 - [ ] Rat runs `claims check`, `prove` and `replay` headlessly. Verify
   snapshots, tool identities, reuse, cancellation and stale evidence.
 
@@ -42,11 +44,19 @@ establish that the tools produced it. Keep the same cases for both.
   `replay`, overlays and saved evidence with a test double.
 - [x] Match the exact selection, evidence digest, inputs and artifacts.
   Reject missing, duplicate, stale and conflicting results with exit 2.
-- [ ] Project claims into `verdicts-1`. Distinguish site counts, safety,
-  contracts and equality. Identify who checked each counterexample.
-- [ ] Track a claim by its project name across edits. Flag changed subjects,
-  statements and assumptions. Reject a stronger label on a site count in
-  both the Rust and editor readers.
+- [x] [Project claims into `verdicts-1`](rox/src/claims/verdicts.rs).
+  Both clients distinguish Blood site counts, safety, contracts and
+  equality. The postage test credits Vox for the model counterexample
+  with subtotal 5000 and fee 499. A Blood–C++ witness needs both kernels.
+- [x] Track a claim by its project name across edits. The tests flagged
+  changed subjects, statements and assumptions. The Rust and editor
+  readers both refused a stronger label on a site count.
+- [x] [Compare tools and build settings per claim](rox/src/claims/comparison.rs).
+  A changed C++ target or compiler flagged only the equality. Reordering
+  tool records left all answers unchanged.
+- [x] Validate source and tool paths, directory inputs and evidence
+  locations. The CLI tests cover missing inputs, changed listings on
+  disk and in an overlay, symlink aliases and out-of-project paths.
 - [x] Expose selected claim coverage, open work and comparison with a
   baseline. Keep human review separate from the proof result.
 - [x] Test the CLI with Rat’s example records, including both failing
@@ -75,6 +85,8 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### Joint acceptance
 
+- [ ] Add a repeatable live test with the pinned Rat executable. Keep
+  the sample data and test double out of that run.
 - [ ] Run the [mixed test](UNIROX.md#3-run-the-joint-test-before-moving-repositories)
   from a clean checkout through Rat, the Rox CLI and VS Code. Compare
   the original, C++ edit, checked refutation and repair.

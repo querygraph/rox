@@ -99,6 +99,16 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     }
     assert.equal(await fs.readFile(fileName, 'utf8'), original)
     await assert.rejects(fs.access(path.join(tmp, 'outside')))
+    const quote = {...program, cwd: path.join(tmp, 'shop')}
+    await fs.cp(path.join(repo, 'rox/tests/unirox/vox'), quote.cwd, {recursive: true})
+    const rate = path.join(quote.cwd, 'postage/rate.ml')
+    const changedFee = [{fileName: rate, text: (await fs.readFile(rate, 'utf8')).replace('< 5000', '< 5001')}]
+    const fee = readProject(await requestProject(quote, rat, 'check', [], changedFee, jobs.begin()), 'check', [])
+    const issue = details(fee)
+    assert.deepEqual(fee.evidence.claims[0].checkers, [])
+    assert.match(issue.rows[0].description, /Refuted in the Vox model at \(subtotal = 5000\).*standard\(5000, 499\)/)
+    assert(issue.lines.includes('Checked by vox'))
+    assert.doesNotMatch(issue.lines.join('\n'), /antt-/)
     const canceled = jobs.begin()
     jobs.invalidate()
     await assert.rejects(requestProject(program, rat, 'check', [], buffers, canceled), {name: 'AbortError'})

@@ -18,11 +18,11 @@ impl Witness {
             if !kernels(&self.checked_by) || !kernels(&row.checkers) {
                 return Err("Both kernels must check a refuted equality.".into());
             }
-            if self.traps && self.results.is_none() {
+            if self.traps == Some(true) && self.results.is_none() {
                 return Ok(format!("Both kernels confirmed a trap at ({inputs})."));
             }
             if let Some(results) = &self.results
-                && !self.traps
+                && self.traps.is_none()
                 && results.len() == 2
                 && let (Some(left), Some(right)) = (results.get(&row.units[0]), results.get("specification"))
                 && !left.is_empty()
@@ -33,7 +33,7 @@ impl Witness {
             }
             return Err("Expected either a trap or two distinct results.".into());
         }
-        if self.traps || self.results.is_some() {
+        if self.traps.is_some() || self.results.is_some() {
             return Err("Only an equality reports a trap or two results.".into());
         }
         match row.owner.as_str() {

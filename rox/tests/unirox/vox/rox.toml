@@ -1,0 +1,13 @@
+format = "rox-project-1"
+
+[[unit]]
+name = "quote"
+engine = "vox"
+source = "postage/rate.ml"
+symbol = "quote"
+
+[[claim]]
+name = "quote_standard"
+owner = "vox"
+kind = "contract"
+units = ["quote"]

@@ -32,7 +32,7 @@ pub(super) struct Claim {
 }
 
 pub(super) fn relative(path: &str) -> bool {
-    grotto_verdicts::portable(path) && !path.contains('\0') && path.split('/').all(|s| !matches!(s, "" | "." | ".."))
+    grotto_verdicts::portable(path) && !path.contains([':', '\0', '\r', '\n']) && path.split('/').all(|s| !matches!(s, "" | "." | ".."))
 }
 
 fn named(text: &str) -> bool {

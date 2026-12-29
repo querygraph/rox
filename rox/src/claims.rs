@@ -69,18 +69,18 @@ pub(crate) fn run(path: &Path, operation: &str, opts: &Options) -> Result<(u8, V
         return Ok((0, json!({"format":"rox-claim-list-1","claims":selected,"units":project.unit,"manifest_sha256":sha256(manifest.as_bytes())})));
     }
     let out = match &opts.out {
-        Some(path) => std::path::absolute(path).map_err(|e| e.to_string())?,
+        Some(path) => crate::krate::resolve(path),
         None => {
             let key = serde_json::to_vec(&(&root, selected.iter().map(|c| &c.name).collect::<Vec<_>>())).map_err(|e| e.to_string())?;
-            let base = crate::rattle::cache().join("claims");
-            if operation != "replay" {
-                std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
-            }
-            base.join(sha256(&key))
+            crate::krate::resolve(&crate::rattle::cache().join("claims").join(sha256(&key)))
         }
     };
     if out.starts_with(&root) || root.starts_with(&out) || overlay.as_ref().is_some_and(|o| out.starts_with(o) || o.starts_with(&out)) {
         return Err("Keep --out outside the project and its overlay.".into());
+    }
+    if opts.out.is_none() && operation != "replay" {
+        let base = out.parent().ok_or("Missing claims cache folder.")?;
+        std::fs::create_dir_all(base).map_err(|e| format!("{}: {e}", base.display()))?;
     }
     let program = std::env::var_os("ROX_RAT").filter(|v| !v.is_empty()).unwrap_or_else(|| "rat".into());
     let mut command = Command::new(&program);
@@ -116,8 +116,17 @@ pub(crate) fn describe(report: &Value) -> String {
             let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
             let name = text(&row["name"]);
             let state = text(&report["run"]["claims"][index]["run"]);
-            lines.push(format!("{}  {name}  ({state})  {}  {}", text(&row["verdict"]), text(&row["source"]["file"]), text(&row["statement"])));
-            if let Some(checkers) = row["checkers"].as_array().filter(|v| !v.is_empty()) {
+            let source = &row["source"];
+            let line = source["line"].as_u64().map(|n| format!(":{n}")).unwrap_or_default();
+            lines.push(format!(
+                "{}  {name}  ({state})  {}{line}  {} {}  {}",
+                text(&row["verdict"]),
+                text(&source["file"]),
+                text(&row["owner"]),
+                text(&row["kind"]),
+                text(&row["statement"])
+            ));
+            if let Some(checkers) = row["witness"]["checked_by"].as_array().or_else(|| row["checkers"].as_array()).filter(|v| !v.is_empty()) {
                 lines.push(format!("  Checked by {}", checkers.iter().map(text).collect::<Vec<_>>().join(", ")));
             }
             if let Some(given) = row["given"].as_array().filter(|v| !v.is_empty()) {
