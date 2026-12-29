@@ -43,11 +43,15 @@ pub struct Supplied {
     pub source: String,
 }
 
+pub use model::RETURNING;
+
 /// One function to prove for another part of Box. This starts no Lox.
 pub struct Job<'a> {
     pub package: &'a Path,
     pub name: &'a str,
     pub beside: Option<Beside>,
+    /// Also ask whether the clause holds if the function returns.
+    pub returning: bool,
     /// A new folder for the evidence.
     pub out: &'a Path,
     pub timeout: u64,
@@ -66,7 +70,7 @@ pub fn prove(job: Job) -> Result<serde_json::Value, String> {
             }
         }
         let package = package::checked(job.package, &[job.name.to_owned()], job.timeout, true)?;
-        let report = report::check(&package, job.out, job.timeout, companion.as_ref())?;
+        let report = report::check(&package, job.out, job.timeout, companion.as_ref(), job.returning)?;
         package.unchanged()?;
         if let Some(c) = companion {
             c.unchanged()?;
@@ -179,7 +183,7 @@ fn execute(o: Options) -> Result<i32> {
     let (status, text) = if o.action == Action::Model {
         (0, report::models(&package, staging.path(), companion.as_ref())?)
     } else {
-        let r = report::check(&package, staging.path(), o.timeout, companion.as_ref())?;
+        let r = report::check(&package, staging.path(), o.timeout, companion.as_ref(), false)?;
         if let Some(evidence) = o.evidence {
             ensure!(r.status != 2, "could not reproduce all requested checks");
             compare(&evidence, staging.path())?;

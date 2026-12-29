@@ -325,6 +325,9 @@ only if safety is proved too.
   `Vec`. As in Blood, the index runs before the new value, and a write
   outside of the length traps after it. Box doesn't ask whether there is
   enough memory.
+- A pattern may have alternatives that bind the same names. The first one
+  that fits gives the values. With a condition on the arm Box refuses it,
+  since Blood then tries the next alternative.
 - Box reads `while`, `loop` without a value, and `for` over a range, a slice
   or a `Vec`. It takes a loop as one turn from any state that an invariant
   admits. Blood has no syntax for invariants, so Box guesses them: a changed

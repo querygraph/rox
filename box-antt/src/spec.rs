@@ -69,6 +69,7 @@ impl Companion {
             text: self.question(f),
             cert: Ok(Certificate { answer: Ok(term), tables: Default::default(), nodes: 0, steps: 0 }),
             results: None,
+            returned: vec![],
         });
         m.extra = more;
     }
@@ -95,6 +96,7 @@ impl Companion {
             text: self.question(f),
             cert: Ok(Certificate { answer: Err(w.inputs.clone()), tables: Default::default(), nodes: 0, steps: 0 }),
             results: Some((w.blood, w.specification)),
+            returned: vec![],
         });
     }
 }

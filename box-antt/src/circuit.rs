@@ -171,6 +171,29 @@ impl Circuit {
         None
     }
 
+    /// The value of every gate for these arguments.
+    pub fn values(&self, scalars: &[u64], tables: &Tables) -> Vec<bool> {
+        let mut values = vec![false; self.gates.len() + 2];
+        values[ON] = true;
+        for (i, gate) in self.gates.iter().enumerate() {
+            values[i + 2] = match gate {
+                Gate::Known(_) => true,
+                Gate::Select([b, l, h]) => values[if values[*b] { *h } else { *l }],
+                Gate::Input(x) => {
+                    let word = if let Some(at) = usize::from(x.arg).checked_sub(READS) {
+                        let r = &self.reads[at];
+                        let number = |w: &Vec<Id>| w.iter().enumerate().fold(0, |n, (i, id)| n | (u64::from(values[*id]) << i));
+                        tables.get(&(r.of, r.index.iter().map(number).collect())).copied().unwrap_or(0)
+                    } else {
+                        scalars[usize::from(x.arg)]
+                    };
+                    (word >> x.bit) & 1 == 1
+                }
+            };
+        }
+        values
+    }
+
     pub fn sel(&mut self, b: Id, l: Id, h: Id) -> Id {
         match b {
             OFF => l,

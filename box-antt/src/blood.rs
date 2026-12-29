@@ -33,6 +33,8 @@ pub struct Function {
     pub obliged: bool,
     /// It makes a sequence whose length no parameter bounds.
     pub filled: bool,
+    /// The `mut` parameters.
+    pub last: Vec<String>,
     /// The slots of the parameters.
     pub slots: Vec<usize>,
     /// What each loop is taken for. With one, the body gives the truth of the clause on every path,
@@ -259,6 +261,8 @@ struct Reader<'a, 's> {
     frames: Vec<Frame>,
     /// Names before this one can't be assigned here, since the change would be lost.
     fence: usize,
+    /// A pattern has bound names in alternatives.
+    either: bool,
     /// What the function gives, where a return can stand.
     ret: Option<Rc<Way>>,
     /// The effects of the present statement, which come before its value.
@@ -349,6 +353,7 @@ impl<'a, 's> Reader<'a, 's> {
             names: vec![],
             frames: vec![],
             fence: 0,
+            either: false,
             ret: None,
             steps: vec![],
             check: None,
@@ -1491,11 +1496,21 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// Names for the parts of a value, and what has to hold for the pattern to fit. Nothing if it always fits.
     fn pattern(&mut self, place: &Expr) -> Result<Option<Expr>> {
-        let names = self.names.len();
+        let from = self.names.len();
         let mut test = self.single(place)?;
         while self.eat("|") {
+            // The first pattern that fits gives the names their values.
+            let older = self.names.split_off(from);
             let more = self.single(place)?;
-            ensure!(self.names.len() == names, "unsupported names in a pattern with alternatives");
+            let newer = self.names.split_off(from);
+            ensure!(older.len() == newer.len(), "the alternatives of a pattern differ in their names");
+            self.either |= !older.is_empty();
+            for n in older {
+                let other = newer.iter().find(|m| m.text == n.text).context("the alternatives of a pattern differ in their names")?;
+                ensure!(n.value.ty == other.value.ty, "the types of {} differ", n.text);
+                let value = if let Some(test) = &test { Expr::choose(test.clone(), n.value, other.value.clone())? } else { n.value };
+                self.names.push(Name { text: n.text, value });
+            }
             test = match (test, more) {
                 (Some(a), Some(b)) => Some(a.binary("||", b)?),
                 _ => None,
@@ -1882,8 +1897,11 @@ impl<'a, 's> Reader<'a, 's> {
         let mut arms = vec![];
         let mut guarded = false;
         while !self.eat("}") {
+            self.either = false;
             let mut test = self.pattern(&place)?;
             guarded = self.eat("if");
+            // Blood tries the next alternative if the condition fails, so the names would depend on it.
+            ensure!(!(guarded && self.either), "unsupported condition after alternatives with names");
             if guarded {
                 let guard = self.sometimes(|r| r.expr(1))?.resolve(&BOOL)?;
                 test = both(test, Some(guard))?;
@@ -2611,7 +2629,9 @@ fn with(
             slots.push(slot);
         }
     }
-    let f = Function { name: short, signature, params, out, args, ret, requires, ensures, pre, post, body, meaning, edges, obliged, filled, slots, loops };
+    let last = way.muts.iter().map(|&i| params[i].0.clone()).collect();
+    let f =
+        Function { name: short, signature, params, out, args, ret, requires, ensures, pre, post, body, meaning, edges, obliged, filled, last, slots, loops };
     Ok((f, guesses))
 }
 

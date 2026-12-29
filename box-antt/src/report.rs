@@ -119,6 +119,9 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
                 if let Some(both) = results_at {
                     record["results"] = both;
                 }
+                if !claim.returned.is_empty() {
+                    record["returned"] = json!(claim.returned.iter().cloned().collect::<BTreeMap<_, _>>());
+                }
                 (verdict, record)
             }
         };
@@ -203,7 +206,7 @@ pub struct Report {
     pub status: i32,
 }
 
-pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Companion>) -> Result<Report> {
+pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Companion>, returning: bool) -> Result<Report> {
     let mut rows = vec![];
     let mut details = BTreeMap::new();
     let mut status = 0;
@@ -212,7 +215,7 @@ pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Com
         tools::write(&dir, "definition.json", pretty(d)?)?;
         let prepared = d.model().and_then(|f| {
             ensure!(companion.is_none() || f.plain(), "a specification needs a function of single words");
-            model::lower(f).map(|m| (f, m))
+            model::lower_with(f, returning).map(|m| (f, m))
         });
         let result = match prepared {
             Ok((f, mut m)) => {

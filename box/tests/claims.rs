@@ -211,3 +211,87 @@ fn an_equality_needs_a_result_that_is_returned() {
     let tools = checks.result["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>();
     assert_eq!((checks.exit, tools), (Some(0), vec!["blood"]));
 }
+
+/// A clause for the calls that return. A trap neither proves nor refutes it, and a loop answers no other clause.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn a_clause_may_hold_only_if_the_function_returns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    copy(&Path::new(EXAMPLES).join("words"), &project.join("words"));
+    fs::write(
+        project.join("words/words.blood"),
+        "namespace words
+
+/// Traps at the largest number, and keeps its promise elsewhere.
+pub fn after(n: u32) -> u32
+    ensures { r => r > n }
+{
+    n + 1
+}
+
+/// Traps at the largest number, and breaks its promise at 9.
+pub fn wrong(n: u32) -> u32
+    ensures { r => r != 10 }
+{
+    n + 1
+}
+
+pub fn down(n: u32) -> u32
+    ensures { r => r == 0 }
+{
+    let i = n
+    while i > 0 { i -= 1 }
+    i
+}
+",
+    )
+    .unwrap();
+    let ask = |out: &str, symbol: &str, claims: &[(&str, &str)], saved: Option<&str>| {
+        let out = tmp.path().join(out);
+        let claims = claims.iter().map(|(name, kind)| json!({"name": name, "kind": kind, "units": ["it"]})).collect::<Vec<_>>();
+        let mut request = json!({
+            "format": "engine-request-1", "engine": "box", "operation": "check", "root": project,
+            "target": format!("{}-{}", env::consts::ARCH, env::consts::OS),
+            "units": [{"name": "it", "source": "words/words.blood", "symbol": symbol}],
+            "claims": claims, "supplied": [],
+        });
+        if let Some(saved) = saved {
+            request["operation"] = json!("replay");
+            request["saved"] = json!(tmp.path().join(saved));
+        }
+        let file = out.with_extension("json");
+        fs::write(&file, request.to_string()).unwrap();
+        let run = Command::new(env!("CARGO_BIN_EXE_box")).arg("claims").arg(&file).arg("--out").arg(&out).output().unwrap();
+        let result: Value = fs::read(out.join("result.json")).ok().map_or(Value::Null, |text| serde_json::from_slice(&text).unwrap());
+        assert!(result["claims"].is_array(), "{}", String::from_utf8_lossy(&run.stderr));
+        (run.status.code(), result)
+    };
+    let both = [("safe", "safety"), ("post", "postcondition"), ("if", "postcondition-if-returns")];
+
+    let (exit, after) = ask("after", "words.after", &both, None);
+    let rows = after["claims"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|c| c["verdict"].as_str().unwrap()).collect::<Vec<_>>(), ["refuted", "refuted", "proved"], "{after}");
+    assert_eq!(exit, Some(1));
+    assert_eq!(rows[2]["kind"], "postcondition-if-returns");
+    assert_eq!(rows[2]["statement"], "words.after: if the function returns normally, the result satisfies ensures { r => r > n }");
+    assert_eq!(rows[2]["theorem"], "boxproof.checked_returned_after");
+    assert!(rows[2]["witness"].is_null());
+
+    let (exit, wrong) = ask("wrong", "words.wrong", &both[2..], None);
+    let row = &wrong["claims"][0];
+    assert_eq!((exit, row["verdict"].as_str()), (Some(1), Some("refuted")), "{wrong}");
+    assert_eq!(row["witness"]["inputs"], json!({"n": "9"}));
+    assert_eq!(row["witness"]["returned"], json!({"result": "10"}));
+    assert_eq!(ask("wrong2", "words.wrong", &both[2..], Some("wrong")).0, Some(1));
+
+    let (exit, down) = ask("down", "words.down", &both, None);
+    let rows = down["claims"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|c| c["verdict"].as_str().unwrap()).collect::<Vec<_>>(), ["proved", "unknown", "proved"], "{down}");
+    assert_eq!(exit, Some(2));
+    assert!(rows[1]["why"].to_string().contains("Ask for postcondition-if-returns"));
+    assert_eq!(rows[2]["statement"], "words.down: if the function returns normally, the result satisfies ensures { r => r == 0 }");
+    for i in [0, 2] {
+        assert!(rows[i]["given"].to_string().contains("rule of Box"), "{}", rows[i]["given"]);
+    }
+}

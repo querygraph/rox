@@ -29,11 +29,13 @@ enum Operation {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 enum Kind {
     Checks,
     Safety,
     Postcondition,
+    /// The postcondition for the calls that return. It says nothing about traps or an end, and never stands in for the other.
+    PostconditionIfReturns,
     Equality,
 }
 
@@ -43,6 +45,7 @@ impl Kind {
             Kind::Checks => "checks",
             Kind::Safety => "safety",
             Kind::Postcondition => "postcondition",
+            Kind::PostconditionIfReturns => "postcondition-if-returns",
             Kind::Equality => "equality",
         }
     }
@@ -198,12 +201,34 @@ fn about<'a>(row: &'a Function, text: &str) -> Vec<&'a Why> {
 
 const AGREES: &str = "result agrees with Spec.";
 
+/// The form of the question about a function with a loop or one that calls itself.
+fn looped(text: &str) -> bool {
+    text.starts_with("satisfies ensures ") && text.ends_with(" whenever it returns")
+}
+
+/// The condition in the words of the claim, from any of the forms.
+fn if_returned(text: &str) -> String {
+    let clause = text.trim_start_matches(box_antt::RETURNING).trim_start_matches("returns and satisfies ").trim_start_matches("satisfies ");
+    format!("{}{}", box_antt::RETURNING, clause.trim_end_matches(" whenever it returns"))
+}
+
 /// What an AnTT run says about one kind of claim. `row` and `records` come from the same report.
 fn modelled(kind: Kind, row: &Function, records: &Value) -> Option<(Verdict, String, Value)> {
     let index = match kind {
         Kind::Checks => return None,
         Kind::Safety => 0,
         Kind::Postcondition => row.asked.iter().position(|asked| asked.text.starts_with("returns and satisfies ensures "))?,
+        Kind::PostconditionIfReturns => {
+            let find = |form: fn(&str) -> bool| row.asked.iter().position(|asked| form(&asked.text));
+            let own = find(|text| text.starts_with(box_antt::RETURNING));
+            // A loop has only this form. Elsewhere a proof of the stronger claim will do if the own one is too large.
+            let stronger = find(|text| looped(text) || text.starts_with("returns and satisfies ensures "));
+            match (own, stronger) {
+                (Some(own), Some(other)) if row.asked[own].verdict == Verdict::Open && row.asked[other].verdict == Verdict::Proved => other,
+                (Some(own), _) => own,
+                (None, other) => other.filter(|at| looped(&row.asked[*at].text))?,
+            }
+        }
         Kind::Equality => row.asked.iter().position(|asked| asked.text.starts_with(AGREES))?,
     };
     let asked = row.asked.get(index)?;
@@ -424,7 +449,8 @@ impl Work<'_> {
         }
         let folder = claims[0].name.clone();
         let native = self.out.join(&folder);
-        let job = box_antt::Job { package: &package.folder, name: &unit.symbol, beside: companion, out: &native, timeout: LIMIT };
+        let returning = claims.iter().any(|claim| claim.kind == Kind::PostconditionIfReturns);
+        let job = box_antt::Job { package: &package.folder, name: &unit.symbol, beside: companion, returning, out: &native, timeout: LIMIT };
         let report = box_antt::prove(job)?;
         let rows: Vec<Function> = serde_json::from_value(report["verdicts"]["functions"].clone()).map_err(|error| error.to_string())?;
         let ([row], records) = (rows.as_slice(), &report["definitions"][&unit.symbol]["claims"]) else {
@@ -458,7 +484,13 @@ impl Work<'_> {
             more.extend(returns.map(|theorem| ("returns", theorem)));
             let mut why = if verdict == Verdict::Proved { vec![] } else { reasons(&self.root, about(row, &text)) };
             if missing {
-                why.push(json!({"cause": "no answer", "message": format!("The function states no {}.", claim.kind.word()), "line": row.line}));
+                let message = if claim.kind == Kind::Postcondition && row.asked.iter().any(|asked| looped(&asked.text)) {
+                    // The weaker claim has to be asked for by its name.
+                    "Box can't show that a function with a loop or a recursion returns. Ask for postcondition-if-returns to have its clause checked for the calls that do."
+                } else {
+                    "The function states no postcondition."
+                };
+                why.push(json!({"cause": "no answer", "message": message, "line": row.line}));
             }
             if verdict == Verdict::Refuted {
                 let mut witness = json!({"inputs": record["counterexample"], "checked_by": KERNELS});
@@ -469,6 +501,9 @@ impl Work<'_> {
                     // Blood stops at this input, so there is no result to compare.
                     witness["traps"] = json!(true);
                 }
+                if claim.kind == Kind::PostconditionIfReturns {
+                    witness["returned"] = record["returned"].clone();
+                }
                 more.push(("witness", witness));
             }
             answers.push((
@@ -478,6 +513,7 @@ impl Work<'_> {
                     statement: if claim.kind == Kind::Equality {
                         agreement(unit, other, claim.spec.as_deref().unwrap_or_default(), &promise)
                     } else {
+                        let text = if claim.kind == Kind::PostconditionIfReturns { if_returned(&text) } else { text };
                         format!("{}: {text}", unit.symbol)
                     },
                     given: row.given.clone(),
@@ -505,7 +541,7 @@ impl Work<'_> {
             for claim in about(|kind| kind == Kind::Checks) {
                 answers.insert(claim.name.clone(), self.checks(unit, claim, &checked)?);
             }
-            let alone = about(|kind| matches!(kind, Kind::Safety | Kind::Postcondition));
+            let alone = about(|kind| matches!(kind, Kind::Safety | Kind::Postcondition | Kind::PostconditionIfReturns));
             if !alone.is_empty() {
                 answers.extend(self.models(unit, &alone, &checked)?);
             }
@@ -811,9 +847,37 @@ mod tests {
         assert_eq!(answer(Kind::Postcondition, &list), Some((Verdict::Proved, json!("post"))));
         assert_eq!(answer(Kind::Equality, &list), Some((Verdict::Refuted, json!("exact"))));
         assert_eq!(answer(Kind::Checks, &list), None);
+        // The conditional claim never comes from a question that wasn't asked for it, except for a loop.
+        assert_eq!(answer(Kind::PostconditionIfReturns, &list), None);
         let embedded = json!({"path": "embedded", "embedded": [{"theorem": "safe"}, {"theorem": "post"}], "specification": "open"});
         assert_eq!(answer(Kind::Postcondition, &embedded), Some((Verdict::Proved, json!("post"))));
         assert_eq!(answer(Kind::Equality, &embedded), Some((Verdict::Refuted, Value::Null)));
+    }
+
+    #[test]
+    fn the_conditional_postcondition_stands_for_itself() {
+        let row = |asked: Value| -> Function {
+            serde_json::from_value(json!({"file": "w.blood", "function": "w.f", "line": 1, "verdict": "open", "given": [], "why": [], "asked": asked})).unwrap()
+        };
+        let list = json!([{"theorem": "safe"}, {"theorem": "post"}, {"theorem": "returned"}]);
+        let own = format!("{}ensures {{ x }}", box_antt::RETURNING);
+        let ask = |kind, row: &Function| modelled(kind, row, &list).map(|(v, text, r)| (v, if_returned(&text), r["theorem"].clone()));
+        let of = |post: &str, returned: &str| {
+            row(
+                json!([{"text": "entry", "verdict": "refuted"}, {"text": "returns and satisfies ensures { x }", "verdict": post}, {"text": own, "verdict": returned}]),
+            )
+        };
+        let kind = Kind::PostconditionIfReturns;
+        assert_eq!(ask(kind, &of("refuted", "proved")), Some((Verdict::Proved, own.clone(), json!("returned"))));
+        assert_eq!(ask(kind, &of("refuted", "refuted")), Some((Verdict::Refuted, own.clone(), json!("returned"))));
+        assert_eq!(ask(kind, &of("proved", "open")), Some((Verdict::Proved, own.clone(), json!("post"))));
+        assert_eq!(ask(kind, &of("refuted", "open")), Some((Verdict::Open, own.clone(), json!("returned"))));
+        // A loop answers this claim alone, never the stronger one.
+        let turns = row(json!([{"text": "entry", "verdict": "proved"}, {"text": "satisfies ensures { x } whenever it returns", "verdict": "proved"}]));
+        assert_eq!(ask(kind, &turns), Some((Verdict::Proved, own.clone(), json!("post"))));
+        assert!(modelled(Kind::Postcondition, &turns, &list).is_none());
+        assert_eq!(serde_json::from_value::<Kind>(json!("postcondition-if-returns")).unwrap(), kind);
+        assert_eq!(kind.word(), "postcondition-if-returns");
     }
 
     #[test]

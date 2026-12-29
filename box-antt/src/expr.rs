@@ -268,11 +268,17 @@ impl Expr {
         if let Ty::Word(w) = self.ty { Ok(w) } else { bail!("expected a word, found {}", self.ty) }
     }
 
-    /// A place inside of this slot, as the same part of `whole`.
+    /// What a pattern reads or tests in this slot, as the same part of `whole`.
     pub fn within(self, slot: usize, whole: &Self) -> Self {
         match self.kind {
             Kind::Var(i) if i == slot => whole.clone(),
             Kind::Field(e, i) => Expr { ty: self.ty, kind: Kind::Field(Box::new(e.within(slot, whole)), i) },
+            Kind::Unary(op, e) => Expr { ty: self.ty, kind: Kind::Unary(op, Box::new(e.within(slot, whole))) },
+            Kind::Binary(op, a, b) => Expr { ty: self.ty, kind: Kind::Binary(op, Box::new(a.within(slot, whole)), Box::new(b.within(slot, whole))) },
+            Kind::If(c, a, b) => {
+                let [c, a, b] = [c, a, b].map(|e| Box::new(e.within(slot, whole)));
+                Expr { ty: self.ty, kind: Kind::If(c, a, b) }
+            }
             kind => Expr { ty: self.ty, kind },
         }
     }

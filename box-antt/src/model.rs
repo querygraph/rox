@@ -577,7 +577,12 @@ pub struct Claim {
     pub cert: Result<Certificate>,
     /// Both results, for an equality that fails at the certificate's input.
     pub results: Option<(u64, u64)>,
+    /// What the function returns there, for a clause that fails although the function returns.
+    pub returned: Vec<(String, String)>,
 }
+
+/// The question of a claim that says nothing about traps or an end.
+pub const RETURNING: &str = "if the function returns normally, the result satisfies ";
 
 /// The precondition is defined, and with it the body and the clause are too.
 fn whole(c: &mut Circuit, pre: &Eval, body: Value, post: Value) -> Value {
@@ -1054,6 +1059,37 @@ fn settled(f: &Function, cert: Result<Certificate>) -> Result<Certificate> {
 }
 
 pub fn lower(f: &Function) -> Result<Model> {
+    lower_with(f, false)
+}
+
+/// What the function returns, word by word, as the clause sees it. A sequence counts with its length.
+fn shown(c: &mut Circuit, tree: &Tree, all: &mut Vec<Vec<Id>>) -> Result<()> {
+    match tree {
+        Tree::Word(v) => all.push(v.bits.clone()),
+        Tree::Parts(ts) => ts.iter().try_for_each(|t| shown(c, t, all))?,
+        _ => all.push(tree.length(c)?.bits),
+    }
+    Ok(())
+}
+
+/// The names of those words. A `mut` parameter comes with the value that it has after the call.
+fn returned_names(f: &Function) -> Vec<Input> {
+    let mut all = vec![];
+    match &f.body.ty {
+        Ty::Tuple(parts) if !f.last.is_empty() => {
+            inputs(&parts[0], "result".into(), &[], &mut all);
+            for (name, ty) in f.last.iter().zip(&parts[1..]) {
+                inputs(ty, format!("after {name}"), &[], &mut all);
+            }
+        }
+        ty => inputs(ty, "result".into(), &[], &mut all),
+    }
+    all.retain(|i| i.depth == 0);
+    all
+}
+
+/// With `returning` the model also has the claim that the clause holds if the function returns, whether it can trap or not.
+pub fn lower_with(f: &Function, returning: bool) -> Result<Model> {
     let mut all = vec![];
     for (name, ty) in &f.params {
         inputs(ty, name.clone(), &[], &mut all);
@@ -1083,6 +1119,10 @@ pub fn lower(f: &Function) -> Result<Model> {
         ensure!(c.certify(none, n)?.answer.is_err(), "the precondition admits no input");
     }
     let result = eval(&mut c, &mut lib, &f.body, &mut env)?;
+    let mut given = vec![];
+    if returning {
+        shown(&mut c, &result.value, &mut given)?;
+    }
     let name = &f.name;
     let params = (0..n).map(|i| format!(" x{i}")).collect::<String>();
     let typed =
@@ -1105,6 +1145,7 @@ pub fn lower(f: &Function) -> Result<Model> {
     }
     env.push((f.out, returned));
     let post = if let Some(p) = &f.post { bit(eval(&mut c, &mut lib, p, &mut env)?)? } else { Eval::pure(Value::yes()) };
+    let clause = post.value;
     let total = whole(&mut c, &pre, result.safe.clone(), post.safe);
     let mut claims = vec![];
     let mut goals = String::from("use boxproof.Word as W\nuse boxproof.Code\n");
@@ -1116,7 +1157,7 @@ pub fn lower(f: &Function) -> Result<Model> {
             let witnesses = live.iter().enumerate().map(|(i, input)| format!(" ({})", qualify(&input.witness(i, values[i], tables)))).collect::<String>();
             writeln!(goals, "\nabbrev pub Goal_counter_{id} : Type 0\nGoal_counter_{id} = W.Same (Code.{id}{witnesses}) W.off").unwrap();
         }
-        claims.push(Claim { id, text, cert, results: None });
+        claims.push(Claim { id, text, cert, results: None, returned: vec![] });
     };
     let safe = c.certify(total.wire(), n).or_else(|why| {
         // Without a clause or a loop nothing depends on the path, so one would be no smaller.
@@ -1142,7 +1183,7 @@ pub fn lower(f: &Function) -> Result<Model> {
         safe,
     );
     if f.post.is_some() {
-        let holds = implies(&mut c, &pre.value, post.value);
+        let holds = implies(&mut c, &pre.value, clause.clone());
         let ok = conj(&mut c, Value::bit(format!("(safe_{name}{params})"), total.wire()), holds);
         let cert = if let (Kind::If(test, left, right), true) = (&f.body.kind, single) {
             env.truncate(slots);
@@ -1191,35 +1232,59 @@ pub fn lower(f: &Function) -> Result<Model> {
         let text = if f.loops.is_empty() { format!("returns and satisfies {}", f.ensures) } else { format!("satisfies {} whenever it returns", f.ensures) };
         claim("post", text, &ok, settled(f, cert));
     }
+    // In a loop, safety stands for more than traps: a turn may break an invariant. So this form is not for loops.
+    if let (true, Some(_), true) = (returning, &f.post, f.loops.is_empty()) {
+        let holds = implies(&mut c, &pre.value, clause);
+        let runs = Value::bit(format!("(safe_{name}{params})"), total.wire());
+        let ok = implies(&mut c, &runs, holds);
+        let cert = c.certify(ok.wire(), n);
+        let mut returned = vec![];
+        if let Ok(Certificate { answer: Err(values), tables, .. }) = &cert {
+            let bits = c.values(values, tables);
+            let words = given.iter().map(|w| w.iter().enumerate().fold(0, |n, (i, id)| n | (u64::from(bits[*id]) << i))).collect::<Vec<_>>();
+            let names = returned_names(f);
+            ensure!(names.len() == words.len(), "the result has another shape than its type");
+            returned = describe(&names, &words, &Tables::new());
+            if returned.is_empty() {
+                returned.push(("result".into(), "()".into()));
+            }
+        }
+        claim("returned", format!("{RETURNING}{}", f.ensures), &ok, cert);
+        claims.last_mut().context("a claim")?.returned = returned;
+    }
     ensure!(!code.contains(UNREAD) && code.len() < 4 * TOO_LONG, "the model is incomplete or too large");
     Ok(Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", inputs: live })
+}
+
+fn describe(inputs: &[Input], values: &[u64], tables: &Tables) -> Vec<(String, String)> {
+    let mut all: Vec<(&Input, &[u64], u64)> = vec![];
+    for (i, input) in inputs.iter().enumerate() {
+        if input.depth == 0 {
+            all.push((input, &[], values[i]));
+        }
+        all.extend(tables.range((i, vec![])..(i + 1, vec![])).map(|((_, index), v)| (input, index.as_slice(), *v)));
+    }
+    let tags = all.iter().filter(|(i, ..)| !i.variants.is_empty());
+    let chosen = tags.map(|(i, index, v)| (Input::at(&i.name, index), i.variant(*v))).collect::<Vec<_>>();
+    // Leave out the fields of variants that this input doesn't have.
+    let shown =
+        all.iter().filter(|(input, index, _)| !input.within.iter().any(|(tag, i)| chosen.iter().any(|(name, v)| *name == Input::at(tag, index) && v != i)));
+    let named = shown.map(|(input, index, v)| (Input::at(&input.name, index), input.show(*v))).collect::<Vec<_>>();
+    // An element beyond the length is only there for the theorem.
+    let beyond = |name: &str| {
+        name.match_indices('[').any(|(at, _)| {
+            let index = name[at + 1..].split(']').next().and_then(|i| i.parse::<u64>().ok());
+            let length = format!("{}.len()", &name[..at]);
+            named.iter().any(|(n, v)| *n == length && v.parse::<u64>().ok() <= index)
+        })
+    };
+    named.iter().filter(|(name, _)| !beyond(name)).cloned().collect()
 }
 
 impl Model {
     /// The parts of an input that a counterexample needs, by the names that a person can read.
     pub fn describe(&self, values: &[u64], tables: &Tables) -> Vec<(String, String)> {
-        let mut all: Vec<(&Input, &[u64], u64)> = vec![];
-        for (i, input) in self.inputs.iter().enumerate() {
-            if input.depth == 0 {
-                all.push((input, &[], values[i]));
-            }
-            all.extend(tables.range((i, vec![])..(i + 1, vec![])).map(|((_, index), v)| (input, index.as_slice(), *v)));
-        }
-        let tags = all.iter().filter(|(i, ..)| !i.variants.is_empty());
-        let chosen = tags.map(|(i, index, v)| (Input::at(&i.name, index), i.variant(*v))).collect::<Vec<_>>();
-        // Leave out the fields of variants that this input doesn't have.
-        let shown =
-            all.iter().filter(|(input, index, _)| !input.within.iter().any(|(tag, i)| chosen.iter().any(|(name, v)| *name == Input::at(tag, index) && v != i)));
-        let named = shown.map(|(input, index, v)| (Input::at(&input.name, index), input.show(*v))).collect::<Vec<_>>();
-        // An element beyond the length is only there for the theorem.
-        let beyond = |name: &str| {
-            name.match_indices('[').any(|(at, _)| {
-                let index = name[at + 1..].split(']').next().and_then(|i| i.parse::<u64>().ok());
-                let length = format!("{}.len()", &name[..at]);
-                named.iter().any(|(n, v)| *n == length && v.parse::<u64>().ok() <= index)
-            })
-        };
-        named.iter().filter(|(name, _)| !beyond(name)).cloned().collect()
+        describe(&self.inputs, values, tables)
     }
 
     pub fn lib(&self) -> String {
@@ -1520,7 +1585,7 @@ fn structs_tuples_and_enums() {
         "(r:Row)->u32 { r.missing }",
         "(r:Row)->u32 { r.first.parts(1) }",
         "(f:Form)->u8 { match f { .Var => 1, .Gone => 2, _ => 3 } }",
-        "(f:Form)->u32 { match f { .App(a, _) | .One(a) => a, _ => 3 } }",
+        "(f:Form)->u32 { match f { .App(a, _) | .One(a) if a > 3 => a, _ => 3 } }",
         "(f:Form)->u8 { match f { .Var => 1, _ if true => 3 } }",
         "(x:u8)->Row { Row { first: 1 } }",
         "(x:u8)->Row { Row { form: .Var, first: 1, first: 2 } }",
@@ -2049,4 +2114,77 @@ fn writes() {
     for bad in ["(v:Vec<u8>)->u8 { let w = []\n 1 }", "()->Vec<u8> { [1, 300] }", "()->u8 { [1, true]\n 1 }", "(v:Vec<u8>)->bool { v == [1] }"] {
         assert!(read(bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn alternatives_with_names() {
+    let known = [("E", "enum E { A(u8, u8), B(u8, u8), C(u8), D }"), ("make", "fn make(n: u8) -> E { if n > 3 { .A(n, 1) } else { .C(n) } }")];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let read = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+                Err(e) if e.is::<crate::blood::Needs>() => drop(known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()))),
+                other => return other,
+            }
+        }
+    };
+    for (s, expected) in [
+        ("(e:E)->u8 ensures { r => !(e is .B(a, b)) || r == b & 3 } { match e { .A(x, y) | .B(y, x) => x & 3, .C(x) => x, .D => 0 } }", [true, true]),
+        ("(e:E)->u8 ensures { r => !(e is .B(a, b)) || r == a } { match e { .A(x, y) | .B(y, x) => x, .C(x) => x, .D => 0 } }", [true, false]),
+        // The first alternative that fits counts.
+        (
+            "(a:Option<u8>, b:Option<u8>)->u8 ensures { r => !(a is .Some(x)) || r == x } { match (a, b) { (.Some(x), _) | (_, .Some(x)) => x, _ => 0 } }",
+            [true, true],
+        ),
+        (
+            "(a:Option<u8>, b:Option<u8>)->u8 ensures { r => !(b is .Some(x)) || r == x } { match (a, b) { (.Some(x), _) | (_, .Some(x)) => x, _ => 0 } }",
+            [true, false],
+        ),
+        // A value that isn't a place, and a name with another type outside.
+        ("(n:u8)->u8 ensures { r => r == n } { let x = true\n if make(n) is .A(x, _) | .C(x) && x < 9 { return x }\n if x { n } else { 0 } }", [true, true]),
+        ("(e:E)->u8 ensures { r => r > 0 } { let .A(x, _) | .C(x) = e else { return 9 }\n if x == 0 { 1 } else { x } }", [true, true]),
+    ] {
+        let f = read(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        let found = lower(&f).unwrap().claims.iter().map(|c| c.cert.as_ref().unwrap_or_else(|e| panic!("{s}: {e:#}")).answer.is_ok()).collect::<Vec<_>>();
+        assert_eq!(found, expected, "{s}");
+    }
+    for bad in ["(e:E)->u8 { match e { .A(x, y) | .C(x) => x, _ => 0 } }", "(a:Option<u8>, b:Option<u16>)->bool { (a, b) is (.Some(x), _) | (_, .Some(x)) }"] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_clause_for_the_calls_that_return() {
+    let known = [("Bad", "struct Bad { n: u8 }"), ("P", "struct P { a: u8, b: u8 }")];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let check = |s: &str| {
+        let mut known = known.clone();
+        let f = loop {
+            match crate::blood::settle("f", &format!("fn f{s}"), &known) {
+                Err(e) if e.is::<crate::blood::Needs>() => drop(known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()))),
+                other => break other.unwrap_or_else(|e| panic!("{s}: {e:#}")),
+            }
+        };
+        let m = lower_with(&f, true).unwrap();
+        let c = m.claims.last().unwrap();
+        assert_eq!(c.id, "returned_f");
+        let proved = c.cert.as_ref().unwrap().answer.is_ok();
+        (proved, c.returned.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join(" "))
+    };
+    let yes = (true, String::new());
+    let no = |s: &str| (false, s.to_owned());
+    assert_eq!(check("(n:u8)->u8 ensures { r => r > n } { n + 1 }"), yes);
+    assert_eq!(check("(n:u8)->u8 ensures { r => r != 10 } { n + 1 }"), no("result=10"));
+    // Only admitted inputs count.
+    assert_eq!(check("(n:u8)->u8 requires n != 9 ensures { r => r != 10 } { n + 1 }"), yes);
+    assert_eq!(check("(v:[u8], i:u64)->u8 ensures { r => r != 7 } { v[i] }"), no("result=7"));
+    assert_eq!(check("(v:[u8], i:u64)->u8 ensures { r => i < v.len() } { v[i] }"), yes);
+    assert_eq!(check("(mut p:P, n:u8) requires n == 4 ensures { _ => p.a != 5 } { p = P { a: n + 1, b: 2 } }"), no("after p.a=5 after p.b=2"));
+    // A failure is no normal return.
+    assert_eq!(check("(n:u8)->u8 fails { Bad } ensures { r => r > 3 } { if n < 4 { fail Bad { n } }\n n }"), yes);
+    assert_eq!(
+        check("(n:u8)->u8 fails { Bad } ensures { r => r > 4 } { if n < 4 { fail Bad { n } }\n if n > 4 { return n }\n n }"),
+        no("result=.Ok result.Ok.0=4")
+    );
 }
