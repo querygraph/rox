@@ -79,8 +79,9 @@ export function parseProof({status, out, err}: Ended, {snapshot, id}: Selection,
   const keys = ['safe', ...(row.asked[1]?.text.startsWith('returns and satisfies ensures ') ? ['post'] : []), ...(extra ? ['exact'] : [])]
   if (answers.length) {
     requireThat(keys.length === answers.length && row.given.length > 0, 'Incomplete list of questions.')
-    requireThat(row.asked[0].text === 'entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate',
-      'Unexpected safety question.')
+    const safety = 'entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate'
+    // The second is about code that calls a function with a contract.
+    requireThat([safety, safety + ', and meet the contract of each called function'].includes(row.asked[0].text), 'Unexpected safety question.')
     if (extra) requireThat(row.asked.at(-1)?.text.startsWith('result agrees with Spec.' + name + ' (AnTT SHA-256 '), 'Unexpected specification question.')
   }
   for (const [i, claim] of claims.entries()) {

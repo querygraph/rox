@@ -81,6 +81,14 @@ fn full_box_proofs_require_named_terms_for_every_positive_answer() {
         "verdicts":verdicts});
     let text = check.to_string();
     assert!(compare(&text, &text).unwrap().passed);
+    // Only the exact longer question is known, for a caller of functions with contracts.
+    let question = "/verdicts/functions/0/asked/0/text";
+    let short = check.pointer(question).unwrap().as_str().unwrap();
+    for (more, known) in [(", and meet the contract of each called function", true), (", and more", false)] {
+        let mut longer = check.clone();
+        *longer.pointer_mut(question).unwrap() = json!(format!("{short}{more}"));
+        assert_eq!(work(&longer.to_string()).is_ok(), known);
+    }
     for key in [
         "/definitions/words.pair/claims/1/theorem",
         "/definitions/words.pair/claims/0/type",

@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 
 const LAYER: &str = "sha256:3dd03629a8f8903a0cfb1ab12579dc3ad9ed61d02e6adc1a16690d1c9fa6e80f";
 const SAFETY: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate";
+/// The same question about code that calls a function with a contract.
+const OBLIGED: &str = ", and meet the contract of each called function";
 const KERNELS: [&str; 2] =
     ["61008ed2c260628a2a73fdce1643d9cdcaeb02d94f9e0acd66c128da80c577f8", "388fc89b22a125f72d275cb5bb737d1a2d8ff206ea02c2fe69ac8119aa8a3be7"];
 
@@ -37,7 +39,7 @@ fn antt(detail: &Value, f: &Function) -> bool {
     }
     let claims = &detail["claims"];
     let answers = f.asked.iter().map(|q| q.verdict).collect::<Vec<_>>();
-    if !answers.is_empty() && (f.given.is_empty() || f.asked[0].text != SAFETY) {
+    if !answers.is_empty() && (f.given.is_empty() || !matches!(f.asked[0].text.strip_prefix(SAFETY), Some("" | OBLIGED))) {
         return false;
     }
     let combined = if answers.contains(&Refuted) {

@@ -85,6 +85,21 @@ eight-bit shift traps. The [live test](tests/live.rs) checks the witness
 with both kernels and reproduces `shift_out_of_bounds` in the Blood VM.
 A branch that skips the shift for out-of-range counts can also prove safe.
 
+## Follow a call and a constant
+
+The [calls example](examples/calls/calls.blood) has functions that use a
+constant, call each other, return early and assign to a local.
+
+```sh
+"$bx" check examples/calls --only step --only slot
+```
+
+`step` returns early for zero because `less` requires a positive number.
+Delete that line in a copy and Box refutes the safety of `step` at `n = 0`,
+while `less` stays proved. Blood's VM reports the broken `requires` for the
+same input. Change `SLOTS` and `slot` still proves, but `rox compare` reports
+the old promise as lost, because the contract now means something else.
+
 ## Commands and evidence
 
 | Command | Result |
@@ -188,13 +203,25 @@ The search is a help and no part of the trusted base.
 - Box parses one complete compiler-selected definition and checks that
   the declaration is present in the source file. It accepts pure free
   functions with Boolean and unsigned 8-, 16-, 32- and 64-bit words,
-  explicit casts, comparisons, bitwise operations, shifts, checked and
-  wrapping addition and subtraction, short-circuit conditions, local
-  immutable bindings and branches. An unsigned shift count can be a
-  literal or an expression no wider than the shifted word. Box checks
-  the full count against the word width before accepting the shift. Numeric expressions need a known
-  width. Unsupported syntax, effects, mutation, loops and unknown calls
-  receive no proof. Computation resources are bounded.
+  character literals, explicit casts, comparisons, bitwise operations,
+  shifts, short-circuit conditions and checked and wrapping addition,
+  subtraction and multiplication. Division and remainder need a constant
+  power of two. Bodies can have local bindings, assignments, branches and
+  early returns. An unsigned shift count can be a literal or an expression
+  no wider than the shifted word. Box checks the full count against the
+  word width before accepting the shift. Numeric expressions need a known
+  width. Unsupported syntax, effects, loops, references, structs, signed
+  words and calls into another package receive no proof. Computation
+  resources are bounded. A product of two variables usually exceeds them
+  and stays `open`; a product by a constant has a short overflow proof.
+- A constant or a free function of the same package is read from its own
+  definition and put in its place. Box takes the name in the function's
+  namespace, and Blood's list of callers has to confirm each reference.
+  Recursion is refused. If a called function has a contract, the caller
+  must meet its `requires`, and its `ensures` must hold, since Blood traps
+  on both. Definitions that a contract mentions are listed with the
+  assumptions of the claim, so a changed constant comes back for review.
+  `definition.json` keeps the text and the hash of each definition used.
 - Entry predicates must be safe to evaluate. An unsatisfiable precondition
   earns no green verdict. For an admitted input, Box checks the selected
   branches and the safety of operations in the body and postcondition.

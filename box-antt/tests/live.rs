@@ -206,3 +206,54 @@ fn mixed_coverage_never_hides_the_unsupported_selection() {
     let missing = execute(Command::new(BOX).arg("verdicts").arg(package).args(["--only", "absent"]), 2);
     assert!(missing.stdout.is_empty());
 }
+
+/// The kernels prove each contract, and Blood's own VM keeps it on every input that the test tries.
+/// Without its guard `step` breaks the contract of `less`, in both.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn calls_constants_and_statements_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("calls");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "calls.blood"] {
+        fs::copy(Path::new("examples/calls").join(name), package.join(name)).unwrap();
+    }
+    let names = ["slot", "hex", "less", "step", "clamp", "triple"];
+    let report = build(&package, &tmp.path().join("good"), &names, 0);
+    let row = |report: &Value, name: &str| report["verdicts"]["functions"].as_array().unwrap().iter().find(|r| r["function"] == name).unwrap().clone();
+    assert_eq!(row(&report, "calls.slot")["given"][1], "calls.SLOTS: const SLOTS: u64 = 1 << 12");
+    assert_eq!(read(tmp.path().join("good/calls.step/definition.json"))["uses"][0]["name"], "calls.less");
+
+    let vm = |test: &str, status: i32| {
+        fs::write(package.join("test.blood"), format!("namespace calls\ntest \"Box calls\" {{\n{test}\n}}\n")).unwrap();
+        let mut cmd = blood();
+        let store = tempfile::tempdir().unwrap();
+        cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "Box calls"]);
+        let result: Value = serde_json::from_slice(&execute(&mut cmd, status).stdout).unwrap();
+        fs::remove_file(package.join("test.blood")).unwrap();
+        assert_eq!(result["choices"][0]["observation"]["ran"], 1);
+        result["choices"][0]["observation"]["detail"].clone()
+    };
+    vm(
+        "for i in 0..=255 {
+            let c = i.to_u8()
+            if (c >= 48 && c <= 57) || (c >= 97 && c <= 102) { assert hex(c) < 16 }
+            for j in 0..=255 { assert clamp(c, j.to_u8()) == (if c < j.to_u8() { c } else { j.to_u8() }) }
+            let n = i.to_u32() * 16843009
+            assert slot(n, ~n) == ((n.to_u64() ^ ((~n).to_u64() * 61)) % 4096)
+            assert step(n) == (if n == 0 { 0 } else { n - 1 })
+            assert triple(n) == n.to_u64() + n.to_u64() + n.to_u64()
+        }",
+        0,
+    );
+
+    let file = package.join("calls.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    fs::write(&file, source.replace("    if n == 0 { return 0 }\n", "")).unwrap();
+    let report = build(&package, &tmp.path().join("bad"), &["step", "less"], 1);
+    assert_eq!(row(&report, "calls.less")["verdict"], "proved");
+    let safety = &report["definitions"]["calls.step"]["claims"][0];
+    assert_eq!((&safety["verdict"], &safety["counterexample"]["n"]), (&"refuted".into(), &"0".into()));
+    let detail = vm("assert step(0) == 0", 1).to_string();
+    assert!(detail.to_lowercase().contains("requires"), "{detail}");
+}

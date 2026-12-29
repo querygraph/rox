@@ -23,8 +23,9 @@ const run = (cmd: string, args: string[], expected: number) => {
   assert.equal(status, expected, args.join(' ') + '\n' + err + '\n' + out.slice(-3000))
   return {out, err, status}
 }
-const selected = (id = 'words.pair') => ({id, snapshot: {directory: project, file: 'words.blood', dirty: false, watched: new Set<string>(),
-  files: Object.fromEntries(bloodFiles(project).map(name => [name, fs.readFileSync(path.join(project, name))]))}})
+const unit = (id: string) => id.split('.')[0]
+const selected = (id = 'words.pair', at = path.join(dir, unit(id))) => ({id, snapshot: {directory: at, file: unit(id) + '.blood', dirty: false, watched: new Set<string>(),
+  files: Object.fromEntries(bloodFiles(at).map(name => [name, fs.readFileSync(path.join(at, name))]))}})
 async function proof(name: string, expected: number, extra?: Companion, replay = false, id = 'words.pair') {
   const before = selected(id)
   const dest = path.join(dir, name)
@@ -34,7 +35,7 @@ async function proof(name: string, expected: number, extra?: Companion, replay =
   const full = JSON.parse(run(rox, ['work', path.join(dest, 'report.json')], 0).out)
   assert.equal(full.tool, 'box-antt')
   assert.equal(full.items.length, Number(expected !== 0))
-  if (full.items.length) assert.equal(full.items[0].source.sha256, checked.report.sources['words.blood'])
+  if (full.items.length) assert.equal(full.items[0].source.sha256, checked.report.sources[before.snapshot.file])
   console.log(name, replay ? 'replay' : 'build', checked.row.verdict, checked.theorems.join(' '))
   return checked
 }
@@ -108,6 +109,24 @@ try {
   await oneHot('repaired', 0)
   assert.equal(compare('guarded', 'repaired', 0).lost, 0)
   console.log('Rox reopened the unsafe shift at n = 8 and recognized the repaired guard.')
+  // A caller answers for the contract of the function that it calls.
+  const calls = path.join(dir, 'calls', 'calls.blood')
+  const step = (name: string, expected: number, replay = false) => proof(name, expected, undefined, replay, 'calls.step')
+  assert.match((await step('call', 0)).row.asked[0].text, /meet the contract of each called function$/)
+  const code = fs.readFileSync(calls, 'utf8')
+  assert.ok(code.includes('    if n == 0 { return 0 }\n'))
+  fs.writeFileSync(calls, code.replace('    if n == 0 { return 0 }\n', ''))
+  await step('unguarded', 1)
+  assert.match(work('unguarded').items[0].why[0].message, /n = 0\)/)
+  fs.writeFileSync(calls, code)
+  await step('call', 0, true)
+  // The size of the table is part of what the contract promises.
+  const slot = await proof('slot', 0, undefined, false, 'calls.slot')
+  assert.ok(slot.row.given.includes('calls.SLOTS: const SLOTS: u64 = 1 << 12'))
+  fs.writeFileSync(calls, code.replace('1 << 12', '1 << 13'))
+  await proof('wider', 0, undefined, false, 'calls.slot')
+  assert.ok(compare('slot', 'wider', 1).lost > 0)
+  console.log('A broken call and a changed constant both come back for review.')
 } finally {
   fs.rmSync(dir, {recursive: true, force: true})
 }

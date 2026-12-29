@@ -161,6 +161,62 @@ fn shift(c: &mut Circuit, lib: &mut Library, x: &Value, count: &Value, left: boo
     Eval { value, safe }
 }
 
+/// Add the shifted copies of `a` that the bits of `b` select. The exact product
+/// fits if no copy loses a bit and no sum carries, since nothing is negative.
+/// For a literal `n` that is the same as `a <= MAX / n`, which has a short proof.
+fn multiply(c: &mut Circuit, lib: &mut Library, a: &Value, b: &Value, literal: Option<u64>, wrapping: bool) -> Eval {
+    let w = a.width();
+    let t = word::ty(w);
+    let mut text = format!("(let factor : W.{t} = {} in let times : W.{t} = {} in ", a.text, b.text);
+    let factor = Value { text: "factor".into(), bits: a.bits.clone() };
+    let zero = Value::lit(w, 0);
+    let mut sum = zero.clone();
+    let mut safe = Value::yes();
+    let bound = literal.filter(|&n| !wrapping && n > 1);
+    let stepwise = !wrapping && literal.is_none();
+    for i in 0..w {
+        if literal.is_some_and(|n| (n >> i) & 1 == 0) {
+            continue;
+        }
+        let bit = Value::bit(word::path("times".into(), w, i, 1), b.bits[usize::from(i)]);
+        let moved = if i == 0 { factor.clone() } else { fixed_shift(lib, &factor, i, true) };
+        let part = if literal.is_some() { moved } else { choose(c, &bit, &moved, &zero) };
+        write!(text, "let part{i} : W.{t} = {} in ", part.text).unwrap();
+        let part = Value { text: format!("part{i}"), bits: part.bits };
+        if stepwise && i > 0 {
+            let lost = fixed_shift(lib, &factor, w - i, false);
+            let none = Value::bit(format!("(W.eq{w} {} {})", lost.text, zero.text), eq(c, &lost.bits, &zero.bits));
+            let fits = implies(c, &bit, none);
+            safe = conj(c, safe, fits);
+        }
+        if sum.text == zero.text {
+            sum = part;
+            continue;
+        }
+        let next = arithmetic(c, if wrapping { "wrapping_add" } else { "+" }, &sum, &part);
+        if stepwise {
+            safe = conj(c, safe, next.safe);
+        }
+        write!(text, "let sum{i} : W.{t} = {} in ", next.value.text).unwrap();
+        sum = Value { text: format!("sum{i}"), bits: next.value.bits };
+    }
+    if let Some(n) = bound {
+        return Eval {
+            value: Value { text: format!("{text}{})", sum.text), bits: sum.bits },
+            safe: cmp(c, a, &Value::lit(w, (u64::MAX >> (64 - w)) / n), true),
+        };
+    }
+    if safe.text != "W.on" {
+        safe.text = format!("{text}{})", safe.text);
+    }
+    sum.text = format!("{text}{})", sum.text);
+    Eval { value: sum, safe }
+}
+
+fn literal(e: &Expr) -> Option<u64> {
+    if let Kind::Lit(n) = e.kind { Some(n) } else { None }
+}
+
 fn operation(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Result<Eval> {
     let w = a.width();
     let value = match op {
@@ -211,6 +267,14 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Value>) -> R
             let b = eval(c, lib, y, env)?;
             let Eval { value, safe } = match op.as_str() {
                 "<<" | ">>" => shift(c, lib, &a.value, &b.value, op == "<<", &y.kind),
+                "*" | "wrapping_mul" => {
+                    // Multiplication commutes, and a literal needs far fewer sums.
+                    let wrapping = op != "*";
+                    match (literal(x), literal(y)) {
+                        (Some(n), None) => multiply(c, lib, &b.value, &a.value, Some(n), wrapping),
+                        (_, n) => multiply(c, lib, &a.value, &b.value, n, wrapping),
+                    }
+                }
                 _ => operation(c, op, &a.value, &b.value)?,
             };
             let rhs = match op.as_str() {
@@ -238,6 +302,12 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Value>) -> R
             let value = b.value.bind(&name, init.width, &a.value.text);
             let safe = if b.safe.text == "W.on" { b.safe } else { b.safe.bind(&name, init.width, &a.value.text) };
             Eval { value, safe: conj(c, a.safe, safe) }
+        }
+        Kind::Assert(condition, body) => {
+            let a = eval(c, lib, condition, env)?;
+            let b = eval(c, lib, body, env)?;
+            let holds = conj(c, a.safe, a.value);
+            Eval { value: b.value, safe: conj(c, holds, b.safe) }
         }
     })
 }
@@ -309,7 +379,10 @@ pub fn lower(f: &Function) -> Result<Model> {
     };
     claim(
         "safe",
-        "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate".into(),
+        format!(
+            "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate{}",
+            if f.obliged { ", and meet the contract of each called function" } else { "" }
+        ),
         &total,
         c.certify(total.wire(), n),
     );
@@ -503,4 +576,53 @@ fn traps_casts_and_caller_conditions() {
     assert_eq!(check("(x:u32)->u32 ensures { v => v == (x & 255) } { x.to_u8().to_u32() }"), vec![None, None]);
     assert_eq!(check("(b:bool)->u32 { if b {1} else {0} }"), vec![None]);
     assert!(lower(&crate::blood::parse("f", "fn f(x:u8)->u8 requires x < 0 {x}").unwrap()).is_err());
+}
+#[test]
+fn products_calls_and_statements() {
+    let known = [
+        ("SIZE", "const SIZE: u8 = 1 << 4"),
+        ("twice", "fn twice(x: u8) -> u8 requires x < 128 ensures { r => r >= x } { x * 2 }"),
+        ("odd", "fn odd(x: u8) -> u8 ensures { r => r > x } { x | 1 }"),
+    ];
+    let known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let check = |s: &str| {
+        let f = crate::blood::read("f", &format!("fn f{s}"), &known).unwrap();
+        lower(&f).unwrap().claims.into_iter().map(|c| c.cert.unwrap().answer.err()).collect::<Vec<_>>()
+    };
+    assert_eq!(check("(x:u8)->u8 { x * 2 }"), vec![Some(vec![128])]);
+    assert_eq!(check("(x:u8)->u8 requires x <= 85 ensures { r => r == x + x + x } { 3 * x }"), vec![None, None]);
+    assert_eq!(check("(x:u8)->u8 requires x <= 86 { x * 3 }"), vec![Some(vec![86])]);
+    assert_eq!(check("(x:u8)->u8 ensures { r => r == 0 } { x * 0 }"), vec![None, None]);
+    assert_eq!(check("(x:u32)->u32 requires x < 1000 { x * 116343 }"), vec![None]);
+    assert_eq!(check("(x:u32)->u64 { x.to_u64() * 1000000 }"), vec![None]);
+    assert_eq!(check("(x:u32)->u32 ensures { r => r & 1 == x & 1 } { x.wrapping_mul(0x9e37_79b1) }"), vec![None, None]);
+    assert_eq!(check("(x:u8)->u8 ensures { r => r < SIZE } { x % SIZE }"), vec![None, None]);
+    // A callee's contract is an obligation of the caller.
+    assert_eq!(check("(x:u8)->u8 { twice(x) }"), vec![Some(vec![128])]);
+    assert_eq!(check("(x:u8)->u8 requires x < 128 { twice(x) }"), vec![None]);
+    assert_eq!(check("(x:u8)->u8 { if x >= 128 { return 0 } twice(x) }"), vec![None]);
+    assert_eq!(check("(x:u8)->u8 { odd(x) }"), vec![Some(vec![1])]);
+    assert_eq!(check("(x:u8)->u8 ensures { r => r <= 9 } { let n = x if n > 9 { n = 9 } n }"), vec![None, None]);
+}
+
+/// The circuit agrees with the integers of Rust, for values and for traps.
+#[test]
+fn products_match_integers() {
+    let mut lib = Library::default();
+    for width in [8u8, 16, 32, 64] {
+        let mask = u64::MAX >> (64 - width);
+        let some = [0, 1, 2, 3, 61, 255, mask / 3, mask / 2, mask / 2 + 1, mask - 1, mask, 0x9e37_79b9_7f4a_7c15 & mask];
+        for x in some {
+            for y in some {
+                let exact = u128::from(x) * u128::from(y);
+                for wrapping in [false, true] {
+                    for known in [None, Some(y)] {
+                        let got = multiply(&mut Circuit::default(), &mut lib, &Value::lit(width, x), &Value::lit(width, y), known, wrapping);
+                        assert_eq!(got.value.bits, Value::lit(width, exact as u64 & mask).bits, "u{width} {x} * {y}");
+                        assert_eq!(got.safe.wire(), usize::from(wrapping || exact <= u128::from(mask)), "u{width} {x} * {y}");
+                    }
+                }
+            }
+        }
+    }
 }

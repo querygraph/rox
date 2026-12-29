@@ -1,0 +1,52 @@
+namespace calls
+
+const SLOTS: u64 = 1 << 12
+
+/// A table index, whatever the two numbers are. The contract follows the size of the table.
+pub fn slot(term: u32, context: u32) -> u64
+    ensures { i => i < SLOTS }
+{
+    (term.to_u64() ^ (context.to_u64() * 61)) & (SLOTS - 1)
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// The value of a hexadecimal digit. The contract uses the same helper as the code.
+pub fn hex(c: u8) -> u8
+    requires digit(c) || (c >= 'a' && c <= 'f')
+    ensures { v => v < 16 }
+{
+    if digit(c) { return c - '0' }
+    c - 'a' + 10
+}
+
+pub fn less(n: u32) -> u32
+    requires n > 0
+    ensures { r => r < n }
+{
+    n - 1
+}
+
+/// The first line is what lets this function call the one above.
+pub fn step(n: u32) -> u32
+    ensures { r => r <= n }
+{
+    if n == 0 { return 0 }
+    less(n)
+}
+
+/// A local that changes on one path.
+pub fn clamp(x: u8, high: u8) -> u8
+    ensures { r => r <= x && r <= high }
+{
+    let n = x
+    if n > high { n = high }
+    n
+}
+
+/// A product by a constant that always fits.
+pub fn triple(x: u32) -> u64
+    ensures { r => r % 2 == x.to_u64() % 2 }
+{
+    x.to_u64() * 3
+}
