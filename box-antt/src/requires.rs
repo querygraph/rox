@@ -2,7 +2,7 @@
 //! the parameters. This tries those conditions and drops the ones that the proof can do without.
 use crate::{
     blood::{self, Function, Known},
-    circuit::limited,
+    circuit::{glance, limited},
     model,
     package::Package,
     report::pretty,
@@ -15,8 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 const MOST: usize = 16;
 /// How often a new condition of one function may reach its callers.
 const ROUNDS: usize = 6;
-/// The bindings of all proofs that one function may take.
+/// The bindings of all proofs that one question about a function may take: as it is, and with some conditions.
 const WORK: usize = 2_000_000;
+const MORE: usize = 8_000_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Found {
@@ -36,10 +37,13 @@ pub fn amended(text: &str, f: &Function, more: &[String]) -> String {
     format!("{}{clause}{}", &text[..from], &text[to..])
 }
 
-fn proved(name: &str, text: &str, known: &mut Known) -> Result<bool> {
+/// How a function is read: with the code of each call in it, or apart from it.
+type How = fn(&str, &str, &Known) -> Result<Function>;
+
+fn proved(how: How, name: &str, text: &str, known: &mut Known) -> Result<bool> {
     // An inner call of the function has the same contract.
     let old = known.contains_key(name).then(|| known.insert(name.to_owned(), Ok(text.to_owned()))).flatten();
-    let found = blood::settle(name, text, known).and_then(|f| model::lower(&f));
+    let found = how(name, text, known).and_then(|f| glance(|| model::lower(&f)));
     if let Some(old) = old {
         known.insert(name.to_owned(), old);
     }
@@ -47,37 +51,46 @@ fn proved(name: &str, text: &str, known: &mut Known) -> Result<bool> {
 }
 
 /// The conditions, and the conditions with them that the text needs. `known` has the texts of the other functions.
-pub fn find(name: &str, text: &str, known: &mut Known) -> (Found, BTreeSet<String>) {
+/// Also say whether a limit stopped it.
+fn find(how: How, name: &str, text: &str, known: &mut Known) -> (Found, BTreeSet<String>, bool) {
     let f = match blood::read(name, text, known) {
         Ok(f) => f,
-        Err(e) => return (Found::Open(format!("{e:#}")), BTreeSet::new()),
+        Err(e) => return (Found::Open(format!("{e:#}")), BTreeSet::new(), false),
     };
     let uses = f.edges.iter().map(|(_, name)| name.clone()).collect();
-    match proved(name, text, known) {
-        Ok(true) => return (Found::Proved(vec![]), uses),
-        Err(e) => return (Found::Open(format!("{e:#}")), uses),
-        Ok(false) => {}
+    // Without a condition a wrong guess about a loop can take all the work there is. So this has its own.
+    let (plain, short) = limited(WORK, || proved(how, name, text, known));
+    match plain {
+        Ok(true) => return (Found::Proved(vec![]), uses, false),
+        Err(e) if !short => return (Found::Open(format!("{e:#}")), uses, false),
+        _ => {}
     }
     // A condition that Box can't read spoils the others.
     let readable = |w: &&String| blood::read(name, &amended(text, &f, std::slice::from_ref(w)), known).is_ok();
     let mut kept = f.wants.iter().take(4 * MOST).filter(readable).cloned().collect::<Vec<_>>();
-    let mut try_with = |more: &[String]| proved(name, &amended(text, &f, more), known);
+    let mut spent = false;
+    // Each question has the same work, so the order doesn't decide which conditions stay.
+    let mut try_with = |more: &[String]| {
+        let (found, limit) = limited(MORE, || proved(how, name, &amended(text, &f, more), known));
+        spent |= limit;
+        matches!(found, Ok(true))
+    };
     let why = if kept.is_empty() {
         "no step that can trap gives a condition on the parameters"
     } else if kept.len() > MOST {
         "too many conditions"
-    } else if !matches!(try_with(&kept), Ok(true)) {
+    } else if !try_with(&kept) {
         "the conditions that Box found are not enough"
     } else {
         for i in (0..kept.len()).rev() {
             let one = kept.remove(i);
-            if !matches!(try_with(&kept), Ok(true)) {
+            if !try_with(&kept) {
                 kept.insert(i, one);
             }
         }
-        return (Found::Proved(kept), uses);
+        return (Found::Proved(kept), uses, false);
     };
-    (Found::Open(why.into()), uses)
+    (Found::Open(why.into()), uses, spent || short)
 }
 
 /// Every selected function with the conditions it needs, given those that its callees need.
@@ -95,7 +108,15 @@ pub fn search(package: &Package) -> BTreeMap<String, Found> {
             if !again {
                 continue;
             }
-            let ((mut found, uses), spent) = limited(WORK, || find(&d.name, &d.text, &mut known));
+            let (mut found, uses, mut spent) = find(blood::search, &d.name, &d.text, &mut known);
+            if matches!(found, Found::Open(_)) {
+                // Apart from its calls it has the same work again.
+                let (other, _, limit) = find(blood::apart, &d.name, &d.text, &mut known);
+                if matches!(other, Found::Proved(_)) {
+                    (found, spent) = (other, false);
+                }
+                spent |= limit;
+            }
             if spent && matches!(found, Found::Open(_)) {
                 found = Found::Open("the search for conditions exceeded its limit".into());
             }
@@ -156,7 +177,7 @@ mod tests {
         let ask = |known: &Known, s: &str| {
             let mut known = known.clone();
             loop {
-                match find("f", &format!("fn f{s}"), &mut known).0 {
+                match find(blood::settle, "f", &format!("fn f{s}"), &mut known).0 {
                     Found::Open(why) if why.contains("needs a definition") || why.contains("reading ") => panic!("{s}: {why}"),
                     other => match blood::read("f", &format!("fn f{s}"), &known) {
                         Err(e) if e.is::<blood::Needs>() => drop(known.insert(e.downcast::<blood::Needs>().unwrap().0, Err("missing".into()))),

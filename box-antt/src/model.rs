@@ -1089,7 +1089,7 @@ impl std::error::Error for Weak {}
 
 /// Whether every claim about a function with a loop is proved. Nothing if Box can't tell.
 pub fn holds(f: &Function) -> Option<bool> {
-    lower(f).map_or(Some(false), |model| sure(&model))
+    crate::circuit::quick(|| lower(f)).map_or(Some(false), |model| sure(&model))
 }
 
 pub fn sure(model: &Model) -> Option<bool> {
@@ -1152,7 +1152,7 @@ pub fn lower_with(f: &Function, returning: bool) -> Result<Model> {
     for (input, kept) in all.into_iter().zip(kept) {
         numbers.push(kept.then_some(live.len()));
         if kept {
-            ensure!(live.len() < 64, "the function reads too many words of its parameters");
+            ensure!(live.len() < 128, "the function reads too many words of its parameters");
             live.push(input);
         }
     }
@@ -2840,6 +2840,11 @@ fn effects_of_an_arm() {
         // What the clause of the call asks, it asks only where the call runs.
         ("(mut k:K,a:u32)->u32 fails { P } { 1 + if a >= 100 || k.n >= 100 { 7 } else { step(mut k, a)? } }", vec![true]),
         ("(mut k:K,a:u32)->u32 { 1 + if a > 5 { 7 } else { turns(mut k, a) & 1 } }", vec![true]),
+        (
+            "(mut k:K,a:u32)->u32 ensures { r => r == if a == 3 { 9 } else { 5 } } { if a == 3 { return 9 }; if a > 7 { k.n = 1 } else { k.n = 2 }; 5 }",
+            vec![true, true],
+        ),
+        ("(mut k:K,a:u32) ensures { r => k.n == 4 } { match a { 0 => { k.n = 4 }, _ => { k.n = 4 } }; }", vec![true, true]),
     ] {
         assert_eq!(safe(s), want, "{s}");
     }
@@ -2891,4 +2896,44 @@ fn calls_apart() {
     // A plain counterexample stays one.
     let (found, notes) = answers("(a:u64)->u64 { (mix(a, 1) & 7) + a + 1 }");
     assert!(found == ["refuted"] && notes.is_empty(), "{found:?} {notes:?}");
+}
+
+/// What the second round of guesses is for.
+#[test]
+fn more_guesses_about_loops() {
+    let known = crate::blood::Known::from([("word".to_owned(), Ok("fn word(b: [u8], i: u64) -> u8 requires i < b.len() { b[i] }".to_owned()))]);
+    let answer = |s: &str| {
+        let mut known = known.clone();
+        let f = loop {
+            match crate::blood::settle("f", &format!("fn f{s}"), &known) {
+                Ok(f) => break f,
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => panic!("{s}: {e:#}"),
+                },
+            }
+        };
+        (lower(&f).unwrap().claims[0].cert.as_ref().is_ok_and(|c| c.answer.is_ok()), f.loops)
+    };
+    for (s, want) in [
+        // The step is larger than one.
+        ("(b:[u8])->u8 { let n = b.len()\n let i: u64 = 0\n let h: u8 = 0\n while i + 8 < n { h = h ^ word(b, i + 7)\n i += 8 }\n h }", true),
+        ("(b:[u8])->u8 { let n = b.len()\n let i: u64 = 0\n let h: u8 = 0\n while i + 8 < n { h = h ^ word(b, i + 9)\n i += 8 }\n h }", false),
+        // A mask that stays bounds an index that wraps around.
+        (
+            "(v:Vec<u32>,h:u64)->u64 requires v.len() > 0 { let mask = v.len() - 1\n let i = h & mask\n loop { if v[i] == 0 { return i }\n i = i.wrapping_add(1) & mask } }",
+            true,
+        ),
+        (
+            "(v:Vec<u32>,h:u64)->u64 requires v.len() > 0 { let mask = v.len()\n let i = h & mask\n loop { if v[i] == 0 { return i }\n i = i.wrapping_add(1) & mask } }",
+            false,
+        ),
+        (
+            "(v:Vec<u32>,h:u64)->u64 requires v.len() > 0 { let mask = v.len() - 1\n let i = h\n loop { if v[i] == 0 { return i }\n i = i.wrapping_add(1) & mask } }",
+            false,
+        ),
+    ] {
+        let (found, loops) = answer(s);
+        assert_eq!(found, want, "{s} {loops:?}");
+    }
 }

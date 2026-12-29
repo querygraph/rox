@@ -339,6 +339,8 @@ struct Shared<'a> {
     again: BTreeSet<String>,
     /// Take each call by the contract of the called function, whose code is checked for any arguments.
     apart: bool,
+    /// Guess more about loops.
+    more: bool,
     /// Read only what the next function promises.
     promise: bool,
     /// The guesses in use.
@@ -2949,6 +2951,11 @@ impl<'a, 's> Reader<'a, 's> {
                     self.ending(unit()).context("a block without a value")?
                 }
             }
+            // After a block that is a statement, as in `if b { return }; x`.
+            ";" if self.pos > 0 && self.ts[self.pos - 1] == "}" => {
+                self.pos += 1;
+                self.run()?
+            }
             "let" => self.local()?,
             "defer" => {
                 ensure!(self.frames.len() == 1 && self.ret.is_some(), "unsupported defer in an inner block");
@@ -3912,6 +3919,7 @@ impl<'a> Reader<'a, '_> {
             }
         }
         let mut open = tests.iter().flatten().map(|(e, goes)| (e, *goes)).collect::<Vec<_>>();
+        let mut later = vec![];
         while let Some((e, goes)) = open.pop() {
             let Kind::Binary(op, a, b) = &e.kind else { continue };
             let sides = match (op.as_str(), goes) {
@@ -3928,12 +3936,30 @@ impl<'a> Reader<'a, '_> {
                 if matches!(a.ty, Ty::Word(w) if w > 1) && turn.now(a, &state).is_some() && turn.now(b, &state).is_some() {
                     all.push(Guess::Bound((**a).clone(), (**b).clone()));
                 }
+                // `i + 8 < n` stops holding at the end, where `i <= n` still does.
+                if let Kind::Binary(op, x, _) = &a.kind
+                    && matches!(op.as_str(), "+" | "*")
+                    && turn.now(x, &state).is_some()
+                    && turn.now(b, &state).is_some()
+                {
+                    later.push(Guess::Bound((**x).clone(), (**b).clone()));
+                }
             }
+        }
+        // What was named last before the loop, and stays, may bound what changes. So does a mask.
+        for (k, h) in turn.heads.iter().enumerate().filter(|(_, h)| matches!(h.first.ty, Ty::Word(2..))) {
+            let same = |e: &&Expr| e.ty == h.first.ty && matches!(e.kind, Kind::Var(slot) if turn.heads.iter().all(|h| h.slot != slot));
+            later.extend(turn.names.iter().filter(same).rev().take(4).map(|e| Guess::Bound(state[k].clone(), e.clone())));
+        }
+        let most = if self.shared.more { 64 } else { 48 };
+        all.truncate(48);
+        if self.shared.more {
+            all.extend(later);
         }
         // The same loop has the same numbers each time that the text is read.
         let owner = self.shared.open.last().map_or(0, |n| n.bytes().fold(0xcbf2_9ce4u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)));
         let first = ((owner as usize) << 17) + turn.at * 64;
-        turn.guesses = all.into_iter().take(48).enumerate().map(|(i, g)| (first + i, g)).collect();
+        turn.guesses = all.into_iter().take(most).enumerate().map(|(i, g)| (first + i, g)).collect();
     }
 
     /// A guess in words.
@@ -4117,7 +4143,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
 /// Read a function, with every definition of the package that it refers to.
 /// The error is `Needs` as long as `known` lacks one of them.
 pub fn read(name: &str, text: &str, known: &Known) -> Result<Function> {
-    let plain = attempt(name, text, known, &BTreeSet::new(), None);
+    let plain = attempt(name, text, known, Mode::default(), &BTreeSet::new(), None);
     if plain.as_ref().is_err_and(|e| !e.is::<Needs>()) {
         match apart(name, text, known) {
             Ok(f) => return Ok(f),
@@ -4131,9 +4157,8 @@ pub fn read(name: &str, text: &str, known: &Known) -> Result<Function> {
 
 /// Read a function without the code of those that it calls at the calls. Their code is checked for any arguments instead,
 /// so the proof stays small. But it fails if the code is safe only for these arguments, and no clause says so.
-fn apart(name: &str, text: &str, known: &Known) -> Result<Function> {
-    let around = BTreeSet::from([name.to_owned()]);
-    let f = with(name, text, known, &BTreeSet::new(), None, (&around, &BTreeSet::new()), true)?.0;
+pub fn apart(name: &str, text: &str, known: &Known) -> Result<Function> {
+    let f = guessed(name, text, known, true)?;
     ensure!(!f.loops.is_empty(), "nothing to take apart");
     Ok(f)
 }
@@ -4156,13 +4181,51 @@ pub fn settle(name: &str, text: &str, known: &Known) -> Result<Function> {
     }
 }
 
-fn search(name: &str, text: &str, known: &Known) -> Result<Function> {
-    let (plain, mut active) = attempt(name, text, known, &BTreeSet::new(), None)?;
+pub fn search(name: &str, text: &str, known: &Known) -> Result<Function> {
+    guessed(name, text, known, false)
+}
+
+/// First with the usual guesses, and with more of them only if those give no proof.
+fn guessed(name: &str, text: &str, known: &Known, apart: bool) -> Result<Function> {
+    let first = rounds(name, text, known, Mode { apart, more: false })?;
+    let sure = |f: &Function| crate::circuit::glance(|| crate::model::lower(f)).map(|m| crate::model::sure(&m) == Some(true));
+    // One without a model gets none by a guess.
+    if !first.loops.iter().any(|l| l.contains("before each turn")) || sure(&first).unwrap_or(true) {
+        return Ok(first);
+    }
+    let second = rounds(name, text, known, Mode { apart, more: true })?;
+    Ok(if sure(&second).unwrap_or(false) { second } else { first })
+}
+
+fn rounds(name: &str, text: &str, known: &Known, mode: Mode) -> Result<Function> {
+    let (plain, mut active) = attempt(name, text, known, mode, &BTreeSet::new(), None)?;
     // Guesses only add to a model. So a function that has none yet gets none by them.
-    if plain.loops.is_empty() || crate::model::lower(&plain).map_or(true, |m| crate::model::sure(&m) == Some(true)) {
+    if plain.loops.is_empty() || crate::circuit::glance(|| crate::model::lower(&plain)).map_or(true, |m| crate::model::sure(&m) == Some(true)) {
         return Ok(plain);
     }
-    // Drop each guess that fails, until all that are left support one another.
+    // Start with no guess, and add each one that holds with those before it. That keeps the proofs small.
+    let mut good = BTreeSet::new();
+    loop {
+        let before = good.len();
+        for &guess in &active {
+            if good.contains(&guess) {
+                continue;
+            }
+            let mut with = good.clone();
+            with.insert(guess);
+            if crate::model::holds(&attempt(name, text, known, mode, &with, Some(guess))?.0) == Some(true) {
+                good = with;
+            }
+        }
+        if good.len() == before {
+            break;
+        }
+    }
+    let f = attempt(name, text, known, mode, &good, None)?.0;
+    if crate::circuit::glance(|| crate::model::lower(&f)).is_ok_and(|m| crate::model::sure(&m) == Some(true)) {
+        return Ok(f);
+    }
+    // Some guesses hold only together. Drop each guess that fails, until all that are left support one another.
     let mut tries = 0;
     loop {
         let (mut kept, mut unsure) = (BTreeSet::new(), BTreeSet::new());
@@ -4171,7 +4234,7 @@ fn search(name: &str, text: &str, known: &Known) -> Result<Function> {
             if tries > TRIES {
                 return Ok(plain);
             }
-            match crate::model::holds(&attempt(name, text, known, &active, Some(guess))?.0) {
+            match crate::model::holds(&attempt(name, text, known, mode, &active, Some(guess))?.0) {
                 Some(true) => drop(kept.insert(guess)),
                 Some(false) => {}
                 None => drop(unsure.insert(guess)),
@@ -4186,14 +4249,24 @@ fn search(name: &str, text: &str, known: &Known) -> Result<Function> {
         }
         active = kept;
     }
-    Ok(attempt(name, text, known, &active, None)?.0)
+    Ok(attempt(name, text, known, mode, &active, None)?.0)
+}
+
+/// How to read a function: apart from the code that it calls, and with more guesses.
+#[derive(Clone, Copy, Default)]
+struct Mode {
+    apart: bool,
+    more: bool,
 }
 
 /// Read a function with these guesses about its loops. Also give every guess there is.
-fn attempt(name: &str, text: &str, known: &Known, active: &BTreeSet<usize>, only: Option<usize>) -> Result<(Function, BTreeSet<usize>)> {
+fn attempt(name: &str, text: &str, known: &Known, mode: Mode, active: &BTreeSet<usize>, only: Option<usize>) -> Result<(Function, BTreeSet<usize>)> {
     let (mut around, mut again) = (BTreeSet::new(), BTreeSet::new());
+    if mode.apart {
+        around.insert(name.to_owned());
+    }
     loop {
-        match with(name, text, known, active, only, (&around, &again), false) {
+        match with(name, text, known, active, only, (&around, &again), mode) {
             Err(e) if e.is::<Again>() => {
                 let Again(name) = e.downcast()?;
                 around.insert(name.clone());
@@ -4215,7 +4288,7 @@ fn with(
     active: &BTreeSet<usize>,
     only: Option<usize>,
     (around, again): (&BTreeSet<String>, &BTreeSet<String>),
-    apart: bool,
+    mode: Mode,
 ) -> Result<(Function, BTreeSet<usize>)> {
     let mut shared = Shared {
         known,
@@ -4237,7 +4310,8 @@ fn with(
         around: around.clone(),
         again: again.clone(),
         promise: false,
-        apart,
+        apart: mode.apart,
+        more: mode.more,
     };
     let Read { short, signature, mut params, mut slots, mut out, way, requires, ensures, pre, mut post, body, meaning, .. } =
         definition(&mut shared, name, text)?;

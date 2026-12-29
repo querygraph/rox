@@ -4,9 +4,10 @@
 //! *none* of this module's decisions (including variable order, merging equal
 //! subgraphs, or deciding that a goal is true) need to be trusted by the kernels.
 use anyhow::{Result, ensure};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
+use std::hash::{Hash, Hasher};
 
 pub type Id = usize;
 pub const OFF: Id = 0;
@@ -54,10 +55,17 @@ enum Gate {
 /// The most bindings of a proof. A proof of one path is the last thing to try, so it can have more.
 const PROOF: usize = 12_000;
 const PATH: usize = 30_000;
+/// The most bindings of a search for a counterexample alone, and of one that nobody will see.
+const COUNTER: usize = 400_000;
+const GLANCE: usize = 20_000;
 
 thread_local! {
     /// The bindings left for a search over many proofs. Unlike a clock, this stops at the same place on every machine.
     static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The searches that needed more bindings than they had, by the gates below the goal and the order.
+    static VAIN: RefCell<HashMap<(u128, bool), usize>> = RefCell::new(HashMap::new());
+    static QUICK: Cell<bool> = const { Cell::new(false) };
+    static SEEK: Cell<usize> = const { Cell::new(COUNTER) };
 }
 
 /// Count work against the limit, if there is one.
@@ -67,6 +75,22 @@ pub fn spend(work: usize) -> Result<()> {
         ensure!(left > work, "the search exceeded its limit");
     }
     Ok(())
+}
+
+/// Ask only whether there is a proof. A counterexample that takes long to find would help nobody here.
+pub fn glance<T>(ask: impl FnOnce() -> T) -> T {
+    let old = SEEK.replace(GLANCE);
+    let found = ask();
+    SEEK.set(old);
+    found
+}
+
+/// Ask about a guess, of which there are many. It gets the smaller limit for each path too.
+pub fn quick<T>(ask: impl FnOnce() -> T) -> T {
+    let old = QUICK.replace(true);
+    let found = glance(ask);
+    QUICK.set(old);
+    found
 }
 
 /// Run a search that gives up its proofs after this many bindings in all. Says also whether it did.
@@ -248,7 +272,7 @@ impl Circuit {
     }
 
     pub fn certify_path(&self, root: Id, nargs: usize) -> Result<Certificate> {
-        self.certify_within(root, nargs, PROOF).or_else(|_| self.certify_within(root, nargs, PATH))
+        self.certify_within(root, nargs, if QUICK.get() { PROOF } else { PATH })
     }
 
     fn certify_within(&self, root: Id, nargs: usize, budget: usize) -> Result<Certificate> {
@@ -274,7 +298,7 @@ impl Circuit {
             let conflict = related.and(together, differs);
             goal = related.or(goal, conflict);
         }
-        match [true, false].into_iter().find_map(|high| related.search(goal, nargs, high, 400_000).ok()) {
+        match [true, false].into_iter().find_map(|high| related.search(goal, nargs, high, SEEK.get()).ok()) {
             Some(found) if found.answer.is_err() => Ok(found),
             // A proof of this goal says nothing about the one that was asked.
             _ => Err(why),
@@ -304,6 +328,27 @@ impl Circuit {
         self.search(root, nargs, high, budget)
     }
 
+    /// The same for two goals only if they have the same gates below them.
+    fn shape(&self, root: Id, used: &[bool]) -> u128 {
+        let mut place = vec![0; used.len()];
+        place[ON] = ON;
+        let mut parts = vec![];
+        for (i, gate) in self.gates.iter().enumerate().filter(|(i, _)| used[i + 2]) {
+            place[i + 2] = parts.len() + 2;
+            parts.push(match *gate {
+                Gate::Select(a) => Gate::Select(a.map(|x| place[x])),
+                Gate::Known(_) => Gate::Known(0),
+                input => input,
+            });
+        }
+        let half = |salt: u8| {
+            let mut h = std::hash::DefaultHasher::new();
+            (salt, place[root], &parts).hash(&mut h);
+            u128::from(h.finish())
+        };
+        half(0) << 64 | half(1)
+    }
+
     fn search(&self, root: Id, nargs: usize, high: bool, budget: usize) -> Result<Certificate> {
         let mut used = vec![false; self.gates.len() + 2];
         used[root] = true;
@@ -316,6 +361,8 @@ impl Circuit {
                 }
             }
         }
+        let key = (self.shape(root, &used), high);
+        ensure!(VAIN.with_borrow(|v| v.get(&key).is_none_or(|had| budget > *had)), "the decision diagram exceeded the proof budget");
         let mut out = Diagram { circuit: self, nodes: vec![], shared: HashMap::new(), steps: HashMap::new(), script: String::new(), bindings: 0, budget, high };
         let mut ids = vec![OFF; self.gates.len() + 2];
         ids[ON] = ON;
@@ -329,7 +376,11 @@ impl Circuit {
                 Gate::Input(input) => (out.node(input, [OFF, ON]), format!("ident {}", self.name(input))),
                 Gate::Select(args) => {
                     let [p, q, s] = args.map(gate_proof);
-                    let (result, step) = out.reduce(args.map(|j| ids[j]))?;
+                    let found = out.reduce(args.map(|j| ids[j]));
+                    if out.bindings > budget {
+                        VAIN.with_borrow_mut(|v| v.insert(key, budget));
+                    }
+                    let (result, step) = found?;
                     (result, format!("progress {p} {q} {s} {step}"))
                 }
             };

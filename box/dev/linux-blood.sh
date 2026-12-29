@@ -52,9 +52,13 @@ if [[ $# -ge 4 && "$1" == --db && "$3" == --json ]]; then
   limit=115
   case "$1" in
     check) [[ $# == 2 && "$2" == . ]] || usage ;;
+    map) [[ "$*" == "map . --kind=fn --names --all" ]] || usage ;;
     show)
+      # Box asks who calls a function before it relies on its clause.
+      names=("${@:2}")
+      [[ "${2:-} ${3:-}" != "--callers --kind=all" ]] || { [[ $# == 4 ]] || usage; names=("$4"); }
       [[ $# -ge 2 && $# -le 65 ]] || usage
-      for name in "${@:2}"; do [[ "$name" =~ ^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)*$ ]] || usage; done ;;
+      for name in "${names[@]}"; do [[ "$name" =~ ^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)*$ ]] || usage; done ;;
     profile) [[ $# == 3 && "$2" == --prove && "$3" == . ]] || usage ;;
     test) [[ $# == 5 && "$2" == --engine && "$3" == vm && "$4" == -k && "$5" != -* ]] || usage ;;
     *) usage ;;
