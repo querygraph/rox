@@ -166,30 +166,6 @@ fn no_function_is_ever_called_proved() {
     }
 }
 
-/// The registry's checker hasn't seen the answers of this version. So a report may differ from what it wrote for 0.0.25 only
-/// in the compiler and in the package's name, which Blood now puts before each public name.
-const UNCOMPARED: &str = "0.0.26";
-
-fn but_for_names(report: &str, sample: &str) -> Value {
-    let Ok(mut report) = serde_json::from_str::<Value>(report) else { return json!(report) };
-    fn change(value: &mut Value, package: &str) {
-        match value {
-            Value::Object(fields) => {
-                fields.remove("compiler");
-                fields.values_mut().for_each(|v| change(v, package));
-            }
-            Value::Array(items) => {
-                items.iter_mut().for_each(|v| change(v, package));
-                items.sort_by_key(Value::to_string);
-            }
-            Value::String(text) => *text = text.replace(&format!(" {package}.more."), " ").replace(&format!(" {package}."), " "),
-            _ => {}
-        }
-    }
-    change(&mut report, if sample == "wrong" { "pages" } else { sample });
-    report
-}
-
 #[test]
 fn a_report_for_a_registry_is_what_its_own_checker_writes() {
     for sample in SAMPLES {
@@ -200,12 +176,8 @@ fn a_report_for_a_registry_is_what_its_own_checker_writes() {
                 Err(Stop::Refused(why)) => format!("Refused: {why}"),
                 Err(Stop::Unavailable(why)) => format!("No answer: {why}"),
             };
-            let report = |version: &str| std::fs::read_to_string(samples().join(sample).join(format!("report-{version}.txt"))).expect("the registry's report");
-            if version == UNCOMPARED {
-                assert_eq!(but_for_names(&made, sample), but_for_names(&report("0.0.25"), sample), "{sample} with Blood {version}");
-            } else {
-                assert_eq!(made, report(&version), "{sample} with Blood {version}");
-            }
+            let file = samples().join(sample).join(format!("report-{version}.txt"));
+            assert_eq!(made, std::fs::read_to_string(&file).expect("the registry's report"), "{sample} with Blood {version}");
         }
     }
 }
@@ -902,7 +874,7 @@ Blood lists checks of arithmetic and of bounds, and proves nothing else. It chec
     #[test]
     fn it_writes_the_report_for_a_registry() {
         for sample in SAMPLES {
-            for version in versions(sample).into_iter().filter(|v| v != UNCOMPARED) {
+            for version in versions(sample) {
                 let folder = samples().join(sample);
                 let ended = run(&["report", &folder.to_string_lossy()], sample, &version);
                 let kept = std::fs::read_to_string(folder.join(format!("report-{version}.txt"))).expect("the registry's report");

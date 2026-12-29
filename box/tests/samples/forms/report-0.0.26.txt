@@ -1,0 +1,135 @@
+{
+ "compiler": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)",
+ "api": [
+  "impl Sized2 for forms.Line",
+  "pub fn forms.Line.total(l: Line) -> u64",
+  "pub fn forms.half(p: Percent) -> u64",
+  "pub fn forms.more.next(n: u64) -> u64",
+  "pub fn forms.more.seen(n: u64) -> u64",
+  "pub fn forms.odd(n: u64) -> str requires n > 0",
+  "pub fn forms.seen(n: u64) -> u64",
+  "pub fn forms.tell(n: u64) -> u64 needs { std.sys.Stdio } fails { TooBig }",
+  "pub struct forms.Line",
+  "pub struct forms.TooBig",
+  "pub trait forms.Sized2",
+  "pub type forms.Percent = u64 where self <= 100"
+ ],
+ "tests": {
+  "native": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  },
+  "compiler": "e4c47676f2f196538ad51bdf20de5de2fb694f91757f736e69d36183f8e79fee",
+  "target": "x86_64-unknown-linux-gnu",
+  "vm": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  }
+ },
+ "safety": {
+  "proved": 2,
+  "total": 6,
+  "skipped_functions": 1,
+  "at_run_time": [
+   "forms.blood:16:37 int_mul",
+   "forms.blood:19:33 int_add",
+   "forms.blood:45:30 int_add",
+   "forms.blood:48:30 int_mul"
+  ]
+ },
+ "functions": [
+  {
+   "name": "forms.Line.size",
+   "file": "forms.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "impl"
+  },
+  {
+   "name": "forms.Line.total",
+   "file": "forms.blood",
+   "proved": 0,
+   "open": [
+    "forms.blood:16:37 int_mul"
+   ],
+   "public": true
+  },
+  {
+   "name": "forms.half",
+   "file": "forms.blood",
+   "proved": 1,
+   "open": [],
+   "public": true
+  },
+  {
+   "name": "forms.hidden",
+   "file": "forms.blood",
+   "proved": 0,
+   "open": [
+    "forms.blood:19:33 int_add"
+   ],
+   "public": false
+  },
+  {
+   "name": "forms.more.next",
+   "file": "forms.blood",
+   "proved": 0,
+   "open": [
+    "forms.blood:45:30 int_add"
+   ],
+   "public": true
+  },
+  {
+   "name": "forms.more.seen",
+   "file": "forms.blood",
+   "proved": 0,
+   "open": [
+    "forms.blood:48:30 int_mul"
+   ],
+   "public": true
+  },
+  {
+   "name": "forms.odd",
+   "file": "forms.blood",
+   "proved": 1,
+   "open": [],
+   "public": true
+  },
+  {
+   "name": "forms.seen",
+   "file": "forms.blood",
+   "proved": 0,
+   "open": [],
+   "public": true
+  },
+  {
+   "name": "forms.tell",
+   "file": "forms.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "other"
+  }
+ ],
+ "contracts": [
+  {
+   "name": "odd",
+   "namespace": "forms",
+   "requires": 1,
+   "ensures": 0,
+   "said": [
+    "requires n > 0"
+   ]
+  }
+ ],
+ "native_or_unsafe": []
+}

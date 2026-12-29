@@ -1,0 +1,43 @@
+{
+ "compiler": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)",
+ "api": [
+  "pub fn plain.same(n: u64) -> u64"
+ ],
+ "tests": {
+  "native": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  },
+  "compiler": "e4c47676f2f196538ad51bdf20de5de2fb694f91757f736e69d36183f8e79fee",
+  "target": "x86_64-unknown-linux-gnu",
+  "vm": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  }
+ },
+ "safety": {
+  "proved": 0,
+  "total": 0,
+  "skipped_functions": 0,
+  "at_run_time": []
+ },
+ "functions": [
+  {
+   "name": "plain.same",
+   "file": "plain.blood",
+   "proved": 0,
+   "open": [],
+   "public": true
+  }
+ ],
+ "contracts": [],
+ "native_or_unsafe": []
+}
