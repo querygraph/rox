@@ -1,8 +1,9 @@
 # Rat client tests
 
 The records and example manifest here are Rat’s hand-written `tests/claims`
-at `f1b0b82`. They contain no actual proofs. The live reader refuses
-records marked as examples.
+at `f1b0b82`, with the [stale reply](stale/run.json) from `929d1dc`.
+They contain no actual proofs. The live reader refuses records marked
+as examples.
 
 `cargo test --test unirox` runs the real CLI with the test executable as
 its Rat process. The test double uses disposable copies of these answers
@@ -54,12 +55,37 @@ external modules and caller-supplied rules.
 ## Live joint test
 
 Use a clean checkout and a Rat with `claims check`, `claims prove` and
-`claims replay`. Configure Rat's engines and checker dependencies first.
-Running the tests requires local access to those programs. From `rox/`
-choose the absolute path of that Rat and the expected executable digest.
+`claims replay`. Set `RAT_ENGINES` to a local configuration file or use
+`~/.config/rat/engines.toml`. The following excerpt uses the Intel Mac
+setup. Supply the absolute paths on your machine.
+
+```toml
+[rox]
+program = "/path/to/rox"
+
+[box]
+program = "/path/to/box"
+[box.env]
+BOX_BLOOD = "/path/to/box-blood"
+
+[lox]
+program = "/path/to/lox"
+target = "x86_64-linux"
+[lox.env]
+FTLC = "/path/to/ftlc-project"
+
+[vox]
+program = "/path/to/vox"
+```
+
+At Rat `7595b3d` the engines inherit `PATH`, `HOME`, `TMPDIR`, `USER` and
+`LANG`. Put other variables such as the Vox checker paths under
+`[vox.env]`. Use the same configuration for the editor and CLI.
+The `target` of a unit in `rox.toml` takes precedence over Rat's setting.
+From `rox/` choose the absolute path of Rat and its expected digest.
 
 ```sh
-ROX_RAT=/path/to/rat ROX_RAT_SHA256=EXPECTED_DIGEST \
+ROX_RAT=/path/to/rat ROX_RAT_SHA256=EXPECTED_DIGEST ROX_PROGRAM=/path/to/release/rox \
   cargo test --locked --test joint -- --ignored --test-threads=1 --nocapture
 ```
 
@@ -69,11 +95,48 @@ pin must match. On Intel macOS with the Linux FTLC runner also set
 `LOX_TARGET=x86_64-linux`. This changes only the C++ unit in the temporary
 manifest. Run just one case by adding its name after `--nocapture`.
 
+Each project uses an isolated Rat cache. The engine replacement case
+uses `ROX_PROGRAM` as the first Rust engine and Cargo's test build as
+the second. Set `ROX_OTHER_PROGRAM` to use a different second build.
+They must have different digests. Only this case writes a temporary
+engine configuration. It leaves the user's configuration intact.
+
+### Headers on Intel macOS
+
+The preview.5 launcher handles a single translation unit. For a project
+with headers, Lox also asks FTLC to search the root of the snapshot
+with `-I`. Build the [Rust launcher](../../examples/ftlc-project.rs) with
+`cargo build --locked --example ftlc-project` from `rox/`. Copy
+`target/debug/examples/ftlc-project` beside the unmodified Intel
+`ftlc` and `ftlc-x64-linux` from an extracted combined build. Set
+`FTLC` under `[lox.env]` to the absolute path of `ftlc-project`.
+Keep the checker archive in its original position relative to those
+files. Run `ftlc-project --version` to check the installation.
+
+The launcher delegates ordinary calls to the preview runner. For
+`-I` it copies the pinned Linux compiler, translation unit and quoted
+project headers to a disposable local container. The including folder
+comes first, followed by the project root. FTLC gets the original
+paths, including the search directory. No project directory is mounted.
+Use native FTLC on Apple silicon and Linux.
+
+### Cases
+
+Use a Rat with the replay behavior in `929d1dc` or later. When a named
+file has changed, Rat returns `stale` for the affected claims and
+`not_run` for the others before launching an engine. Rox names the
+problem and publishes no current verdicts. A new check can still reuse
+the unchanged claims.
+
 | Case | What it checks |
 | --- | --- |
-| `mixed_project` | Rat's original record, CLI replay, unchanged reuse, selection, stale Blood, specification, companion and C++ edits, the two-kernel witness, work, comparison, repair and a withheld artifact |
+| `mixed_project` | Direct Rat check, CLI replay, unchanged reuse, selection, stale Blood, specification, companion and C++ edits, the two-kernel witness, work, comparison, repair and a withheld artifact |
 | `header_only` | A change to a quoted local header invalidates replay even with identical C++ source |
+| `nearer_header` | A new header shadows a project include even when the two files contain the same bytes |
 | `rust` | The safety and panic answers, the open division at zero and repair |
+| `unsupported_rust` | One proved function and one unknown generic function together, including replay and exit 2 |
+| `requests::superseded` | A newer check on the same project cancels the outstanding proof and retains the current evidence |
+| `requests::replaced_engine` | A change to the executable invalidates replay and forces a fresh check even when all sources are unchanged |
 | `ox_caml` | The failing fee at 5000, checked by the Vox model, and repair |
 
 The [live suite](../joint.rs) makes disposable copies and reports the time

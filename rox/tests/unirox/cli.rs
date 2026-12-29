@@ -136,6 +136,7 @@ fn stand_in(args: &[String]) -> u8 {
             run["exit"] = json!(2);
         }
         "reused" => run["claims"][0]["run"] = json!("reused"),
+        "skipped" => run["claims"][0]["run"] = json!("not_run"),
         _ => (),
     }
     if operation != "replay" {
@@ -289,8 +290,15 @@ fn main() {
     }
     assert_eq!(invoke(&["check", ".", "--fresh", "--json"], "", 0)["run"]["operation"], "prove");
     assert_eq!(invoke(&["replay", ".", "--json"], "", 0)["verdicts"], good["verdicts"]);
+    // Even an otherwise valid record cannot make a skipped check current.
+    let skipped = invoke(&["replay", ".", "--json"], "skipped", 2);
+    assert_eq!(skipped["format"], "rox-claims-error-1");
+    assert!(skipped.get("verdicts").is_none());
     let stale = invoke(&["replay", ".", "--overlay", "../edited", "--json"], "", 2);
-    assert!(stale["message"].as_str().unwrap().contains("bridge/under.cpp") && stale.get("verdicts").is_none());
+    let message = stale["message"].as_str().unwrap();
+    assert!(message.contains("bridge/under.cpp") && message.contains("pair_is_under"));
+    assert!(stale.get("verdicts").is_none() && stale.get("evidence").is_none());
+    assert_eq!(invoke(&["replay", ".", "--json"], "", 0)["verdicts"], good["verdicts"]);
     let bad = invoke(&overlay, "", 1);
     assert_eq!(bad["coverage"]["proved"], 3);
     assert_eq!(bad["coverage"]["refuted"], 1);

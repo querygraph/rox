@@ -30,10 +30,11 @@ The [language test](host.ts) uses the real compilers and both AnTT kernels.
 | `0.3.0-unirox.1` | `ee08895` | Two editor sessions per project on controlled records, live Blood review, standalone Vox coexistence and the live language test |
 | `0.3.0-unirox.2` | `63a4f97` | The same cases with file selection, a retained approval and CLI replay of unsaved buffers |
 | `0.3.0-unirox.3` | `c1eeeb9` | All ten sessions passed again, including live Blood and C++ actions. The packaged CLI listed claims offline and refused the older Rat with setup guidance. |
+| `0.3.0-unirox.4` | Adapter from `f280ed0`, CLI from `c1eeeb9` | Reconciles delayed file creation events with the checked inputs. Both live mixed sessions passed with Rat `7595b3d`. |
 
-Reassembling the last two VSIXs from the saved adapter sources and native
-programs reproduced their exact bytes. The SHA-256 of the third package is
-`4437749f65569d2172abd06a84f28731fbf4e5bef77591e93097a6c58d155150`.
+Reassembling builds 2, 3 and 4 from the saved adapter sources and native
+programs reproduced their exact bytes. The SHA-256 of the fourth package is
+`d313304eaa848064124578da2e1fa2c831b6ff8b1e490de4e29ae0036e0f0876`.
 The installation tests do not publish an extension or install it into
 the developer's normal profile.
 
@@ -50,7 +51,8 @@ For a live test use the same Rat and tools as the
 [headless joint test](../../rox/tests/unirox/README.md#live-joint-test).
 Leave `ROX_TEST_RAT` and `ROX_TEST_CASE` unset. Supply `ROX_LIVE_RAT` only
 when testing an external Rat. Set `LOX_TARGET=x86_64-linux` on Intel macOS
-with the Linux FTLC runner.
+with the Linux FTLC runner. Use the same `RAT_ENGINES` as the CLI.
+For quoted headers use the [Intel project launcher](../../rox/tests/unirox/README.md#headers-on-intel-macos).
 
 ```sh
 ROX_TEST_PROJECT="$PWD/box-antt/examples" ROX_LIVE_RAT=/absolute/path/to/rat \

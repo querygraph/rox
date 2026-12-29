@@ -1,6 +1,8 @@
 # Rox handoff
 
-2026-12-28 · [UniRox](UNIROX.md) describes the four language engines and the proposed shared platform. The private [combined build](editors/continuous/README.md#rebuild-the-intel-vsix) is `querygraph.rox` 0.3.0-preview.5. Keep the published version at 0.2.1 until the [release checks](box/RELEASE.md) are complete.
+2026-12-28 · The [UniRox roadmap](ROADMAP.md#unirox-roadmap) tracks the live CLI and editor runs. The private Intel Mac build `querygraph.rox` 0.3.0-unirox.4 uses the [preview.5 assembly](editors/continuous/README.md#unirox-project-commands) and a separate Rat for project claims. Use [the joint test settings](rox/tests/unirox/README.md#live-joint-test). Keep the published version at 0.2.1 until the [release checks](box/RELEASE.md) are complete.
+
+The joint test uses Box `47a0d58` and Lox `9555ea1`. Ignore the earlier proposed Box revision `6e9c566`. It could drop an overflow before a `?` return. Track the separate qualification of `f69cb74`, which includes the repair from `b397378`, in the roadmap. The notes below describe earlier engine work.
 
 - [The Box example](box-antt/README.md#check-a-shift-supplied-by-the-caller) now includes a variable shift. Changing the guard to admit 8 gives a checked counterexample and a Blood VM trap. The [CLI](editors/box/test/proofs.ts) and [installed editor](editors/continuous/host.ts) also test the two-language proof after separate changes to Blood and C++. Keep Blood compiler sites, AnTT theorems and human approvals separate.
 - Box and Lox pin [Rats `bead6216`](https://github.com/querygraph/rats/commit/bead62163c22005f31724050fd0a373268ab8383). Keep layout, script, flow and their proof sources there. Box uses layout for shift decisions and script to check the complete set of matched theorems. Lox also uses flow. [The Rat test](box-antt/tests/rats.rs) requires three results with the pinned Rattle revision. The proof of the shared rules does not certify either compiler.

@@ -11,7 +11,9 @@ establish that the tools produced it. Keep the same cases for both.
 ### Engines and evidence
 
 - [x] Agree on the [manifest, run and evidence formats](UNIROX.md#1-check-both-clients-against-the-agreed-examples).
-  Rat updated the passing, changed and stale examples at `f1b0b82`.
+  Rat updated the examples at `f1b0b82` and the stale reply at
+  `929d1dc`. The client test rejects a skipped run even when a valid
+  saved record is present.
 - [x] Integrate the [mixed project](box-antt/examples/rox.toml) and update
   Box to `47a0d58`. This supersedes `ef299a4` after the
   [review of functions that trap](ASTRA-REVIEW2.md).
@@ -38,8 +40,18 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Get the first live `rat claims check` results. Rat reported all
   four mixed claims proved on Intel macOS with local Rat `870a88b` in
   76 seconds and the single Rust claim in 14 seconds.
-- [ ] Verify headless `check`, `prove` and `replay` through Rat. Check
-  snapshots, tool identities, reuse, cancellation and stale evidence.
+- [x] Verify headless `check`, `prove` and `replay` through Rat. The
+  [live CLI cases](rox/tests/joint.rs) cover snapshots and stale
+  evidence. The [Rust cases](rox/tests/unirox/requests.rs) cover
+  tool identity, reuse and cancellation.
+- [x] Start two CLI requests for the same Rust project. On Intel
+  macOS, Rat `929d1dc` reused the current evidence for the newer
+  check. The older proof exited 2 in 0.7 seconds without publishing
+  a result.
+- [x] Exchange two builds of the Rust engine without editing the
+  project. Rat `929d1dc` refused replay, preserved the old evidence,
+  ran a fresh check with the new tool digest and then reused it.
+  The Intel Mac case took 82 seconds.
 
 ### Rox CLI and shared claim rules
 
@@ -147,11 +159,14 @@ establish that the tools produced it. Keep the same cases for both.
   inputs, removed files and links.
 - [ ] Rebuild the private Intel VSIX with the watcher fix. Recheck the
   three projects, the native language actions and offline assembly.
-- [ ] Check Rust with the installed extension and live Rat. Change the
-  division without saving, compare CLI replay, repair and reopen.
-- [ ] Check the mixed project with the installed extension and live
-  Rat. Review the equality and compare CLI replay before and after
-  the shift changes. Repair and reopen.
+- [x] Check Rust with the installed Intel Mac extension
+  `0.3.0-unirox.4` and Rat `929d1dc`. An unsaved division by a variable
+  left the panic question open at zero. CLI replay agreed with the
+  editor. Repair and reopening passed.
+- [x] Run the mixed project with the installed Intel Mac extension
+  `0.3.0-unirox.4` and Rat `7595b3d`. CLI replay matched VS Code before
+  and after the unsaved shift edit. Review, export and repair passed.
+  The approval survived reopening and could then be withdrawn.
 - [ ] Check OxCaml with the installed extension and live Rat. Reproduce
   the fee error, compare CLI replay, repair and reopen.
 
@@ -165,15 +180,38 @@ establish that the tools produced it. Keep the same cases for both.
   targeting x86-64 Linux. The edit and repair cycle took 623 seconds
   with other work running. The first header case failed before FTLC
   could preprocess the source.
-- [ ] Pass the project include directory to FTLC on Intel macOS. Verify
-  that a change to a quoted header alone invalidates replay.
+- [x] Repeat from a clean Rox checkout with the packaged tools and
+  local Rat `870a88b`. On Intel macOS the initial four claims took
+  91.6 seconds and an unchanged check took 0.9 seconds. The full case
+  took 828 seconds, including edits, replay, repair and refusal after
+  withholding a proof artifact. These times describe the small example.
+- [x] Pass the project include directory to FTLC on Intel macOS with
+  the [Rust launcher](rox/examples/ftlc-project.rs). With Rat `7595b3d`
+  the live test proved the original, refused replay after a header-only
+  edit and replayed the restored project in 165 seconds overall.
+- [x] Confirm both mixed and header CLI cases on Apple silicon. Box
+  reported both passed from clean checkouts at Rox `f280ed0`, Rat
+  `7595b3d`, Box `47a0d58`, Lox `9555ea1` and native FTLC for
+  `aarch64-macos`.
+- [x] Check header search order through Rat `929d1dc`. A nearer header
+  with identical contents made replay stale in under 0.1 seconds.
+  Restoring the original search path allowed replay. The complete
+  Intel Mac case took 72 seconds.
 - [ ] Check early rejection of stale replay through Rat. Show which
   inputs changed, withhold skipped results and retain saved evidence.
-- [ ] Run the [mixed test](UNIROX.md#3-run-the-joint-test-before-moving-repositories)
-  from a clean checkout through Rat, the Rox CLI and VS Code. Compare
-  the original, C++ edit, checked refutation and repair.
-- [ ] Reject stale evidence after a header, Blood or companion edit or a
-  missing artifact. Keep unrelated answers and show unsupported code.
+- [x] Run the [mixed test](UNIROX.md#3-run-the-joint-test-before-moving-repositories)
+  with clean project copies through Rat, the Rox CLI and VS Code.
+  On Intel macOS the CLI and editor agreed on the passing original,
+  the checked refutation and the repair with the revisions above.
+- [ ] Repeat the mixed test with Rat `929d1dc`, including direct
+  `rat claims replay` on both the original and the stale input,
+  then compare the installed editor on that same revision.
+- [x] Reject stale evidence after a header, Blood or companion edit or a
+  missing artifact. The mixed CLI case reused three unaffected answers
+  on recheck. The Rust case below shows unsupported code.
+- [x] Test a supported Rust function beside a generic one with Rat
+  `929d1dc`. Check and replay each returned exit 2 with one proved
+  claim and one unknown. The Intel Mac case took 23 seconds.
 - [x] Run the Rust CLI case with local Rat `870a88b`, the packaged Rox
   `c1eeeb9` and Rattle `3237c1496` for x86-64 Linux. On Intel macOS
   the whole case took 122 seconds, including stale replay, division by
@@ -192,19 +230,26 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Withdraw `6e9c566` and discard its results. Box found that a
   later `?` could hide an earlier overflow. The joint pin refuses
   this syntax.
-- [ ] Check that Box `b397378` catches the overflow at 255 before
-  `?` returns early. Compare with the Blood VM at 255 and 254.
+- [ ] Check the `b397378` repair in Box `f69cb74`. Compare with
+  the Blood VM at 255 and 254 before `?` returns early.
 - [ ] Support the new Box inventory and caller queries in a local
   Intel test runner. The existing Linux Blood launcher refused five
   of ten live cases with exit 64. Keep the joint installation intact.
-- [ ] Check Box `b397378` and both readers in an isolated
-  Intel Mac checkout before considering a change of pin. Include the
-  live Blood VM, AnTT and the turn and recursive call examples.
+- [x] Check Box `b397378` and both readers in an isolated Intel Mac
+  checkout. All 31 library tests, the result completeness test,
+  seven Rox reader tests and six editor reader tests passed.
 - [x] Run Box `b397378` on Linux x86-64. All 31 library tests, the
   result completeness test and seven Rox reader tests passed. With
   Blood 0.0.25, Box found seven functions in `turns` and modeled all
   seven. This inventory makes no proof claim.
-- [ ] Qualify [Box `b397378`](https://github.com/querygraph/rox/commit/b39737827cdda4295d8b5b9507094ed099604f3b)
+- [x] Repeat the Intel Mac and Linux x86-64 checks on Box `f69cb74`.
+  Both passed 32 library tests, the completeness test and seven Rox
+  reader tests. The six editor tests passed on the Mac. On Linux,
+  Blood 0.0.25 reported seven functions each in `tables` and `turns`.
+  Box modeled all 14. Proof and VM checks are separate.
+- [ ] Check writes to vectors, loops and recursive calls live on the
+  Intel Mac against the Blood VM and both AnTT kernels.
+- [ ] Qualify [Box `f69cb74`](https://github.com/querygraph/rox/commit/f69cb745237694dd2851e64ed14f40b03e0398e6)
   separately. Move the engine with both readers in `rox/src/companion.rs`
   and `editors/box/antt.ts` after Intel Mac, Linux and joint tests.
   Display reliance on the recursion rule without implying termination

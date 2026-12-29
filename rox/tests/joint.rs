@@ -13,6 +13,9 @@ use std::{
 const MIXED: &str = "../box-antt/examples";
 const SHIFT: &str = "bridge/under.cpp";
 
+#[path = "unirox/requests.rs"]
+mod requests;
+
 fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     fn read(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
         for entry in fs::read_dir(dir).unwrap() {
@@ -37,6 +40,7 @@ struct Project {
     root: PathBuf,
     rox: PathBuf,
     rat: PathBuf,
+    engines: Option<PathBuf>,
 }
 
 impl Drop for Project {
@@ -61,7 +65,7 @@ impl Project {
         fs::create_dir(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         let root = dir.join("project");
-        let project = Self { dir, root, rox, rat };
+        let project = Self { dir, root, rox, rat, engines: None };
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(example);
         let mut inputs = files(&source);
         if example == MIXED {
@@ -83,9 +87,14 @@ impl Project {
 
     fn command(&self, binary: &Path, args: &[&str], exit: i32) -> Value {
         let start = Instant::now();
-        let output = Command::new(binary)
+        let mut cmd = Command::new(binary);
+        if let Some(file) = &self.engines {
+            cmd.env("RAT_ENGINES", file);
+        }
+        let output = cmd
             .args(args)
             .current_dir(&self.dir)
+            .env("RAT_CACHE", self.dir.join("rat-cache"))
             .env("ROX_RAT", &self.rat)
             .env_remove("ROX_TEST_RAT")
             .env_remove("ROX_TEST_CASE")
@@ -224,6 +233,38 @@ fn header_only() {
     assert_eq!(p.request("replay", false, 0)["verdicts"], clean["verdicts"]);
 }
 
+#[test]
+#[ignore = "needs the mixed project tools and FTLC project includes"]
+fn nearer_header() {
+    let p = Project::new(MIXED);
+    let file = p.root.join(SHIFT);
+    let header = "packing.hpp";
+    let nearer = "bridge/packing.hpp";
+    fs::write(p.root.join(header), "// packed words\n").unwrap();
+    fs::write(&file, format!("#include \"{header}\"\n{}", fs::read_to_string(&file).unwrap())).unwrap();
+    let selected = ["project", "--claim", "pair_is_under", "--out", "proofs", "--json"];
+    let request = |op, overlay, exit| {
+        let mut args = vec![op];
+        args.extend(selected);
+        if overlay {
+            args.extend(["--overlay", "edited"]);
+        }
+        p.command(&p.rox, &args, exit)
+    };
+    let clean = request("prove", false, 0);
+    assert!(clean["sources"][header].is_string());
+    assert!(clean["evidence"]["inputs"].as_array().unwrap().iter().any(|i| i["path"] == nearer && i["absent"] == true));
+    let saved = files(&p.dir.join("proofs"));
+    fs::create_dir_all(p.dir.join("edited/bridge")).unwrap();
+    fs::copy(p.root.join(header), p.dir.join("edited").join(nearer)).unwrap();
+    let stale = request("replay", true, 2);
+    assert_eq!(stale["format"], "rox-claims-error-1");
+    assert!(stale.get("verdicts").is_none());
+    assert!(stale["message"].as_str().unwrap().contains(nearer), "{stale}");
+    assert_eq!(saved, files(&p.dir.join("proofs")));
+    assert_eq!(request("replay", false, 0)["verdicts"], clean["verdicts"]);
+}
+
 fn single_language(engine: &str, claim: &str, name: &str, edit: (&str, &str), verdict: &str) -> Value {
     let p = Project::new(&format!("tests/unirox/{engine}"));
     let original = files(&p.root);
@@ -247,6 +288,55 @@ fn single_language(engine: &str, claim: &str, name: &str, edit: (&str, &str), ve
 fn rust() {
     let bad = single_language("rust", "half_safe", "src/lib.rs", ("n / 2", "n / n"), "open");
     assert!(bad["verdicts"]["functions"][0]["why"][0]["message"].as_str().unwrap().contains("n == 0"));
+}
+
+#[test]
+#[ignore = "needs Rat claims and the Rattle prover"]
+fn unsupported_rust() {
+    let p = Project::new("tests/unirox/rust");
+    let second = p.root.join("other");
+    fs::create_dir_all(second.join("src")).unwrap();
+    fs::write(second.join("Cargo.toml"), "[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2024\"\n").unwrap();
+    fs::write(second.join("src/lib.rs"), "pub fn identity<T>(value: T) -> T { value }\n").unwrap();
+    let manifest = p.root.join("rox.toml");
+    let extra = r#"
+[[unit]]
+name = "identity"
+engine = "rox"
+source = "other/src/lib.rs"
+symbol = "identity"
+target = "x86_64-linux"
+
+[[claim]]
+name = "identity_safe"
+owner = "rox"
+kind = "safety"
+units = ["identity"]
+"#;
+    fs::write(&manifest, fs::read_to_string(&manifest).unwrap() + extra).unwrap();
+    let original = files(&p.root);
+    // An unsupported question is part of a current record. Exit 2 on a
+    // stale snapshot would instead have no current verdicts at all.
+    let mut record = None;
+    for op in ["check", "replay"] {
+        let report = p.command(&p.rox, &[op, "project", "--out", "proofs", "--json"], 2);
+        assert_eq!(report["format"], "rox-claims-1", "{report}");
+        assert_eq!(report["exit"], 2);
+        assert_eq!(report["run"]["selection"], json!(["half_safe", "identity_safe"]));
+        assert_eq!(report["coverage"]["proved"], 1);
+        assert_eq!(report["coverage"]["unknown"], 1);
+        let evidence = p.evidence();
+        assert_eq!(report["evidence"], evidence);
+        assert!(evidence.get("example").is_none() && evidence.get("synthetic_test").is_none());
+        assert_eq!(evidence["claims"][0]["verdict"], "proved");
+        assert_eq!(evidence["claims"][1]["verdict"], "unknown");
+        assert_eq!(evidence["claims"][1]["checkers"], json!([]));
+        assert!(report["statements"][1]["digest"].is_null());
+        if let Some(saved) = record.replace(evidence) {
+            assert_eq!(report["evidence"], saved);
+        }
+    }
+    assert_eq!(files(&p.root), original);
 }
 
 #[test]
