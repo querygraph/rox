@@ -158,7 +158,11 @@ establish that the tools produced it. Keep the same cases for both.
   the original, C++ edit, checked refutation and repair.
 - [ ] Reject stale evidence after a header, Blood or companion edit or a
   missing artifact. Keep unrelated answers and show unsupported code.
-- [ ] Repeat with Rust and OxCaml. Record the exact tools, target and
+- [x] Run the Rust CLI case with local Rat `870a88b`, the packaged Rox
+  `c1eeeb9` and Rattle `3237c1496` for x86-64 Linux. On Intel macOS
+  the whole case took 122 seconds, including stale replay, division by
+  zero, work, comparison, fresh proof of the repair and replay.
+- [ ] Repeat the CLI case with OxCaml. Record the exact tools, target and
   first failure for each platform before advancing the integration pins.
 - [x] Add the shared [client regression cases to CI](.github/workflows/ci.yml).
   The same command passed locally with `ROX_TEST_EDITOR=1`. Keep the
@@ -177,9 +181,10 @@ establish that the tools produced it. Keep the same cases for both.
 - [ ] Check Box `b397378` and both readers in an isolated
   Intel Mac checkout before considering a change of pin. Include the
   live Blood VM, AnTT and the turn and recursive call examples.
-- [ ] Run the Box `b397378` unit tests and the Rox report
-  reader on Linux x86-64. Check the inventory against Blood 0.0.25.
-  Record live kernel checks separately.
+- [x] Run Box `b397378` on Linux x86-64. All 31 library tests, the
+  result completeness test and seven Rox reader tests passed. With
+  Blood 0.0.25, Box found seven functions in `turns` and modeled all
+  seven. This inventory makes no proof claim.
 - [ ] Qualify [Box `b397378`](https://github.com/querygraph/rox/commit/b39737827cdda4295d8b5b9507094ed099604f3b)
   separately. Move the engine with both readers in `rox/src/companion.rs`
   and `editors/box/antt.ts` after Intel Mac, Linux and joint tests.
