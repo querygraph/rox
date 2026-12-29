@@ -8,6 +8,8 @@ Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.c
 
 On the integration branch, `rox list-claims box-antt/examples --json` lists the claims that Blood and C++ share. [Project commands](UNIROX.md#project-commands-on-the-integration-branch) in the CLI and VS Code use Rat. The [roadmap](ROADMAP.md#unirox-roadmap) tracks client tests and live runs separately.
 
+**Can an agent weaken a contract and still pass?** A prover can accept a weaker statement. [Compare the clauses in VS Code](UNIROX.md#review-a-statement), export human approvals, protect them from the proposed edit and run `rox check . --require-reviewed approvals.json` on the whole project in CI. The [Blood test](rox/tests/conditional.rs) proves both `r > n` and `r >= n`. Only the approved one passes that job. [A change of compiler](UNIROX.md#what-happens-when-a-compiler-changes) can also make the old proof inapplicable.
+
 **[Get started](https://querygraph.github.io/rox/)** · **[Read The Rox Guide](https://firstpair.org/read/rox/)** · [Chapters](https://firstpair.org/read/rox/chapters/) · [PDF](https://firstpair.org/rox/pdf/) · [EPUB](https://firstpair.org/rox/epub/) · [In this checkout](GUIDE.md)
 
 ```

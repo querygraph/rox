@@ -4,6 +4,12 @@ The shared preview uses `querygraph.rox`. It brings together Rox for Rust, Vox f
 
 ## Follow a claim
 
+**Current C++ limit.** The steps below describe prior test runs.
+Use only the reviewed [packing example](../../UNIROX.md#unirox)
+with Lox `9555ea1`. Wait for the replacement translator and a fresh
+proof before relying on other C++ examples. This includes standalone
+Lox commands in earlier private builds.
+
 1. In a C++ file choose **Lox → Open Example** and verify `limit`. Inspect the proposed rule, approve it and replay the proof. Change `return 100u;` to `return 99u;`. Verify without saving. The counterexample uses `101`. The file on disk should be unchanged.
 2. Restore the example. Change the rule as well as the body. A fresh proof can succeed and still require review. Open the generated AnTT before making a new decision.
 3. With Blood 0.0.25 available, run **Box → Try the Blood and C++ Proof**. The two AnTT kernels check the safety of the Blood expression, its postcondition and the equality with the C++ model. [The Box walkthrough](../box/README.md) explains how to edit, inspect and replay it.
@@ -31,11 +37,12 @@ The [language test](host.ts) uses the real compilers and both AnTT kernels.
 | `0.3.0-unirox.2` | `63a4f97` | The same cases with file selection, a retained approval and CLI replay of unsaved buffers |
 | `0.3.0-unirox.3` | `c1eeeb9` | All ten sessions passed again, including live Blood and C++ actions. The packaged CLI listed claims offline and refused the older Rat with setup guidance. |
 | `0.3.0-unirox.4` | Adapter from `f280ed0`, CLI from `c1eeeb9` | Both live mixed sessions passed with Rat `7595b3d`. Rust and OxCaml passed with Rat `929d1dc`. OxCaml required a rerun after the first editor replay returned no report. |
-| `0.3.0-unirox.5` | `53ce526` | All eight controlled sessions passed, including claims about normal returns and partial selections. |
+| `0.3.0-unirox.5` | `53ce526` | Eight controlled and eight live project sessions and the separate language actions passed. The mixed, Rust and OxCaml projects used Rat `929d1dc`. Conditional Blood used Rat `46e67c4` and Box `9be2792`. |
+| `0.3.0-unirox.6` | Adapter from `e317f83`, CLI from `53ce526` | Eight controlled sessions passed, including local and exported statement comparisons, a weaker proved clause, a refutation and the repaired project on reopening. |
 
-Reassembling builds 2 through 5 from the saved adapter sources and native
-programs reproduced their exact bytes. The SHA-256 of the fifth package is
-`40627babc49198ed006ec3975e560c2bba73d6358a4bf8fb62470f484d4319a9`.
+Reassembling builds 2 through 6 from the saved adapter sources and native
+programs reproduced their exact bytes. The SHA-256 of the sixth package is
+`bc654edbae63264ece5d4fde0e9dae8662dc09d94b3fbeb7c425cbe970ee0a7e`.
 The installation tests do not publish an extension or install it into
 the developer's normal profile.
 

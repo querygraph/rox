@@ -101,6 +101,27 @@ the second. Set `ROX_OTHER_PROGRAM` to use a different second build.
 They must have different digests. Only this case writes a temporary
 engine configuration. It leaves the user's configuration intact.
 
+### Native Linux x86-64
+
+Build the four programs from separate clean checkouts. The joint cases
+use Rat `929d1dc`, Rox `53ce526`, Box `47a0d58` and Lox `9555ea1`.
+Use Lox without the Intel Mac patch. Rat and Box can depend on different
+Grotto commits, so keep their locked dependency trees separate.
+
+Use the configuration above with the native Linux FTLC 0.4.24 binary
+at `FTLC`. Leave `LOX_TARGET` unset. If Clang is outside the standard
+search path, set `CLANGXX` and `LIBCLANG_PATH` under `[lox.env]`. Use a
+matching Clang driver, resource headers and shared library. Set
+`LD_LIBRARY_PATH` there too if the shared library needs it. Keep the
+prepared Blood 0.0.25 launcher and its image digest together.
+
+Run the test binary on the Linux host with the project fixtures at the
+paths used during compilation. The host needs the local Docker images
+and access to its own Docker daemon. For a mixed-project run, add
+`--exact mixed_project` after `--nocapture`. Then repeat with `header_only`
+and `nearer_header`. These cases use the real tools. The Linux client
+test with simulated Rat records is independent.
+
 ### Headers on Intel macOS
 
 The preview.5 launcher handles a single translation unit. For a project

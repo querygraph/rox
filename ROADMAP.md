@@ -118,6 +118,19 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Preserve unrelated decisions when exporting a partial selection.
   The CLI accepted both decisions in the updated file. The editor
   retained only its own local approval.
+- [x] Open the approved and current project statements in VS Code's
+  read-only diff editor. Show the clause, assumptions, subjects,
+  targets and specification. Keep approval a separate action.
+- [x] Compare against an explicitly chosen export without importing
+  a decision. Validate the manifest, claim and digest, and explain
+  when an older record lacks the statement text.
+  The [client tests](editors/vscode/test/project.test.ts) also
+  change only an assumption or target, reorder the keys, and reject
+  tampered, foreign and repeated decisions.
+- [x] Exercise both comparisons in an installed extension. Confirm
+  that two proved clauses can differ, show a refuted clause, expire
+  both panes on edit and replay the repair in a new session.
+  All passed with controlled records in `0.3.0-unirox.6`.
 - [x] [Compare the editor with the CLI](editors/vscode/test/project.test.ts)
   using controlled records. Selection, exit codes, diagnostics, stale
   replay, the unsaved shift change and repair agree.
@@ -218,9 +231,11 @@ establish that the tools produced it. Keep the same cases for both.
   On Intel macOS the CLI and editor agreed on the passing original,
   the checked refutation and the repair with the revisions above.
 - [x] Repeat the mixed CLI case with Rat `929d1dc` on Intel macOS.
-  Direct replay and Rox replay agreed on the original and the edit.
-  Rechecking reused the three Blood results. Replay, repair and
-  refusal of a missing artifact passed in 485 seconds overall.
+  A fresh proof of all four claims took 67.3 seconds and an unchanged
+  check took 1.2 seconds. Direct replay and Rox replay agreed on the
+  original and the edit. Rechecking reused the three Blood results.
+  The full test took 485 seconds including repair and refusal of a
+  missing artifact. This gives no estimate for a full Den rebuild.
 - [x] Reproduce the missing result for two selected Blood claims
   with `0.3.0-unirox.4` and Rat `929d1dc`. The second run logged six
   delayed creation events, including three unselected bridge files.
@@ -228,7 +243,10 @@ establish that the tools produced it. Keep the same cases for both.
   their identities before the request. The editor test accepts an
   unchanged file and rejects a new file, an edit and a replacement
   with identical contents.
-- [ ] Repeat the mixed editor sessions on Rat `929d1dc` with that fix.
+- [x] Repeat the mixed editor sessions on Rat `929d1dc` with that fix.
+  The installed `0.3.0-unirox.5` passed partial selection, CLI replay
+  of the unsaved edit, repair and export. Reopening restored the
+  approval and withdrawing it worked.
 - [x] Reject stale evidence after a header, Blood or companion edit or a
   missing artifact. The mixed CLI case reused three unaffected answers
   on recheck. The Rust case below shows unsupported code.
@@ -247,10 +265,27 @@ establish that the tools produced it. Keep the same cases for both.
   fee, replay of the refutation, work, comparison, repair and replay.
 - [ ] Repeat the live cases with the agreed Rat and Vox pins. Record
   each platform’s tools, target and first failure before moving pins.
-- [ ] Run the mixed, header-only and nearer-header CLI cases on
-  Linux x86-64 with native Rat, Rox, Lox, FTLC and Box. Check replay
-  and refusal of stale evidence using Blood and both kernels. Record
-  these results separately from the Linux client and inventory tests.
+- [x] Clarify the equality's return theorem. It covers the Blood
+  call. Both kernels check agreement with the translated C++ model.
+  Lox `9555ea1` can miss thread-local state and function attributes,
+  including in callees. Limit the joint result to the reviewed
+  `FK::under` example. Withhold general C++ conclusions.
+- [ ] Refuse other positive C++ project results in the Rox CLI,
+  including replay and saved reports, and in the editor using it.
+  Check the source and header identities as well as the symbol.
+- [ ] Qualify Lox's next named revision with the next Box. Check
+  the model handoff, signedness, instances, declared domain and
+  `C++: …` assumptions in `given`. Make domain changes require
+  review. Reject malformed or omitted assumptions. Require a fresh
+  proof with the new `Word.antt`, then rerun header search order,
+  the failing shift, repair and replay before widening coverage.
+- [x] Run the header cases on native Linux x86-64 with Rat `929d1dc`,
+  Rox `53ce526`, Lox `9555ea1`, FTLC 0.4.24 and Box `47a0d58`. An
+  edited header and a nearer copy both gave exit 2 on replay. Both
+  originals replayed with exit 0. The tests took 122 and 52 seconds.
+- [ ] Run the mixed CLI case on the same Linux system with Blood
+  0.0.25 and both kernels. Check the original, refusal of stale
+  evidence, the refutation, repair and missing artifacts.
 - [ ] Run the Rust edit and replay case on Linux x86-64 with the same
   Rat and Rattle builds. Confirm the open panic question survives
   replay and the repair restores both answers.
@@ -323,9 +358,26 @@ establish that the tools produced it. Keep the same cases for both.
   the editor and CLI at `53ce526`. Offline assembly reproduced the
   same bytes. Eight controlled sessions passed across the mixed,
   Rust, OxCaml and conditional Blood projects.
-- [ ] Run the live installed editor cases on `0.3.0-unirox.5` with
-  the two sets of engines. Review, edit, replay and reopen each
-  project and repeat the individual language actions.
+- [x] Check, review, edit, replay and reopen the conditional Blood
+  project in `0.3.0-unirox.5` with Rat `46e67c4` and Box `9be2792`.
+  The unsaved edit changed the review and showed the returned value
+  as computed by Box. Reopening restored the original approval.
+- [x] Run the Rust project in the installed `0.3.0-unirox.5` with Rat
+  `929d1dc`. The unsaved division left panic freedom open and safety
+  proved. CLI replay agreed. Reopening replayed the repair.
+- [x] Run OxCaml in the installed `0.3.0-unirox.5` with Rat `929d1dc`
+  and the Vox candidate. CLI replay agreed on the failing fee.
+  The repair and the second session passed.
+- [x] Repeat standalone Vox, Blood review, C++ and Blood actions
+  in the private `0.3.0-unirox.5` without the external project commands.
+- [x] Build the private Intel Mac extension `0.3.0-unirox.6` with
+  project comparisons. Reassemble offline and install in clean
+  profiles for the four projects with controlled records. All eight
+  sessions passed using editor `e317f83` and CLI `53ce526`.
+- [ ] Rebuild the private extension with the C++ limit. Check
+  both comparisons with live Rat and Box. Repeat the mixed, Rust
+  and OxCaml sessions and the separate Blood actions. Hold standalone
+  C++ checks until the replacement engines are ready.
 - [ ] Agree with Rat on an inventory tied to the checked snapshot. Use
   each engine’s counts to distinguish definitions found, bodies
   translated and definitions without a claim, including those outside
