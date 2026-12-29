@@ -711,3 +711,47 @@ pub fn Rows.chosen(r: Rows, n: u64, i: u64, most: u32) -> u32
     .concat();
     build(&package, &tmp.path().join("after"), &names, 0);
 }
+
+/// Each line of `names.txt` has several things that `a` could mean. A proof about the wrong one would be about another program.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn names_mean_what_they_mean_in_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    let bodies = include_str!("names.txt").lines().collect::<Vec<_>>();
+    let mut source = String::from("namespace words\npub enum Term { App(u32, u32), Var(u32), Nil }\n");
+    let mut tests = String::from("namespace words\n");
+    for (i, body) in bodies.iter().enumerate() {
+        source.push_str(&format!("fn body{i}(t: Term, given: u32) -> bool {{ let a = given; {body} }}\n"));
+        source.push_str(&format!("pub fn holds{i}() -> bool ensures {{ r => r }} {{ body{i}(Term.App(5, 0), 200) }}\n"));
+        tests.push_str(&format!("test \"names{i}\" {{ assert holds{i}() }}\n"));
+    }
+    fs::write(package.join("words.blood"), &source).unwrap();
+    let names = (0..bodies.len()).map(|i| format!("words.holds{i}")).collect::<Vec<_>>();
+    // The clause is false for some, and an `ensures` that fails stops the VM too. So the tests ask without it.
+    let report = build(&package, &tmp.path().join("names"), &names.iter().map(String::as_str).collect::<Vec<_>>(), 1);
+    fs::write(package.join("words.blood"), source.replace(" ensures { r => r }", "")).unwrap();
+    fs::write(package.join("test.blood"), tests).unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let answer = execute(blood().current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "names"]), 1);
+    let answer: Value = serde_json::from_slice(&answer.stdout).unwrap();
+    let choices = answer["choices"].as_array().unwrap();
+    let mut decided = 0;
+    for (i, body) in bodies.iter().enumerate() {
+        let ran = choices.iter().find(|c| c["name"].as_str().unwrap().ends_with(&format!(".names{i}"))).unwrap();
+        let holds = match ran["observation"]["stop"].as_str().unwrap() {
+            "Complete" => true,
+            "Failed" => false,
+            other => panic!("{body}: {other}"),
+        };
+        let row = report["verdicts"]["functions"].as_array().unwrap().iter().find(|r| r["function"] == names[i]).unwrap();
+        match row["verdict"].as_str().unwrap() {
+            "proved" => assert!(holds, "{body}"),
+            "refuted" => assert!(!holds, "{body}"),
+            // A loop, or an assignment inside a block.
+            _ => continue,
+        }
+        decided += 1;
+    }
+    assert!(decided >= bodies.len() - 3, "only {decided} of {}", bodies.len());
+}

@@ -1,0 +1,55 @@
+if t is .App(a, _) && a > 3 { false } else { a > 100 }
+if !(t is .App(a, _) && a > 9) { a > 100 } else { false }
+((t is .App(a, _)) && true) && a > 100
+(true && t is .App(a, _)) && a > 100
+!(t is .App(a, _)) || (a > 9 || a > 100)
+!(t is .App(a, _)) || a > 9 || a > 100
+!(t is .Var(_)) && a > 100
+!(t is .App(a, _)) || !(a > 3) || a > 100
+a < 9 || !(t is .App(a, _)) || a > 100
+(!(t is .App(a, _)) || a > 9) || a > 100
+t is .App(a, _) && a < 9 && a > 100
+t is .Var(a) && a < 9 || a > 100
+let b = t is .App(a, _) && a > 3; b && a > 100
+if t is .App(a, _) { if a > 100 { return true } }; a > 100
+!(!(t is .Var(_)) && t is .App(a, _)) || a > 100
+(!(t is .App(a, _))) || a > 100
+(t is .App(a, _) && a > 3) == (a > 100)
+!(t is .App(a, _) && true) || false || a > 100
+if !(t is .App(a, _)) || a > 100 { true } else { false }
+if !(t is .App(a, _)) || a > 3 { a > 100 } else { false }
+if !(t is .App(a, _)) || a > 100 { true } else { a > 100 }
+let (a, _) = (5u32, 0u32); a > 100
+{ let a: u32 = 5; let b = a }; a > 100
+let b = { let a: u32 = 5; a }; a > 100
+match t { .App(a, _) if a > 9 => false, _ => a > 100 }
+match t { .App(a, _) if a < 9 => a > 100, _ => true }
+match a { 200 => true, a => a > 300 }
+let .App(a, _) = t else { return true }; a > 100
+let .Var(a) = t else { return a > 100 }; false
+let a = a - 195; a > 100
+let a = if t is .App(a, _) { a } else { 200 }; a > 100
+let b = match t { .App(a, _) => a, _ => 200 }; a > 100 && b == 5
+a -= 150; a > 100
+let b = a; b -= 150; a > 100
+let r = false; loop { let a: u32 = 5; r = a > 100; break }; r || a > 100
+let r = if a > 100 { let a: u32 = 5; a > 100 } else { true }; r
+(match t { .App(a, _) | .Var(a) => a, .Nil => 200 }) > 100
+if t is .App(x, _) && x == 5 && (t is .App(a, _)) { a > 100 } else { true }
+let x = (a, 5u32); let (b, a) = x; a > 100 && b == 200
+!(t is .App(a, _) && a > 3) || a > 100
+!(t is .App(a, _)) || a > 100
+!((t is .App(a, _))) || a > 100
+!(true && t is .App(a, _)) || a > 100
+(t is .App(a, _) && a > 3) && a > 100
+(t is .App(a, _)) && a > 100
+((!(t is .App(a, _)))) || a > 100
+a < 9 || (!(t is .App(a, _)) || a > 9) || a > 100
+(a < 9 || !(t is .App(a, _))) || a > 100
+!(t is .App(a, _)) || !(t is .App(_, a)) || a > 100
+!(t is .App(b, _)) || (b == 5 && (!(t is .App(a, _)) || a > 100))
+(t is .App(a, _) && (a == 5 || a == 7)) && a > 100
+(if t is .App(a, _) { a } else { a }) > 100
+(match t { .App(a, _) => a, _ => a }) > 100 || a > 100
+!(t is .Var(_)) || a > 100
+!(t is .App(a, _)) || (t is .App(a, _) && a > 100)
