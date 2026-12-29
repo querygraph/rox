@@ -8,6 +8,7 @@ mod package;
 mod report;
 mod spec;
 mod tools;
+mod witness;
 mod word;
 
 use anyhow::{Context, Result, ensure};
@@ -21,6 +22,70 @@ use std::{
 /// Keep setup, compiler checks, AnTT and the VM witness on one compiler.
 pub fn blood_program() -> PathBuf {
     ["BOX_BLOOD", "BLOOD"].into_iter().filter_map(std::env::var_os).find(|p| !p.is_empty()).map_or_else(|| "blood".into(), PathBuf::from)
+}
+
+/// A specification for one function, with its proof and the model that Lox made of a C++ function.
+pub struct Beside {
+    pub spec: PathBuf,
+    pub proof: Option<PathBuf>,
+    pub model: Option<Supplied>,
+}
+
+/// A model that Lox made earlier, with its report as Lox wrote it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Supplied {
+    pub report: PathBuf,
+    /// The files that the report names, wherever they lie now. Each is known by its file name and has the digest in the report.
+    pub files: Vec<PathBuf>,
+    pub symbol: String,
+    /// The C++ file that the project declares. The model has to name the same one.
+    pub source: String,
+}
+
+/// One function to prove for another part of Box. This starts no Lox.
+pub struct Job<'a> {
+    pub package: &'a Path,
+    pub name: &'a str,
+    pub beside: Option<Beside>,
+    /// A new folder for the evidence.
+    pub out: &'a Path,
+    pub timeout: u64,
+}
+
+/// Prove one function and keep the evidence. An answer can be negative. An error means that there is none.
+pub fn prove(job: Job) -> Result<serde_json::Value, String> {
+    let work = || -> Result<serde_json::Value> {
+        ensure!(!job.out.try_exists()?, "the evidence needs a new folder");
+        fs::create_dir_all(job.out)?;
+        let mut companion = None;
+        if let Some(beside) = &job.beside {
+            companion = spec::Companion::read(&Some(beside.spec.clone()), &beside.proof)?;
+            if let (Some(c), Some(model)) = (&mut companion, &beside.model) {
+                c.foreign = Some(lox::Foreign::supplied(model)?);
+            }
+        }
+        let package = package::checked(job.package, &[job.name.to_owned()], job.timeout)?;
+        let report = report::check(&package, job.out, job.timeout, companion.as_ref())?;
+        package.unchanged()?;
+        if let Some(c) = companion {
+            c.unchanged()?;
+        }
+        Ok(report.full)
+    };
+    work().map_err(|error| format!("{error:#}"))
+}
+
+/// The program of Blood that every part of Box runs.
+pub fn blood_path() -> Result<PathBuf, String> {
+    tools::find(blood_program()).map_err(|error| format!("{error:#}"))
+}
+
+/// The digests of `antt` and `antt-core`, which each run compares with the programs in the container.
+pub const KERNEL_DIGESTS: [&str; 2] = tools::TOOLS;
+
+/// The digest of each file in a folder of evidence.
+pub fn inventory(folder: &Path) -> Result<std::collections::BTreeMap<String, String>, String> {
+    report::inventory(folder).map_err(|error| format!("{error:#}"))
 }
 
 #[derive(Copy, Clone, ValueEnum, PartialEq, Eq)]

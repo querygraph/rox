@@ -14,6 +14,7 @@ macro_rules! re {
 
 pub mod blood;
 pub mod check;
+pub mod claims;
 pub mod cli;
 pub mod package;
 pub mod report;

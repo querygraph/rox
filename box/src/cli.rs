@@ -17,6 +17,7 @@ box verdicts [FOLDER]    say it for other programs, as `verdicts-1`: a verdict f
 box contracts [FOLDER]   list each function's `requires` and `ensures`, with the digest that a person approves. This asks Blood nothing
 box functions FILE       list the functions of a file, for an editor. This asks Blood nothing
 box report [FOLDER]      run package tests and report the API and checks. Use an isolated environment for untrusted packages
+box claims FILE --out DIR   answer the claims of a request from Rat, each on its own. Blood checks, safety, postcondition and equality
 box setup                say which Blood is here, and whether this Box was tried with it
 box antt --help          prove or replay selected Blood definitions with AnTT, optionally against a C++ model from Lox
 
@@ -248,6 +249,7 @@ fn run(command: &str, words: &[String]) -> Result<u8, Stop> {
             let _ = write!(std::io::stdout(), "{}", report::dump(&found));
             Ok(0)
         }
+        "claims" => crate::claims::run(words).map_err(|why| Unavailable(why).into()),
         "setup" => {
             let [] = words else { return Err(Unavailable("This takes no more words.".to_string()).into()) };
             say(concat!("box ", env!("CARGO_PKG_VERSION")));

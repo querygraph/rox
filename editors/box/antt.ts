@@ -157,7 +157,9 @@ export async function evidence(ended: Ended, selected: Selection, directory: str
     const spec = hash(await read('src/Spec.antt'))
     inputs.set(companion.spec, spec)
     let extra = ''
-    if (companion.proof) inputs.set(companion.proof, hash(await read('src/Proof.antt')))
+    // A checked difference needs no proof. Box keeps the authored one outside the project that the kernels read.
+    const differs = parsed.row.asked.at(-1)?.verdict === 'refuted'
+    if (companion.proof) inputs.set(companion.proof, hash(await read(differs ? 'unused/Proof.antt' : 'src/Proof.antt')))
     if (companion.cpp) {
       const lox = JSON.parse(await read('lox.json'))
       const [unit] = lox.units

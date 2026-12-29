@@ -4,8 +4,10 @@
 use crate::{
     blood::Function,
     circuit::Certificate,
-    model::{Claim, Model},
+    model::{Claim, Model, qualify},
     tools::sha,
+    witness::Witness,
+    word,
 };
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::PathBuf};
@@ -62,7 +64,32 @@ impl Companion {
         m.proof = self.proof.clone();
         m.foreign = self.foreign.clone();
         let term = if self.proof.is_some() { format!("  Proof.proof_{name}{params}{more}") } else { "  same".to_owned() };
-        m.claims.push(Claim { id, text: self.question(f), cert: Ok(Certificate { answer: Ok(term), nodes: 0, steps: 0 }) });
+        m.claims.push(Claim { id, text: self.question(f), cert: Ok(Certificate { answer: Ok(term), nodes: 0, steps: 0 }), results: None });
         m.extra = more;
+    }
+
+    /// State that one admitted input gives two different results. All parts
+    /// compute, so the kernels need no authored proof.
+    pub fn contradict(&self, f: &Function, w: &Witness, m: &mut Model) {
+        let name = &f.name;
+        let id = format!("exact_{name}");
+        let literal = |width: u8, value: u64| format!("({})", qualify(&word::literal(width, value)));
+        let inputs = f.args.iter().zip(&w.inputs).map(|((_, width), v)| format!(" {}", literal(*width, *v))).collect::<String>();
+        let (blood, other) = (literal(f.ret, w.blood), literal(f.ret, w.specification));
+        let admitted = if f.pre.is_some() { format!(" × (W.Same (Code.admitted_{name}{inputs}) W.on)") } else { String::new() };
+        m.goals.insert_str(0, "use boxproof.Spec\n");
+        m.goals.push_str(&format!(
+            "\nabbrev pub Goal_counter_{id} : Type 0\nGoal_counter_{id} = (W.Same (Code.value_{name}{inputs}) {blood}) × (W.Same (Spec.{name}{inputs}) {other}) × (W.Same (W.eq{} {blood} {other}) W.off){admitted}\n",
+            f.ret
+        ));
+        m.spec = Some(self.spec.clone());
+        m.foreign = self.foreign.clone();
+        m.extra = if f.pre.is_some() { " admitted" } else { "" };
+        m.claims.push(Claim {
+            id,
+            text: self.question(f),
+            cert: Ok(Certificate { answer: Err(w.inputs.clone()), nodes: 0, steps: 0 }),
+            results: Some((w.blood, w.specification)),
+        });
     }
 }
