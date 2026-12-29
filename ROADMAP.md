@@ -69,6 +69,9 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Test the CLI with Rat’s example records, including both failing
   exits, invalid records and unchanged Rust behavior. The Rox suite and
   [separate CLI run](rox/tests/unirox/README.md) passed on Intel macOS.
+- [x] Run the same headless client cases on Linux x86-64. The musl
+  executables built from a clean checkout at `c1eeeb9` passed in a
+  Linux container with networking disabled and controlled Rat records.
 - [x] [Select claims by file](rox/src/claims/project.rs) with `--file`.
   The C++ source and both companions selected the same equality. CLI
   replay by name found the same evidence. An unmatched path failed.
@@ -127,9 +130,11 @@ establish that the tools produced it. Keep the same cases for both.
   review, standalone Vox coexistence and live C++ and Blood actions.
   Reassembling from the saved adapters and native programs produced
   the identical VSIX.
-- [ ] Include setup guidance in the private Intel build. Confirm that
-  the packaged CLI diagnoses its bundled Rat and recheck the installed
-  project commands.
+- [x] Install the [private Intel build](editors/continuous/README.md#unirox-project-commands)
+  from `c1eeeb9`. The packaged CLI diagnosed its bundled Rat, file
+  selection worked offline and a fresh assembly from the same inputs
+  was byte-identical. The six controlled project sessions, live Blood
+  review, standalone Vox and live C++ and Blood actions passed.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
 
@@ -151,6 +156,12 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### After the joint milestone
 
+- [ ] Check the proposed Box engine and both readers in an isolated
+  Intel Mac checkout before considering a change of pin. Include the
+  live Blood VM, AnTT and the turn and recursive call examples.
+- [ ] Run the proposed Box engine’s unit tests and the Rox report
+  reader on Linux x86-64. Check the inventory against Blood 0.0.25.
+  Record live kernel checks separately.
 - [ ] Qualify [Box `6e9c566`](https://github.com/querygraph/rox/commit/6e9c5667934ff52487ba4b42cf5b2d0fe26a483e)
   separately. Move the engine with both readers in `rox/src/companion.rs`
   and `editors/box/antt.ts` after Intel Mac, Linux and joint tests.

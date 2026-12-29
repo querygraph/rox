@@ -19,12 +19,23 @@ They require a Rat that understands `rat claims`. Set the machine setting
 commands. This is independent of the existing **Box → Try the Blood and
 C++ Proof** action.
 
-The private Intel Mac client build at `ee08895` used the preview.5 assembly
+The private Intel Mac client builds use the preview.5 assembly
 recipe and its Grotto core, bundled Rat and Vox, with Box `47a0d58` and
 Lox `9555ea1` plus the [Intel FTLC change](lox-intel.patch). The adapter
 tests used that same core in isolated checkouts. Blood 0.0.25 was external.
-Six project sessions passed using controlled records. The separate
-[language test](host.ts) used the real compilers and both AnTT kernels.
+The [language test](host.ts) uses the real compilers and both AnTT kernels.
+
+| Local build | Rox | Checks on Intel macOS |
+| --- | --- | --- |
+| `0.3.0-unirox.1` | `ee08895` | Two editor sessions per project on controlled records, live Blood review, standalone Vox coexistence and the live language test |
+| `0.3.0-unirox.2` | `63a4f97` | The same cases with file selection, a retained approval and CLI replay of unsaved buffers |
+| `0.3.0-unirox.3` | `c1eeeb9` | All ten sessions passed again, including live Blood and C++ actions. The packaged CLI listed claims offline and refused the older Rat with setup guidance. |
+
+Reassembling the last two VSIXs from the saved adapter sources and native
+programs reproduced their exact bytes. The SHA-256 of the third package is
+`4437749f65569d2172abd06a84f28731fbf4e5bef77591e93097a6c58d155150`.
+The installation tests do not publish an extension or install it into
+the developer's normal profile.
 
 For an installed client test, run this from the repository root with
 the editor dependencies installed. The test uses the installed Rox and
