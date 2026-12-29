@@ -348,8 +348,9 @@ establish that the tools produced it. Keep the same cases for both.
   Intel Mac against the Blood VM and both AnTT kernels. All ten
   live tests passed with Box `f69cb74` and Blood 0.0.25 in 615
   seconds. The edited loop without a usable invariant stayed open.
-- [ ] Repeat the ten live cases on the Intel Mac with Box `9be2792`
-  before considering a change to the joint installation.
+- [x] Repeat the ten live cases on the Intel Mac with Box `9be2792`.
+  All passed against Blood 0.0.25 and the two AnTT kernels in
+  483 seconds. Keep this candidate separate from the joint tools.
 - [ ] Qualify [Box `f69cb74`](https://github.com/querygraph/rox/commit/f69cb745237694dd2851e64ed14f40b03e0398e6)
   separately. Move the engine with both readers in `rox/src/companion.rs`
   and `editors/box/antt.ts` after Intel Mac, Linux and joint tests.
@@ -427,13 +428,19 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Test the installed fix in clean profiles. All eight sessions
   passed with controlled Rat records in `0.3.0-unirox.9`, including
   the precondition, the weaker postcondition and the proof edit.
-- [ ] Repeat Rust and OxCaml with the installed folder notification
-  fix and live Rat `929d1dc`.
-- [ ] Compare an unsaved `requires` and a weaker proved `ensures`
-  in the installed client with Rat `46e67c4` and Box `9be2792`.
-  Keep `r > n` while adding `requires n < 100`. Show the new
-  assumption in both views and make CLI replay reject the old
-  approval despite a successful proof.
+- [x] Repeat Rust and OxCaml with the installed folder notification
+  fix and live Rat `929d1dc`. Both projects passed their first and
+  reopened sessions with `0.3.0-unirox.9`.
+- [x] Compare an unsaved `requires` and a weaker proved `ensures`
+  in `0.3.0-unirox.9` with Rat `46e67c4` and Box `9be2792`.
+  Adding `requires n < 100` kept `r > n` and changed the assumptions.
+  A separate edit weakened `r > n` to `r >= n`. Both proved. Both
+  the local and exported comparisons showed each change. CLI replay
+  with `--require-reviewed` returned 1 for both edits against the
+  original approval. Reopening restored the approved original.
+- [ ] Repeat the live Blood edits in a new profile to check the
+  notification fix again. Repeat the separate language actions
+  with `0.3.0-unirox.9`.
 - [x] Compare an unfinished theorem, then prove an edited theorem
   with the same statement. On reopening the mixed project,
   `0.3.0-unirox.8` showed the incomplete proof before checking.

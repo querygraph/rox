@@ -45,7 +45,7 @@ The [language test](host.ts) uses the real compilers and both AnTT kernels.
 | `0.3.0-unirox.6` | Adapter from `e317f83`, CLI from `53ce526` | Eight controlled sessions passed, including local and exported statement comparisons, a weaker proved clause, a refutation and the repaired project on reopening. |
 | `0.3.0-unirox.7` | `c2b9605` | Eight controlled sessions passed. The editor withheld an unsupported C++ source with the same function name. The private adapters hold standalone Lox verification and limit the direct Box bridge to the reviewed packing example. |
 | `0.3.0-unirox.8` | Adapter from `67a9165`, CLI from `c2b9605` | Eight controlled sessions passed. Six live sessions passed across the mixed, Rust and OxCaml projects. Both kernels checked the edited proof after reopening. The separate Vox, Blood and bridge tests passed with standalone C++ withheld. |
-| `0.3.0-unirox.9` | Adapter from `473f15b`, CLI from `c2b9605` | A delayed folder notification canceled the first live precondition check in build 8. This build checks the saved file and parent folders separately from the unsaved text. Eight controlled sessions passed. |
+| `0.3.0-unirox.9` | Adapter from `473f15b`, CLI from `c2b9605` | A delayed folder notification canceled the first live precondition check in build 8. This build checks the saved file and parent folders separately from the unsaved text. Eight controlled sessions passed across all four projects. Live conditional Blood, Rust and OxCaml passed first and reopened sessions. |
 
 Reassembling builds 2 through 9 from the saved adapter sources and native
 programs reproduced their exact bytes. The SHA-256 of the ninth package is
