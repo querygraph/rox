@@ -100,11 +100,37 @@ while `less` stays proved. Blood's VM reports the broken `requires` for the
 same input. Change `SLOTS` and `slot` still proves, but `rox compare` reports
 the old promise as lost, because the contract now means something else.
 
+## Use structs, enums and `match`
+
+The [shapes example](examples/shapes/shapes.blood) takes and returns
+structs, tuples and enums.
+
+```sh
+"$bx" check examples/shapes --only largest --only Row.used --only Table.room
+```
+
+In a copy, let `largest` return the smaller part of an application. Box
+refutes the contract with a value of the enum, such as `n = .App` with
+`n.App.0` and `n.App.1`, and Blood's VM reports the same broken `ensures`.
+`Table` has a field that Box can't read. `Table.room` never reads it
+either, so the theorem doesn't mention it.
+
+## See what Box can read
+
+```sh
+"$bx" coverage "$BLEAN"
+```
+
+This lists every function of a package that has a model, and counts what
+stops Box at the others. It starts no kernel and proves nothing. With
+`--json` it names each function.
+
 ## Commands and evidence
 
 | Command | Result |
 | --- | --- |
 | `model DIR --only NAME [--out NEW]` | Print the AnTT equations. Optionally write the project with proof candidates. No verdict. |
+| `coverage DIR [--json]` | Say which functions Box can read, and why not the others. No verdict. |
 | `check DIR --only NAME [--json]` | Type-check Blood and check the generated terms with both kernels. |
 | `verdicts DIR --only NAME` | Print a portable `verdicts-1` report for review. |
 | `build DIR --only NAME --out NEW` | Keep the exact project, compiler definition, source hashes, kernel log, report and file inventory in a new folder. |
@@ -201,7 +227,7 @@ The search is a help and no part of the trusted base.
 ## Scope and trust
 
 - Box parses one complete compiler-selected definition and checks that
-  the declaration is present in the source file. It accepts pure free
+  the declaration is present in the source file. It accepts pure
   functions with Boolean and unsigned 8-, 16-, 32- and 64-bit words,
   character literals, explicit casts, comparisons, bitwise operations,
   shifts, short-circuit conditions and checked and wrapping addition,
@@ -210,7 +236,7 @@ The search is a help and no part of the trusted base.
   early returns. An unsigned shift count can be a literal or an expression
   no wider than the shifted word. Box checks the full count against the
   word width before accepting the shift. Numeric expressions need a known
-  width. Unsupported syntax, effects, loops, references, structs, signed
+  width. Unsupported syntax, effects, loops, references, signed
   words and calls into another package receive no proof. Computation
   resources are bounded. A product of two variables usually exceeds them
   and stays `open`; a product by a constant has a short overflow proof.
@@ -222,6 +248,19 @@ The search is a help and no part of the trusted base.
   on both. Definitions that a contract mentions are listed with the
   assumptions of the claim, so a changed constant comes back for review.
   `definition.json` keeps the text and the hash of each definition used.
+- Structs, tuples, enums and `Option` stand for their parts. An enum is a
+  number for its variant, with the fields of every variant beside it. A
+  number beyond the last variant counts as the last, and fields of other
+  variants never count in `==`, which needs a derived `Eq`. Box reads
+  literals with defaults and `..old`, field assignment, methods, `match`,
+  `is`, `let` with a pattern and `let .. else`. A field of any other type
+  can be there as long as nothing reads it. `std.num.max` and `min` follow
+  the rule that Blood 0.0.25 documents. `mut` parameters, generic types,
+  slices, strings and loops are refused. A theorem mentions only the parts
+  of structured parameters that the function or its contract reads.
+- If one diagram of a postcondition is too large, Box proves it on each
+  path through the branches. The kernels check that the paths together
+  give the whole claim.
 - Entry predicates must be safe to evaluate. An unsatisfiable precondition
   earns no green verdict. For an admitted input, Box checks the selected
   branches and the safety of operations in the body and postcondition.

@@ -2,8 +2,9 @@
 //! proof search. AnTT must accept each resulting term at the type generated
 //! from the equations, whether or not the two encodings agree.
 use crate::{
-    blood::{Expr, Function, Kind},
+    blood::Function,
     circuit::{Certificate, Circuit, Id, OFF, ON},
+    expr::{Expr, Kind, Ty},
     word::{self, Library},
 };
 use anyhow::{Result, bail, ensure};
@@ -244,73 +245,194 @@ fn operation(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Result<Eval> {
     Ok(Eval::pure(value))
 }
 
-fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Value>) -> Result<Eval> {
-    Ok(match &e.kind {
-        Kind::Lit(x) => Eval::pure(Value::lit(e.width, *x)),
-        Kind::Var(i) => Eval::pure(env[*i].clone()),
+/// A word, or the parts of a tuple, struct or enum.
+#[derive(Clone)]
+enum Tree {
+    Word(Value),
+    Parts(Vec<Tree>),
+}
+
+impl Tree {
+    fn word(&self) -> Result<&Value> {
+        if let Tree::Word(v) = self { Ok(v) } else { bail!("expected a word") }
+    }
+
+    fn words(&self) -> Vec<&Value> {
+        match self {
+            Tree::Word(v) => vec![v],
+            Tree::Parts(ts) => ts.iter().flat_map(Tree::words).collect(),
+        }
+    }
+
+    fn change(self, f: &mut impl FnMut(Value) -> Value) -> Self {
+        match self {
+            Tree::Word(v) => Tree::Word(f(v)),
+            Tree::Parts(ts) => Tree::Parts(ts.into_iter().map(|t| t.change(f)).collect()),
+        }
+    }
+
+    fn choose(c: &mut Circuit, t: &Value, x: &Self, y: &Self) -> Result<Self> {
+        Ok(match (x, y) {
+            (Tree::Word(x), Tree::Word(y)) => Tree::Word(if x.text == y.text { x.clone() } else { choose(c, t, x, y) }),
+            (Tree::Parts(x), Tree::Parts(y)) if x.len() == y.len() => {
+                Tree::Parts(x.iter().zip(y).map(|(x, y)| Self::choose(c, t, x, y)).collect::<Result<_>>()?)
+            }
+            _ => bail!("the branches differ in shape"),
+        })
+    }
+
+    /// Fields of the other variants never count.
+    fn same(c: &mut Circuit, ty: &Ty, x: &Self, y: &Self) -> Result<Value> {
+        let (x, y) = match (x, y) {
+            (Tree::Word(x), Tree::Word(y)) => return Ok(operation(c, "==", x, y)?.value),
+            (Tree::Parts(x), Tree::Parts(y)) => (x, y),
+            _ => bail!("a comparison of different shapes"),
+        };
+        let mut all = Value::yes();
+        for (i, part) in ty.parts().iter().enumerate() {
+            let mut one = Self::same(c, part, &x[i], &y[i])?;
+            if matches!(ty, Ty::Enum(_)) && i > 0 {
+                let here = operation(c, "==", x[0].word()?, &Value::lit(8, i as u64 - 1))?.value;
+                one = implies(c, &here, one);
+            }
+            all = conj(c, all, one);
+        }
+        Ok(all)
+    }
+}
+
+struct Outcome {
+    value: Tree,
+    safe: Value,
+}
+
+/// Whether a name of the model stands in a term.
+fn names(text: &str, name: &str) -> bool {
+    let part = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    text.match_indices(name).any(|(i, _)| {
+        let before = i.checked_sub(1).map(|i| text.as_bytes()[i]);
+        let after = text.as_bytes().get(i + name.len()).copied();
+        !before.is_some_and(|b| part(b) || b == b'.') && !after.is_some_and(part)
+    })
+}
+
+const TOO_LONG: usize = 1 << 20;
+
+fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Tree>) -> Result<Outcome> {
+    let word = |Eval { value, safe }: Eval| Outcome { value: Tree::Word(value), safe };
+    let result = match &e.kind {
+        Kind::Lit(x) => word(Eval::pure(Value::lit(e.word()?, *x))),
+        Kind::Var(i) => Outcome { value: env[*i].clone(), safe: Value::yes() },
         Kind::Unary(op, x) => {
-            let Eval { value: a, safe } = eval(c, lib, x, env)?;
+            let Outcome { value, safe } = eval(c, lib, x, env)?;
+            let (a, w) = (value.word()?.clone(), e.word()?);
             let value = if op == "cast" {
-                let name = lib.projection(a.width(), 0, e.width);
+                let name = lib.projection(a.width(), 0, w);
                 let mut bits = a.bits;
-                bits.resize(e.width as usize, OFF);
+                bits.resize(w as usize, OFF);
                 Value { text: format!("(W.{name} {})", a.text), bits }
             } else {
-                let text = format!("(W.inv{} {})", e.width, a.text);
+                let text = format!("(W.inv{w} {})", a.text);
                 let bits = a.bits.into_iter().map(|id| c.inv(id)).collect();
                 Value { text, bits }
             };
-            Eval { value, safe }
+            word(Eval { value, safe })
         }
         Kind::Binary(op, x, y) => {
             let a = eval(c, lib, x, env)?;
             let b = eval(c, lib, y, env)?;
+            if !matches!(x.ty, Ty::Word(_)) {
+                let same = Tree::same(c, &x.ty, &a.value, &b.value)?;
+                let value = if op == "==" { same } else { Value::bit(format!("(W.inv1 {})", same.text), c.inv(same.wire())) };
+                return Ok(word(Eval { value, safe: conj(c, a.safe, b.safe) }));
+            }
+            let (left, right) = (a.value.word()?, b.value.word()?);
             let Eval { value, safe } = match op.as_str() {
-                "<<" | ">>" => shift(c, lib, &a.value, &b.value, op == "<<", &y.kind),
+                "<<" | ">>" => shift(c, lib, left, right, op == "<<", &y.kind),
                 "*" | "wrapping_mul" => {
                     // Multiplication commutes, and a literal needs far fewer sums.
                     let wrapping = op != "*";
                     match (literal(x), literal(y)) {
-                        (Some(n), None) => multiply(c, lib, &b.value, &a.value, Some(n), wrapping),
-                        (_, n) => multiply(c, lib, &a.value, &b.value, n, wrapping),
+                        (Some(n), None) => multiply(c, lib, right, left, Some(n), wrapping),
+                        (_, n) => multiply(c, lib, left, right, n, wrapping),
                     }
                 }
-                _ => operation(c, op, &a.value, &b.value)?,
+                _ => operation(c, op, left, right)?,
             };
             let rhs = match op.as_str() {
-                "&&" => implies(c, &a.value, b.safe),
-                "||" if b.safe.text != "W.on" => choose(c, &a.value, &Value::yes(), &b.safe),
+                "&&" => implies(c, left, b.safe),
+                "||" if b.safe.text != "W.on" => choose(c, left, &Value::yes(), &b.safe),
                 _ => b.safe,
             };
             let both = conj(c, a.safe, rhs);
-            Eval { value, safe: conj(c, both, safe) }
+            word(Eval { value, safe: conj(c, both, safe) })
         }
         Kind::If(t, x, y) => {
             let test = eval(c, lib, t, env)?;
             let a = eval(c, lib, x, env)?;
             let b = eval(c, lib, y, env)?;
-            let value = choose(c, &test.value, &a.value, &b.value);
-            let safe = if a.safe.text == "W.on" && b.safe.text == "W.on" { Value::yes() } else { choose(c, &test.value, &a.safe, &b.safe) };
-            Eval { value, safe: conj(c, test.safe, safe) }
+            let on = test.value.word()?;
+            let value = match (&a.value, &b.value) {
+                (Tree::Word(x), Tree::Word(y)) => Tree::Word(choose(c, on, x, y)),
+                (x, y) => Tree::choose(c, on, x, y)?,
+            };
+            let safe = if a.safe.text == "W.on" && b.safe.text == "W.on" { Value::yes() } else { choose(c, on, &a.safe, &b.safe) };
+            Outcome { value, safe: conj(c, test.safe, safe) }
         }
         Kind::Let(init, body) => {
             let a = eval(c, lib, init, env)?;
             let name = format!("v{}", env.len());
-            env.push(Value { text: name.clone(), bits: a.value.bits });
+            // Each word of a larger value has a name of its own.
+            let mut bound = vec![];
+            let mut parts = 0;
+            let single = matches!(a.value, Tree::Word(_));
+            let inner = a.value.change(&mut |v| {
+                let name = if single { name.clone() } else { format!("{name}_{parts}") };
+                parts += 1;
+                if !single && !v.text.contains(' ') {
+                    return v;
+                }
+                bound.push((name.clone(), v.width(), v.text));
+                Value { text: name, bits: v.bits }
+            });
+            env.push(inner);
             let b = eval(c, lib, body, env)?;
             env.pop();
-            let value = b.value.bind(&name, init.width, &a.value.text);
-            let safe = if b.safe.text == "W.on" { b.safe } else { b.safe.bind(&name, init.width, &a.value.text) };
-            Eval { value, safe: conj(c, a.safe, safe) }
+            let wrap =
+                |v: Value| bound.iter().rev().filter(|(name, ..)| single || names(&v.text, name)).fold(v.clone(), |v, (name, w, text)| v.bind(name, *w, text));
+            let keep = single && matches!(b.value, Tree::Word(_));
+            let value = b.value.change(&mut |v| if keep || bound.iter().any(|(name, ..)| names(&v.text, name)) { wrap(v) } else { v });
+            let safe = if b.safe.text == "W.on" { b.safe } else { wrap(b.safe) };
+            Outcome { value, safe: conj(c, a.safe, safe) }
         }
         Kind::Assert(condition, body) => {
             let a = eval(c, lib, condition, env)?;
             let b = eval(c, lib, body, env)?;
-            let holds = conj(c, a.safe, a.value);
-            Eval { value: b.value, safe: conj(c, holds, b.safe) }
+            let holds = conj(c, a.safe, a.value.word()?.clone());
+            Outcome { value: b.value, safe: conj(c, holds, b.safe) }
         }
-    })
+        Kind::Tuple(items) => {
+            let mut safe = Value::yes();
+            let mut parts = vec![];
+            for item in items {
+                let part = eval(c, lib, item, env)?;
+                safe = conj(c, safe, part.safe);
+                parts.push(part.value);
+            }
+            Outcome { value: Tree::Parts(parts), safe }
+        }
+        Kind::Field(x, i) => {
+            let Outcome { value, safe } = eval(c, lib, x, env)?;
+            let Tree::Parts(mut parts) = value else { bail!("a word has no parts") };
+            ensure!(*i < parts.len(), "missing part");
+            Outcome { value: parts.swap_remove(*i), safe }
+        }
+        Kind::Open(name, _) => bail!("variant {name} has no type"),
+    };
+    ensure!(result.safe.text.len() + result.value.words().iter().map(|v| v.text.len()).sum::<usize>() < TOO_LONG, "the model is too large");
+    Ok(result)
 }
+
 pub struct Model {
     pub library: String,
     pub code: String,
@@ -322,6 +444,7 @@ pub struct Model {
     pub proof: Option<String>,
     pub foreign: Option<crate::lox::Foreign>,
     pub extra: &'static str,
+    pub inputs: Vec<Input>,
 }
 
 pub struct Claim {
@@ -332,16 +455,207 @@ pub struct Claim {
     pub results: Option<(u64, u64)>,
 }
 
-fn args(f: &Function, named: bool) -> String {
-    (0..f.args.len()).map(|i| if named { format!(" (x{i} : W.{})", word::ty(f.args[i].1)) } else { format!(" x{i}") }).collect()
+/// A proof of the postcondition on each path through the body, for when one diagram of all paths is too large.
+struct Paths<'a> {
+    post: &'a Expr,
+    pre: &'a Value,
+    total: Id,
+    /// The whole goal, over the names in `results`.
+    goal: String,
+    results: Vec<String>,
+    inputs: usize,
+    leaves: usize,
+    /// How many parameters there are.
+    slots: usize,
+}
+
+const MAX_PATHS: usize = 48;
+
+impl Paths<'_> {
+    /// The goal for this result, under the conditions that lead here.
+    fn goal(&self, value: &Tree, path: &[(Value, bool)]) -> String {
+        let goal = self.results.iter().zip(value.words()).fold(self.goal.clone(), |goal, (name, v)| goal.replace(name, &v.text));
+        path.iter().fold(goal, |goal, (test, yes)| if *yes { format!("(sel {} on {goal})", test.text) } else { format!("(sel {} {goal} on)", test.text) })
+    }
+
+    fn prove(&mut self, c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Tree>, path: &mut Vec<(Value, bool)>) -> Result<Certificate> {
+        match &e.kind {
+            Kind::Let(init, body) => {
+                // Without a name of its own, the value stays the same term for the kernels.
+                let init = eval(c, lib, init, env)?.value;
+                env.push(init);
+                let proof = self.prove(c, lib, body, env, path);
+                env.pop();
+                proof
+            }
+            Kind::Assert(_, body) => self.prove(c, lib, body, env, path),
+            Kind::If(test, left, right) => {
+                let test = eval(c, lib, test, env)?.value.word()?.clone();
+                let a = eval(c, lib, left, env)?.value;
+                let b = eval(c, lib, right, env)?.value;
+                let choice = format!("choice{}", path.len());
+                let open = Value::bit(choice.clone(), test.wire());
+                let either = self.goal(&Tree::choose(c, &open, &a, &b)?, path);
+                ensure!(either.len() < TOO_LONG, "the proof is too large");
+                let mut sides = vec![];
+                for (yes, side) in [(true, left), (false, right)] {
+                    path.push((test.clone(), yes));
+                    let proof = self.prove(c, lib, side, env, path);
+                    path.pop();
+                    sides.push(proof?);
+                }
+                let (Some(q), Some(p)) = (sides.pop(), sides.pop()) else { bail!("missing branch") };
+                let answer = match (p.answer, q.answer) {
+                    (Ok(t), Ok(e)) => {
+                        let text = format!("  Word.byTest {} (λ {choice}. {either})\n    (\n{t})\n    (\n{e})", test.text);
+                        ensure!(text.len() < 4 * TOO_LONG, "the proof is too large");
+                        Ok(text)
+                    }
+                    (Err(v), _) | (_, Err(v)) => Err(v),
+                };
+                Ok(Certificate { nodes: p.nodes + q.nodes, steps: p.steps + q.steps, answer })
+            }
+            _ => {
+                self.leaves += 1;
+                ensure!(self.leaves <= MAX_PATHS, "the function has too many paths for a proof of each");
+                let value = eval(c, lib, e, env)?.value;
+                // The clause sees the parameters and then the result.
+                let mut scope = env[..self.slots].to_vec();
+                scope.push(value);
+                let post = eval(c, lib, self.post, &mut scope);
+                let post = post?.value.word()?.clone();
+                let holds = implies(c, self.pre, post);
+                let formula = c.and(self.total, holds.wire());
+                let goal = path.iter().fold(formula, |f, (test, yes)| if *yes { c.sel(test.wire(), ON, f) } else { c.sel(test.wire(), f, ON) });
+                c.certify(goal, self.inputs)
+            }
+        }
+    }
+}
+
+/// One word that a theorem is about.
+#[derive(Clone)]
+pub struct Input {
+    pub name: String,
+    pub width: u8,
+    /// The names of the variants, if this is the tag of an enum.
+    pub variants: Vec<String>,
+    /// The tags around this word, with the variant that it belongs to.
+    pub within: Vec<(String, usize)>,
+}
+
+impl Input {
+    /// The model takes any tag beyond the last variant for the last one.
+    pub fn variant(&self, value: u64) -> usize {
+        (value as usize).min(self.variants.len().saturating_sub(1))
+    }
+
+    pub fn show(&self, value: u64) -> String {
+        if !self.variants.is_empty() {
+            format!(".{}", self.variants[self.variant(value)])
+        } else if self.width == 1 {
+            (value != 0).to_string()
+        } else {
+            value.to_string()
+        }
+    }
+}
+
+/// The words of a parameter, each with the name that a person can read.
+fn inputs(ty: &Ty, name: String, within: &[(String, usize)], all: &mut Vec<Input>) {
+    let mut push = |width, name: &str, variants| all.push(Input { name: name.to_owned(), width, variants, within: within.to_vec() });
+    match ty {
+        Ty::Word(w) => push(*w, &name, vec![]),
+        Ty::Tuple(parts) => parts.iter().enumerate().for_each(|(i, t)| inputs(t, format!("{name}.{i}"), within, all)),
+        Ty::Struct(s) => s.fields.iter().for_each(|f| inputs(&f.ty, format!("{name}.{}", f.name), within, all)),
+        Ty::Enum(e) => {
+            push(8, &name, e.variants.iter().map(|(v, _)| v.clone()).collect());
+            for (i, (variant, fields)) in e.variants.iter().enumerate() {
+                let mut within = within.to_vec();
+                within.push((name.clone(), i));
+                fields.iter().for_each(|f| inputs(&f.ty, format!("{name}.{variant}.{}", f.name), &within, all));
+            }
+        }
+        Ty::Variant | Ty::Opaque(_) => {}
+    }
+}
+
+const UNREAD: &str = "(unread)";
+
+/// The value of a parameter over the words that the theorem has.
+fn parameter(c: &mut Circuit, ty: &Ty, words: &mut std::vec::IntoIter<Value>) -> Tree {
+    let next = |words: &mut std::vec::IntoIter<Value>| words.next().unwrap_or_else(|| Value { text: UNREAD.into(), bits: vec![OFF; 64] });
+    match ty {
+        Ty::Word(_) => Tree::Word(next(words)),
+        Ty::Enum(e) => {
+            let raw = next(words);
+            let last = Value::lit(8, e.variants.len() as u64 - 1);
+            let tag = if raw.text == UNREAD || e.variants.len() == 256 {
+                raw
+            } else {
+                let fits = cmp(c, &raw, &last, false);
+                choose(c, &fits, &raw, &last)
+            };
+            let fields = ty.parts().into_iter().skip(1).map(|t| parameter(c, &t, words)).collect::<Vec<_>>();
+            Tree::Parts(std::iter::once(Tree::Word(tag)).chain(fields).collect())
+        }
+        _ => Tree::Parts(ty.parts().iter().map(|t| parameter(c, t, words)).collect()),
+    }
+}
+
+/// Which words of the parameters the function or its contract reads. A theorem holds for any value of the others.
+fn reads(f: &Function, all: &[Input]) -> Result<Vec<bool>> {
+    let mut c = Circuit::default();
+    let mut lib = Library::default();
+    let mut words =
+        all.iter().enumerate().map(|(i, input)| Value { text: format!("x{i}"), bits: vec![OFF; input.width.into()] }).collect::<Vec<_>>().into_iter();
+    let mut env = f.params.iter().map(|(_, ty)| parameter(&mut c, ty, &mut words)).collect::<Vec<_>>();
+    let mut texts = vec![];
+    let mut note = |r: &Outcome| {
+        texts.push(r.safe.text.clone());
+        texts.extend(r.value.words().iter().map(|v| v.text.clone()));
+    };
+    if let Some(pre) = &f.pre {
+        note(&eval(&mut c, &mut lib, pre, &mut env)?);
+    }
+    let result = eval(&mut c, &mut lib, &f.body, &mut env)?;
+    note(&result);
+    if let Some(post) = &f.post {
+        env.push(result.value.change(&mut |v| Value { text: "result".into(), bits: v.bits }));
+        note(&eval(&mut c, &mut lib, post, &mut env)?);
+    }
+    Ok((0..all.len()).map(|i| texts.iter().any(|t| names(t, &format!("x{i}")))).collect())
 }
 
 pub fn lower(f: &Function) -> Result<Model> {
+    let mut all = vec![];
+    for (name, ty) in &f.params {
+        inputs(ty, name.clone(), &[], &mut all);
+    }
+    ensure!(all.len() <= 512, "too many words in the parameters");
+    // Plain parameters all stay, so that a specification in AnTT can name them.
+    let kept = if f.args.len() == f.params.len() { vec![true; all.len()] } else { reads(f, &all)? };
     let mut c = Circuit::default();
     let mut lib = Library::default();
-    let mut env: Vec<_> = f.args.iter().enumerate().map(|(i, &(_, w))| Value { text: format!("x{i}"), bits: c.input(i as u8, w) }).collect();
-    let n = env.len();
-    let pre = if let Some(p) = &f.pre { eval(&mut c, &mut lib, p, &mut env)? } else { Eval::pure(Value::yes()) };
+    let mut live = vec![];
+    let mut words = vec![];
+    for (input, kept) in all.into_iter().zip(kept) {
+        let i = live.len();
+        if kept {
+            ensure!(i < 32, "the function reads too many words of its parameters");
+            let bits = if input.variants.is_empty() { c.input(i as u8, input.width) } else { c.tag(i as u8, input.width) };
+            words.push(Value { text: format!("x{i}"), bits });
+            live.push(input);
+        } else {
+            words.push(Value { text: UNREAD.into(), bits: vec![OFF; input.width.into()] });
+        }
+    }
+    ensure!(live.iter().map(|i| usize::from(i.width)).sum::<usize>() <= 512, "too many input bits");
+    let mut words = words.into_iter();
+    let mut env = f.params.iter().map(|(_, ty)| parameter(&mut c, ty, &mut words)).collect::<Vec<_>>();
+    let (slots, n) = (env.len(), live.len());
+    let bit = |r: Outcome| -> Result<Eval> { Ok(Eval { value: r.value.word()?.clone(), safe: r.safe }) };
+    let pre = if let Some(p) = &f.pre { bit(eval(&mut c, &mut lib, p, &mut env)?)? } else { Eval::pure(Value::yes()) };
     // Don't offer an apparently green guarantee to a caller who cannot exist.
     if f.pre.is_some() {
         let live = c.and(pre.safe.wire(), pre.value.wire());
@@ -350,18 +664,27 @@ pub fn lower(f: &Function) -> Result<Model> {
     }
     let result = eval(&mut c, &mut lib, &f.body, &mut env)?;
     let name = &f.name;
-    let params = args(f, false);
-    let quant = if n == 0 { String::new() } else { format!("{} → ", args(f, true).trim()) };
+    let params = (0..n).map(|i| format!(" x{i}")).collect::<String>();
+    let typed = live.iter().enumerate().map(|(i, input)| format!(" (x{i} : W.{})", word::ty(input.width))).collect::<String>();
+    let quant = if n == 0 { String::new() } else { format!("{} → ", typed.trim()) };
     let mut code = String::from("use boxproof.Word as W\n");
     let mut output = |key: &str, w: u8, expr: &str| {
         writeln!(code, "\nabbrev pub {key}_{name} : {quant}W.{}\n{key}_{name}{params} = {expr}", word::ty(w)).unwrap();
     };
-    output("value", f.ret, &result.value.text);
+    let single = matches!(result.value, Tree::Word(_));
+    let mut at = 0;
+    let returned = result.value.change(&mut |v| {
+        let key = if single { "value".to_owned() } else { format!("value{at}") };
+        at += 1;
+        output(&key, v.width(), &v.text);
+        Value { text: format!("({key}_{name}{params})"), bits: v.bits }
+    });
+    let returned_names = returned.words().iter().map(|v| v.text.clone()).collect::<Vec<_>>();
     if f.pre.is_some() {
         output("admitted", 1, &pre.value.text);
     }
-    env.push(Value { text: format!("(value_{name}{params})"), bits: result.value.bits });
-    let post = if let Some(p) = &f.post { eval(&mut c, &mut lib, p, &mut env)? } else { Eval::pure(Value::yes()) };
+    env.push(returned);
+    let post = if let Some(p) = &f.post { bit(eval(&mut c, &mut lib, p, &mut env)?)? } else { Eval::pure(Value::yes()) };
     let safe = conj(&mut c, result.safe, post.safe);
     let guarded = implies(&mut c, &pre.value, safe);
     let total = conj(&mut c, pre.safe, guarded);
@@ -372,7 +695,7 @@ pub fn lower(f: &Function) -> Result<Model> {
         output(key, 1, &v.text);
         writeln!(goals, "\nabbrev pub Goal_{id} : Type 0\nGoal_{id} = {quant}W.Same (Code.{id}{params}) W.on").unwrap();
         if let Ok(Certificate { answer: Err(values), .. }) = &cert {
-            let witnesses = f.args.iter().zip(values).map(|((_, w), v)| format!(" ({})", qualify(&word::literal(*w, *v)))).collect::<String>();
+            let witnesses = live.iter().zip(values).map(|(i, v)| format!(" ({})", qualify(&word::literal(i.width, *v)))).collect::<String>();
             writeln!(goals, "\nabbrev pub Goal_counter_{id} : Type 0\nGoal_counter_{id} = W.Same (Code.{id}{witnesses}) W.off").unwrap();
         }
         claims.push(Claim { id, text, cert, results: None });
@@ -389,15 +712,15 @@ pub fn lower(f: &Function) -> Result<Model> {
     if f.post.is_some() {
         let holds = implies(&mut c, &pre.value, post.value);
         let ok = conj(&mut c, Value::bit(format!("(safe_{name}{params})"), total.wire()), holds);
-        let cert = if let Kind::If(test, left, right) = &f.body.kind {
-            env.truncate(n);
-            let condition = eval(&mut c, &mut lib, test, &mut env)?.value;
-            let a = eval(&mut c, &mut lib, left, &mut env)?.value;
-            let b = eval(&mut c, &mut lib, right, &mut env)?.value;
-            env.push(Value::yes());
+        let cert = if let (Kind::If(test, left, right), true) = (&f.body.kind, single) {
+            env.truncate(slots);
+            let condition = bit(eval(&mut c, &mut lib, test, &mut env)?)?.value;
+            let a = bit(eval(&mut c, &mut lib, left, &mut env)?)?.value;
+            let b = bit(eval(&mut c, &mut lib, right, &mut env)?)?.value;
+            env.push(Tree::Word(Value::yes()));
             let mut on_path = |branch: &Value, yes: bool| -> Result<Certificate> {
-                env[n] = branch.clone();
-                let asserted = eval(&mut c, &mut lib, f.post.as_ref().unwrap(), &mut env)?.value;
+                env[slots] = Tree::Word(branch.clone());
+                let asserted = bit(eval(&mut c, &mut lib, f.post.as_ref().unwrap(), &mut env)?)?.value;
                 let holds = implies(&mut c, &pre.value, asserted);
                 let formula = c.and(total.wire(), holds.wire());
                 let goal = if yes { c.sel(condition.wire(), ON, formula) } else { c.sel(condition.wire(), formula, ON) };
@@ -426,9 +749,19 @@ pub fn lower(f: &Function) -> Result<Model> {
         } else {
             c.certify(ok.wire(), n)
         };
+        let cert = cert.or_else(|whole| {
+            env.truncate(slots);
+            let results = returned_names.clone();
+            let goal = ok.text.replace(&format!("(safe_{name}{params})"), &format!("(Code.safe_{name}{params})"));
+            let mut paths = Paths { post: f.post.as_ref().unwrap(), pre: &pre.value, total: total.wire(), goal, results, inputs: n, leaves: 0, slots };
+            let proof = paths.prove(&mut c, &mut lib, &f.body, &mut env, &mut vec![]).map_err(|_| whole)?;
+            let answer = proof.answer.map(|text| text.replace("W.", "Word."));
+            Ok(Certificate { answer, ..proof })
+        });
         claim("post", format!("returns and satisfies {}", f.ensures), &ok, cert);
     }
-    Ok(Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "" })
+    ensure!(!code.contains(UNREAD) && code.len() < 4 * TOO_LONG, "the model is incomplete or too large");
+    Ok(Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", inputs: live })
 }
 
 impl Model {
@@ -625,4 +958,125 @@ fn products_match_integers() {
             }
         }
     }
+}
+#[test]
+fn structs_tuples_and_enums() {
+    let known = [
+        ("Form", "@derive(Copy, Eq)\npub enum Form { Var, App(u32, u32), Note { a: u8, b: u16 = 3 }, One { only: u32 } }"),
+        ("Row", "@derive(Copy, Eq)\npub struct Row { form: Form, first: u32, small: u8 = 7 }"),
+        ("Bare", "@derive(Copy)\nstruct Bare { x: u8 }"),
+        ("Heap", "pub struct Heap { cells: Vec<u32> = Vec.filled(4096, 0), name: str = \"\", top: u8, wide: [u8; 4] = [0; 4] }"),
+        ("Row.parts", "pub fn Row.parts(r: Row, by: u32) -> (u32, u32) { (r.first.wrapping_add(by), r.first) }"),
+        ("Heap.next", "fn Heap.next(h: Heap) -> u8 requires h.top < 9 { h.top + 1 }"),
+        ("LAST", "const LAST: u32 = 9"),
+        ("only", "const only: u32 = 3"),
+        ("Loop", "struct Loop { next: Option<Loop>, x: u8 }"),
+    ];
+    let mut known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let mut model = |s: &str| loop {
+        match crate::blood::read("f", &format!("fn f{s}"), &known) {
+            Ok(f) => return lower(&f),
+            Err(e) => match e.downcast::<crate::blood::Needs>() {
+                Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                Err(e) => return Err(e),
+            },
+        }
+    };
+    let mut check = |s: &str| {
+        let m = model(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        let show = |v: Vec<u64>| m.inputs.iter().zip(v).map(|(i, v)| format!("{}={}", i.name, i.show(v))).collect::<Vec<_>>().join(" ");
+        m.claims.into_iter().map(|c| c.cert.unwrap().answer.map_or_else(show, |_| "ok".into())).collect::<Vec<_>>()
+    };
+    let ok = ["ok", "ok"];
+    // Construction, update and assignment.
+    assert_eq!(
+        check(
+            "(x:u32)->Row ensures { r => r.first == 4 && r.small == 8 && r.form == .App(x, 1) } { let r = Row { form: .App(x, 1), first: LAST }\n r.first = 4\n r.small += 1\n r }"
+        ),
+        ok
+    );
+    assert_eq!(check("(r:Row)->Row ensures { s => s.first == 1 && s.form == r.form && s.small == r.small } { Row { first: 1, ..r } }"), ok);
+    assert_eq!(check("(a:u8,b:u8)->(u8, u8) ensures { p => p.0 <= p.1 && (p.0 == a || p.1 == a) } { if a < b { (a, b) } else { (b, a) } }"), ok);
+    // A part that isn't used can still trap.
+    assert_eq!(check("(x:u8)->u8 { (x + 1, 3u8).1 }"), ["x=255"]);
+    assert_eq!(check("(x:u8)->u8 { let p = (x + 1, 3u8)\n p.1 }"), ["x=255"]);
+    // Methods, their contracts and destructuring.
+    assert_eq!(check("(r:Row)->bool ensures { b => b } { let (a, b) = r.parts(1)\n a == b.wrapping_add(1) }"), ok);
+    assert_eq!(check("(h:Heap)->u8 { h.next() }"), ["h.top=9"]);
+    assert_eq!(check("(h:Heap)->u8 { Heap.next(h) }"), ["h.top=9"]);
+    // Every kind of pattern.
+    let weigh = "match f { .Var => 0, .App(a, _) if a > 3 => a, .App(a, b) => { let c = a\n c ^ b } .Note { a, .. } => a.to_u32(), Form.One(x) => x }";
+    assert_eq!(
+        check(&format!(
+            "(f:Form)->u32 ensures {{ r => (f != .App(9, 1) || r == 9) && (f != .App(3, 1) || r == 2) && (f != .Note {{ a: 6 }} || r == 6) }} {{ {weigh} }}"
+        )),
+        ok
+    );
+    assert_eq!(check("(f:Form)->u32 ensures { r => r < 5 } { if f is .App(a, b) && a < b { return b - a }\n 0 }")[0], "ok");
+    assert_eq!(check("(f:Form)->bool ensures { b => b == (f == .Var || f is .One(_)) } { f is .Var | .One(_) }"), ok);
+    assert_eq!(check("(f:Form)->u32 ensures { r => f is .App(_, _) || r == LAST } { let .App(p, q) = f else { return LAST }\n p & q }"), ok);
+    assert_eq!(check("(o:Option<u32>)->u32 ensures { r => r >= 1 } { match o { .Some(v) => std.num.max(v, 1), .None => LAST } }"), ok);
+    assert_eq!(
+        check("(k:u8)->Option<u8> ensures { o => o is .Some(v) && v < 7 || k > 2 } { match k { 0 => .Some(1), 1 | 2 => Option.Some(5), _ => .None } }"),
+        ok
+    );
+    assert_eq!(check("(a:u8,b:u8)->u8 ensures { r => r <= a && r <= b && (r == a || r == b) } { std.num.min(a, b) }"), ok);
+    // The last variant stands for every tag that no value has.
+    assert_eq!(check("(f:Form)->u8 ensures { r => r > 0 } { match f { .Var => 1, .App(_, _) => 2, .Note { .. } => 3, .One(_) => 0 } }"), ["ok", "f=.One"]);
+    assert_eq!(check("(f:Form)->bool ensures { b => b } { f == .Var || f is .App(_, _) || f is .Note { .. } || f is .One(_) }"), ok);
+    // Fields of another variant never count.
+    assert_eq!(check("(f:Form,g:Form)->bool ensures { b => b || f != .Var || g != .Var } { f == g }"), ok);
+    // A brace after a variant can hold its fields or be the block.
+    assert_eq!(check("(f:Form,x:u8)->u8 ensures { r => r == 0 || r == x } { if f is .Var { x } else { 0 } }"), ok);
+    assert_eq!(
+        check(
+            "(f:Form)->u8 ensures { r => f is .Note { a, .. } && r == a || r == 2 } { if f is .Note { a, .. } && a > 1 { return a }\n let n: u8 = 1\n if f is .Note { a: 9, .. } { n = 5 } else if f is .Note { a, b } { n = 2 }\n if f is .Note { b, .. } { n = 2 }\n 2 }"
+        ),
+        ok
+    );
+    assert_eq!(check("(f:Form)->u32 ensures { r => r == 1 || f is .One { only } && r == only } { let .One { only } = f else { return 1 }\n only }"), ok);
+    // Outside the scope of a pattern, its name means the constant again.
+    let scope = |e: &str| format!("(f:Form,g:Form)->bool ensures {{ b => b == {e} }} {{ true }}");
+    for (e, holds) in [
+        ("(!(f is .One(only)) || only == 3 || f != .One(3))", true),
+        ("(!(f is .One(only)) || !(g is .App(a, _)) || a == 1 || only == 1 || g != .App(1, 1) || f != .One(1))", true),
+        ("((f is .One(only)) && only != 3 || only == 3)", true),
+        ("(f is .One(only) && only != 3 || only == 3)", true),
+        ("(true && !(f is .One(only)) || only == 3)", true),
+        ("(!!(f is .One(only)) || only == 3)", true),
+        ("((f is .One(only)) == true || only == 3)", true),
+        ("(!(f is .One(only)) || only == 3)", false),
+    ] {
+        assert_eq!(check(&scope(e))[1] == "ok", holds, "{e}");
+    }
+    // Statements in arms.
+    assert_eq!(
+        check("(f:Form)->u8 ensures { r => r <= 4 } { let n: u8 = 1\n match f { .Var => { n += 1 } .App(_, _) => { return 4 } _ => { n = 3 } }\n n }"),
+        ok
+    );
+    for bad in [
+        "(a:Bare,b:Bare)->bool { a == b }",
+        "(h:Heap,g:Heap)->bool { h == g }",
+        "(h:Heap)->Heap { h }",
+        "(h:Heap)->u32 { h.cells[0] }",
+        "(h:Heap)->u64 { h.name.len() }",
+        "(mut r:Row)->u32 { r.first }",
+        "(l:Loop)->u8 { l.x }",
+        "(r:Row)->u32 { r.missing }",
+        "(r:Row)->u32 { r.first.parts(1) }",
+        "(f:Form)->u8 { match f { .Var => 1, .Gone => 2, _ => 3 } }",
+        "(f:Form)->u32 { match f { .App(a, _) | .One(a) => a, _ => 3 } }",
+        "(f:Form)->u8 { match f { .Var => 1, _ if true => 3 } }",
+        "(x:u8)->Row { Row { first: 1 } }",
+        "(x:u8)->Row { Row { form: .Var, first: 1, first: 2 } }",
+        "(x:u8)->u8 { let y = .Var\n x }",
+        "(x:u8)->u8 { (x, x) }",
+        "(x:u8)->u8 { while x > 1 { x -= 1 }\n x }",
+    ] {
+        assert!(model(bad).is_err(), "{bad}");
+    }
+    // Only what the function reads is in the theorem.
+    let m = model("(r:Row, h:Heap)->u8 requires h.top > 1 { h.top - 1 }").unwrap();
+    assert_eq!(m.inputs.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["h.top"]);
+    assert!(m.goals.contains("(x0 : W.W8) →") && !m.goals.contains("x1"));
 }

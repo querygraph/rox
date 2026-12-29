@@ -93,10 +93,15 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
                     Err(vs) => {
                         id = format!("counter_{id}");
                         let mut call = vec![];
-                        for ((arg, w), value) in f.args.iter().zip(vs) {
-                            let literal = decimal(*w, *value);
-                            witness.insert(arg, literal.clone());
-                            call.push(format!("{arg} = {literal}"));
+                        let chosen = m.inputs.iter().zip(vs).filter(|(i, _)| !i.variants.is_empty()).map(|(i, v)| (&i.name, i.variant(*v))).collect::<Vec<_>>();
+                        for (input, value) in m.inputs.iter().zip(vs) {
+                            // Leave out the fields of variants that this input doesn't have.
+                            if input.within.iter().any(|(tag, i)| chosen.iter().any(|(name, v)| *name == tag && v != i)) {
+                                continue;
+                            }
+                            let literal = input.show(*value);
+                            witness.insert(input.name.clone(), literal.clone());
+                            call.push(format!("{} = {literal}", input.name));
                         }
                         let call = format!("{}({})", d.name, call.join(", "));
                         let message = match claim.results {
@@ -159,12 +164,39 @@ pub fn models(package: &Package, out: &Path, companion: Option<&Companion>) -> R
         let f = d.model()?;
         let mut m = model::lower(f)?;
         if let Some(c) = companion {
+            ensure!(f.plain(), "a specification needs a function of single words");
             c.extend(f, &mut m);
         }
         write_project(&out.join(&d.name), &m)?;
         code.push_str(&format!("-- {} (Blood {})\n{}", d.name, d.hash, m.code));
     }
     Ok(code)
+}
+
+/// Which functions have a model, and the first thing that stops Box at each of the others. This proves nothing.
+pub fn coverage(package: &Package, json: bool) -> Result<String> {
+    let mut rows = vec![];
+    let mut causes: BTreeMap<String, usize> = BTreeMap::new();
+    for d in &package.definitions {
+        let model = d.model().and_then(|f| model::lower(f).map(|_| f));
+        let why = model.as_ref().err().map(|e| format!("{e:#}"));
+        if let Some(why) = &why {
+            *causes.entry(why.clone()).or_default() += 1;
+        }
+        let contract = model.is_ok_and(|f| f.post.is_some());
+        rows.push(json!({"function":d.name,"file":d.file,"line":d.line,"model":why.is_none(),"contract":contract,"why":why}));
+    }
+    let read = rows.iter().filter(|r| r["model"] == true).count();
+    if json {
+        return pretty(&json!({"format":"box-coverage-1","unit":package.unit,"functions":rows.len(),"models":read,"rows":rows}));
+    }
+    let mut text = format!("{}: Box can read {read} of {} functions. Nothing was proved here.\n", package.unit, rows.len());
+    let mut causes = causes.into_iter().collect::<Vec<_>>();
+    causes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (why, count) in causes {
+        text.push_str(&format!("{count:6}  {why}\n"));
+    }
+    Ok(text)
 }
 
 pub struct Report {
@@ -180,7 +212,10 @@ pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Com
     for d in &package.definitions {
         let dir = out.join(&d.name);
         tools::write(&dir, "definition.json", pretty(d)?)?;
-        let prepared = d.model().and_then(|f| model::lower(f).map(|m| (f, m)));
+        let prepared = d.model().and_then(|f| {
+            ensure!(companion.is_none() || f.plain(), "a specification needs a function of single words");
+            model::lower(f).map(|m| (f, m))
+        });
         let result = match prepared {
             Ok((f, mut m)) => {
                 let refuted = companion.map(|c| difference(d, f, c, &dir, timeout)).transpose()?.flatten();

@@ -1,0 +1,72 @@
+namespace shapes
+
+/// A term of a small language, with the numbers of its parts.
+@derive(Copy, Eq)
+pub enum Node {
+    Var(u32),
+    App(u32, u32),
+    Pair { left: u32, right: u32, mark: u8 = 1 },
+    Unit,
+}
+
+@derive(Copy, Eq)
+pub struct Row {
+    node: Node,
+    size: u32,
+    uses: u8 = 0,
+}
+
+/// Names, and a counter that the names never reach.
+pub struct Table {
+    names: Vec<str> = [],
+    top: u32 = 0,
+}
+
+/// The largest part. A contract can look into a variant.
+pub fn largest(n: Node) -> u32
+    ensures { r => !(n is .App(a, b)) || (r >= a && r >= b) }
+{
+    match n {
+        .Var(i) => i,
+        .App(a, b) if a > b => a,
+        .App(_, b) => b,
+        .Pair { left, right, .. } => std.num.max(left, right),
+        .Unit => 0,
+    }
+}
+
+/// Count one more use, and stop at the largest number.
+pub fn Row.used(r: Row) -> Row
+    ensures { s => s.uses >= r.uses && s.node == r.node && s.size == r.size }
+{
+    let s = r
+    if s.uses < 255 { s.uses += 1 }
+    s
+}
+
+/// The parts in order.
+pub fn ordered(a: u32, b: u32) -> (u32, u32)
+    ensures { p => p.0 <= p.1 }
+{
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+/// Swap the parts of a pair. Twice gives the same row.
+pub fn Row.swapped(r: Row) -> Row {
+    let .Pair { left, right, mark } = r.node else { return r }
+    Row { node: .Pair { left: right, right: left, mark }, ..r }
+}
+
+pub fn twice(r: Row) -> bool
+    ensures { same => same }
+{
+    r.swapped().swapped() == r
+}
+
+/// Box can't read the names, and this function doesn't either.
+pub fn Table.room(t: Table, limit: u32) -> Option<u32>
+    ensures { o => o is .None || t.top < limit }
+{
+    if t.top >= limit { return .None }
+    .Some(limit - t.top)
+}

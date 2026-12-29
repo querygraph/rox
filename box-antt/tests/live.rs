@@ -257,3 +257,65 @@ fn calls_constants_and_statements_agree_with_the_vm() {
     let detail = vm("assert step(0) == 0", 1).to_string();
     assert!(detail.to_lowercase().contains("requires"), "{detail}");
 }
+
+/// Structs, tuples and enums, with a false contract whose counterexample is a variant.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn shapes_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("shapes");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "shapes.blood"] {
+        fs::copy(Path::new("examples/shapes").join(name), package.join(name)).unwrap();
+    }
+    let names = ["shapes.largest", "shapes.Row.used", "shapes.ordered", "shapes.Row.swapped", "shapes.twice", "shapes.Table.room"];
+    let report = build(&package, &tmp.path().join("good"), &names, 0);
+    assert_eq!(report["verdicts"]["functions"].as_array().unwrap().len(), names.len());
+    // The type is part of what the contract means, and a field that isn't read is in no theorem.
+    let row = report["verdicts"]["functions"].as_array().unwrap().iter().find(|r| r["function"] == "shapes.largest").unwrap();
+    assert!(row["given"].as_array().unwrap().iter().any(|g| g.as_str().unwrap().starts_with("shapes.Node: pub enum Node")));
+    let goals = fs::read_to_string(tmp.path().join("good/shapes.Table.room/src/Goals.antt")).unwrap();
+    assert!(goals.contains("(x1 : W.W32)") && !goals.contains("x2"));
+
+    let vm = |test: &str, status: i32| {
+        fs::write(package.join("test.blood"), format!("namespace shapes\ntest \"Box shapes\" {{\n{test}\n}}\n")).unwrap();
+        let mut cmd = blood();
+        let store = tempfile::tempdir().unwrap();
+        cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "Box shapes"]);
+        let result: Value = serde_json::from_slice(&execute(&mut cmd, status).stdout).unwrap();
+        fs::remove_file(package.join("test.blood")).unwrap();
+        assert_eq!(result["choices"][0]["observation"]["ran"], 1);
+        result["choices"][0]["observation"]["detail"].to_string()
+    };
+    vm(
+        "for i in 0..=255 {
+            let a = i.to_u32() * 16843009
+            let b = ~a ^ 77
+            assert largest(.App(a, b)) == std.num.max(a, b)
+            assert largest(.Var(a)) == a && largest(.Unit) == 0
+            for n in [Node.App(a, b), Node.Pair { left: a, right: b }, Node.Unit] {
+                let r = Row { node: n, size: a, uses: i.to_u8() }
+                assert twice(r)
+                assert r.used().uses == (if i == 255 { 255 } else { i.to_u8() + 1 })
+            }
+            assert Table { top: a }.room(b) == (if a >= b { .None } else { .Some(b - a) })
+            assert ordered(a, b) == ordered(b, a)
+        }",
+        0,
+    );
+
+    // Return the other part of an application.
+    let file = package.join("shapes.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    assert!(source.contains(".App(a, b) if a > b => a,"));
+    fs::write(&file, source.replace(".App(a, b) if a > b => a,", ".App(a, b) if a > b => b,")).unwrap();
+    let report = build(&package, &tmp.path().join("bad"), &["shapes.largest"], 1);
+    let claims = &report["definitions"]["shapes.largest"]["claims"];
+    assert_eq!((claims[0]["verdict"].as_str(), claims[1]["verdict"].as_str()), (Some("proved"), Some("refuted")));
+    let witness = &claims[1]["counterexample"];
+    assert_eq!(witness["n"], ".App");
+    assert_eq!(witness.as_object().unwrap().len(), 3, "only the fields of the variant: {witness}");
+    let [a, b] = ["n.App.0", "n.App.1"].map(|k| witness[k].as_str().unwrap().to_owned());
+    let detail = vm(&format!("assert largest(.App({a}, {b})) == 0"), 1);
+    assert!(detail.to_lowercase().contains("ensures"), "{detail}");
+}

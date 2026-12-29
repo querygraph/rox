@@ -2,6 +2,7 @@
 //! the existing Box connector's reports of Blood's individual checks.
 mod blood;
 mod circuit;
+mod expr;
 mod lox;
 mod model;
 mod package;
@@ -98,6 +99,8 @@ enum Action {
     Verdicts,
     /// Like check, keeping the complete evidence in a new directory.
     Build,
+    /// Say which functions of the package Box can read, and what stops it at the others. No kernel runs.
+    Coverage,
     /// Recreate the evidence independently and compare each file.
     Verify,
 }
@@ -113,7 +116,7 @@ struct Options {
     /// Existing evidence directory, only for verify.
     evidence: Option<PathBuf>,
     /// Fully qualified function name, repeat to check several.
-    #[arg(long, required = true, value_name = "NAME")]
+    #[arg(long, value_name = "NAME")]
     only: Vec<String>,
     /// Check equality with a companion AnTT specification.
     #[arg(long, value_name = "FILE")]
@@ -148,6 +151,7 @@ fn compare(expected: &Path, current: &Path) -> Result<()> {
 }
 
 fn execute(o: Options) -> Result<i32> {
+    ensure!(!o.only.is_empty() || o.action == Action::Coverage, "select one or more functions with --only");
     ensure!(o.action != Action::Build || o.out.is_some(), "build requires --out DIR");
     ensure!((o.action == Action::Verify) == o.evidence.is_some(), "verify takes a package and an evidence directory");
     ensure!(o.action != Action::Model || !o.json, "model emits AnTT text");
@@ -165,6 +169,13 @@ fn execute(o: Options) -> Result<i32> {
         c.foreign = Some(lox::Foreign::load(source, symbol, o.timeout)?);
     }
     let package = package::checked(&o.package, &o.only, o.timeout)?;
+    if o.action == Action::Coverage {
+        ensure!(o.out.is_none() && o.spec.is_none(), "coverage takes no --out or --spec");
+        let text = report::coverage(&package, o.json)?;
+        package.unchanged()?;
+        print!("{text}");
+        return Ok(0);
+    }
     let (status, text) = if o.action == Action::Model {
         (0, report::models(&package, staging.path(), companion.as_ref())?)
     } else {

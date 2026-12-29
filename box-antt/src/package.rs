@@ -109,7 +109,7 @@ fn follow(d: &Definition, known: &mut Known, used: &mut BTreeMap<String, Used>, 
             Ok(f) => break f,
             Err(e) => {
                 let Some(Needs(name)) = e.downcast_ref::<Needs>() else { return Ok(Err(format!("{e:#}"))) };
-                ensure!(known.len() < 256, "{} refers to too many definitions", d.name);
+                ensure!(known.len() < 1 << 14, "too many definitions");
                 let found = fetch(name)?;
                 if let Ok(found) = &found {
                     used.insert(name.clone(), found.clone());
@@ -142,6 +142,7 @@ fn is_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Read the selected functions, or every function of the package if none is selected.
 pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
     let root = dir.canonicalize()?;
     let files = sources(&root)?;
@@ -186,7 +187,16 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
         let key = if name.contains('.') { name.clone() } else { format!("{unit}.{name}") };
         ensure!(wanted.insert(key), "duplicate selection {name}");
     }
-    ensure!(!wanted.is_empty(), "select one or more definitions with --only");
+    if names.is_empty() {
+        let listed = query_any(&["map", ".", "--kind=fn", "--names", "--all"])?;
+        for f in listed.as_array().context("unexpected answer to blood map")? {
+            let (Some(name), Some(file)) = (f["name"].as_str(), f["file"].as_str()) else { bail!("unexpected answer to blood map") };
+            if files.contains_key(file) {
+                wanted.insert(name.to_owned());
+            }
+        }
+    }
+    ensure!(!wanted.is_empty(), "the package has no functions");
     let mut items = BTreeMap::new();
     let selections = wanted.iter().map(String::as_str).collect::<Vec<_>>();
     for chunk in selections.chunks(64) {
@@ -208,7 +218,7 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
             }
         }
     }
-    ensure!(items.len() == names.len(), "missing definition");
+    ensure!(items.len() == wanted.len(), "missing definition");
     let mut known = Known::new();
     let mut used = BTreeMap::new();
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();

@@ -16,6 +16,7 @@ struct Input {
     bit: u8, // Interleave operands. Comparisons usually want the high end first.
     arg: u8,
     width: u8,
+    tag: bool, // Which variant an enum has comes before any of its data.
 }
 
 impl Input {
@@ -45,7 +46,15 @@ impl Circuit {
     }
 
     pub fn input(&mut self, arg: u8, width: u8) -> Vec<Id> {
-        (0..width).map(|bit| self.add(Gate::Input(Input { arg, width, bit }))).collect()
+        self.bits(arg, width, false)
+    }
+
+    pub fn tag(&mut self, arg: u8, width: u8) -> Vec<Id> {
+        self.bits(arg, width, true)
+    }
+
+    fn bits(&mut self, arg: u8, width: u8, tag: bool) -> Vec<Id> {
+        (0..width).map(|bit| self.add(Gate::Input(Input { arg, width, bit, tag }))).collect()
     }
 
     pub fn sel(&mut self, b: Id, l: Id, h: Id) -> Id {
@@ -227,7 +236,7 @@ impl Diagram {
         if let Some((id, i)) = self.steps.get(&args) {
             return Ok((*id, format!("s{i}")));
         }
-        let x = args.into_iter().filter_map(|a| self.top(a)).min_by_key(|x| (rats_layout::order(x.bit, self.high), x.arg)).unwrap();
+        let x = args.into_iter().filter_map(|a| self.top(a)).min_by_key(|x| (!x.tag, rats_layout::order(x.bit, self.high), x.arg)).unwrap();
         let expanded = args.map(|i| self.expand(i, x));
         let (a, p) = self.reduce(std::array::from_fn(|i| expanded[i].0[0]))?;
         let (b, q) = self.reduce(std::array::from_fn(|i| expanded[i].0[1]))?;

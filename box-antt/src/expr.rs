@@ -1,0 +1,418 @@
+//! Typed expressions of the Blood subset. A struct, a tuple and an enum are
+//! trees of words. An enum is its tag beside the fields of every variant.
+use anyhow::{Context, Result, bail, ensure};
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+pub enum Ty {
+    /// 1 is bool. Zero is an integer without a type during parsing.
+    Word(u8),
+    Tuple(Vec<Ty>),
+    Struct(Rc<Struct>),
+    Enum(Rc<Enum>),
+    /// `.Name(..)` before the enum is known.
+    Variant,
+    /// Box has no model of it. It can be handed on, never looked at.
+    Opaque(String),
+}
+
+#[derive(Debug)]
+pub struct Field {
+    pub name: String,
+    pub ty: Ty,
+    pub default: Option<Expr>,
+}
+
+#[derive(Debug)]
+pub struct Struct {
+    pub name: String,
+    pub fields: Vec<Field>,
+    /// Whether `==` compares field by field. A written impl can do anything.
+    pub eq: bool,
+}
+
+#[derive(Debug)]
+pub struct Enum {
+    pub name: String,
+    pub variants: Vec<(String, Vec<Field>)>,
+    pub eq: bool,
+}
+
+pub const BOOL: Ty = Ty::Word(1);
+pub const TAG: Ty = Ty::Word(8);
+
+impl PartialEq for Ty {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Ty::Word(a), Ty::Word(b)) => a == b,
+            (Ty::Tuple(a), Ty::Tuple(b)) => a == b,
+            (Ty::Struct(a), Ty::Struct(b)) => a.name == b.name,
+            (Ty::Enum(a), Ty::Enum(b)) => a.name == b.name,
+            (Ty::Opaque(a), Ty::Opaque(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Display for Ty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ty::Word(0) => write!(f, "an integer without a type"),
+            Ty::Word(1) => write!(f, "bool"),
+            Ty::Word(w) => write!(f, "u{w}"),
+            Ty::Tuple(ts) => write!(f, "({})", ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ")),
+            Ty::Struct(s) => write!(f, "{}", s.name),
+            Ty::Enum(e) => write!(f, "{}", e.name),
+            Ty::Variant => write!(f, "a variant without a type"),
+            Ty::Opaque(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+impl Ty {
+    pub fn open(&self) -> bool {
+        match self {
+            Ty::Word(0) | Ty::Variant => true,
+            Ty::Tuple(ts) => ts.iter().any(Ty::open),
+            _ => false,
+        }
+    }
+
+    /// The types of the parts, in the order of the tree. A word has none.
+    pub fn parts(&self) -> Vec<Ty> {
+        let of = |fields: &[Field]| fields.iter().map(|f| f.ty.clone()).collect::<Vec<_>>();
+        match self {
+            Ty::Tuple(ts) => ts.clone(),
+            Ty::Struct(s) => of(&s.fields),
+            Ty::Enum(e) => std::iter::once(TAG).chain(e.variants.iter().map(|(_, fields)| Ty::Tuple(of(fields)))).collect(),
+            _ => vec![],
+        }
+    }
+
+    pub fn modelled(&self) -> bool {
+        !matches!(self, Ty::Opaque(_)) && self.parts().iter().all(Ty::modelled)
+    }
+
+    fn comparable(&self) -> bool {
+        let own = match self {
+            Ty::Struct(s) => s.eq,
+            Ty::Enum(e) => e.eq,
+            Ty::Opaque(_) => false,
+            _ => true,
+        };
+        own && self.parts().iter().all(Ty::comparable)
+    }
+
+    fn zero(&self) -> Expr {
+        let kind = if let Ty::Word(_) = self { Kind::Lit(0) } else { Kind::Tuple(self.parts().iter().map(Ty::zero).collect()) };
+        Expr { ty: self.clone(), kind }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub ty: Ty,
+    pub kind: Kind,
+}
+
+#[derive(Clone, Debug)]
+pub enum Kind {
+    Var(usize),
+    Lit(u64),
+    Unary(String, Box<Expr>),
+    Binary(String, Box<Expr>, Box<Expr>),
+    If(Box<Expr>, Box<Expr>, Box<Expr>),
+    Let(Box<Expr>, Box<Expr>),
+    /// Trap unless the first holds. The value is the second.
+    Assert(Box<Expr>, Box<Expr>),
+    /// Every part of a tuple, struct or enum.
+    Tuple(Vec<Expr>),
+    /// One part. The others still count for traps.
+    Field(Box<Expr>, usize),
+    /// A variant before its enum is known, with its fields as written.
+    Open(String, Vec<(Option<String>, Expr)>),
+}
+
+// Blood's order, loosest first. Zero is no binary operator, and `is` has 3.
+pub fn prec(op: &str) -> u8 {
+    match op {
+        "||" => 1,
+        "&&" => 2,
+        "==" | "!=" => 4,
+        "<" | ">" | "<=" | ">=" => 5,
+        "|" => 6,
+        "^" => 7,
+        "&" => 8,
+        "<<" | ">>" => 9,
+        "+" | "-" => 10,
+        "*" | "/" | "%" => 11,
+        _ => 0,
+    }
+}
+pub const IS: u8 = 3;
+pub const PREFIX: u8 = 12;
+
+/// The given fields in the order of the declaration, with the defaults for the rest.
+fn arrange(of: &str, fields: &[Field], given: Vec<(Option<String>, Expr)>) -> Result<Vec<Expr>> {
+    let mut found: Vec<Option<Expr>> = fields.iter().map(|_| None).collect();
+    for (i, (name, value)) in given.into_iter().enumerate() {
+        let at = match name {
+            Some(name) => fields.iter().position(|f| f.name == name).with_context(|| format!("{of} has no field {name}"))?,
+            None => i,
+        };
+        let field = fields.get(at).with_context(|| format!("too many fields for {of}"))?;
+        ensure!(found[at].is_none(), "field {} of {of} is given twice", field.name);
+        found[at] = Some(value.resolve(&field.ty)?);
+    }
+    let whole = found.into_iter().zip(fields).map(|(value, f)| value.or_else(|| f.default.clone()).with_context(|| format!("{of} needs field {}", f.name)));
+    whole.collect()
+}
+
+impl Struct {
+    pub fn build(self: &Rc<Self>, given: Vec<(Option<String>, Expr)>) -> Result<Expr> {
+        Ok(Expr { ty: Ty::Struct(self.clone()), kind: Kind::Tuple(arrange(&self.name, &self.fields, given)?) })
+    }
+}
+
+impl Enum {
+    pub fn index(&self, name: &str) -> Result<usize> {
+        self.variants.iter().position(|(v, _)| v == name).with_context(|| format!("{} has no variant {name}", self.name))
+    }
+
+    pub fn build(self: &Rc<Self>, name: &str, given: Vec<(Option<String>, Expr)>) -> Result<Expr> {
+        let ty = Ty::Enum(self.clone());
+        let index = self.index(name)?;
+        let mut parts = ty.parts().iter().map(Ty::zero).collect::<Vec<_>>();
+        parts[0].kind = Kind::Lit(index as u64);
+        parts[index + 1].kind = Kind::Tuple(arrange(name, &self.variants[index].1, given)?);
+        Ok(Expr { ty, kind: Kind::Tuple(parts) })
+    }
+}
+
+impl Expr {
+    pub fn var(slot: usize, ty: Ty) -> Self {
+        Expr { ty, kind: Kind::Var(slot) }
+    }
+
+    pub fn number(n: u64) -> Self {
+        Expr { ty: Ty::Word(0), kind: Kind::Lit(n) }
+    }
+
+    pub fn truth(b: bool) -> Self {
+        Expr { ty: BOOL, kind: Kind::Lit(b.into()) }
+    }
+
+    pub fn bind(init: Self, body: Self) -> Self {
+        Expr { ty: body.ty.clone(), kind: Kind::Let(Box::new(init), Box::new(body)) }
+    }
+
+    pub fn assert(condition: Self, body: Self) -> Self {
+        Expr { ty: body.ty.clone(), kind: Kind::Assert(Box::new(condition), Box::new(body)) }
+    }
+
+    pub fn cast(self, w: u8) -> Self {
+        Expr { ty: Ty::Word(w), kind: Kind::Unary("cast".into(), Box::new(self)) }
+    }
+
+    pub fn tuple(items: Vec<Self>) -> Self {
+        Expr { ty: Ty::Tuple(items.iter().map(|e| e.ty.clone()).collect()), kind: Kind::Tuple(items) }
+    }
+
+    pub fn choose(c: Self, a: Self, b: Self) -> Result<Self> {
+        let ty = if a.ty.open() { b.ty.clone() } else { a.ty.clone() };
+        let (a, b) = if ty.open() {
+            ensure!(matches!((&a.ty, &b.ty), (Ty::Word(0), Ty::Word(0)) | (Ty::Variant, Ty::Variant)) || a.ty == b.ty, "the branches need a type");
+            (a, b)
+        } else {
+            (a.resolve(&ty)?, b.resolve(&ty)?)
+        };
+        Ok(Expr { ty, kind: Kind::If(Box::new(c), Box::new(a), Box::new(b)) })
+    }
+
+    /// The width of a word, zero if it is still open.
+    pub fn word(&self) -> Result<u8> {
+        if let Ty::Word(w) = self.ty { Ok(w) } else { bail!("expected a word, found {}", self.ty) }
+    }
+
+    /// Whether this only names a value that is there already.
+    pub fn place(&self) -> bool {
+        match &self.kind {
+            Kind::Var(_) => true,
+            Kind::Field(e, _) => e.place(),
+            _ => false,
+        }
+    }
+
+    pub fn part(self, index: usize) -> Result<Self> {
+        let ty = self.ty.parts().get(index).cloned().with_context(|| format!("{} has no part {index}", self.ty))?;
+        Ok(Expr { ty, kind: Kind::Field(Box::new(self), index) })
+    }
+
+    /// A field of a struct or a tuple.
+    pub fn field(self, name: &str) -> Result<Self> {
+        let index = match &self.ty {
+            Ty::Struct(s) => s.fields.iter().position(|f| f.name == name),
+            Ty::Tuple(_) => name.parse().ok(),
+            _ => None,
+        };
+        let index = index.with_context(|| format!("unsupported field {name} of {}", self.ty))?;
+        self.part(index)
+    }
+
+    /// This place with one part of a part replaced.
+    pub fn with(self, path: &[usize], value: Self) -> Result<Self> {
+        let Some((&first, rest)) = path.split_first() else { return value.resolve(&self.ty) };
+        let ty = self.ty.clone();
+        let mut value = Some(value);
+        let parts = (0..ty.parts().len()).map(|i| {
+            let part = self.clone().part(i)?;
+            if i == first { part.with(rest, value.take().context("a field assigned twice")?) } else { Ok(part) }
+        });
+        Ok(Expr { kind: Kind::Tuple(parts.collect::<Result<_>>()?), ty })
+    }
+
+    pub fn resolve(self, want: &Ty) -> Result<Self> {
+        if !self.ty.open() {
+            ensure!(self.ty == *want, "inconsistent types, expected {want}, got {}", self.ty);
+            return Ok(self);
+        }
+        ensure!(!want.open(), "ambiguous type, add an annotation");
+        let sub = |e: Box<Expr>| e.resolve(want).map(Box::new);
+        let kind = match (self.kind, want) {
+            (Kind::If(c, a, b), _) => Kind::If(c, sub(a)?, sub(b)?),
+            (Kind::Let(v, b), _) => Kind::Let(v, sub(b)?),
+            (Kind::Assert(c, b), _) => Kind::Assert(c, sub(b)?),
+            (Kind::Lit(x), Ty::Word(w)) if *w > 1 => {
+                ensure!(x <= u64::MAX >> (64 - w), "literal is outside u{w}");
+                Kind::Lit(x)
+            }
+            (Kind::Binary(op, a, b), Ty::Word(w)) if *w > 1 => {
+                // Only a shift can have a count with a type of its own.
+                let b = if b.ty.open() { sub(b)? } else { b };
+                ensure!(b.word()? <= *w, "unsupported shift count type");
+                Kind::Binary(op, sub(a)?, b)
+            }
+            (Kind::Tuple(items), Ty::Tuple(ts)) if items.len() == ts.len() => {
+                Kind::Tuple(items.into_iter().zip(ts).map(|(e, t)| e.resolve(t)).collect::<Result<_>>()?)
+            }
+            (Kind::Open(name, given), Ty::Enum(e)) => return e.build(&name, given),
+            _ => bail!("expected {want}, found {}", self.ty),
+        };
+        Ok(Expr { ty: want.clone(), kind })
+    }
+
+    pub fn binary(self, op: &str, rhs: Self) -> Result<Self> {
+        let make = |w, op: &str, a, b| Expr { ty: Ty::Word(w), kind: Kind::Binary(op.into(), Box::new(a), Box::new(b)) };
+        let words = matches!((&self.ty, &rhs.ty), (Ty::Word(_), Ty::Word(_)));
+        if matches!(op, "==" | "!=") && !words {
+            let ty = if self.ty.open() { rhs.ty.clone() } else { self.ty.clone() };
+            ensure!(!ty.open() && ty.comparable(), "{ty} has no {op} that Box can read");
+            return Ok(make(1, op, self.resolve(&ty)?, rhs.resolve(&ty)?));
+        }
+        let (left, right) = (self.word()?, rhs.word()?);
+        if matches!(op, "<<" | ">>") {
+            // Blood can widen a smaller unsigned count. Never infer the
+            // shifted word's width from the count or truncate a count.
+            ensure!(left != 1 && right != 1, "a shift needs a word and a count");
+            if left == 0 {
+                return Ok(make(0, op, self, rhs));
+            }
+            let rhs = if right == 0 { rhs.resolve(&self.ty)? } else { rhs };
+            ensure!(rhs.word()? <= left, "unsupported shift count type");
+            return Ok(make(left, op, self, rhs));
+        }
+        let w = left.max(right);
+        if matches!(op, "&&" | "||") {
+            ensure!(w == 1, "logical operands must be Boolean");
+        } else if !matches!(op, "==" | "!=") {
+            ensure!(w != 1, "{op} requires an unsigned word");
+        }
+        let ty = Ty::Word(w);
+        if matches!(prec(op), 4 | 5) {
+            // A comparison fills the narrower word with zeros.
+            let wide = |e: Self, own: u8| if own > 1 && own < w { e.cast(w) } else { e };
+            return Ok(make(1, op, wide(self, left).resolve(&ty)?, wide(rhs, right).resolve(&ty)?));
+        }
+        if matches!(op, "/" | "%") {
+            // Neither can trap for a power of two. Other divisors have no model yet.
+            let Kind::Lit(n) = rhs.kind else { bail!("{op} needs a power of two as its divisor") };
+            ensure!(n.is_power_of_two(), "{op} needs a power of two as its divisor");
+            if w > 1 {
+                // The divisor itself has to fit the word.
+                Self::number(n).resolve(&ty)?;
+                ensure!(right == 0 || right == w, "inconsistent widths at {op}");
+            }
+            let a = if w == 0 { self } else { self.resolve(&ty)? };
+            return if op == "/" { a.binary(">>", Self::number(n.trailing_zeros().into())) } else { a.binary("&", Self::number(n - 1)) };
+        }
+        if w == 0 {
+            return Ok(make(0, op, self, rhs));
+        }
+        let (a, b) = (self.resolve(&ty)?, rhs.resolve(&ty)?);
+        Ok(make(w, op, a, b))
+    }
+}
+
+/// The value of an expression, or nothing if it traps. Box evaluates constants with it.
+pub fn run(e: &Expr, env: &mut Vec<u64>) -> Option<u64> {
+    let Ty::Word(width @ 1..) = e.ty else { return None };
+    let mask = u64::MAX >> (64 - width);
+    Some(match &e.kind {
+        Kind::Lit(x) => *x,
+        Kind::Var(i) => env[*i],
+        Kind::Unary(op, x) => {
+            let x = run(x, env)?;
+            (if op == "cast" { x } else { !x }) & mask
+        }
+        Kind::If(c, a, b) => {
+            if run(c, env)? == 1 {
+                run(a, env)?
+            } else {
+                run(b, env)?
+            }
+        }
+        Kind::Let(init, body) => {
+            let init = run(init, env)?;
+            env.push(init);
+            let value = run(body, env);
+            env.pop();
+            value?
+        }
+        Kind::Assert(c, body) => {
+            if run(c, env)? == 0 {
+                return None;
+            }
+            run(body, env)?
+        }
+        Kind::Binary(op, a, b) => {
+            let x = run(a, env)?;
+            if op == "&&" && x == 0 || op == "||" && x == 1 {
+                return Some(x);
+            }
+            let y = run(b, env)?;
+            let fits = |v: u128| (v <= u128::from(mask)).then_some(v as u64);
+            match op.as_str() {
+                "+" => fits(u128::from(x) + u128::from(y))?,
+                "*" => fits(u128::from(x) * u128::from(y))?,
+                "-" => x.checked_sub(y)?,
+                "wrapping_add" => x.wrapping_add(y) & mask,
+                "wrapping_sub" => x.wrapping_sub(y) & mask,
+                "wrapping_mul" => x.wrapping_mul(y) & mask,
+                "<<" if y < u64::from(width) => (x << y) & mask,
+                ">>" if y < u64::from(width) => x >> y,
+                "<<" | ">>" => return None,
+                "&" | "&&" => x & y,
+                "|" | "||" => x | y,
+                "^" => x ^ y,
+                "==" => u64::from(x == y),
+                "!=" => u64::from(x != y),
+                "<" => u64::from(x < y),
+                "<=" => u64::from(x <= y),
+                ">" => u64::from(x > y),
+                ">=" => u64::from(x >= y),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
+}
