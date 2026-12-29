@@ -87,6 +87,42 @@ test('delayed workspace creation events must agree with the inputs checked by Ro
   assert.equal(await inputs.created(manifest), false)
 })
 
+test('a delayed folder tree matches the saved files beneath an unsaved precondition', async t => {
+  const root = await fresh()
+  t.after(() => fs.rm(root, {recursive: true, force: true}))
+  const dir = path.join(root, 'words')
+  const source = path.join(dir, 'words.blood')
+  const manifest = path.join(root, 'rox.toml')
+  const pkg = path.join(dir, 'package.blood')
+  await fs.mkdir(dir)
+  await fs.writeFile(manifest, 'manifest')
+  await fs.writeFile(pkg, 'package')
+  await fs.writeFile(source, 'ensures { r => r > n }')
+  const dirty = 'requires n < 100\nensures { r => r > n }'
+  const overlay = (file: string) => file === source ? dirty : undefined
+  const sources = {'rox.toml': hash('manifest'), 'words/package.blood': hash('package'), 'words/words.blood': hash(dirty)}
+  const input = new ProjectInputs(root)
+  const paths = ['rox.toml', 'words/words.blood']
+  await input.remember(paths)
+  const batch = [root, manifest, dir, pkg, source]
+  for (const file of batch) assert(await input.created(file))
+  const files = await input.verify(sources, overlay, new Set(paths))
+  assert.equal(files.get(paths[1])?.toString(), dirty)
+  for (const file of batch) assert(await input.created(file))
+  const replaced = new ProjectInputs(root)
+  await replaced.remember(paths)
+  await replaced.created(source)
+  await fs.rename(source, source + '.old')
+  await fs.copyFile(source + '.old', source)
+  assert.equal(await input.created(source), false)
+  assert.equal(await input.created(dir), false)
+  await assert.rejects(replaced.verify(sources, overlay), /words\/words.blood/)
+  const other = path.join(root, 'other')
+  await fs.mkdir(other)
+  assert.equal(await input.created(other), false)
+  assert.equal(await input.created(root), false)
+})
+
 test('a new input or a link invalidates the pending project report', async t => {
   const root = await fresh()
   t.after(() => fs.rm(root, {recursive: true, force: true}))

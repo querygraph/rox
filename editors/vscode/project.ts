@@ -178,39 +178,48 @@ export class ProjectSession {
 export class ProjectInputs {
   private additions = new Set<string>()
   private checked?: Record<string, string>
-  private existing = new Map<string, string>()
+  private existing = new Map<string, {id: string, directory: boolean}>()
+  private overlays = new Set<string>()
   private readonly root: string
   constructor(root: string) { this.root = root }
 
-  // Rat reports only the selected inputs. A delayed create event can
-  // also name a file from the *other* declarations. Record its identity
-  // before launching Rox. Never accept an extra file just by name.
+  // Opening a folder can emit a delayed batch for the root, directories
+  // and files together. Remember only known paths before launching Rox.
+  // The saved file under a dirty buffer may differ from the checked text.
   async remember(paths: Iterable<string>) {
-    for (const name of paths) {
+    const folders = new Set([''])
+    for (const name of new Set(paths)) {
       if (!validSource(name) || relative(this.root, path.resolve(this.root, name)) !== name) continue
+      for (let i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i + 1)) folders.add(name.slice(0, i))
       const id = await this.identity(name)
-      if (id) this.existing.set(name, id)
+      if (id) this.existing.set(name, {id, directory: false})
+    }
+    for (const name of folders) {
+      const id = await this.identity(name, true)
+      if (id) this.existing.set(name, {id, directory: true})
     }
   }
 
   private async unchanged(name: string) {
-    return this.existing.has(name) && this.existing.get(name) === await this.identity(name)
+    const old = this.existing.get(name)
+    return !!old && old.id === await this.identity(name, old.directory)
   }
 
   async created(file: string) {
-    const name = relative(this.root, file)
-    if (!name || !validSource(name)) return false
+    const name = file === this.root ? '' : relative(this.root, file)
+    if (name === undefined || (name !== '' && !validSource(name))) return false
     if (!this.checked) {
       this.additions.add(name)
       return true
     }
-    if (!Object.hasOwn(this.checked, name)) return this.unchanged(name)
+    if (!Object.hasOwn(this.checked, name) || this.overlays.has(name)) return this.unchanged(name)
+    if (this.existing.has(name) && !await this.unchanged(name)) return false
     try {
       return !!await this.identity(name) && hash(await fs.readFile(file)) === this.checked[name]
     } catch { return false }
   }
 
-  private async identity(name: string) {
+  private async identity(name: string, directory = false) {
     try {
       let dir = this.root
       const parts = []
@@ -220,8 +229,9 @@ export class ProjectInputs {
         if (!info.isDirectory()) return
         parts.push(info.dev, info.ino)
       }
-      const info = await fs.lstat(path.join(this.root, name), {bigint: true})
-      if (info.isFile()) return [...parts, info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size].join('/')
+      const info = await fs.lstat(name ? path.join(this.root, name) : this.root, {bigint: true})
+      if (directory ? info.isDirectory() : info.isFile())
+        return [...parts, info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size].join('/')
     } catch { return }
   }
 
@@ -230,13 +240,15 @@ export class ProjectInputs {
     this.checked = {}
     const files = new Map<string, Buffer>()
     for (const name of this.additions) {
-      if (Object.hasOwn(sources, name) ? !await this.identity(name) : !await this.unchanged(name))
-        throw Error(`The project changed. A new input appeared at ${name}. Run the project check again.`)
+      const known = this.existing.has(name) ? await this.unchanged(name) : Object.hasOwn(sources, name) && await this.identity(name)
+      if (!known) throw Error(`The project changed. A new input appeared at ${name || 'the project root'}. Run the project check again.`)
     }
     for (const [name, expected] of Object.entries(sources)) {
       const file = path.resolve(this.root, name)
       if (relative(this.root, file) !== name) throw Error('The report names a file outside the project.')
-      const data = unsaved(file) ?? await fs.readFile(file)
+      const buffer = unsaved(file)
+      if (buffer !== undefined) this.overlays.add(name)
+      const data = buffer ?? await fs.readFile(file)
       if (hash(data) !== expected)
         throw Error(`The source changed. Check ${name} and run the project check again.`)
       if (keep.has(name)) files.set(name, typeof data === 'string' ? Buffer.from(data) : data)
@@ -351,7 +363,15 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     // names against the new manifest and refuses an unknown or missing claim.
     const selected = selections.get(root)
     const selection = selected?.names
-    if (op !== 'list-claims' && selected) await inputs.remember(selected.files)
+    if (op !== 'list-claims') {
+      const known = new Set(selected?.files)
+      known.add('rox.toml')
+      for (const doc of v.workspace.textDocuments) {
+        const name = doc.uri.scheme === 'file' && relative(root, doc.fileName)
+        if (name) known.add(name)
+      }
+      await inputs.remember(known)
+    }
     if (job.aborted) return
     const opts = tools.options()
     const program = {...tool(opts, []), cwd: root}
