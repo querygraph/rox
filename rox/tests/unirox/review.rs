@@ -47,6 +47,18 @@ pub(super) fn exercise(project: &Path, good: &Value, invoke: &impl Fn(&[&str], &
         assert_eq!(changed["coverage"]["proved"], 4);
         assert_eq!(changed["review"]["claims"][3]["standing"], "changed");
     }
+    // Box carries the C++ input domain in given. The statement can read
+    // identically and still promise agreement on fewer inputs.
+    let restricted = invoke(&required, "cpp-domain", 1);
+    assert_eq!(restricted["run"]["exit"], 0);
+    assert_eq!(restricted["coverage"]["proved"], 4);
+    assert_eq!(restricted["review"]["approved"], 3);
+    assert_eq!(restricted["review"]["claims"][3]["standing"], "changed");
+    let mut expected = rules[3]["contract"].clone();
+    expected["given"].as_array_mut().unwrap().push(json!("C++: row < 100"));
+    assert_eq!(restricted["statements"][3]["contract"], expected);
+    assert_ne!(restricted["statements"][3]["digest"], rules[3]["digest"]);
+    assert_eq!(invoke(&required, "", 0)["review"], all["review"]);
     let unknown = invoke(&required, "unknown", 2);
     assert_eq!(unknown["review"]["claims"][1]["standing"], "unknown");
     assert!(unknown["statements"][1]["digest"].is_null());

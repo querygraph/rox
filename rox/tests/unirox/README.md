@@ -55,7 +55,9 @@ external modules and caller-supplied rules.
 ## Live joint test
 
 Use a clean checkout and a Rat with `claims check`, `claims prove` and
-`claims replay`. Set `RAT_ENGINES` to a local configuration file or use
+`claims replay`. [Rat `c800fa4`](https://github.com/querygraph/rat/commit/c800fa4485d97d84e82ac01a5b54cc9e26f4b1ab)
+has these commands on `main`. The published Rat 0.3.0 predates them.
+Set `RAT_ENGINES` to a local configuration file or use
 `~/.config/rat/engines.toml`. The following excerpt uses the Intel Mac
 setup. Supply the absolute paths on your machine.
 
@@ -115,6 +117,12 @@ matching Clang driver, resource headers and shared library. Set
 `LD_LIBRARY_PATH` there too if the shared library needs it. Keep the
 prepared Blood 0.0.25 launcher and its image digest together.
 
+For Lox `17b8c8d`, Clang also needs the C++ standard headers for its
+platform check. On a minimal host, put the matching include directories
+in `CPLUS_INCLUDE_PATH` under `[lox.env]`. If using `blood-project`, keep
+`box-blood` and the `.image` files of both programs beside it. Missing
+headers or a missing launcher can stop the run before any proof.
+
 Run the test binary on the Linux host with the project fixtures at the
 paths used during compilation. The host needs the local Docker images
 and access to its own Docker daemon. For a mixed-project run, add
@@ -124,8 +132,9 @@ test with simulated Rat records is independent.
 
 ### OxCaml on Linux x86-64
 
-For the [postage test](vox/postage/rate.ml) use Rox `53ce526`, Rat
+The first [postage test](vox/postage/rate.ml) used Rox `53ce526`, Rat
 `929d1dc` and [Vox `31b8f1a`](https://github.com/querygraph/vox/commit/31b8f1a550fbd24b13712b1f8274599735cb19b5).
+The same case passed with Rox `698e18d`, Rat `c800fa4` and the same Vox.
 In the Vox checkout, use OxCaml `5.4.0+ox` and run
 `dune build --root . --profile release -j 1 vox/command/vox.exe`.
 The development profile treats two unused parameters as errors.
@@ -152,6 +161,12 @@ edit charges 499 on an order of 5000. The test requires stale replay,
 then a counterexample attributed only to Vox. The repaired source must
 prove and replay with exit 0.
 
+For the same case on Intel macOS, build Vox with the same Dune command.
+In `[vox.env]`, put the OxCaml switch's `bin` directory first in `PATH`.
+In place of `RATTLE` and `ANTT_BIN`, set `VOX_ANTT_IMAGE` to the absolute
+path of Vox’s `vox-antt-linux-amd64.tar.gz` and start Docker. The Vox
+call targets `x86_64-macos` even though the kernels run on Linux.
+
 ### Headers on Intel macOS
 
 The preview.5 launcher handles a single translation unit. For a project
@@ -171,6 +186,65 @@ comes first, followed by the project root. FTLC gets the original
 paths, including the search directory. No project directory is mounted.
 Use native FTLC on Apple silicon and Linux.
 
+### Check the C++ types before trusting an overload
+
+The [packing example](../../../box-antt/examples/bridge/under.cpp) uses
+built-in types and calls no other function. Keep other C++ results
+on hold. The following small program shows why comparing widths,
+signedness and constant values alone can miss a change in meaning.
+
+```cpp
+#include <cstdint>
+constexpr unsigned choose(unsigned long)      { return 1u; }
+constexpr unsigned choose(unsigned long long) { return 2u; }
+constexpr unsigned choose(long)               { return 3u; }
+constexpr unsigned choose(long long)          { return 4u; }
+static_assert(choose(uint64_t{}) == 1u);
+static_assert(choose(int64_t{}) == 3u);
+static_assert(choose(UINT64_MAX) == 1u);
+static_assert(choose(INT64_MAX) == 3u);
+```
+
+Feed the source on stdin to each compiler with
+`-std=c++23 -O3 -fsyntax-only -x c++ -`. FTLC 0.4.24 and Debian
+Clang 19.1.7 on x86-64 Linux accepted all four assertions. Clang
+23.1.3 with the Intel Mac SDK selected 2, 4, 2 and 4. Lox `17b8c8d`
+can therefore translate a different call from the one FTLC compiled.
+For a replacement, require either matching calls or an explicit refusal.
+
+#### Results with Lox `17b8c8d` and PluPlu `72dc8cb`
+
+The Lox suite checks more C++ than the joint packing example. The
+following results are for the candidate on 29 December. Both hosts
+passed all 15 ordinary unit tests and both `make lox-interop` cases.
+
+| Setup | Admission groups | Live Lox bridge cases |
+| --- | --- | --- |
+| Linux x86-64, Clang 19.1.7, native FTLC | 9/9 | 6/11 |
+| Intel macOS, Clang 23.1.3, preview FTLC runner | 7/9 | 3/11 |
+| Same Intel Mac with full inputs sent to Linux FTLC | 9/9 | 7/11 |
+
+Both Intel runs required a local change to use the x86-64 FTLC value
+of `O_DIRECT` (16384) in the assertion and the Clang definition. The
+preview runner restricts includes and cannot link test programs.
+For the third row, a private test driver ran FTLC and its Linux
+executables in a guest and ran the Clang builds on macOS.
+
+With the full inputs, Clang on both hosts stopped at `__builtin_ftl_vop`
+in the reader and kernel cases. On the Mac two PluPlu builds reached
+the same error in `check.cpp`. On Linux they stopped earlier at the
+`size_t` declaration of `kara_scratch` in `bignum.cpp`. The Linux
+sanitizer build of the maximum test also failed to link `G`.
+
+For `FK::under`, the two hosts produced matching module hashes with
+Box `eb535e2` and Rat `c800fa4`. The SHA-256 of `Code.antt` still begins
+with `08b40541`. The hash of `Word.antt` changed from `3f7ddfea` to
+`86fe3b88`, so both runs proved the equality from scratch. The new
+binding records unsigned 32-bit inputs `row` and `sub`, an unsigned
+result, no instances and no domain restrictions. The two reports name
+different Clang builds. Compare the report bytes **within** each run
+as they pass from Lox through Rat to Box.
+
 ### Cases
 
 Use a Rat with the replay behavior in `929d1dc` or later. When a named
@@ -182,7 +256,7 @@ the unchanged claims.
 | Case | What it checks |
 | --- | --- |
 | `mixed_project` | Direct Rat check and replay, CLI replay, unchanged reuse, selection, stale Blood, specification, companion and C++ edits, the two-kernel witness, work, comparison, repair and a withheld artifact |
-| `translation::packing_models` | Read both emitted packing expressions. Try all 64 one-bit inputs and inject the same bad shift into both models in memory. This tests the named operations under their intended meanings. It cannot certify a translator. |
+| `translation::packing_models` | Compare Lox's report and modules with Rat's digests and Box's copies. Check the packing inputs, signedness, instances and domain where reported. Read both expressions, try 64 one-bit inputs and inject the same bad shift into both models in memory. This cannot certify a translator. |
 | `header_only` | A change to a quoted local header invalidates replay even with identical C++ source |
 | `nearer_header` | A new header shadows a project include even when the two files contain the same bytes |
 | `rust` | The safety and panic answers, the open division at zero and repair |

@@ -132,6 +132,7 @@ fn stand_in(args: &[String]) -> u8 {
         "spurious-return" => rows[3]["witness"]["returned"] = json!({"result":"10"}),
         "weaker" => rows[3]["statement"] = json!("result fits in 64 bits"),
         "assumption" => rows[3]["given"] = json!(["a = 0"]),
+        "cpp-domain" => rows[3]["given"].as_array_mut().unwrap().push(json!("C++: row < 100")),
         "target" => evidence["calls"][0]["target"] = json!("aarch64-macos"),
         "compiler" => evidence["tools"][4]["sha256"] = json!("a".repeat(64)),
         "reordered" => evidence["tools"].as_array_mut().unwrap().reverse(),
@@ -333,7 +334,7 @@ fn main() {
     assert_eq!(diff.lost, 1);
     assert_eq!(diff.changes[0].claim.as_deref(), Some("pair_is_under"));
     assert_eq!(diff.changes[0].new, Some(grotto_verdicts::Verdict::Refuted));
-    for case in ["assumption", "weaker"] {
+    for case in ["assumption", "weaker", "cpp-domain"] {
         let changed = invoke(&check, case, 0);
         let diff = rox::compare::compare(&good.to_string(), &changed.to_string()).unwrap();
         assert!(!diff.passed && diff.review.unwrap().len() == 1);

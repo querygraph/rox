@@ -55,6 +55,12 @@ checks. The separate Blood review and Vox coexistence tests passed.
 The direct Box bridge test passed in a fresh profile after the
 restart on 29 December. Build 9 kept standalone C++ verification
 on hold and limited the bridge to the reviewed `FK::under` example.
+The [postage project](../../rox/tests/unirox/vox) also passed in a fresh
+profile with external Rat `c800fa4` and Vox `31b8f1a`. Changing `< 5000`
+to `< 5001` without saving invalidated replay. VS Code and CLI replay
+agreed on the model counterexample, a fee of 499 at 5000. The repaired
+proof replayed when the project reopened.
+
 The installation tests do not publish an extension or install it into
 the developer's normal profile.
 

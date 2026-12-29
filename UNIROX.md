@@ -18,6 +18,13 @@ values. The return theorem belongs to the Blood function. Set other
 C++ results aside until Lox and Box are qualified together and the
 proof is rerun. Earlier preview builds do not enforce this limit.
 
+Candidate Lox `17b8c8d` is still outside that scope. For example,
+`uint64_t` names `unsigned long long` in the Intel Mac SDK and
+`unsigned long` in FTLC for Linux x86-64. Both use 64 bits, but
+`choose(uint64_t{})` can select different overloads. The same
+difference affects `int64_t` and both 64-bit maximum constants.
+The packing example uses built-in types and calls no other function.
+
 ## Today
 
 | Engine | Program input | How a claim reaches the checker |
@@ -130,11 +137,13 @@ checked witness leaves the equality `open`.
 ## Project commands on the integration branch
 
 Use `rox list-claims` to inspect a manifest without a prover. The other
-commands need a Rat build with `rat claims`. Both clients have passed
-tests with Rat’s sample records. The live CLI has checked the mixed,
-Rust and OxCaml projects. On Intel macOS the installed editor and CLI
-agreed on the mixed project before and after an unsaved C++ edit. The
-review of the restored equality survived reopening and replay. The
+commands need a Rat build with `rat claims`, available on
+[Rat main at `c800fa4`](https://github.com/querygraph/rat/commit/c800fa4485d97d84e82ac01a5b54cc9e26f4b1ab).
+Both clients have passed tests with Rat’s sample records. The live
+CLI has checked the mixed, Rust and OxCaml projects. On Intel macOS
+the installed editor and CLI agreed on the mixed project before and
+after an unsaved C++ edit. The review of the restored equality
+survived reopening and replay. The
 [roadmap](#unirox-roadmap) records the tested revisions for each run.
 
 ```sh
@@ -684,6 +693,15 @@ establish that the tools produced it. Keep the same cases for both.
   memory made replay stale (exit 2). Check and replay returned exit 1
   with a fee of 499 at 5000, witnessed by Vox alone. Comparison, work,
   a fresh proof of the repair and replay passed in 112.79 seconds overall.
+- [x] Repeat the postage case with Rat `c800fa4` from `main` and Vox
+  `31b8f1a`. The first check took 16.7 seconds on Linux x86-64 and
+  17.2 seconds on Intel macOS. The full case passed in 96.96 and
+  98.99 seconds respectively, including the unsaved edit and repair.
+  These times cover one claim.
+- [x] Verify the same Vox and Rat in a clean Intel Mac profile with
+  [`0.3.0-unirox.9`](editors/continuous/README.md#unirox-project-commands).
+  The editor refused stale replay, showed the incorrect fee at 5000
+  and agreed with CLI replay. The repaired proof replayed on reopening.
 - [x] Clarify the equality's return theorem. It covers the Blood
   call. Both kernels check agreement with the translated C++ model.
   Lox `9555ea1` can miss thread-local state, pragmas and function
@@ -700,15 +718,45 @@ establish that the tools produced it. Keep the same cases for both.
   Intel Mac. An edit and a nearer header both invalidated replay.
   Restoring the original files restored replay. The tests took
   123 and 60 seconds.
-- [ ] Test Lox `17b8c8d` with Box `eb535e2` on Intel macOS and Linux
-  x86-64. Check the Intel FTLC platform constants, the Lox suites
-  and the reasons for refusals on each host. Keep `9555ea1` and
-  `47a0d58` as the joint pins until qualification is complete.
-- [ ] Check the model handoff, signedness, instances, declared domain and
-  `C++: …` assumptions in `given`. Make domain changes require
-  review. Reject malformed or omitted assumptions. Require a fresh
-  proof with the new `Word.antt`, then rerun header search order,
-  the failing shift, repair and replay before widening coverage.
+- [x] Withhold Lox `17b8c8d`. On Intel macOS, Clang 23.1.3 and FTLC
+  0.4.24 for Linux [selected different overloads](rox/tests/unirox/README.md#check-the-c-types-before-trusting-an-overload)
+  for `int64_t`, `uint64_t`, `INT64_MAX` and `UINT64_MAX`. Debian Clang 19.1.7
+  agreed with FTLC on all 12 tested typedefs and nine macros.
+  `FK::under` calls no overloads. Keep Lox `9555ea1` and Box
+  `47a0d58` for that example alone.
+- [x] Compare the nine Lox admission tests at `17b8c8d`. All passed
+  on Linux x86-64. On the Intel Mac the platform check first failed
+  on `O_DIRECT`. With the x86-64 value, the preview runner passed
+  seven groups and blocked system headers in two. All nine passed
+  when FTLC received the same inputs directly in a Linux guest.
+  Both Rox interoperability cases passed on each platform.
+  The broader [Lox bridge suite](rox/tests/unirox/README.md#results-with-lox-17b8c8d-and-pluplu-72dc8cb)
+  passed 6 of 11 on Linux and 7 of 11 in the Intel diagnostic run.
+  Clang on both hosts rejected an FTLC vector operation.
+- [x] Test the effect of adding `C++: row < 100` to `given` in a
+  [controlled client case](rox/tests/unirox/review.rs). All four
+  claims still read as proved. Only the equality lost its approval.
+  Comparison flagged it and `--require-reviewed` returned 1.
+  Restoring the original assumptions restored approval.
+- [x] Run both header cases, the mixed project and the packing test
+  with Lox `17b8c8d`, Box `eb535e2` and Rat `c800fa4`. All four
+  passed in 604.15 seconds on Linux x86-64 and 789.99 seconds on
+  Intel macOS with the local `O_DIRECT` change. The fresh four-claim
+  checks took 49.2 and 63.3 seconds respectively. The failing shift,
+  repair and replay behaved the same on both hosts.
+- [x] Compare [the files passed to Box](rox/tests/unirox/translation.rs)
+  on both shifts. Rat’s digests and Box’s copies matched the original
+  Lox report, `Code.antt` and `Word.antt` in each run. Both hosts
+  proved the equality with the new `Word.antt`, unsigned inputs and
+  result, no instances and an empty domain. The extended test ran
+  separately on Linux in 50.78 seconds. It also passed on Intel
+  with the original pair, whose report omits these fields.
+- [ ] Test the successor to `17b8c8d` with the same compilers.
+  Check the exact types used for overload resolution, the Intel
+  FTLC value of `O_DIRECT`, and the results of compiled helpers.
+- [ ] Before widening coverage, check a nonempty C++ domain through
+  Lox, Rat and Box. Match each assumption against `C++: …` in
+  `given`. Reject malformed or omitted assumptions.
 - [x] Run the header cases on native Linux x86-64 with Rat `929d1dc`,
   Rox `53ce526`, Lox `9555ea1`, FTLC 0.4.24 and Box `47a0d58`. An
   edited header and a nearer copy both gave exit 2 on replay. Both
