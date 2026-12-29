@@ -47,6 +47,12 @@ async function checkCpp() {
   const body = doc.getText()
   const check = () => verify(editor, 'lox', 'limit')
   const good = await check()
+  if (process.env.ROX_TEST_CPP_HOLD === '1') {
+    assert.equal(good?.verdict, 'unknown')
+    assert.match(good.message, /pending the replacement Lox/)
+    assert.equal(good.digest, undefined)
+    return
+  }
   assert.deepEqual([good?.verdict, good?.rule], ['proved', 'new'], JSON.stringify(good))
   assert.equal(await runCommand('lox.approveRule'), good.digest)
   assert.equal((await check()).rule, 'approved')

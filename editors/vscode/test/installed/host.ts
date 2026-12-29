@@ -322,6 +322,16 @@ async function projectClaims(folder: string, extension: string) {
     await execute('workbench.action.files.revert')
     await until(async () => !cpp.isDirty && marks().length === 0, 'the old diagnostic survived a repair')
     assert.equal(cpp.getText(), text)
+    if (process.env.ROX_TEST_RAT) {
+      // The double returns a positive answer bound to these edited bytes.
+      // The same name alone cannot put this source in the reviewed set.
+      const different = new vscode.WorkspaceEdit()
+      different.insert(cpp.uri, cpp.positionAt(text.length), '// outside the reviewed example\n')
+      assert(await vscode.workspace.applyEdit(different))
+      assert.equal(await execute('rox.checkProject'), undefined, 'unsupported C++ input received a proof')
+      await execute('workbench.action.files.revert')
+      await until(async () => !cpp.isDirty && cpp.getText() === text, 'could not restore the reviewed source')
+    }
     assert.deepEqual(await execute('rox.selectClaims', original.run.selection), original.run.selection)
     assert.deepEqual((await expect('prove', 0)).verdicts, original.verdicts)
     assert.deepEqual((await expect('replay', 0)).verdicts, original.verdicts)

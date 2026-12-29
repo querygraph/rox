@@ -62,9 +62,19 @@ fn stand_in(args: &[String]) -> u8 {
         }
         run["exit"] = json!(u8::from(evidence["claims"].as_array().unwrap().iter().any(|row| row["verdict"] != "proved")));
     }
-    if case == "subject" {
+    if matches!(case.as_str(), "subject" | "other-symbol") {
         let manifest = evidence["inputs"].as_array_mut().unwrap().iter_mut().find(|i| i["path"] == "rox.toml").unwrap();
         manifest["sha256"] = json!(sha256(&fs::read(project.join("rox.toml")).unwrap()));
+    }
+    if case == "subject" {
+        evidence["calls"][0]["units"][0] = json!("renamed");
+        evidence["claims"][3]["units"][1] = json!("renamed");
+    }
+    if case == "other-body" || case == "editor" {
+        evidence["inputs"][2]["sha256"] = json!(sha256(&fs::read(&source).unwrap()));
+    }
+    if case == "other-flags" {
+        evidence["calls"][0]["flags"] = json!(["-include", "other.hpp"]);
     }
     run["operation"] = json!(operation);
     if operation != "check" {
@@ -332,7 +342,21 @@ fn main() {
     let reordered = invoke(&check, "reordered", 0);
     assert!(rox::compare::compare(&good.to_string(), &reordered.to_string()).unwrap().passed);
     let manifest = fs::read_to_string(project.join("rox.toml")).unwrap();
-    let subject = manifest.replace("FK::under", "FK::other");
+    // A name alone does not identify the reviewed C++ implementation.
+    fs::write(&source, format!("{original}// a different file\n")).unwrap();
+    for op in ["check", "prove", "replay"] {
+        let refused = invoke(&[op, ".", "--json"], "other-body", 2);
+        assert!(refused["message"].as_str().unwrap().contains("FK::under") && refused.get("verdicts").is_none());
+    }
+    let mut unreviewed = good.clone();
+    unreviewed["evidence"]["inputs"][2]["sha256"] = json!(sha256(&fs::read(&source).unwrap()));
+    assert!(rox::work::work(&unreviewed.to_string()).unwrap_err().contains("FK::under"));
+    assert!(rox::compare::compare(&good.to_string(), &unreviewed.to_string()).unwrap_err().contains("FK::under"));
+    fs::write(&source, &original).unwrap();
+    assert_eq!(invoke(&check, "other-flags", 2)["format"], "rox-claims-error-1");
+    fs::write(project.join("rox.toml"), manifest.replace("FK::under", "FK::other")).unwrap();
+    assert_eq!(invoke(&check, "other-symbol", 2)["format"], "rox-claims-error-1");
+    let subject = manifest.replace("\"under\"", "\"renamed\"");
     fs::write(project.join("rox.toml"), &subject).unwrap();
     let moved = invoke(&check, "subject", 0);
     fs::write(project.join("rox.toml"), manifest).unwrap();

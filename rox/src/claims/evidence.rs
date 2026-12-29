@@ -249,6 +249,37 @@ fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Result<BTreeSet<&'a str>
 }
 
 impl Evidence {
+    // Lox 9555ea1 may overlook thread-local state and attributes on
+    // functions or their callees. Its report cannot rule those out. Only
+    // the reviewed packing example and its two header tests are in scope
+    // until the replacement Lox and Box have passed the joint checks.
+    // These hashes restrict eligibility. Rat still has to prove the claim.
+    fn reviewed_cpp(&self, name: &str, symbol: &str, file: &str) -> bool {
+        const PACKING: &str = "348ec6ed18c1a244e7e28488f9479b0315a529dda6ded5ba02b624018425b1b8";
+        const WITH_INCLUDE: &str = "c192565e1d5f33677acf4dcae4a4990b7ffe87bce482f2fb31d5d48d9ea91c87";
+        const HEADER: &str = "7caa28975fe1b9a460e3c80953202c9e3c1edf1f2b65e386c2a55228c4160999";
+        let sources = self.sources();
+        if symbol != "FK::under" || file != "bridge/under.cpp" {
+            return false;
+        }
+        for call in self.calls.iter().filter(|c| c["engine"] == "lox" && c["units"].as_array().is_some_and(|units| units.iter().any(|u| u == name))) {
+            if call["operation"] != "model"
+                || !call["search"].as_array().is_some_and(Vec::is_empty)
+                || !(call["flags"].as_array().is_some_and(Vec::is_empty) || call["flags"] == serde_json::json!(["--project-root", ".", "--only", "FK::under"]))
+            {
+                return false;
+            }
+        }
+        match sources.get(file).copied() {
+            Some(PACKING) => true,
+            Some(WITH_INCLUDE) => match sources.get("bridge/packing.hpp") {
+                Some(local) => *local == HEADER,
+                None => self.inputs.iter().any(|i| i.path == "bridge/packing.hpp" && i.absent) && sources.get("packing.hpp").copied() == Some(HEADER),
+            },
+            _ => false,
+        }
+    }
+
     pub fn validate(&self, project: &Project, run: &Run, selected: &[&Claim], manifest: &str) -> Result<(), String> {
         if self.format != "evidence-1" || self.manifest != "rox.toml" || self.selection != run.selection || self.claims.len() != selected.len() {
             return Err("Evidence does not cover the requested claims exactly once.".into());
@@ -323,6 +354,12 @@ impl Evidence {
                         && subject.target.as_ref().is_none_or(|t| call["target"] == *t)
                 }) {
                     return Err(format!("No matching engine call for {} in {}.", subject.name, claim.name));
+                }
+                if answer.verdict == Verdict::Proved && subject.engine == "lox" && !self.reviewed_cpp(name, &subject.symbol, &subject.source) {
+                    return Err(format!(
+                        "Withholding {}. Only the reviewed FK::under example is in scope pending the Lox and Box update. Check other claims separately.",
+                        claim.name
+                    ));
                 }
             }
             if matches!(answer.verdict, Verdict::Proved | Verdict::Refuted) {
