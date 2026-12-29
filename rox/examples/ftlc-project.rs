@@ -1,6 +1,8 @@
 //! Run Lox's project requests on Intel macOS with the Linux FTLC from
 //! the combined extension. Keep the ordinary runner and compiler beside
 //! this executable. Lox owns the dependency record and checks the unit.
+mod guest;
+use guest::{Guest, docker, local_socket, output};
 use regex::Regex;
 use rox::rules::sha256;
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,7 +10,7 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 
 const RUNNER: &[u8] = include_bytes!("../../editors/continuous/ftlc-intel.sh");
 const COMPILER: &str = "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c";
@@ -74,68 +76,24 @@ fn inputs(root: &Path, source: &Path) -> io::Result<BTreeMap<PathBuf, Vec<u8>>> 
     Ok(files)
 }
 
-fn output(cmd: &mut Command) -> io::Result<Vec<u8>> {
-    let done = cmd.stderr(Stdio::inherit()).output()?;
-    if !done.status.success() {
-        return Err(io::Error::other(format!("{cmd:?} ended with {}", done.status)));
+fn ftlc_guest() -> io::Result<Guest> {
+    let socket = local_socket()?;
+    let inspect = output(docker(&socket).args([
+        "image",
+        "inspect",
+        "--format",
+        r#"{{.Id}} {{.Os}} {{.Architecture}} {{join .RootFS.Layers ","}}"#,
+        "vox-antt:3dd03629a8f8903a0cfb",
+    ]))?;
+    let info = String::from_utf8_lossy(&inspect);
+    let Some((image, rest)) = info.trim().split_once(' ') else { return Err(io::Error::other("missing checker image")) };
+    if !image.starts_with("sha256:") || rest != format!("linux amd64 {LAYER}") {
+        return Err(io::Error::other("unexpected checker image"));
     }
-    Ok(done.stdout)
-}
-
-fn docker(socket: &str) -> Command {
-    let mut cmd = Command::new("docker");
-    cmd.env_remove("DOCKER_CONTEXT").args(["--host", socket]);
-    cmd
-}
-
-struct Guest {
-    socket: String,
-    id: String,
-}
-
-impl Drop for Guest {
-    fn drop(&mut self) {
-        let _ = docker(&self.socket).args(["rm", "-f", &self.id]).output();
-    }
-}
-
-impl Guest {
-    fn start() -> io::Result<Self> {
-        let socket = match env::var("DOCKER_HOST") {
-            Ok(s) => s,
-            Err(_) => String::from_utf8_lossy(&output(Command::new("docker").args(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]))?)
-                .trim()
-                .to_owned(),
-        };
-        if !socket.starts_with("unix:///") {
-            return Err(io::Error::other("select a local Docker socket"));
-        }
-        let inspect = output(docker(&socket).args([
-            "image",
-            "inspect",
-            "--format",
-            r#"{{.Id}} {{.Os}} {{.Architecture}} {{join .RootFS.Layers ","}}"#,
-            "vox-antt:3dd03629a8f8903a0cfb",
-        ]))?;
-        let info = String::from_utf8_lossy(&inspect);
-        let Some((image, rest)) = info.trim().split_once(' ') else { return Err(io::Error::other("missing checker image")) };
-        if !image.starts_with("sha256:") || rest != format!("linux amd64 {LAYER}") {
-            return Err(io::Error::other("unexpected checker image"));
-        }
-        // The time limit also disposes of the guest if the request is canceled.
-        let id = output(docker(&socket).args([
-            "run",
-            "-d",
-            "--rm",
-            "--init",
-            "--pull=never",
-            "--platform=linux/amd64",
-            "--network=none",
-            "--read-only",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--user=10001:10001",
-            "--cpus=1",
+    Guest::start(
+        socket,
+        image,
+        &[
             "--memory=2g",
             "--pids-limit=64",
             "--tmpfs",
@@ -146,49 +104,8 @@ impl Guest {
             "/Users:rw,nosuid,nodev,mode=1777,size=128m",
             "--tmpfs",
             "/Volumes:rw,nosuid,nodev,mode=1777,size=128m",
-            "--workdir",
-            "/",
-            "--entrypoint",
-            "/bin/sleep",
-            image,
-            "120",
-        ]))?;
-        let id = String::from_utf8_lossy(&id).trim().to_owned();
-        if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Err(io::Error::other("no container id"));
-        }
-        Ok(Self { socket, id })
-    }
-
-    fn exec(&self, args: &[&str]) -> Command {
-        let mut cmd = docker(&self.socket);
-        cmd.args(["exec", "-i", &self.id]).args(args);
-        cmd
-    }
-
-    fn copy(&self, compiler: &[u8], files: BTreeMap<PathBuf, Vec<u8>>) -> io::Result<()> {
-        let mut child = self.exec(&["tar", "xf", "-"]).stdin(Stdio::piped()).spawn()?;
-        let sent = (|| {
-            let mut tar = tar::Builder::new(child.stdin.take().unwrap());
-            let mut add = |name: &Path, bytes: &[u8], mode| {
-                let mut h = tar::Header::new_gnu();
-                h.set_size(bytes.len() as u64);
-                h.set_mode(mode);
-                tar.append_data(&mut h, name, bytes)
-            };
-            add(Path::new("tmp/ftlc"), compiler, 0o755)?;
-            for (path, bytes) in files {
-                add(path.strip_prefix("/").unwrap(), &bytes, 0o444)?;
-            }
-            tar.finish()
-        })();
-        let finished = child.wait()?;
-        sent?;
-        if !finished.success() {
-            return Err(io::Error::other("could not copy the project inputs"));
-        }
-        Ok(())
-    }
+        ],
+    )
 }
 
 fn run() -> io::Result<ExitCode> {
@@ -208,13 +125,15 @@ fn run() -> io::Result<ExitCode> {
     };
     let files = inputs(Path::new(root), Path::new(source))?;
     let compiler = pinned(&home.join("ftlc-x64-linux"), COMPILER)?;
-    let guest = Guest::start()?;
-    guest.copy(&compiler, files)?;
-    let mut cmd = guest.exec(&["/tmp/ftlc"]);
+    let guest = ftlc_guest()?;
+    let tool = (PathBuf::from("tmp/ftlc"), compiler, 0o755);
+    let sources = files.into_iter().map(|(path, bytes)| (path.strip_prefix("/").unwrap().to_owned(), bytes, 0o444));
+    guest.copy(std::iter::once(tool).chain(sources))?;
+    let mut cmd = guest.exec("/", &["/tmp/ftlc"]);
     cmd.args(&words[..6]);
     if let Some(dest) = out {
         output(cmd.args(["-o", "/tmp/unit.o"]))?;
-        let object = output(&mut guest.exec(&["cat", "/tmp/unit.o"]))?;
+        let object = output(&mut guest.exec("/", &["cat", "/tmp/unit.o"]))?;
         if object.is_empty() {
             return Err(io::Error::other("FTLC produced an empty unit"));
         }
