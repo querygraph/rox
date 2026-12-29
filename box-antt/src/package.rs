@@ -146,6 +146,8 @@ pub struct Package {
     pub definitions: Vec<Definition>,
     pub compiler: PathBuf,
     pub unit: String,
+    /// The text of each name that a selected function refers to, or why there is none.
+    pub known: Known,
 }
 
 fn is_hash(s: &str) -> bool {
@@ -272,7 +274,7 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool) -> Resul
         d.function = Some(function);
     }
     let input = json!({"version":version,"compiler_sha256":digest,"head":check["head"],"roots":check["roots"],"bindings":check["bindings"]});
-    let package = Package { root, input, files, compiler, definitions: items.into_values().collect(), unit };
+    let package = Package { root, input, files, compiler, definitions: items.into_values().collect(), unit, known };
     Ok(package)
 }
 

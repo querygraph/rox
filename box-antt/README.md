@@ -165,12 +165,31 @@ This lists every function of a package that has a model, and counts what
 stops Box at the others. It starts no kernel and proves nothing. With
 `--json` it names each function.
 
+## Find the `requires` that a proof needs
+
+```sh
+"$bx" requires "$BLEAN" --only blean.kernel.closure
+```
+
+A function such as `k.vals[v.to_u64()]` traps unless its caller keeps `v`
+in bounds. This command proposes that condition as a `requires`, in the
+names of the parameters, and leaves out what the proof can do without.
+A condition holds only for the path that needs it, as in
+`i >= 4 || i < r.ids.len()`. Callers get what their callees need, in
+their own words. Without `--only` it takes the whole package.
+
+It is a proposal. No kernel runs, Blood hasn't seen the clause, and the
+author decides whether it is meant. Put it into the source, then run
+`check`. A search stops at a count of proof steps, so every machine
+gives the same answer. `--json` writes `box-requires-1`.
+
 ## Commands and evidence
 
 | Command | Result |
 | --- | --- |
 | `model DIR --only NAME [--out NEW]` | Print the AnTT equations. Optionally write the project with proof candidates. No verdict. |
 | `coverage DIR [--json]` | Say which functions Box can read, and why not the others. No verdict. |
+| `requires DIR [--only NAME] [--json]` | Propose a `requires` for functions that Box can only prove with one. No verdict. |
 | `check DIR --only NAME [--json]` | Type-check Blood and check the generated terms with both kernels. |
 | `verdicts DIR --only NAME` | Print a portable `verdicts-1` report for review. |
 | `build DIR --only NAME --out NEW` | Keep the exact project, compiler definition, source hashes, kernel log, report and file inventory in a new folder. |
@@ -266,7 +285,9 @@ The search is a help and no part of the trusted base.
 
 The equality is about the values of the two models, and the model of a
 function has a value even where Blood traps. Read it with the safety
-claim beside it. `box claims` does this itself: it calls an equality proved
+claim beside it. What Lox takes for granted about its inputs, such as a
+reference to a live object, is listed as an assumption with "C++:" before
+it. `box claims` reads both claims itself: it calls an equality proved
 only if safety is proved too.
 
 ## Scope and trust
@@ -340,6 +361,9 @@ only if safety is proved too.
   `Vec`. As in Blood, the index runs before the new value, and a write
   outside of the length traps after it. Box doesn't ask whether there is
   enough memory.
+- `for x in mut v { x = .. }` writes to the element at once, as in Blood.
+  In a pattern a name in capitals compares with that constant, and any
+  other name binds, also where a constant has it.
 - A pattern may have alternatives that bind the same names. The first one
   that fits gives the values. With a condition on the arm Box refuses it,
   since Blood then tries the next alternative.
@@ -428,6 +452,8 @@ The Rox integration test uses two real reports from the live test. Replaying
 the Rust test needs no Blood or Docker. Replaying the live test checks that
 the reports still agree with the actual compiler and kernels.
 
+`FK::under` takes a 64-bit row since PluPlu `64f43d1`, so the example
+needs PluPlu `32b2e1a` or an earlier one.
 With `BLEAN`, `PLUPLU`, `FTLC` and `LOX` exported, the optional integration
 test replays the joint theorem, changes the shift in a private copy of the
 C++ header and requires the exact proof boundary to fail while the Blood

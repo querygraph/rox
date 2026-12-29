@@ -1,0 +1,219 @@
+//! Look for a `requires` that makes a function provable. Each step that can trap says what it needs of
+//! the parameters. This tries those conditions and drops the ones that the proof can do without.
+use crate::{
+    blood::{self, Function, Known},
+    circuit::limited,
+    model,
+    package::Package,
+    report::pretty,
+};
+use anyhow::Result;
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// More conditions than this would be no help to a person.
+const MOST: usize = 16;
+/// How often a new condition of one function may reach its callers.
+const ROUNDS: usize = 6;
+/// The bindings of all proofs that one function may take.
+const WORK: usize = 2_000_000;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Found {
+    /// It has a proof as it is, or with these conditions.
+    Proved(Vec<String>),
+    Open(String),
+}
+
+/// The text with these conditions in its `requires`, after what stands there.
+pub fn amended(text: &str, f: &Function, more: &[String]) -> String {
+    if more.is_empty() {
+        return text.to_owned();
+    }
+    let (from, to) = f.place;
+    let (old, all) = (text[from..to].trim(), more.join(" && "));
+    let clause = if old.is_empty() { format!("requires {all}\n") } else { format!("({old}) && {all}\n") };
+    format!("{}{clause}{}", &text[..from], &text[to..])
+}
+
+fn proved(name: &str, text: &str, known: &mut Known) -> Result<bool> {
+    // An inner call of the function has the same contract.
+    let old = known.contains_key(name).then(|| known.insert(name.to_owned(), Ok(text.to_owned()))).flatten();
+    let found = blood::settle(name, text, known).and_then(|f| model::lower(&f));
+    if let Some(old) = old {
+        known.insert(name.to_owned(), old);
+    }
+    Ok(found?.claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())))
+}
+
+/// The conditions, and the conditions with them that the text needs. `known` has the texts of the other functions.
+pub fn find(name: &str, text: &str, known: &mut Known) -> (Found, BTreeSet<String>) {
+    let f = match blood::read(name, text, known) {
+        Ok(f) => f,
+        Err(e) => return (Found::Open(format!("{e:#}")), BTreeSet::new()),
+    };
+    let uses = f.edges.iter().map(|(_, name)| name.clone()).collect();
+    match proved(name, text, known) {
+        Ok(true) => return (Found::Proved(vec![]), uses),
+        Err(e) => return (Found::Open(format!("{e:#}")), uses),
+        Ok(false) => {}
+    }
+    // A condition that Box can't read spoils the others.
+    let readable = |w: &&String| blood::read(name, &amended(text, &f, std::slice::from_ref(w)), known).is_ok();
+    let mut kept = f.wants.iter().take(4 * MOST).filter(readable).cloned().collect::<Vec<_>>();
+    let mut try_with = |more: &[String]| proved(name, &amended(text, &f, more), known);
+    let why = if kept.is_empty() {
+        "no step that can trap gives a condition on the parameters"
+    } else if kept.len() > MOST {
+        "too many conditions"
+    } else if !matches!(try_with(&kept), Ok(true)) {
+        "the conditions that Box found are not enough"
+    } else {
+        for i in (0..kept.len()).rev() {
+            let one = kept.remove(i);
+            if !matches!(try_with(&kept), Ok(true)) {
+                kept.insert(i, one);
+            }
+        }
+        return (Found::Proved(kept), uses);
+    };
+    (Found::Open(why.into()), uses)
+}
+
+/// Every selected function with the conditions it needs, given those that its callees need.
+pub fn search(package: &Package) -> BTreeMap<String, Found> {
+    let mut known = package.known.clone();
+    let mut all: BTreeMap<String, (Found, BTreeSet<String>)> = BTreeMap::new();
+    let mut changed: Option<BTreeSet<String>> = None;
+    for _ in 0..ROUNDS {
+        let mut now = BTreeSet::new();
+        for d in package.definitions.iter().filter(|d| d.model().is_ok()) {
+            let again = match (&changed, all.get(&d.name)) {
+                (Some(changed), Some((_, uses))) => uses.iter().any(|u| changed.contains(u) || now.contains(u)),
+                _ => true,
+            };
+            if !again {
+                continue;
+            }
+            let ((mut found, uses), spent) = limited(WORK, || find(&d.name, &d.text, &mut known));
+            if spent && matches!(found, Found::Open(_)) {
+                found = Found::Open("the search for conditions exceeded its limit".into());
+            }
+            if all.get(&d.name).is_some_and(|(old, _)| *old == found) {
+                continue;
+            }
+            if known.contains_key(&d.name) {
+                let more = if let Found::Proved(more) = &found { &more[..] } else { &[] };
+                let text = d.model().map_or(d.text.clone(), |f| amended(&d.text, f, more));
+                if known.insert(d.name.clone(), Ok(text.clone())) != Some(Ok(text)) {
+                    now.insert(d.name.clone());
+                }
+            }
+            all.insert(d.name.clone(), (found, uses));
+        }
+        if now.is_empty() {
+            break;
+        }
+        changed = Some(now);
+    }
+    all.into_iter().map(|(name, (found, _))| (name, found)).collect()
+}
+
+/// No kernel runs here, and Blood hasn't seen the conditions. They are a proposal to the author.
+pub fn report(package: &Package, json: bool) -> Result<String> {
+    let all = search(package);
+    let mut rows = vec![];
+    let mut text = String::from("Conditions with which Box finds a proof. Nothing was checked by a kernel. A condition can be stronger than needed.\n");
+    for d in &package.definitions {
+        let (state, needs, why) = match all.get(&d.name) {
+            Some(Found::Proved(needs)) if needs.is_empty() => ("as it is", vec![], None),
+            Some(Found::Proved(needs)) => ("with these conditions", needs.clone(), None),
+            Some(Found::Open(why)) => ("open", vec![], Some(why.clone())),
+            None => ("no model", vec![], d.model().err().map(|e| format!("{e:#}"))),
+        };
+        if !needs.is_empty() {
+            text.push_str(&format!("{}:{}  {}\n    requires {}\n", d.file, d.line, d.name, needs.join(" && ")));
+        }
+        rows.push(json!({"function":d.name,"file":d.file,"line":d.line,"found":state,"requires":needs,"why":why}));
+    }
+    if json { pretty(&json!({"format":"box-requires-1","unit":package.unit,"rows":rows})) } else { Ok(text) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conditions_that_a_proof_needs() {
+        let texts = [
+            ("S", "pub struct S { rows: Vec<u32>, n: u32 }"),
+            ("LIMIT", "const LIMIT: u32 = 9"),
+            ("S.at", "fn S.at(s: S, t: u32) -> u32 { s.rows[t.to_u64()] }"),
+            ("low", "fn low(n: u8) -> u8 requires n > 3 { n - 3 }"),
+        ];
+        let mut known: Known = texts.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+        known.insert("Vec".into(), Err("missing".into()));
+        let ask = |known: &Known, s: &str| {
+            let mut known = known.clone();
+            loop {
+                match find("f", &format!("fn f{s}"), &mut known).0 {
+                    Found::Open(why) if why.contains("needs a definition") || why.contains("reading ") => panic!("{s}: {why}"),
+                    other => match blood::read("f", &format!("fn f{s}"), &known) {
+                        Err(e) if e.is::<blood::Needs>() => drop(known.insert(e.downcast::<blood::Needs>().unwrap().0, Err("missing".into()))),
+                        _ => return other,
+                    },
+                }
+            }
+        };
+        let needs = |all: &[&str]| Found::Proved(all.iter().map(|s| s.to_string()).collect());
+        for (s, all) in [
+            ("(a:u8)->u8 { a & 3 }", vec![]),
+            ("(v:Vec<u8>, i:u64)->u8 { v[i] }", vec!["i < v.len()"]),
+            // The alias stands for its words, and what one condition implies is left out.
+            ("(v:Vec<u8>, i:u32)->u8 { let at = i.to_u64()\n v[at] & v[at] }", vec!["i.to_u64() < v.len()"]),
+            ("(a:u8, b:u8)->u8 { a + b }", vec!["a <= 255 - b"]),
+            ("(a:u8, b:u8)->u8 { (a - b) * 2 + 1 }", vec!["b <= a", "(a - b) <= 127"]),
+            ("(a:u8)->u8 { let m = a\n m += 9\n m }", vec!["a <= 246"]),
+            ("(a:u32, n:u32)->u32 { a >> n }", vec!["n < 32"]),
+            // A condition that stands there stays.
+            ("(a:u8, b:u8)->u8 requires b < 9 { a + b }", vec!["a <= 255 - b"]),
+            ("(v:Vec<u8>, a:u64, b:u64)->u64 { v[a..b].len() }", vec!["a <= b", "b <= v.len()"]),
+            ("(v:Vec<u8>, a:u64)->u64 { std.bytes.load_u64_le(v, a) }", vec!["v.len() >= 8", "a <= v.len() - 8"]),
+            ("(mut v:Vec<u8>, i:u64) { v[i] = 3 }", vec!["i < v.len()"]),
+            // Through a call, in the words of the caller.
+            ("(s:S, a:u32)->u32 { s.at(a & LIMIT) }", vec!["(a & LIMIT).to_u64() < s.rows.len()"]),
+            ("(a:u8)->u8 { low(a) }", vec!["a > 3"]),
+            // Only where the step runs. What both arms ask for needs no test.
+            (
+                "(v:Vec<u8>, i:u64, n:u8)->bool { i < 3 && v[i] > 2 || i >= 9 && v[i - 9] > n }",
+                vec!["(i >= 3 || i < v.len())", "((i < 3 && v[i] > 2) || i < 9 || (i - 9) < v.len())"],
+            ),
+            ("(v:Vec<u8>, w:Vec<u8>, i:u64)->u8 { if i < 9 { v[i] } else { w[i - 9] } }", vec!["(i >= 9 || i < v.len())", "(i < 9 || (i - 9) < w.len())"]),
+            ("(v:Vec<u8>, i:u64, b:bool)->u8 { let n: u8 = 0\n if b { n = 1 }\n v[i] & n }", vec!["i < v.len()"]),
+            ("(v:Vec<u8>, i:u64, b:bool)->u8 { if b && i > 3 { return 0 }\n v[i] }", vec!["((b && i > 3) || i < v.len())"]),
+            ("(s:S, t:u32, b:bool)->u32 { if !b { s.at(t) } else { 0 } }", vec!["(b || t.to_u64() < s.rows.len())"]),
+            ("(v:Vec<u8>, n:u64)->u8 { let r: u8 = 0\n for i in 0..n { r = v[n] }\n r }", vec!["n < v.len()"]),
+        ] {
+            assert_eq!(ask(&known, s), needs(&all), "{s}");
+        }
+        for s in [
+            // The index comes from the data, or from a value that changed.
+            "(v:Vec<u64>, i:u64)->u64 requires i < v.len() { v[v[i] & 7] + v[v[v[i] & 7] & 3] }",
+            "(v:Vec<u8>, i:u64)->u8 { let v = v\n let j = i\n j = j & 7\n v[j] }",
+            "(m:Map<u8,u8>, k:u8)->u8 { (m.lookup(k) ?? 0) + 1 }",
+            // This traps for every input.
+            "(a:u8)->u8 { 3u8 - 4u8 }",
+        ] {
+            assert!(!matches!(ask(&known, s), Found::Proved(all) if all.is_empty()), "{s}");
+        }
+        assert!(matches!(ask(&known, "(m:Map<u8,u8>, k:u8)->u8 { (m.lookup(k) ?? 0) + 1 }"), Found::Open(_)));
+        assert!(matches!(ask(&known, "(v:Vec<u8>, i:u64)->u8 { let j = i\n j = j & 7\n v[j] }"), Found::Open(_)));
+        assert!(matches!(ask(&known, "(a:u8)->u8 { 3u8 - 4u8 }"), Found::Open(_)));
+        // The callers of a function get what it needs.
+        let f = blood::read("S.at", texts[2].1, &known).unwrap();
+        let text = amended(texts[2].1, &f, &["t.to_u64() < s.rows.len()".into()]);
+        assert_eq!(text, "fn S.at(s: S, t: u32) -> u32 requires t.to_u64() < s.rows.len()\n{ s.rows[t.to_u64()] }");
+        known.insert("S.at".into(), Ok(text));
+        assert_eq!(ask(&known, "(s:S)->u32 { s.at(s.n) }"), needs(&["s.n.to_u64() < s.rows.len()"]));
+    }
+}

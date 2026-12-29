@@ -3,7 +3,7 @@
 //! from the equations, whether or not the two encodings agree.
 use crate::{
     blood::Function,
-    circuit::{Certificate, Circuit, Id, OFF, ON, Tables},
+    circuit::{Certificate, Circuit, Id, OFF, ON, Tables, spend},
     expr::{Expr, Kind, Ty},
     word::{self, Library},
 };
@@ -553,7 +553,10 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
         Kind::List(_) => bail!("a list has no type"),
         Kind::Open(name, _) => bail!("variant {name} has no type"),
     };
-    ensure!(result.safe.text.len() + result.value.size() < TOO_LONG, "the model is too large");
+    let size = result.safe.text.len() + result.value.size();
+    // The terms are copied at each step, so their size is what this costs.
+    spend(1 + size / 256)?;
+    ensure!(size < TOO_LONG, "the model is too large");
     Ok(result)
 }
 
@@ -1051,7 +1054,10 @@ impl std::error::Error for Weak {}
 
 /// Whether every claim about a function with a loop is proved. Nothing if Box can't tell.
 pub fn holds(f: &Function) -> Option<bool> {
-    let Ok(model) = lower(f) else { return Some(false) };
+    lower(f).map_or(Some(false), |model| sure(&model))
+}
+
+pub fn sure(model: &Model) -> Option<bool> {
     if model.claims.iter().any(|c| c.cert.as_ref().is_err_and(|e| e.is::<Weak>())) {
         return Some(false);
     }
@@ -2211,6 +2217,10 @@ fn values_with_several_paths() {
         ("bump", "fn bump(mut n: u8) -> bool requires n < 200 { n += 1\n n > 2 }"),
         ("down", "fn down(n: u8) -> u8 ensures { r => r == 0 } { let i = n\n while i > 0 { i -= 1 }\n i }"),
         ("Bad", "struct Bad { n: u8 }"),
+        ("Two", "struct Two { v: Vec<u8>, n: u8 }"),
+        ("LOW", "const LOW: u8 = 3"),
+        ("low", "const low: u8 = 4"),
+        ("WIDE", "const WIDE: u64 = 3"),
         ("few", "fn few(n: u8) -> u8 fails { Bad } ensures { r => r < 9 && r == n } { if n >= 9 { fail Bad { n } }\n n }"),
     ];
     let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
@@ -2266,6 +2276,12 @@ fn values_with_several_paths() {
         // The condition of an arm runs only if its pattern fits.
         "(o:Option<u8>, n:u8)->u8 requires n > 0 && !(o is .Some(x) && x == 0) ensures { r => o is .None || r == 1 || r == 2 } { match o { .Some(x) if x - 1 < 5 && down(x) == 0 => 1, .Some(_) => 2, _ => 3 } }".into(),
         "(o:Option<u8>, n:u8)->u8 ensures { r => (r == 3) == (o is .None) } { match o { .Some(x) if x > n && down(x - n) == 0 => 1, .Some(_) => 2, _ => 3 } }".into(),
+        // A write to the name of an element reaches the sequence at once.
+        // A constant in a pattern is compared. A new name in lower case is not.
+        "(x:u8, p:(u8, u8))->u8 ensures { r => (r == 1) == (x == 3) && (r != 2 || p.1 == 3) } { match x { LOW => 1, _ => match p { (_, LOW) => 2, _ => 4 } } }".into(),
+        "(x:u8)->u8 ensures { r => r == x } { match x { low => low } }".into(),
+        "(v:Vec<u8>)->u64 ensures { r => r == v.len() } { let w = v\n for x in mut w { x = 1 }\n w.len() }".into(),
+        "(mut t:Two)->u8 ensures { r => t.n == 3 && (r == 0 || r > 5) } { t.n = 3\n for x in mut t.v { x = x & 7\n if x > 5 { return x }\n x += 1 }\n 0 }".into(),
     ] {
         assert_eq!(check(&yes), good, "{yes}");
     }
@@ -2276,6 +2292,8 @@ fn values_with_several_paths() {
         ("(n:u8, b:bool)->u8 ensures { r => true } { let r = if b { return 1 } else { n + 1 }\n r }".into(), false),
         ("(n:u8, b:bool)->u8 ensures { r => true } { let m = n\n if b && bump(mut m) { return 1 }\n m }".into(), false),
         ("(v:[u8])->bool ensures { r => r } { let same = for x in v { if x != 1 { break false } } else { true }\n same }".into(), true),
+        ("(mut v:Vec<u8>) requires v.len() > 0 && v[0] == 3 ensures { _ => v[0] == 3 } { for x in mut v { x = 1 } }".into(), true),
+        ("(mut v:Vec<u8>) ensures { _ => true } { for x in mut v { x += 1 } }".into(), false),
         ("(v:[u8])->u8 ensures { r => r != 9 } { for x in v { if x != 1 { break x } } else { 9 } }".into(), true),
         ("(o:Option<u8>)->u8 ensures { r => r != 99 } { let x = o ?? { return 99 }\n if x < 99 { x } else { 0 } }".into(), true),
         ("(o:Option<u8>, n:u8)->u8 ensures { r => r > 0 } { let x = (n + 1) & (o ?? { return 1 })\n x }".into(), false),
@@ -2287,6 +2305,8 @@ fn values_with_several_paths() {
     for bad in [
         "(b:bool, o:Option<u8>)->u8 { let r = if b { 1 } else { return 2 }\n 3 }",
         "(v:[u8])->u8 { for x in v { break x }\n 3 }",
+        "(x:u8)->u8 { match x { WIDE => 1, _ => 2 } }",
+        "(x:u8)->u8 { match x { NONE => 1, _ => 2 } }",
         // Blood wants an `else` here.
         "(v:[u8])->u8 { let r = for x in v { break x }\n r }",
     ] {

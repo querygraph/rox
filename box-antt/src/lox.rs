@@ -19,6 +19,8 @@ pub struct Foreign {
     word: String,
     code: String,
     record: String,
+    /// What Lox takes for granted about the inputs, in its words.
+    pub domain: Vec<String>,
     seconds: u64,
     supplied: Option<Supplied>,
 }
@@ -51,6 +53,18 @@ fn extraction(record: &str, files: &[PathBuf], symbol: &str) -> Result<(Value, S
     Ok((report, name, word, code))
 }
 
+/// The assumptions behind the model. A Lox that doesn't write them has none to tell, but a list that Box can't read must not go unseen.
+fn domain(report: &Value) -> Result<Vec<String>> {
+    let mut all = vec![];
+    for binding in report["units"][0]["bindings"].as_array().into_iter().flatten() {
+        let Some(found) = binding.get("domain") else { continue };
+        for one in found.as_array().context("the Lox model states its assumptions in an unknown form")? {
+            all.push(format!("C++: {}", one.as_str().context("the Lox model states its assumptions in an unknown form")?));
+        }
+    }
+    Ok(all)
+}
+
 impl Foreign {
     pub fn load(input: &Path, symbol: &str, seconds: u64) -> Result<Self> {
         let source = input.canonicalize()?;
@@ -65,7 +79,7 @@ impl Foreign {
         report["lox_sha256"] = json!(sha(fs::read(binary)?));
         report["source_sha256"] = json!(sha(fs::read(&source)?));
         let record = crate::report::pretty(&report)?;
-        Ok(Self { source, symbol: symbol.to_owned(), name, word, code, record, seconds, supplied: None })
+        Ok(Self { source, symbol: symbol.to_owned(), name, word, code, record, domain: domain(&report)?, seconds, supplied: None })
     }
 
     /// Take a model that Lox made earlier. Whoever supplies it answers for the C++ inputs, and Box starts no Lox.
@@ -74,7 +88,7 @@ impl Foreign {
         let (report, name, word, code) = extraction(&record, &model.files, &model.symbol)?;
         ensure!(report["units"][0]["source"] == model.source, "the Lox model is of another source than the project declares");
         let source = PathBuf::from(&model.source);
-        Ok(Self { source, symbol: model.symbol.clone(), name, word, code, record, seconds: 0, supplied: Some(model.clone()) })
+        Ok(Self { source, symbol: model.symbol.clone(), name, word, code, record, domain: domain(&report)?, seconds: 0, supplied: Some(model.clone()) })
     }
 
     pub fn unchanged(&self) -> Result<()> {
@@ -103,5 +117,20 @@ impl Foreign {
         let (word, renamed) = self.modules();
         write(dir, "src/CppWord.antt", word)?;
         write(dir, "src/Cpp.antt", renamed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assumptions_of_the_model() {
+        let with = |binding: Value| domain(&json!({"units": [{"bindings": [binding]}]}));
+        assert!(with(json!({"symbol": "f", "inputs": []})).unwrap().is_empty());
+        assert_eq!(with(json!({"domain": ["x is live"], "output_signed": false})).unwrap(), ["C++: x is live"]);
+        for bad in [json!({"domain": "x is live"}), json!({"domain": [3]}), json!({"domain": null})] {
+            assert!(with(bad).is_err());
+        }
     }
 }

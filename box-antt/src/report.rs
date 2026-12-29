@@ -79,6 +79,9 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     if f.filled || m.inputs.iter().any(|i| i.length) {
         row.given.push(model::LENGTHS.into());
     }
+    if let Some(cpp) = &m.foreign {
+        row.given.extend(cpp.domain.iter().cloned());
+    }
     let mut results = vec![];
     let mut ids = vec![];
     for claim in &m.claims {

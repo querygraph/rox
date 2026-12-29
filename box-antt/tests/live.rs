@@ -521,3 +521,46 @@ fn turns_agree_with_the_vm() {
     assert!(!claims.contains("\"proved\"") && !claims.contains("\"refuted\"") && claims.contains("no invariant"), "{claims}");
     vm("let text: Vec<u8> = [' ']\nlet c = Cursor {}\nc.skip(text)", 1);
 }
+
+/// Box proposes a `requires`. With it Blood still accepts the package, and the kernels prove what they refuted before.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn a_proposed_condition_gives_a_proof() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("words");
+    fs::create_dir(&package).unwrap();
+    fs::write(package.join("package.blood"), fs::read_to_string("examples/words/package.blood").unwrap()).unwrap();
+    let source = "namespace words
+
+pub struct Rows { ids: Vec<u32>, more: Vec<u32> }
+
+pub fn Rows.at(r: Rows, i: u64) -> u32
+{
+    if i < 4 { r.ids[i] } else { r.more[i - 4] }
+}
+
+pub fn Rows.first(r: Rows, n: u32) -> u32
+{
+    r.at((n & 3).to_u64())
+}
+";
+    let file = package.join("words.blood");
+    fs::write(&file, source).unwrap();
+    let names = ["words.Rows.at", "words.Rows.first"];
+    let before = build(&package, &tmp.path().join("before"), &names, 1);
+    assert!(before["verdicts"]["functions"].as_array().unwrap().iter().all(|row| row["verdict"] == "refuted"));
+    let answer = execute(Command::new(BOX).arg("requires").arg(&package).arg("--json"), 0);
+    let answer: Value = serde_json::from_slice(&answer.stdout).unwrap();
+    assert_eq!(answer["format"], "box-requires-1");
+    let mut changed = source.to_owned();
+    for row in answer["rows"].as_array().unwrap() {
+        assert_eq!(row["found"], "with these conditions", "{row}");
+        let all = row["requires"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect::<Vec<_>>().join(" && ");
+        let head = format!("pub fn {}(", row["function"].as_str().unwrap().trim_start_matches("words."));
+        let at = changed.find(&head).unwrap();
+        let brace = at + changed[at..].find("\n{").unwrap();
+        changed.insert_str(brace, &format!("\n    requires {all}"));
+    }
+    fs::write(&file, changed).unwrap();
+    build(&package, &tmp.path().join("after"), &names, 0);
+}

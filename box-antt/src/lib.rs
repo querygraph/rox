@@ -7,6 +7,7 @@ mod lox;
 mod model;
 mod package;
 mod report;
+mod requires;
 mod spec;
 mod tools;
 mod witness;
@@ -57,6 +58,16 @@ pub struct Job<'a> {
     pub timeout: u64,
 }
 
+/// Definitions nest, and so do the calls that read them. This is only reserved, not used.
+const STACK: usize = 1 << 30;
+
+fn roomy<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work)?;
+        thread.join().map_err(|_| anyhow::anyhow!("Box stopped with an error of its own"))?
+    })
+}
+
 /// Prove one function and keep the evidence. An answer can be negative. An error means that there is none.
 pub fn prove(job: Job) -> Result<serde_json::Value, String> {
     let work = || -> Result<serde_json::Value> {
@@ -77,7 +88,7 @@ pub fn prove(job: Job) -> Result<serde_json::Value, String> {
         }
         Ok(report.full)
     };
-    work().map_err(|error| format!("{error:#}"))
+    roomy(work).map_err(|error| format!("{error:#}"))
 }
 
 /// The program of Blood that every part of Box runs.
@@ -105,6 +116,8 @@ enum Action {
     Build,
     /// Say which functions of the package Box can read, and what stops it at the others. No kernel runs.
     Coverage,
+    /// Propose a `requires` for each function that has a proof only with one. No kernel runs.
+    Requires,
     /// Recreate the evidence independently and compare each file.
     Verify,
 }
@@ -155,7 +168,7 @@ fn compare(expected: &Path, current: &Path) -> Result<()> {
 }
 
 fn execute(o: Options) -> Result<i32> {
-    ensure!(!o.only.is_empty() || o.action == Action::Coverage, "select one or more functions with --only");
+    ensure!(!o.only.is_empty() || matches!(o.action, Action::Coverage | Action::Requires), "select one or more functions with --only");
     ensure!(o.action != Action::Build || o.out.is_some(), "build requires --out DIR");
     ensure!((o.action == Action::Verify) == o.evidence.is_some(), "verify takes a package and an evidence directory");
     ensure!(o.action != Action::Model || !o.json, "model emits AnTT text");
@@ -172,10 +185,10 @@ fn execute(o: Options) -> Result<i32> {
     if let (Some(c), Some(source), Some(symbol)) = (&mut companion, &o.lox, &o.cpp_symbol) {
         c.foreign = Some(lox::Foreign::load(source, symbol, o.timeout)?);
     }
-    let package = package::checked(&o.package, &o.only, o.timeout, o.action != Action::Coverage)?;
-    if o.action == Action::Coverage {
-        ensure!(o.out.is_none() && o.spec.is_none(), "coverage takes no --out or --spec");
-        let text = report::coverage(&package, o.json)?;
+    let package = package::checked(&o.package, &o.only, o.timeout, !matches!(o.action, Action::Coverage | Action::Requires))?;
+    if matches!(o.action, Action::Coverage | Action::Requires) {
+        ensure!(o.out.is_none() && o.spec.is_none(), "this takes no --out or --spec");
+        let text = if o.action == Action::Coverage { report::coverage(&package, o.json)? } else { requires::report(&package, o.json)? };
         package.unchanged()?;
         print!("{text}");
         return Ok(0);
@@ -228,7 +241,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> i32 {
             return e.exit_code();
         }
     };
-    match execute(opts) {
+    match roomy(|| execute(opts)) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("box-antt: {e:#}");

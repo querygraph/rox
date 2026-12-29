@@ -4,6 +4,7 @@
 //! *none* of this module's decisions (including variable order, merging equal
 //! subgraphs, or deciding that a goal is true) need to be trusted by the kernels.
 use anyhow::{Result, ensure};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
@@ -53,6 +54,27 @@ enum Gate {
 /// The most bindings of a proof. A proof of one path is the last thing to try, so it can have more.
 const PROOF: usize = 12_000;
 const PATH: usize = 30_000;
+
+thread_local! {
+    /// The bindings left for a search over many proofs. Unlike a clock, this stops at the same place on every machine.
+    static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Count work against the limit, if there is one.
+pub fn spend(work: usize) -> Result<()> {
+    if let Some(left) = LEFT.get() {
+        LEFT.set(Some(left.saturating_sub(work)));
+        ensure!(left > work, "the search exceeded its limit");
+    }
+    Ok(())
+}
+
+/// Run a search that gives up its proofs after this many bindings in all. Says also whether it did.
+pub fn limited<T>(bindings: usize, search: impl FnOnce() -> T) -> (T, bool) {
+    let old = LEFT.replace(Some(bindings));
+    let found = search();
+    (found, LEFT.replace(old) == Some(0))
+}
 
 #[derive(Clone, Default)]
 pub struct Circuit {
@@ -378,6 +400,7 @@ impl Diagram<'_> {
     fn bind(&mut self, name: &str, rhs: &str) -> Result<()> {
         self.bindings += 1;
         ensure!(self.bindings <= self.budget, "the decision diagram exceeded the proof budget");
+        spend(1)?;
         writeln!(&mut self.script, "  let {name} = {rhs} in")?;
         Ok(())
     }
@@ -458,6 +481,11 @@ mod tests {
         let e = c.eq(f, g);
         let cert = c.certify(e, 2).unwrap();
         assert!(cert.answer.unwrap().contains("progress"));
+        // A limit stops the proof, and ends with the search that it was for.
+        let (found, spent) = limited(2, || c.certify(e, 2));
+        assert!(found.is_err() && spent);
+        let (found, spent) = limited(1000, || c.certify(e, 2));
+        assert!(found.is_ok() && !spent && c.certify(e, 2).is_ok());
         let n = c.eq(a, f);
         assert_eq!(c.certify(n, 2).unwrap().answer.unwrap_err(), vec![0, 1]);
     }

@@ -40,6 +40,10 @@ pub struct Function {
     /// What each loop is taken for. With one, the body gives the truth of the clause on every path,
     /// and the parameters include any state between two turns.
     pub loops: Vec<String>,
+    /// Conditions on the parameters that could rule out a trap. Nothing says that they do, or that all are needed.
+    pub wants: Vec<String>,
+    /// Where the condition of a `requires` stands in the text. Without one, the place for it.
+    pub place: (usize, usize),
 }
 
 impl Function {
@@ -189,6 +193,107 @@ fn tokens(mut source: &str) -> Result<(Vec<&str>, Vec<bool>)> {
 }
 
 // Keep the portable claim stable across formatting and comment edits.
+/// What a step asks for, if these tests came out as they say.
+#[derive(Clone, PartialEq)]
+struct Want {
+    tests: Vec<(String, bool)>,
+    text: String,
+}
+
+impl Want {
+    fn words(&self) -> String {
+        let mut all = String::new();
+        for (test, yes) in &self.tests {
+            all.push_str(&format!("{} || ", if *yes { denied(test) } else { wrap_or(test) }));
+        }
+        let text = format!("{all}{}", self.text);
+        if all.is_empty() { text } else { format!("({text})") }
+    }
+}
+
+/// The tests that stand under an `||`.
+fn wrap_or(test: &str) -> String {
+    if test.contains("&&") || test.contains("||") { wrap(test.to_owned()) } else { test.to_owned() }
+}
+
+/// The opposite of a test, as short as it goes.
+fn denied(test: &str) -> String {
+    const PAIRS: [(&str, &str); 6] = [(" < ", " >= "), (" >= ", " < "), (" > ", " <= "), (" <= ", " > "), (" == ", " != "), (" != ", " == ")];
+    if let Some(rest) = test.strip_prefix('!').filter(|rest| whole(rest)) {
+        return rest.to_owned();
+    }
+    let mut found = PAIRS.iter().filter(|(op, _)| test.contains(op));
+    if let (Some((op, other)), None) = (found.next(), found.next())
+        && test.matches(op).count() == 1
+        && !test.contains("&&")
+        && !test.contains("||")
+        && !test.starts_with('!')
+    {
+        return test.replace(op, other);
+    }
+    format!("!{}", wrap(test.to_owned()))
+}
+
+/// The code after an `if` is read once for each arm. What both ask for needs no test.
+fn merged(mut wants: Vec<Want>) -> Vec<String> {
+    let mut i = 0;
+    while i < wants.len() {
+        let mut j = i + 1;
+        let mut again = false;
+        while j < wants.len() {
+            let (a, b) = (&wants[i], &wants[j]);
+            if a.text != b.text {
+                j += 1;
+                continue;
+            }
+            let within = |a: &Want, b: &Want| a.tests.iter().all(|t| b.tests.contains(t));
+            if within(a, b) {
+                wants.remove(j);
+                continue;
+            }
+            if within(b, a) {
+                wants[i].tests = b.tests.clone();
+                wants.remove(j);
+                again = true;
+                continue;
+            }
+            // The rest is the same, and one test has both answers.
+            let other = |(test, yes): &(String, bool)| b.tests.contains(&(test.clone(), !yes));
+            let split = a.tests.iter().position(other);
+            if let Some(at) = split
+                && a.tests.len() == b.tests.len()
+                && a.tests.iter().enumerate().all(|(k, t)| k == at || b.tests.contains(t))
+            {
+                wants[i].tests.remove(at);
+                wants.remove(j);
+                again = true;
+                continue;
+            }
+            j += 1;
+        }
+        // A shorter condition can now cover an earlier one.
+        i = if again { 0 } else { i + 1 };
+    }
+    let mut seen = BTreeSet::new();
+    wants.iter().map(Want::words).filter(|w| seen.insert(w.clone())).collect()
+}
+
+/// Words that keep their meaning beside any operator.
+fn wrap(words: String) -> String {
+    if whole(&words) { words } else { format!("({words})") }
+}
+
+/// Whether the words stand together: no operator is outside of one pair of parentheses.
+fn whole(words: &str) -> bool {
+    let mut level = 0;
+    let closed = words.starts_with('(')
+        && words.char_indices().all(|(i, c)| {
+            level += i32::from(c == '(') - i32::from(c == ')');
+            level > 0 || i + 1 == words.len()
+        });
+    closed || !words.contains(' ')
+}
+
 fn spelling(tokens: &[&str]) -> String {
     let mut s = String::new();
     let mut prev = "";
@@ -231,6 +336,10 @@ struct Shared<'a> {
     active: BTreeSet<usize>,
     /// Ask only for this guess, to see whether it holds.
     only: Option<usize>,
+    /// What each step that can trap asks for, in terms of the parameters.
+    wants: Vec<Want>,
+    /// Where the `requires` of the first function stands in its text, or could stand.
+    place: (usize, usize),
 }
 
 #[derive(Clone)]
@@ -270,6 +379,10 @@ struct Name<'a> {
     text: &'a str,
     /// The present value. An assignment takes a new slot.
     value: Expr,
+    /// The same value in terms of the parameters, if a contract could say it.
+    says: Option<String>,
+    /// The place that this name stands for, in `for x in mut v`.
+    alias: Option<Spot>,
 }
 
 struct Reader<'a, 's> {
@@ -298,6 +411,12 @@ struct Reader<'a, 's> {
     sunk: BTreeMap<usize, Ty>,
     /// The sinks where an arm has only a literal, so that its type has to come from another one.
     untyped: BTreeSet<usize>,
+    /// The tests that lead here, in terms of the parameters.
+    tests: Vec<(String, bool)>,
+    /// The words of the receiver of the method that comes next.
+    receiver: Option<String>,
+    /// The words of the arguments that were read last.
+    said: Vec<Option<String>>,
 }
 
 /// How a function ends.
@@ -323,6 +442,8 @@ enum Step {
 type Spot = (usize, Vec<At>);
 
 const OUTCOME: &str = "Result<";
+/// How deep expressions, blocks and calls may nest together. A frame can take some kilobytes, so `lib.rs` gives the work a large stack.
+const DEPTH: usize = 400;
 
 const BIG: &str = "std.bigint.BigInt";
 
@@ -415,6 +536,9 @@ impl<'a, 's> Reader<'a, 's> {
             changed: BTreeMap::new(),
             sunk: BTreeMap::new(),
             untyped: BTreeSet::new(),
+            tests: vec![],
+            receiver: None,
+            said: vec![],
         };
         if r.eat("namespace") {
             r.space = r.path()?;
@@ -470,7 +594,7 @@ impl<'a, 's> Reader<'a, 's> {
     }
     fn name(&mut self, text: &'a str, value: Expr) -> Result<()> {
         // An older name of that text stays, and counts again after this block.
-        self.names.push(Name { text, value });
+        self.names.push(Name { text, value, says: None, alias: None });
         Ok(())
     }
     fn bind(&mut self, s: &'a str, ty: Ty) -> Result<usize> {
@@ -481,9 +605,10 @@ impl<'a, 's> Reader<'a, 's> {
     fn deeper(&mut self) -> Result<()> {
         self.shared.depth += 1;
         self.shared.steps += 1;
-        ensure!(self.shared.depth <= 96, "the definition is nested too deeply");
-        ensure!(self.shared.steps <= 20_000, "the definition has too many paths");
-        Ok(())
+        ensure!(self.shared.depth <= DEPTH, "the definition is nested too deeply");
+        ensure!(self.shared.steps <= 60_000, "the definition has too many paths");
+        // One step of reading costs about as much as this many bindings of a proof.
+        crate::circuit::spend(40)
     }
 
     /// Pass over a balanced group that starts here.
@@ -780,6 +905,7 @@ impl<'a, 's> Reader<'a, 's> {
                 let value = Expr::choose(runs.clone(), self.names[i].value.clone(), old.value)?;
                 let slot = self.slot();
                 self.names[i].value = Expr::var(slot, value.ty.clone());
+                self.names[i].says = None;
                 self.steps.push(Step::Let(slot, value));
             }
         }
@@ -942,14 +1068,17 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// A local, or a part of one, that a call can change.
     fn target(&mut self) -> Result<(Expr, Spot)> {
+        let begin = self.pos;
         let name = self.ident()?;
         let index = self.names.iter().rposition(|n| n.text == name).with_context(|| format!("unsupported mut argument {name}"))?;
-        let mut value = self.names[index].value.clone();
-        let mut path = vec![];
+        let (index, mut path) = self.behind(index);
+        let mut value = self.present(&(index, path.clone()))?;
         loop {
             if !self.first[self.pos] && self.eat("[") {
+                let bracket = self.pos - 1;
                 let index = self.whole()?.resolve(&Ty::Word(64))?;
                 self.need("]")?;
+                self.within((begin, bracket), (bracket + 1, self.pos - 1));
                 value = value.at(index.clone())?;
                 path.push(At::Item(index));
                 continue;
@@ -967,6 +1096,11 @@ impl<'a, 's> Reader<'a, 's> {
         Ok((value, (index, path)))
     }
 
+    /// The place that a name stands for.
+    fn behind(&self, index: usize) -> Spot {
+        self.names[index].alias.clone().unwrap_or((index, vec![]))
+    }
+
     /// What a place holds now.
     fn present(&self, (index, path): &Spot) -> Result<Expr> {
         self.names[*index].value.clone().along(path)
@@ -978,6 +1112,7 @@ impl<'a, 's> Reader<'a, 's> {
         let value = self.names[*index].value.clone().with(path, value)?;
         let slot = self.slot();
         self.names[*index].value = Expr::var(slot, value.ty.clone());
+        self.names[*index].says = None;
         self.steps.push(Step::Let(slot, value));
         Ok(())
     }
@@ -999,7 +1134,8 @@ impl<'a, 's> Reader<'a, 's> {
         let mut denied = negated(self);
         // The next arm of a match can begin with a dot, so nothing follows a block.
         let block = matches!(self.peek(), "if" | "match" | "{");
-        let mut spot = self.names.iter().rposition(|n| n.text == self.peek()).map(|index| (index, vec![]));
+        let mut spot = self.names.iter().rposition(|n| n.text == self.peek()).map(|index| self.behind(index));
+        let begin = self.pos;
         let mut a = self.atom()?;
         loop {
             if block {
@@ -1009,6 +1145,7 @@ impl<'a, 's> Reader<'a, 's> {
                 break;
             }
             if self.eat(".") {
+                self.receiver = self.say(begin, self.pos - 1);
                 a = self.member(a, &mut spot)?;
             } else if self.peek() == "?" && self.ahead(1) != "?" {
                 self.pos += 1;
@@ -1016,14 +1153,16 @@ impl<'a, 's> Reader<'a, 's> {
                 spot = None;
             } else if matches!(a.ty, Ty::Seq(_)) && !self.first.get(self.pos).is_none_or(|f| *f) && self.eat("[") {
                 let mark = self.steps.len();
+                let bracket = self.pos - 1;
                 let index = if self.peek() == "." { Expr::number(0) } else { self.whole()? };
                 if self.peek() == "." {
                     self.keep(mark, [&mut a])?;
-                    a = self.slice(a, index)?;
+                    a = self.slice(a, index, (begin, bracket))?;
                     spot = None;
                     continue;
                 }
                 self.need("]")?;
+                self.within((begin, bracket), (bracket + 1, self.pos - 1));
                 self.keep(mark, [&mut a])?;
                 let index = index.resolve(&Ty::Word(64))?;
                 if let Some((_, path)) = &mut spot {
@@ -1051,8 +1190,17 @@ impl<'a, 's> Reader<'a, 's> {
                 let held = self.names.len();
                 let also = negated(self);
                 let next = prec(op) + 1;
+                let at = self.pos - 1;
                 let mark = self.steps.len();
-                let b = if matches!(op, "&&" | "||") { self.perhaps(&mut a, op == "&&", next)? } else { self.expr(next)? };
+                let b = if matches!(op, "&&" | "||") {
+                    let (test, before) = (self.say(begin, at), self.tests.len());
+                    self.tests.extend(test.map(|t| (t, op == "&&")));
+                    let b = self.perhaps(&mut a, op == "&&", next);
+                    self.tests.truncate(before);
+                    b?
+                } else {
+                    self.expr(next)?
+                };
                 self.keep(mark, [&mut a])?;
                 match op {
                     "&&" => denied = false,
@@ -1066,6 +1214,7 @@ impl<'a, 's> Reader<'a, 's> {
                     }
                 }
                 a = self.compared(a, op, b)?;
+                self.fits_word(op, &a.ty, (begin, at), (at + 1, self.pos));
             } else {
                 break;
             }
@@ -1076,6 +1225,71 @@ impl<'a, 's> Reader<'a, 's> {
         }
         self.shared.depth -= 1;
         Ok(a)
+    }
+
+    /// These words in terms of the parameters as they came in. Nothing if a contract can't say it.
+    fn say(&self, from: usize, to: usize) -> Option<String> {
+        let mut all = String::new();
+        let mut prev = "";
+        for (i, &t) in self.ts.iter().enumerate().take(to).skip(from) {
+            let next = self.ts.get(i + 1).copied().unwrap_or("");
+            let mut word = t.to_owned();
+            if prev == "." {
+                let reads = t.starts_with("to_") || matches!(t, "len" | "is_empty" | "popcount" | "trailing_zeros" | "leading_zeros");
+                if next == "(" && !reads {
+                    return None;
+                }
+            } else if let Some(n) = self.names.iter().rfind(|n| n.text == t) {
+                word = n.says.clone()?;
+            } else if is_name(t) && !matches!(t, "true" | "false") {
+                // Only a constant that the caller sees under the same name.
+                let near = self.shared.open.first()?.strip_prefix(&self.space).is_some_and(|rest| self.space.is_empty() || rest.starts_with('.'));
+                if next == "(" || next == "." || !near || t.bytes().any(|b| b.is_ascii_lowercase()) {
+                    return None;
+                }
+            } else if !t.as_bytes()[0].is_ascii_digit() && !matches!(t, "(" | ")" | "[" | "]" | "." | "!" | "~") && prec(t) == 0 {
+                return None;
+            }
+            let tight = all.is_empty()
+                || matches!(t, "." | ")" | "]")
+                || matches!(prev, "." | "(" | "[" | "!" | "~")
+                || matches!(t, "(" | "[") && (is_name(prev) || matches!(prev, ")" | "]"));
+            if !tight {
+                all.push(' ');
+            }
+            all.push_str(&word);
+            prev = t;
+        }
+        Some(all)
+    }
+
+    fn want(&mut self, text: String) {
+        self.shared.wants.push(Want { tests: self.tests.clone(), text });
+    }
+
+    /// An index has to be below the length.
+    fn within(&mut self, sequence: (usize, usize), index: (usize, usize)) {
+        if let (Some(v), Some(i)) = (self.say(sequence.0, sequence.1), self.say(index.0, index.1)) {
+            self.want(format!("{} < {v}.len()", wrap(i)));
+        }
+    }
+
+    /// What keeps this operator from a trap, for words of this type.
+    fn fits_word(&mut self, op: &str, ty: &Ty, a: (usize, usize), b: (usize, usize)) {
+        let (Ty::Word(w @ 2..), Some(a), Some(b)) = (ty, self.say(a.0, a.1), self.say(b.0, b.1)) else { return };
+        let most = u64::MAX >> (64 - w);
+        let number = |s: &str| s.parse::<u64>().ok();
+        let want = match (op, number(&a), number(&b)) {
+            ("+", None, Some(n)) if n <= most => format!("{} <= {}", wrap(a), most - n),
+            ("+", Some(n), None) if n <= most => format!("{} <= {}", wrap(b), most - n),
+            ("+", None, None) => format!("{} <= {most} - {}", wrap(a), wrap(b)),
+            ("-", _, _) => format!("{} <= {}", wrap(b), wrap(a)),
+            ("*", None, Some(n)) if n > 0 => format!("{} <= {}", wrap(a), most / n),
+            ("*", Some(n), None) if n > 0 => format!("{} <= {}", wrap(b), most / n),
+            ("<<" | ">>", _, None) => format!("{} < {w}", wrap(b)),
+            _ => return,
+        };
+        self.want(want);
     }
 
     /// An operator between two values. Whether two sequences or strings are equal stays open.
@@ -1336,12 +1550,20 @@ impl<'a, 's> Reader<'a, 's> {
             }
             "if" => {
                 let names = self.names.len();
+                let from = self.pos;
                 let c = self.expr(1)?.resolve(&BOOL)?;
-                let a = self.inner()?;
+                let (test, before) = (self.say(from, self.pos), self.tests.len());
+                self.tests.extend(test.clone().map(|t| (t, true)));
+                let a = self.inner();
+                self.tests.truncate(before);
+                let a = a?;
                 self.names.truncate(names);
                 self.need("else")?;
                 self.deeper()?;
-                let b = if self.peek() == "if" { self.sometimes(Self::atom)? } else { self.inner()? };
+                self.tests.extend(test.map(|t| (t, false)));
+                let b = if self.peek() == "if" { self.sometimes(Self::atom) } else { self.inner() };
+                self.tests.truncate(before);
+                let b = b?;
                 self.shared.depth -= 1;
                 Expr::choose(c, a, b)?
             }
@@ -1366,6 +1588,7 @@ impl<'a, 's> Reader<'a, 's> {
             _ if t.starts_with('"') => self.string(t)?,
             _ if t.ends_with(['"', '#']) => text(),
             _ => match self.names.iter().rfind(|n| n.text == t) {
+                Some(Name { alias: Some(spot), .. }) => self.present(spot)?,
                 Some(n) => n.value.clone(),
                 None => {
                     ensure!(is_name(t), "unsupported expression at {t:?}");
@@ -1425,7 +1648,7 @@ impl<'a, 's> Reader<'a, 's> {
             self.whole()?
         } else {
             let local = self.names.iter().rfind(|n| n.text == name).with_context(|| format!("unsupported field {name}"))?;
-            local.value.clone()
+            if let Some(spot) = &local.alias { self.present(spot)? } else { local.value.clone() }
         };
         Ok((Some(name.to_owned()), value))
     }
@@ -1531,11 +1754,12 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// The rest of a call with these parameters. The arguments run, with their traps.
     fn arguments(&mut self, types: &[Ty]) -> Result<Vec<Expr>> {
-        let (mark, mut given) = (self.steps.len(), vec![]);
+        let (mark, mut given, mut said) = (self.steps.len(), vec![], vec![]);
         for ty in types {
             self.eat("move");
-            let before = self.steps.len();
+            let (before, from) = (self.steps.len(), self.pos);
             let one = self.whole()?;
+            said.push(self.say(from, self.pos).map(wrap));
             let one = self.fit(one, ty)?;
             self.keep(before, &mut given)?;
             given.push(one);
@@ -1552,6 +1776,7 @@ impl<'a, 's> Reader<'a, 's> {
             places.push(Expr::var(slot, ty));
         }
         ensure!(self.steps.len() >= mark, "lost an argument");
+        self.said = said;
         Ok(places)
     }
 
@@ -1566,8 +1791,9 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     /// `v[from..to]`, after `from`. Of its elements nothing is known.
-    fn slice(&mut self, v: Expr, from: Expr) -> Result<Expr> {
+    fn slice(&mut self, v: Expr, from: Expr, (begin, bracket): (usize, usize)) -> Result<Expr> {
         let ty = v.ty.clone();
+        let dots = self.pos;
         self.need(".")?;
         self.need(".")?;
         ensure!(self.peek() != "=", "unsupported closed slice");
@@ -1584,6 +1810,16 @@ impl<'a, 's> Reader<'a, 's> {
         self.need("]")?;
         let end = self.slot();
         self.steps.push(Step::Let(end, to));
+        if let Some(v) = self.say(begin, bracket) {
+            let first = self.say(bracket + 1, dots).filter(|s| !s.is_empty()).map(wrap);
+            let last = self.say(dots + 2, self.pos - 1).filter(|s| !s.is_empty()).map(wrap);
+            if let (Some(a), Some(b)) = (&first, &last) {
+                self.want(format!("{a} <= {b}"));
+            }
+            if let Some(s) = last.or(first) {
+                self.want(format!("{s} <= {v}.len()"));
+            }
+        }
         self.steps.push(Step::Assert(word(start).binary("<=", word(end))?.binary("&&", word(end).binary("<=", word(len))?)?));
         Ok(self.any("a slice of a sequence", &ty)?.sized(word(end).binary("wrapping_sub", word(start))?))
     }
@@ -1645,6 +1881,11 @@ impl<'a, 's> Reader<'a, 's> {
         let given = self.arguments(&[Ty::Seq(Rc::new(Ty::Word(8))), Ty::Word(64)])?;
         let (len, at) = (given[0].clone().len(), given[1].clone());
         let size = Expr::number(u64::from(width) / 8);
+        if let [Some(v), Some(at)] = &self.said.clone()[..] {
+            let bytes = width / 8;
+            self.want(format!("{v}.len() >= {bytes}"));
+            self.want(format!("{at} <= {v}.len() - {bytes}"));
+        }
         let fits = at.clone().binary("<=", len.clone())?.binary("&&", len.binary("wrapping_sub", at)?.binary(">=", size)?)?;
         self.steps.push(Step::Assert(fits));
         self.any(path, &Ty::Word(width))
@@ -1745,8 +1986,13 @@ impl<'a, 's> Reader<'a, 's> {
         }
         ensure!(self.shared.open.len() < 16, "calls are nested too deeply");
         self.shared.promise = inner.is_some();
+        let mut said = vec![];
+        let first = self.receiver.take();
+        let mark = self.shared.wants.len();
         self.shared.open.push(name.to_owned());
+        let depth = self.shared.open.len();
         let read = definition(self.shared, name, text)?;
+        let inside = self.shared.wants.split_off(mark);
         // The arguments still belong to the caller.
         self.shared.open.pop();
         self.need("(")?;
@@ -1754,8 +2000,9 @@ impl<'a, 's> Reader<'a, 's> {
         let mut receiver = receiver;
         for (i, (_, ty)) in read.params.iter().enumerate() {
             let mutable = read.way.muts.contains(&i);
-            if let Some((first, spot)) = receiver.take() {
-                given.push(first.resolve(ty)?);
+            if let Some((value, spot)) = receiver.take() {
+                said.push(first.clone());
+                given.push(value.resolve(ty)?);
                 if mutable {
                     changed.push(spot.context("unsupported receiver that changes")?);
                 }
@@ -1765,14 +2012,17 @@ impl<'a, 's> Reader<'a, 's> {
                 }
                 if mutable {
                     self.need("mut")?;
+                    let from = self.pos;
                     let (value, spot) = self.target()?;
+                    said.push(self.say(from, self.pos));
                     given.push(value.resolve(ty)?);
                     changed.push(spot);
                     continue;
                 }
                 self.eat("move");
-                let mark = self.steps.len();
+                let (mark, from) = (self.steps.len(), self.pos);
                 let one = self.whole()?;
+                said.push(self.say(from, self.pos));
                 let one = self.fit(one, ty)?;
                 self.keep(mark, &mut given)?;
                 given.push(one);
@@ -1780,6 +2030,23 @@ impl<'a, 's> Reader<'a, 's> {
         }
         self.eat(",");
         self.need(")")?;
+        // What the called function asks of its parameters, it asks of these arguments.
+        for want in inside {
+            let put = |words: &str| {
+                let mut words = words.to_owned();
+                for (i, given) in said.iter().enumerate() {
+                    if let Some(given) = given {
+                        words = words.replace(&format!("\u{1}{depth}.{i}\u{2}"), &wrap(given.clone()));
+                    }
+                }
+                (!words.contains(&format!("\u{1}{depth}."))).then_some(words)
+            };
+            let Some(text) = put(&want.text) else { continue };
+            // Without a test that the caller can't say, the condition is only stronger.
+            let inner = want.tests.iter().filter_map(|(test, yes)| Some((put(test)?, *yes)));
+            let tests = self.tests.iter().cloned().chain(inner).collect();
+            self.shared.wants.push(Want { tests, text });
+        }
         self.shared.obliged |= read.pre.is_some() || read.post.is_some();
         if read.looped {
             return self.around(name, read, given, &changed, inner.is_some());
@@ -1883,7 +2150,7 @@ impl<'a, 's> Reader<'a, 's> {
                 let other = newer.iter().find(|m| m.text == n.text).context("the alternatives of a pattern differ in their names")?;
                 ensure!(n.value.ty == other.value.ty, "the types of {} differ", n.text);
                 let value = if let Some(test) = &test { Expr::choose(test.clone(), n.value, other.value.clone())? } else { n.value };
-                self.names.push(Name { text: n.text, value });
+                self.names.push(Name { text: n.text, value, says: n.says, alias: n.alias });
             }
             test = match (test, more) {
                 (Some(a), Some(b)) => Some(a.binary("||", b)?),
@@ -1924,6 +2191,13 @@ impl<'a, 's> Reader<'a, 's> {
                     both(Some(test), fields)?
                 }
                 Ty::Struct(s) if self.peek() == "{" => self.members(place, &s.fields)?,
+                Ty::Word(_) if t == path && !t.bytes().any(|b| b.is_ascii_lowercase()) && !self.names.iter().any(|n| n.text == t) => {
+                    // Blood compares with a constant here. A name in lower case is always new, even if a constant has it.
+                    self.pos -= 1;
+                    let Outside::Value(value) = self.outside()? else { bail!("unsupported pattern {path}") };
+                    ensure!(matches!(value.kind, Kind::Lit(_)) && value.ty == place.ty, "unsupported pattern {path} for {}", place.ty);
+                    Some(place.clone().binary("==", value)?)
+                }
                 _ => {
                     ensure!(t == path && t.starts_with(|c: char| c.is_ascii_lowercase()), "unsupported pattern {path} for {}", place.ty);
                     self.name(t, place.clone())?;
@@ -2096,7 +2370,9 @@ impl<'a, 's> Reader<'a, 's> {
             }
             name if self.assigns() => {
                 ensure!(self.names.iter().any(|n| n.text == name), "unsupported assignment to {name}");
+                let begin = self.pos;
                 let (old, mut spot) = self.target()?;
+                let at = self.pos;
                 let op = self.take()?;
                 let before = self.steps.len();
                 self.eat("move");
@@ -2113,6 +2389,7 @@ impl<'a, 's> Reader<'a, 's> {
                 if op != "=" {
                     ensure!(self.steps.len() == before, "unsupported effect in {op}");
                     value = old.binary(&op[..op.len() - 1], value)?;
+                    self.fits_word(&op[..op.len() - 1], &value.ty, (begin, at), (at + 1, self.pos));
                 }
                 self.change(&spot, value)?;
                 self.eat(";");
@@ -2180,11 +2457,12 @@ impl<'a, 's> Reader<'a, 's> {
         }
         let (pos, names, frames, steps) = (self.pos, self.names.clone(), self.frames.clone(), self.steps.len());
         let (ret, fence, open, depth) = (self.ret.clone(), self.fence, self.shared.open.len(), self.shared.depth);
+        let tests = self.tests.clone();
         match self.whole() {
             Ok(value) => Ok(Some(value)),
             Err(e) if e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>() => Err(e),
             Err(_) => {
-                (self.pos, self.names, self.frames) = (pos, names, frames);
+                (self.pos, self.names, self.frames, self.tests) = (pos, names, frames, tests);
                 (self.ret, self.fence, self.shared.depth) = (ret, fence, depth);
                 self.steps.truncate(steps);
                 self.shared.open.truncate(open);
@@ -2296,10 +2574,13 @@ impl<'a, 's> Reader<'a, 's> {
             let annotation = if self.eat(":") { Some(self.ty()?) } else { None };
             self.need("=")?;
             self.eat("move");
+            let from = self.pos;
             let Some(init) = self.simple()? else { return self.through(annotation, Into::Name(at)) };
+            let says = self.say(from, self.pos).map(wrap);
             let ty = annotation.unwrap_or_else(|| init.ty.clone());
             let init = init.resolve(&ty)?;
             let slot = self.bind(name, ty)?;
+            self.names.last_mut().context("a name")?.says = says;
             self.eat(";");
             return Ok(Expr::bind(slot, init, self.run()?));
         }
@@ -2375,13 +2656,18 @@ impl<'a, 's> Reader<'a, 's> {
     fn branch(&mut self, resume: Option<usize>, bare: Option<usize>) -> Result<Expr> {
         self.deeper()?;
         self.need("if")?;
-        let (count, mark) = (self.names.len(), self.steps.len());
+        let (count, mark, from) = (self.names.len(), self.steps.len(), self.pos);
         let c = self.expr(1)?.resolve(&BOOL)?;
+        let (test, before) = (self.say(from, self.pos), self.tests.len());
+        self.tests.extend(test.clone().map(|t| (t, true)));
         // The condition can change a local for both arms. Its patterns name parts for the first alone.
         let (names, frames) = (self.names[..count].to_vec(), self.frames.clone());
         let end = self.close(self.pos)?;
         let outer = bare.unwrap_or(names.len());
-        let a = self.arm(resume, outer)?;
+        let a = self.arm(resume, outer);
+        self.tests.truncate(before);
+        let a = a?;
+        self.tests.extend(test.map(|t| (t, false)));
         self.names = names.clone();
         self.frames = frames.clone();
         self.pos = end + 1;
@@ -2396,6 +2682,7 @@ impl<'a, 's> Reader<'a, 's> {
         } else {
             self.ending(unit())?
         };
+        self.tests.truncate(before);
         self.names = names;
         self.frames = frames;
         self.shared.depth -= 1;
@@ -2669,12 +2956,21 @@ impl<'a> Reader<'a, '_> {
         // What a `for` walks is evaluated once, before the first turn.
         let mut range = None;
         let mut item = None;
+        let mut alias = None;
         if word == "for" {
             let name = if self.eat("_") { None } else { Some(self.ident()?) };
             ensure!(self.eat("in"), "unsupported pattern in a for");
-            ensure!(self.peek() != "mut", "unsupported for over mut");
-            self.eat("move");
-            let mut from = self.whole()?;
+            let mut from = if self.eat("mut") {
+                // The name is another one for the element, so a write reaches the sequence at once.
+                let (value, spot) = self.target()?;
+                ensure!(spot.1.iter().all(|at| matches!(at, At::Part(_))), "unsupported for over mut elements");
+                ensure!(matches!(value.ty, Ty::Seq(_)), "unsupported for over mut {}", value.ty);
+                alias = Some(spot);
+                value
+            } else {
+                self.eat("move");
+                self.whole()?
+            };
             let (mut to, mut closed) = (None, false);
             if self.eat(".") {
                 self.need(".")?;
@@ -2718,6 +3014,7 @@ impl<'a> Reader<'a, '_> {
             let text = self.names[name].text.to_owned();
             let slot = self.fresh(format!("{text} in loop {number}"), &ty);
             self.names[name].value = Expr::var(slot, ty);
+            self.names[name].says = None;
             heads.push(Head { name: Some(name), text, first, slot });
         }
         let mut counter = None;
@@ -2761,6 +3058,7 @@ impl<'a> Reader<'a, '_> {
         let mut element = None;
         if let (Some((name, whole)), Some(turn)) = (&item, &turn) {
             let value = match whole {
+                Some(whole) if alias.is_some() => whole.clone(),
                 Some(whole) => {
                     let value = whole.clone().at(turn.clone())?;
                     let slot = self.slot();
@@ -2771,6 +3069,10 @@ impl<'a> Reader<'a, '_> {
                 None => turn.clone(),
             };
             self.name(name, value)?;
+            if let Some((index, mut path)) = alias {
+                path.push(At::Item(turn.clone()));
+                self.names.last_mut().context("a name")?.alias = Some((index, path));
+            }
         }
         let mut body = self.run()?;
         if let Some((slot, value)) = element {
@@ -3020,6 +3322,9 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
         r.need(":")?;
         let ty = r.ty()?;
         slots.push(r.bind(nm, ty.clone())?);
+        let depth = r.shared.open.len();
+        let says = if depth == 1 { nm.to_owned() } else { format!("\u{1}{depth}.{}\u{2}", params.len()) };
+        r.names.last_mut().context("a parameter")?.says = Some(says);
         params.push((nm.to_owned(), ty));
         if !r.eat(",") {
             r.need(")")?;
@@ -3050,6 +3355,23 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let start = r.pos;
     let pre = if r.eat("requires") { Some(r.sometimes(Reader::whole)?.resolve(&BOOL)?) } else { None };
     let requires = spelling(&r.ts[start..r.pos]);
+    if r.shared.open.len() == 1 {
+        let offset = |at: usize| r.ts.get(at).map_or(text.len(), |t| t.as_ptr() as usize - text.as_ptr() as usize);
+        r.shared.place = (offset(start + usize::from(pre.is_some())), offset(r.pos));
+    } else if pre.is_some() {
+        // The caller has to meet each part.
+        let (mut from, mut level) = (start + 1, 0);
+        for at in start + 1..=r.pos {
+            let t = r.ts.get(at).copied().unwrap_or("");
+            level += i32::from(matches!(t, "(" | "[")) - i32::from(matches!(t, ")" | "]"));
+            if at == r.pos || t == "&&" && level == 0 {
+                if let Some(part) = r.say(from, at) {
+                    r.want(part);
+                }
+                from = at + 1;
+            }
+        }
+    }
     let start = r.pos;
     let out = r.slot();
     let post = if r.eat("ensures") {
@@ -3059,6 +3381,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
         // Here a `mut` parameter has its last value.
         for (i, &at) in way.muts.iter().enumerate() {
             r.names[at].value = all.clone().part(i + 1)?;
+            r.names[at].says = None;
         }
         let first = if way.muts.is_empty() { all } else { all.part(0)? };
         let (returned, value) = if way.outcome.is_some() { r.success(&first).map(|(a, b)| (Some(a), b))? } else { (None, first) };
@@ -3109,7 +3432,8 @@ const TRIES: usize = 160;
 /// Read a function, and find out what holds before each turn of its loops.
 pub fn settle(name: &str, text: &str, known: &Known) -> Result<Function> {
     let (plain, mut active) = attempt(name, text, known, &BTreeSet::new(), None)?;
-    if plain.loops.is_empty() || crate::model::holds(&plain) == Some(true) {
+    // Guesses only add to a model. So a function that has none yet gets none by them.
+    if plain.loops.is_empty() || crate::model::lower(&plain).map_or(true, |m| crate::model::sure(&m) == Some(true)) {
         return Ok(plain);
     }
     // Drop each guess that fails, until all that are left support one another.
@@ -3182,6 +3506,8 @@ fn with(
         loops: BTreeMap::new(),
         active: active.clone(),
         only,
+        wants: vec![],
+        place: (0, 0),
         around: around.clone(),
         again: again.clone(),
         promise: false,
@@ -3190,7 +3516,8 @@ fn with(
         definition(&mut shared, name, text)?;
     let mut args = params.iter().filter_map(|(name, ty)| if let Ty::Word(w) = ty { Some((name.clone(), *w)) } else { None }).collect::<Vec<_>>();
     let mut ret = if let Ty::Word(w) = way.full { w } else { 0 };
-    let Shared { edges, obliged, filled, fresh, loops, slots: next, .. } = shared;
+    let Shared { edges, obliged, filled, fresh, loops, slots: next, wants, place, .. } = shared;
+    let wants = merged(wants);
     let guesses = loops.values().flat_map(|(_, g)| g.keys().copied()).collect();
     let loops = loops
         .into_iter()
@@ -3213,8 +3540,28 @@ fn with(
         }
     }
     let last = way.muts.iter().map(|&i| params[i].0.clone()).collect();
-    let f =
-        Function { name: short, signature, params, out, args, ret, requires, ensures, pre, post, body, meaning, edges, obliged, filled, last, slots, loops };
+    let f = Function {
+        name: short,
+        signature,
+        params,
+        out,
+        args,
+        ret,
+        requires,
+        ensures,
+        pre,
+        post,
+        body,
+        meaning,
+        edges,
+        obliged,
+        filled,
+        last,
+        slots,
+        loops,
+        wants,
+        place,
+    };
     Ok((f, guesses))
 }
 
