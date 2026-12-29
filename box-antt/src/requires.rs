@@ -91,7 +91,7 @@ fn proved(how: How, name: &str, text: &str, known: &mut Known) -> Result<bool> {
     if let Some(old) = old {
         known.insert(name.to_owned(), old);
     }
-    Ok(found?.claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())))
+    Ok(model::proved(&found?))
 }
 
 /// The conditions, and the conditions with them that the text needs. `known` has the texts of the other functions.
@@ -116,8 +116,8 @@ fn find(how: How, name: &str, text: &str, known: &mut Known) -> (Found, BTreeSet
     let all = all.filter(|(w, _)| readable(w)).collect::<Vec<_>>();
     let mut spent = false;
     // Each question has the same work, so the order doesn't decide which conditions stay.
-    let mut try_with = |more: &[String]| {
-        let (found, limit) = limited(MORE, || proved(how, name, &amended(text, &f, more), known));
+    let mut try_with = |more: &[String], work: usize| {
+        let (found, limit) = limited(work, || proved(how, name, &amended(text, &f, more), known));
         spent |= limit;
         matches!(found, Ok(true))
     };
@@ -131,13 +131,14 @@ fn find(how: How, name: &str, text: &str, known: &mut Known) -> (Found, BTreeSet
     let mut last = 0;
     for most in 0..=2 {
         let mut kept = all.iter().filter(|(_, guess)| *guess <= most).map(|(w, _)| w.clone()).collect::<Vec<_>>();
-        if kept.len() == last || !try_with(&kept) {
+        if kept.len() == last || !try_with(&kept, MORE) {
             last = kept.len();
             continue;
         }
         for i in (0..kept.len()).rev() {
             let one = kept.remove(i);
-            if !try_with(&kept) {
+            // A condition that stays only for want of work would mislead.
+            if !try_with(&kept, 4 * MORE) {
                 kept.insert(i, one);
             }
         }

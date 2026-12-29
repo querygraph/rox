@@ -27,6 +27,7 @@ pub struct Read {
     /// The input, by its number.
     pub of: usize,
     pub index: Vec<Vec<Id>>,
+    pub bits: Vec<Id>,
     /// The element as a closed term of AnTT.
     pub text: String,
 }
@@ -83,6 +84,16 @@ pub fn glance<T>(ask: impl FnOnce() -> T) -> T {
     let found = ask();
     SEEK.set(old);
     found
+}
+
+/// Ask only for proofs, where an open answer counts the same as a wrong guess.
+pub fn hunch<T>(ask: impl FnOnce() -> T) -> T {
+    quick(|| {
+        let old = SEEK.replace(0);
+        let found = ask();
+        SEEK.set(old);
+        found
+    })
 }
 
 /// Whether this is only about a guess.
@@ -151,10 +162,11 @@ impl Circuit {
         } else {
             ensure!(self.reads.len() < READS, "the function reads too many elements");
             let text = text(self);
-            self.reads.push(Read { of, index, text });
+            let bits = self.bits((READS + self.reads.len()) as u16, width, tag);
+            self.reads.push(Read { of, index, bits, text });
             self.reads.len() - 1
         };
-        Ok(self.bits((READS + at) as u16, width, tag))
+        Ok(self.reads[at].bits.clone())
     }
 
     fn name(&self, x: Input) -> String {
@@ -286,13 +298,18 @@ impl Circuit {
     fn certify_within(&self, root: Id, nargs: usize, budget: usize) -> Result<Certificate> {
         let found = self.certify_free(root, nargs, budget);
         let Err(why) = found else { return found };
+        // Without work left this search would find nothing.
+        spend(1)?;
+        if SEEK.get() == 0 {
+            return Err(why);
+        }
         // Look again for a counterexample alone, among inputs where equal indexes have equal elements.
         let mut related = self.clone();
         let mut goal = root;
         let pairs = (0..self.reads.len()).flat_map(|j| (0..j).map(move |i| (i, j)));
         for (i, j) in pairs.filter(|(i, j)| self.reads[*i].of == self.reads[*j].of).take(256) {
-            let words = |r: usize| (0..64).map_while(|bit| related.word(r, bit)).collect::<Vec<_>>();
-            let (x, y) = (words(i), words(j));
+            spend(8)?;
+            let (x, y) = (self.reads[i].bits.clone(), self.reads[j].bits.clone());
             let indexes = self.reads[i].index.iter().flatten().zip(self.reads[j].index.iter().flatten());
             let together = indexes.fold(ON, |all, (a, b)| {
                 let same = related.eq(*a, *b);
@@ -311,12 +328,6 @@ impl Circuit {
             // A proof of this goal says nothing about the one that was asked.
             _ => Err(why),
         }
-    }
-
-    /// One bit of an element that was read.
-    fn word(&self, read: usize, bit: u8) -> Option<Id> {
-        let arg = (READS + read) as u16;
-        self.gates.iter().position(|g| matches!(g, Gate::Input(x) if x.arg == arg && x.bit == bit)).map(|i| i + 2)
     }
 
     fn certify_free(&self, root: Id, nargs: usize, budget: usize) -> Result<Certificate> {
@@ -380,7 +391,7 @@ impl Circuit {
             bindings: 0,
             budget,
             high,
-            quiet: SEEK.get() == GLANCE,
+            quiet: SEEK.get() != COUNTER,
         };
         let mut ids = vec![OFF; self.gates.len() + 2];
         ids[ON] = ON;

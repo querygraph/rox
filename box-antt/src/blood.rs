@@ -4278,7 +4278,8 @@ fn rounds(name: &str, text: &str, known: &Known, mode: Mode) -> Result<Function>
             }
             let mut with = good.clone();
             with.insert(guess);
-            if crate::model::holds(&attempt(name, text, known, mode, &with, Some(guess))?.0) == Some(true) {
+            let f = attempt(name, text, known, mode, &with, Some(guess))?.0;
+            if crate::circuit::hunch(|| crate::model::lower(&f)).is_ok_and(|m| crate::model::proved(&m)) {
                 good = with;
             }
         }

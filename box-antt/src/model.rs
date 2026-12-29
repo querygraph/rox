@@ -1111,6 +1111,10 @@ pub fn holds(f: &Function) -> Option<bool> {
     crate::circuit::quick(|| lower(f)).map_or(Some(false), |model| sure(&model))
 }
 
+pub fn proved(model: &Model) -> bool {
+    model.claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok()))
+}
+
 pub fn sure(model: &Model) -> Option<bool> {
     if model.claims.iter().any(|c| c.cert.as_ref().is_err_and(|e| e.is::<Weak>())) {
         return Some(false);
@@ -1159,7 +1163,7 @@ fn returned_names(f: &Function) -> Vec<Input> {
 pub fn lower_with(f: &Function, returning: bool) -> Result<Model> {
     // A proof for any product holds for this one. A counterexample may need another product than there is.
     if let Ok((model, products)) = lower_as(f, returning, true)
-        && (products == 0 || crate::circuit::guessing() || model.claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())))
+        && (products == 0 || crate::circuit::guessing() || proved(&model))
     {
         return Ok(model);
     }
