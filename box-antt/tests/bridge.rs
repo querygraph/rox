@@ -1,20 +1,9 @@
-//! Optional cross-project test. The PluPlu checkout is never modified.
+//! Optional cross-project test. PluPlu is read at a fixed commit and never modified.
 use serde_json::Value;
-use std::{env, fs, path::Path, process::Command};
+use std::{env, fs, process::Command};
 
-fn copy_tree(src: &Path, dst: &Path) {
-    fs::create_dir(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let to = dst.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &to);
-        } else {
-            assert!(entry.file_type().unwrap().is_file());
-            fs::copy(entry.path(), to).unwrap();
-        }
-    }
-}
+/// The last commit where `FK::under` takes two 32-bit words. Its main branch goes on without us.
+const PLUPLU: &str = "32b2e1a";
 
 #[test]
 #[ignore = "requires BLEAN, PLUPLU, Lox, FTLC, Blood and the portable checker"]
@@ -23,7 +12,10 @@ fn one_equality_over_two_extractions() {
     let plu = env::var_os("PLUPLU").expect("set PLUPLU to the PluPlu checkout");
     let blean = env::var_os("BLEAN").expect("set BLEAN to the 0.0.25 BLean checkout");
     let dir = tmp.path().join("src");
-    copy_tree(&Path::new(&plu).join("src"), &dir);
+    let tar = tmp.path().join("pluplu.tar");
+    let ran = |c: &mut Command| assert!(c.status().unwrap().success(), "{c:?}");
+    ran(Command::new("git").arg("-C").arg(&plu).args(["archive", "--output"]).arg(&tar).args([PLUPLU, "src"]));
+    ran(Command::new("tar").arg("-xf").arg(&tar).arg("-C").arg(tmp.path()));
     let run = |name: &str, verify: bool, exit: i32| {
         let out = tmp.path().join(name);
         let mut c = Command::new(env!("CARGO_BIN_EXE_box-antt"));

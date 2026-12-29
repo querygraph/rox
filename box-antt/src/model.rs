@@ -1117,7 +1117,7 @@ pub fn lower_with(f: &Function, returning: bool) -> Result<Model> {
     for (input, kept) in all.into_iter().zip(kept) {
         numbers.push(kept.then_some(live.len()));
         if kept {
-            ensure!(live.len() < 32, "the function reads too many words of its parameters");
+            ensure!(live.len() < 64, "the function reads too many words of its parameters");
             live.push(input);
         }
     }
@@ -1690,6 +1690,19 @@ fn effects() {
         ("P", "@derive(Copy, Eq)\npub struct P { x: u32 = 0, y: u32 = 0 }"),
         ("Q", "pub struct Q { p: P, name: str = \"q\", cells: Vec<u32>, n: u32 = 0 }"),
         ("Bad", "@derive(Copy, Eq)\npub struct Bad { at: u32 }"),
+        (
+            "Wide",
+            "pub struct Wide { t: u32 = std.u32.MAX, used: [u32; 5] = [0; 5], ids: Map<Vec<u32>, u32> = Map.new(), rows: Vec<Vec<u32>> = [], text: str = \"a\" }",
+        ),
+        ("Cell", "pub struct Cell { list: Vec<std.sync.Atomic<u64>> = [], why: Box<Bad>, more: Map<u32, std.sync.Atomic<u64>> = Map.new(), n: u32 }"),
+        ("wraps", "@overflow(wrap)\nfn wraps(a: u8, b: u8) -> u8 { let x = a\n x += b\n x -= 1\n x * 3 }"),
+        ("far", "@overflow(wrap)\n@inline(always)\nfn far(a: u8, n: u8) -> u8 { a << n }"),
+        ("over", "fn over(a: u8, b: u8) -> u8 { a + b }"),
+        ("over_wrap", "@overflow(wrap)\nfn over_wrap(a: u8, b: u8) -> u8 { over(a, b) }"),
+        ("back", "@overflow(wrap)\nfn back(v: [u8], i: u64) -> u8 { v[i - 1] }"),
+        ("tight", "@overflow(wrap)\nfn tight(a: u8) -> u8 ensures { r => r == a + 1 } { a + 1 }"),
+        ("Sum", "pub enum Sum { None, Pair(u32, u32) }"),
+        ("Late", "pub struct Late { n: u32 = 0, used: [u32; 5] = [first(); 5] }"),
         ("Odd", "pub enum Odd { Much, Text(str) }"),
         ("P.up", "fn P.up(mut p: P, by: u32) -> u32 { p.x = p.x.wrapping_add(by)\n p.x }"),
         ("P.clear", "fn P.clear(mut p: P) ensures { _ => p.x == 0 } { p.x = 0 }"),
@@ -1700,6 +1713,7 @@ fn effects() {
         ),
     ];
     let known: std::cell::RefCell<crate::blood::Known> = std::cell::RefCell::new(known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect());
+    known.borrow_mut().insert("Box.new".into(), Err("Blood takes it for std.Box.new".into()));
     let model = |s: &str| loop {
         let read = crate::blood::read("f", &format!("fn f{s}"), &known.borrow());
         match read {
@@ -1723,6 +1737,59 @@ fn effects() {
     assert_eq!(check("(mut p:P)->u32 ensures { r => p.x == 7 && r == 1 } { p.x = 7\n 1 }"), ok);
     assert_eq!(check("(mut p:P) requires p.x == 1 ensures { _ => p.x == 2 && p.y == 5 } { p.x += 1\n p.y = 5 }"), ok);
     assert_eq!(check("(mut p:P,c:bool)->u32 ensures { r => p.x == 1 && r == 0 || p.x == 2 && r == 1 } { if c { p.x = 1\n return 0 }\n p.x = 2\n 1 }"), ok);
+    // Bounds of the integers, defaults without a model, and `move`.
+    for s in [
+        "(a:u64)->bool ensures { b => b == (a >= 4294967295) } { a >= std.u32.MAX.to_u64() }",
+        "()->bool ensures { b => b } { std.u8.MAX == 255 && std.u16.MAX == 65535 && std.u64.MAX - std.u64.MIN == 18446744073709551615 }",
+        "(n:u32)->bool ensures { b => b } { let w = Wide { t: n }\n w.t == n && w.rows.len() == 0 && (Wide {}).t == 4294967295 }",
+        "(w:[u8])->bool ensures { b => b } { let v: [u8] = w\n v.len() == w.len() }",
+        "(mut v:Vec<u32>, move x:u32) ensures { _ => v.len() > 0 } { v.push(move x) }",
+    ] {
+        assert_eq!(check(s), ok, "{s}");
+    }
+    // `>>` can end two types. A Box holds a value that Box doesn't know.
+    for s in [
+        "(c:Cell)->bool ensures { b => b } { let d = Cell { why: Box.new(Bad { at: 3 }), n: c.n }\n d.n == c.n && d.list.len() == 0 }",
+        // As in the VM: 255 + 2 - 1 is 0, a shift takes its count modulo 8.
+        "()->bool ensures { b => b } { wraps(255, 2) == 0 && wraps(3, 1) == 9 && far(1, 8) == 1 && far(200, 1) == 144 }",
+        "(a:u8,b:u8)->u8 ensures { r => r == a.wrapping_add(b).wrapping_sub(1).wrapping_mul(3) } { wraps(a, b) }",
+    ] {
+        assert_eq!(check(s), ok, "{s}");
+    }
+    // A variant can start a line. A field there still belongs to the line before.
+    assert_eq!(
+        check("(v:Vec<(u32,u32)>, i:u64)->Sum requires i < v.len() ensures { r => r is .Pair(x, y) && x == v[i].0 } { let (a, b) = v[i]\n .Pair(a, b) }"),
+        ok
+    );
+    assert_eq!(check("(p:P)->bool ensures { b => b } { let x = p\n .x\n x == p.x }"), ok);
+    // An atomic word and the high half of a product have any value. Their parts run.
+    for (s, safe) in [
+        ("(c:Cell, i:u64)->u64 requires i < c.list.len() { c.list[i].load(.Relaxed) & 7 }", true),
+        ("(c:Cell, i:u64)->u64 { c.list[i].load(.Relaxed) & 7 }", false),
+        ("(c:Cell, i:u64)->u64 requires i < c.list.len() { c.list[i].load(.Relaxed) + 1 }", false),
+        ("(c:Cell, n:u64) requires c.list.len() == 1 { c.list[0].store(n, .Release) }", true),
+        ("(c:Cell, n:u64) requires c.list.len() == 1 { c.list[0].store(n + 1, .Release) }", false),
+        ("(c:Cell)->bool requires c.list.len() == 1 { c.list[0].fetch_or(8, .Relaxed) > 0 }", true),
+        ("(a:u64)->u64 { a.wrapping_mul(3) ^ a.mul_hi(3) }", true),
+        ("(a:u64)->u64 { a.mul_hi(a + 1) }", false),
+    ] {
+        assert_eq!(check(s)[0] == "ok", safe, "{s}");
+    }
+    assert_ne!(check("(c:Cell)->bool requires c.list.len() == 1 ensures { b => b } { c.list[0].load(.Relaxed) == c.list[0].load(.Relaxed) }"), ok);
+    assert_ne!(check("(a:u8)->u8 ensures { r => r == 0 } { a.mul_hi(2) }"), ok);
+    // The attribute reaches no called function and no clause, and an index that wrapped is outside.
+    assert_ne!(check("(a:u8,b:u8)->u8 { over_wrap(a, b) }")[0], "ok");
+    assert_ne!(check("(v:[u8])->u8 requires v.len() > 0 { back(v, 0) }")[0], "ok");
+    assert_ne!(check("(a:u8)->u8 { tight(a) }")[0], "ok");
+    assert_ne!(check("(a:u32)->u32 { let b = Box.new(a + 1)\n a }")[0], "ok");
+    // Whether a sequence contains something is open, and the argument runs.
+    assert_eq!(check("(v:Vec<u32>, a:u32)->bool { v.contains(a) }"), ["ok"]);
+    assert_ne!(check("(v:Vec<u32>, a:u32)->bool { v.contains(a + 1) }"), ["ok"]);
+    assert_ne!(check("(v:Vec<u32>, a:u32)->bool ensures { b => !b } { v.contains(a) }"), ok);
+    // What a str has as its bytes stays open, and so does what a Map holds. A default that runs code is refused.
+    assert_ne!(check("(w:str)->bool ensures { b => b } { let v: [u8] = w\n v.len() == 0 }"), ok);
+    assert_ne!(check("()->bool ensures { b => b } { let w = Wide {}\n w.ids.lookup([1]) is .None }"), ok);
+    assert!(model("()->u32 { (Late {}).n }").is_err() && model("()->u32 { std.u32.BITS }").is_err());
     // Calls change the caller's value in order. What was read before keeps its value.
     assert_eq!(check("(p:P)->bool ensures { b => b } { let q = P { x: 1 }\n let a = q.x + q.up(2) + q.x\n a == 7 && q.x == 3 }"), ok);
     assert_eq!(check("(q:Q)->bool requires q.n < 9 ensures { b => b } { let r = q\n let a = r.p.up(1)\n r.p.x == a && r.n == q.n && r.p.y == q.p.y }"), ok);

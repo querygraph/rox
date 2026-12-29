@@ -391,6 +391,8 @@ struct Reader<'a, 's> {
     ts: Vec<&'a str>,
     first: Vec<bool>,
     pos: usize,
+    /// Whether arithmetic wraps here. In a clause it never does.
+    wrap: bool,
     /// Whether the first half of a `>>` is read.
     half: bool,
     names: Vec<Name<'a>>,
@@ -446,6 +448,10 @@ const OUTCOME: &str = "Result<";
 const DEPTH: usize = 400;
 
 const BIG: &str = "std.bigint.BigInt";
+/// A `Box` of the library, whatever it holds. Box the tool says nothing about its value.
+const BOXED: &str = "std.Box";
+/// An atomic word, before its type.
+const ATOMIC: &str = "std.sync.Atomic<";
 
 fn option(ty: Ty) -> Ty {
     let value = Field { name: "value".into(), ty: ty.clone(), default: None };
@@ -525,6 +531,7 @@ impl<'a, 's> Reader<'a, 's> {
             ts,
             first,
             pos: 0,
+            wrap: false,
             half: false,
             names: vec![],
             frames: vec![],
@@ -615,6 +622,11 @@ impl<'a, 's> Reader<'a, 's> {
     fn group(&mut self) -> Result<()> {
         let mut level = 0i32;
         loop {
+            // The second half of this token ends the type around this one.
+            if level == 1 && self.peek() == ">>" {
+                self.half = true;
+                return Ok(());
+            }
             level += match self.take()? {
                 "(" | "[" | "{" | "<" => 1,
                 "<<" => 2,
@@ -642,7 +654,7 @@ impl<'a, 's> Reader<'a, 's> {
     /// A type. What Box can't read is opaque, under the name that it has in the source.
     fn ty(&mut self) -> Result<Ty> {
         let start = self.pos;
-        let opaque = |r: &Self| Ok(Ty::Opaque(format!("{} in {}", spelling(&r.ts[start..r.pos]), r.space)));
+        let opaque = |r: &Self| Ok(Ty::Opaque(format!("{}{} in {}", spelling(&r.ts[start..r.pos]), if r.half { " >" } else { "" }, r.space)));
         match self.peek() {
             "(" => {
                 self.pos += 1;
@@ -704,7 +716,20 @@ impl<'a, 's> Reader<'a, 's> {
                 }
                 let path = self.path()?;
                 if self.peek() == "<" {
+                    let inner = self.pos + 1;
                     self.group()?;
+                    if matches!(path.as_str(), "Atomic" | "std.sync.Atomic") && self.reference(&path)?.1.is_err() {
+                        let end = (self.pos, self.half);
+                        (self.pos, self.half) = (inner, false);
+                        let of = self.ty()?;
+                        (self.pos, self.half) = end;
+                        if let Ty::Word(_) = of {
+                            return Ok(Ty::Opaque(format!("{ATOMIC}{of}>")));
+                        }
+                    }
+                    if path == "Box" && self.reference(&path)?.1.is_err() {
+                        return Ok(Ty::Opaque(BOXED.into()));
+                    }
                     return opaque(self);
                 }
                 if path == "Ordering" && self.reference(&path)?.1.is_err() {
@@ -839,9 +864,20 @@ impl<'a, 's> Reader<'a, 's> {
                 if ty.modelled() {
                     default = Some(self.expr(1)?.resolve(&ty)?);
                 } else {
-                    // A plain literal can't trap, so a value without parts stands for it.
-                    if matches!(ty, Ty::Opaque(_)) && self.peek().starts_with('"') && !self.peek().contains('$') && matches!(self.ahead(1), "," | "}") {
+                    // These can't trap. A value without parts stands for one whose content is unknown.
+                    let text = self.peek().starts_with('"') && !self.peek().contains('$') && matches!(self.ahead(1), "," | "}");
+                    let filled = self.peek() == "["
+                        && self.ahead(1).starts_with(|c: char| c.is_ascii_digit())
+                        && self.ahead(2) == ";"
+                        && self.ahead(4) == "]"
+                        && matches!(self.ahead(5), "," | "}");
+                    let map = (0..5).map(|i| self.ahead(i)).eq(["Map", ".", "new", "(", ")"])
+                        && matches!(self.ahead(5), "," | "}")
+                        && matches!(self.reference("Map")?, (_, Err(_)));
+                    if matches!(ty, Ty::Opaque(_)) && (text || filled) || matches!(ty, Ty::Map(_)) && map {
                         default = Some(Expr { ty: ty.clone(), kind: Kind::Tuple(vec![]) });
+                    } else if matches!(ty, Ty::Seq(_)) && self.peek() == "[" && self.ahead(1) == "]" {
+                        default = Some(ty.zero());
                     }
                     // Without a default here, a literal that leaves the field out is refused.
                     while !matches!(self.peek(), "," | "}") {
@@ -1141,7 +1177,9 @@ impl<'a, 's> Reader<'a, 's> {
             if block {
                 break;
             }
-            if self.peek() == "." && self.ahead(1) == "." {
+            // On a new line `.Name` is a variant, and starts the next expression.
+            let variant = self.peek() == "." && self.first[self.pos] && self.ahead(1).starts_with(|c: char| c.is_ascii_uppercase());
+            if variant || self.peek() == "." && self.ahead(1) == "." {
                 break;
             }
             if self.eat(".") {
@@ -1213,7 +1251,7 @@ impl<'a, 's> Reader<'a, 's> {
                         denied = false;
                     }
                 }
-                a = self.compared(a, op, b)?;
+                a = if self.wrap { self.wrapped(a, op, b)? } else { self.compared(a, op, b)? };
                 self.fits_word(op, &a.ty, (begin, at), (at + 1, self.pos));
             } else {
                 break;
@@ -1276,6 +1314,9 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// What keeps this operator from a trap, for words of this type.
     fn fits_word(&mut self, op: &str, ty: &Ty, a: (usize, usize), b: (usize, usize)) {
+        if self.wrap {
+            return;
+        }
         let (Ty::Word(w @ 2..), Some(a), Some(b)) = (ty, self.say(a.0, a.1), self.say(b.0, b.1)) else { return };
         let most = u64::MAX >> (64 - w);
         let number = |s: &str| s.parse::<u64>().ok();
@@ -1290,6 +1331,26 @@ impl<'a, 's> Reader<'a, 's> {
             _ => return,
         };
         self.want(want);
+    }
+
+    /// An operator in the body of a function with `@overflow(wrap)`.
+    fn wrapped(&mut self, a: Expr, op: &str, mut b: Expr) -> Result<Expr> {
+        let op = match op {
+            "+" => "wrapping_add",
+            "-" => "wrapping_sub",
+            "*" => "wrapping_mul",
+            "<<" | ">>" => {
+                let w = a.word()?;
+                ensure!(w > 1, "a shift that wraps needs a word of known width");
+                b = match b.kind {
+                    Kind::Lit(n) => Expr { ty: b.ty, kind: Kind::Lit(n % u64::from(w)) },
+                    _ => b.binary("&", Expr::number(u64::from(w) - 1))?,
+                };
+                op
+            }
+            _ => op,
+        };
+        self.compared(a, op, b)
     }
 
     /// An operator between two values. Whether two sequences or strings are equal stays open.
@@ -1402,6 +1463,13 @@ impl<'a, 's> Reader<'a, 's> {
                 let none = Expr { ty: Ty::Variant, kind: Kind::Open("None".into(), vec![]) };
                 return Expr::choose(index.binary("<", whole.len())?, one.resolve(&some)?, none.resolve(&some)?);
             }
+            if method == "contains" && ty.comparable() {
+                let slot = self.slot();
+                let want = (**ty).clone();
+                self.steps.push(Step::Let(slot, a));
+                self.arguments(&[want])?;
+                return self.any("contains of a sequence", &BOOL);
+            }
             self.need(")")?;
             return match method {
                 "len" => Ok(a.len()),
@@ -1412,6 +1480,12 @@ impl<'a, 's> Reader<'a, 's> {
         }
         if matches!(a.ty, Ty::Map(_)) || a.ty == text().ty || a.ty == Ty::Opaque(BIG.into()) {
             return self.library(method, a, spot.is_some());
+        }
+        if let Ty::Opaque(name) = &a.ty
+            && let Some(of) = name.strip_prefix(ATOMIC)
+        {
+            let of = Ty::Word(width(of.trim_end_matches('>')).context("an atomic word")?);
+            return self.atomic(method, a, &of);
         }
         ensure!(matches!(a.ty, Ty::Word(_)), "unsupported method {method} of {}", a.ty);
         let w = a.word()?;
@@ -1450,6 +1524,12 @@ impl<'a, 's> Reader<'a, 's> {
                 all = Expr::choose(x.clone().binary("&", lit(1 << bit))?.binary("!=", lit(0))?, lit(i), all)?;
             }
             Expr::bind(slot, a, all)
+        } else if method == "mul_hi" {
+            ensure!(w > 1, "mul_hi needs a word of known width");
+            let (ty, slot) = (a.ty.clone(), self.slot());
+            self.steps.push(Step::Let(slot, a));
+            self.arguments(std::slice::from_ref(&ty))?;
+            return self.any("mul_hi", &ty);
         } else if method == "popcount" {
             ensure!(w > 1, "popcount needs a word of known width");
             self.ones(a, w)?
@@ -1470,6 +1550,7 @@ impl<'a, 's> Reader<'a, 's> {
         } else {
             self.eat("move");
             let want = if method == "push" { (*ty).clone() } else { Ty::Word(64) };
+            self.eat("move");
             let given = self.whole()?.resolve(&want)?;
             self.eat(",");
             Some(given)
@@ -1695,12 +1776,31 @@ impl<'a, 's> Reader<'a, 's> {
                 let given = self.given()?;
                 return Ok(Outside::Value(Expr { ty: Ty::Variant, kind: Kind::Open(variant, given) }));
             }
+            if t == "std"
+                && let ("u8" | "u16" | "u32" | "u64", ".", end @ ("MAX" | "MIN")) = (self.ahead(1), self.ahead(2), self.ahead(3))
+            {
+                let w = width(self.ahead(1)).context("a width")?;
+                self.pos += 4;
+                let value = if end == "MIN" { 0 } else { u64::MAX >> (64 - w) };
+                return Ok(Outside::Value(Expr::number(value).resolve(&Ty::Word(w))?));
+            }
             self.pos -= 1;
             let path = self.path()?;
             ensure!(self.peek() == "(", "unsupported expression {path}");
             (name, found) = self.reference(&path)?;
             if path == "Vec.filled" && matches!(&found, Err(why) if why == "Blood takes it for std.Vec.filled") {
                 return Ok(Outside::Value(self.filled()?));
+            }
+            if path == "Box.new" && matches!(&found, Err(why) if why == "Blood takes it for std.Box.new") {
+                self.need("(")?;
+                self.eat("move");
+                let one = self.whole()?;
+                ensure!(!one.ty.open(), "unsupported value in a Box");
+                self.eat(",");
+                self.need(")")?;
+                let slot = self.slot();
+                self.steps.push(Step::Let(slot, one));
+                return Ok(Outside::Value(Expr { ty: Ty::Opaque(BOXED.into()), kind: Kind::Tuple(vec![]) }));
             }
             if found.is_err() && (path.starts_with("std.bytes.load_") || path.starts_with("std.bigint.BigInt.")) {
                 return Ok(Outside::Value(self.shelf(&path)?));
@@ -1859,6 +1959,28 @@ impl<'a, 's> Reader<'a, 's> {
         }
         self.arguments(&types)?;
         self.any(&name, &result)
+    }
+
+    /// Other threads can change an atomic word at any time. So a read gives any value, and a write tells Box nothing.
+    fn atomic(&mut self, method: &str, a: Expr, of: &Ty) -> Result<Expr> {
+        let given = match method {
+            "load" => false,
+            "store" | "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or" => true,
+            _ => bail!("unsupported method {method} of {}", a.ty),
+        };
+        let slot = self.slot();
+        self.steps.push(Step::Let(slot, a));
+        if given {
+            let x = self.whole()?.resolve(of)?;
+            let slot = self.slot();
+            self.steps.push(Step::Let(slot, x));
+            self.need(",")?;
+        }
+        self.need(".")?;
+        ensure!(matches!(self.take()?, "Relaxed" | "Acquire" | "Release" | "AcqRel" | "SeqCst"), "unsupported order of an atomic access");
+        self.eat(",");
+        self.need(")")?;
+        if method == "store" { Ok(unit()) } else { self.any(&format!("{method} of an atomic word"), of) }
     }
 
     /// A function of the library whose result Box leaves open.
@@ -2388,8 +2510,9 @@ impl<'a, 's> Reader<'a, 's> {
                 self.keep(before, spot.1.iter_mut().filter_map(|at| if let At::Item(i) = at { Some(i) } else { None }))?;
                 if op != "=" {
                     ensure!(self.steps.len() == before, "unsupported effect in {op}");
-                    value = old.binary(&op[..op.len() - 1], value)?;
-                    self.fits_word(&op[..op.len() - 1], &value.ty, (begin, at), (at + 1, self.pos));
+                    let op = &op[..op.len() - 1];
+                    value = if self.wrap { self.wrapped(old, op, value)? } else { old.binary(op, value)? };
+                    self.fits_word(op, &value.ty, (begin, at), (at + 1, self.pos));
                 }
                 self.change(&spot, value)?;
                 self.eat(";");
@@ -2578,7 +2701,7 @@ impl<'a, 's> Reader<'a, 's> {
             let Some(init) = self.simple()? else { return self.through(annotation, Into::Name(at)) };
             let says = self.say(from, self.pos).map(wrap);
             let ty = annotation.unwrap_or_else(|| init.ty.clone());
-            let init = init.resolve(&ty)?;
+            let init = self.fit(init, &ty)?;
             let slot = self.bind(name, ty)?;
             self.names.last_mut().context("a name")?.says = says;
             self.eat(";");
@@ -3294,8 +3417,16 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     // The clauses can call functions too, and those are read whole.
     let promise = std::mem::take(&mut shared.promise);
     let mut r = Reader::open(shared, name, text)?;
+    let mut wrap = false;
     while r.eat("@") {
         if r.eat("cold") {
+            continue;
+        }
+        if r.eat("overflow") {
+            for t in ["(", "wrap", ")"] {
+                r.need(t)?;
+            }
+            wrap = true;
             continue;
         }
         r.need("inline")?;
@@ -3412,6 +3543,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
         r.check = Some(Rc::new((out, post.clone())));
         want = BOOL;
     }
+    r.wrap = wrap;
     let body = r.region()?.resolve(&want)?;
     ensure!(r.pos == r.ts.len(), "trailing tokens after {name}");
     let whole = format!("{name}: {}", spelling(&r.ts[head..]));
@@ -3613,7 +3745,7 @@ mod tests {
         }
         assert!(parse("test.g", &format!("{base} {{ x }}")).is_err());
         assert!(parse("other.f", &format!("{base} {{ x }}")).is_err());
-        assert!(parse("test.f", "namespace test; @overflow(wrap) fn f(x:u64)->u64{x+1}").is_err());
+        assert!(parse("test.f", "namespace test; @overflow(trap) fn f(x:u64)->u64{x+1}").is_err());
         assert!(parse("test.f", "namespace test; @inline(maybe) fn f(x:u64)->u64{x}").is_err());
         assert!(parse("test.f", "namespace test; fn f(x:u64)->u64 fails { E } {x}").is_err());
     }

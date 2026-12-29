@@ -364,6 +364,11 @@ only if safety is proved too.
 - `for x in mut v { x = .. }` writes to the element at once, as in Blood.
   In a pattern a name in capitals compares with that constant, and any
   other name binds, also where a constant has it.
+- With `@overflow(wrap)` the arithmetic of a body wraps and shift counts
+  are masked. Clauses and called functions stay checked, as the VM shows.
+- What a `Box`, an atomic word or a fixed array like `[u32; 5]` holds is
+  unknown. `Box.new(x)` runs `x`. Another thread can change an atomic word,
+  so each read of one gives any value. `mul_hi` gives any value too.
 - A pattern may have alternatives that bind the same names. The first one
   that fits gives the values. With a condition on the arm Box refuses it,
   since Blood then tries the next alternative.
@@ -453,7 +458,8 @@ the Rust test needs no Blood or Docker. Replaying the live test checks that
 the reports still agree with the actual compiler and kernels.
 
 `FK::under` takes a 64-bit row since PluPlu `64f43d1`, so the example
-needs PluPlu `32b2e1a` or an earlier one.
+needs PluPlu `32b2e1a` or an earlier one. The test takes that commit
+from the history of `PLUPLU`.
 With `BLEAN`, `PLUPLU`, `FTLC` and `LOX` exported, the optional integration
 test replays the joint theorem, changes the shift in a private copy of the
 C++ header and requires the exact proof boundary to fail while the Blood
