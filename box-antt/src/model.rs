@@ -1016,7 +1016,7 @@ pub fn lower(f: &Function) -> Result<Model> {
         "safe",
         format!(
             "entry is defined and admitted inputs cause no arithmetic or shift trap{}, including in the exit predicate{}",
-            if f.loops.is_empty() { "" } else { " in any turn of a loop" },
+            if f.loops.is_empty() { "" } else { " at any turn of a loop or depth of a call" },
             if f.obliged { ", and meet the contract of each called function" } else { "" }
         ),
         &total,
@@ -1649,7 +1649,7 @@ fn loops() {
     assert_eq!(check("(n:u8)->u8 ensures { r => r == n } { let m = n\n let c: u8 = 0\n for i in 0..m { m = 0\n c += 1 }\n c }"), good);
     assert_eq!(check("(n:u8)->u8 ensures { r => r <= 1 } { let c: u8 = 0\n for i in 0..n { let q: u8 = 0\n q += 1\n c = q }\n c }"), [true, false]);
     let f = read("(n:u8)->u8 { let i: u8 = 0\n while i < n { i += 1 }\n i }").unwrap();
-    assert!(!f.plain() && lower(&f).unwrap().claims[0].text.contains("in any turn of a loop"));
+    assert!(!f.plain() && lower(&f).unwrap().claims[0].text.contains("at any turn of a loop or depth of a call"));
     for bad in [
         "(n:u8)->u8 { let i = 0\n while i < 3 { i += 1 }\n n }",
         "(n:u8)->u8 { let x = loop { break n }\n x }",
@@ -1704,4 +1704,88 @@ fn calls_around_loops() {
     for bad in ["(n:u8)->bool { n > 3 && up(n) == 3 }", "(n:u8)->u8 { let x = if n > 1 { up(1) } else { 2 }\n x }"] {
         assert!(crate::blood::read("f", &format!("fn f{bad}"), &known).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn shadows_strings_and_popcount() {
+    let known = [
+        ("T", "pub struct T { a: u32, note: str }"),
+        ("up", "fn up(mut n: u8) -> u8 { n += 1\n n }"),
+        ("say", "fn say(why: str) -> T { T { a: 3, note: \"$why ${why.clone()}\" } }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let read = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+                Err(e) if e.is::<crate::blood::Needs>() => drop(known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()))),
+                other => return other,
+            }
+        }
+    };
+    let check = |s: &str| {
+        let f = read(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        lower(&f).unwrap().claims.iter().map(|c| c.cert.as_ref().unwrap_or_else(|e| panic!("{s}: {e:#}")).answer.is_ok()).collect::<Vec<_>>()
+    };
+    let good = [true, true];
+    // A new name hides the old one until its block ends. The old one never changes with it.
+    assert_eq!(check("(n:u8)->bool requires n < 9 ensures { r => r } { let a = n\n let b = a + 1\n let a: u8 = a + 5\n a == n + 5 && b == n + 1 }"), good);
+    assert_eq!(check("(n:u8)->bool ensures { r => r } { let a: u8 = 1\n if n == 1 { let a: u32 = 9\n a += 1\n if a != 10 { return false } }\n a == 1 }"), good);
+    assert_eq!(
+        check(
+            "(o:Option<u8>)->u8 ensures { r => o is .Some(x) && r == x || o is .None && r == 1 } { let a: u8 = 1\n if o is .Some(a) && a > 3 { return a }\n match o { .Some(a) => a, .None => a } }"
+        ),
+        good
+    );
+    assert_eq!(check("(a:u8)->u8 requires a < 100 ensures { r => r == a + 1 } { let a = a + 1\n a }"), good);
+    // The code in a string runs, from left to right.
+    assert_eq!(check("(v:[u8],i:u64)->str { \"at $i: ${v[i]}\" }"), [false]);
+    assert_eq!(check("(v:[u8],i:u64)->str requires i < v.len() { \"at $i: ${v[i]} $$ \\\" ${ if i == 0 { \"}\" } else { \"x${i - 1}\" } }\" }"), [true]);
+    assert_eq!(check("(i:u8)->bool requires i < 9 ensures { r => r } { let n = i\n let s = \"${up(mut n)} $n ${up(mut n)}\"\n n == i + 2 }"), good);
+    assert_eq!(check("(i:u8)->u32 ensures { r => r == 3 } { let t = say(\"no\")\n t.a }"), good);
+    assert_eq!(check("()->str { r#\"a \"quoted\" ${x} \"# }"), [true]);
+    assert_eq!(check("(x:u8)->u8 ensures { r => r <= 8 && (r == 0) == (x == 0) && (r == 8) == (x == 255) } { x.popcount() }"), good);
+    assert_eq!(check("(x:u32)->u32 ensures { r => r <= 32 } { x.popcount() }"), good);
+    for (x, n) in [(0u64, 0), (1, 1), (0b1011, 3), (u64::MAX, 64), (0x8000_0000_0000_0001, 2)] {
+        assert_eq!(check(&format!("()->bool ensures {{ r => r }} {{ let x: u64 = {x}\n x.popcount() == {n} }}")), good, "{x}");
+    }
+    for bad in ["(t:T)->str { \"$t\" }", "(x:u8)->str { \"$y\" }", "(s:str)->bool { s == \"a\" }", "(x:u8)->str { \"${x x}\" }", "()->[u8] { b\"a\" }"] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn recursion() {
+    let known = [
+        ("down", "fn down(n: u8) -> u8 ensures { r => r == 0 } { if n == 0 { 0 } else { down(n - 1) } }"),
+        ("deep", "fn deep(n: u8) -> u8 ensures { r => r == 0 } { if n == 0 { 0 } else { deep(n - 2) } }"),
+        ("false_step", "fn false_step(n: u8) -> u8 ensures { r => r == n } { if n == 7 { 0 } else if n < 9 { n } else { false_step(n - 9) + 9 } }"),
+        ("even", "fn even(n: u8) -> bool ensures { r => r == (n & 1 == 0) } { if n == 0 { true } else { odd(n - 1) } }"),
+        ("odd", "fn odd(n: u8) -> bool ensures { r => r == (n & 1 == 1) } { if n == 0 { false } else { even(n - 1) } }"),
+        ("safe", "fn safe(n: u8) -> bool { n < 200 }"),
+        ("held", "fn held(n: u8) -> u8 requires safe(n) ensures { r => safe(r) } { if n < 10 { n } else { held(n - 10) } }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let check = |name: &str, s: &str| {
+        let mut known = known.clone();
+        known.insert(name.into(), Ok(format!("fn {name}{s}")));
+        let f = crate::blood::settle(name, &format!("fn {name}{s}"), &known).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        assert!(f.loops.iter().any(|l| l.contains("calls itself")), "{s}");
+        lower(&f).unwrap().claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>()
+    };
+    let good = [true, true];
+    assert_eq!(check("f", "(n:u8)->u8 requires n < 200 ensures { r => r <= 1 } { if n < 2 { n } else { f(n - 2) } }"), good);
+    assert_eq!(check("f", "(n:u8)->u8 ensures { r => r == n } { if n == 0 { 0 } else { f(n - 1) + 1 } }"), good);
+    // The inner call has to meet `requires`, and nothing but `ensures` is known of it.
+    assert_eq!(check("f", "(n:u8)->u8 requires n < 200 { if n == 0 { 0 } else { f(n + 1) } }"), [false]);
+    assert_eq!(check("f", "(n:u8)->u8 { if n == 0 { 0 } else { f(n - 1) + 1 } }"), [false]);
+    assert_eq!(check("f", "(n:u8)->u8 ensures { r => r == n } { if n == 0 { 1 } else { f(n - 1) + 1 } }").last(), Some(&false));
+    // A caller. The function is asked about every argument, not only about this one.
+    assert_eq!(check("f", "(n:u8)->u8 ensures { r => r == 0 } { down(n) }"), good);
+    assert_eq!(check("f", "()->u8 { deep(0) }"), [false]);
+    assert_eq!(check("f", "()->u8 { false_step(3) }"), [false]);
+    assert_eq!(check("f", "(n:u8)->bool ensures { r => r == (n & 1 == 0) } { even(n) }"), good);
+    // A function in a clause is read whole.
+    assert_eq!(check("f", "(n:u8)->u8 requires n < 100 ensures { r => r < 200 } { held(n) }"), good);
+    assert_eq!(check("f", "(n:u8)->u8 ensures { r => r < 200 } { held(n) }"), [false, false]);
 }

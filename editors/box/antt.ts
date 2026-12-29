@@ -77,13 +77,13 @@ export function parseProof({status, out, err}: Ended, {snapshot, id}: Selection,
   const theorems: string[] = []
   const name = id.split('.').at(-1)
   // With a loop Box doesn't say that the function returns.
-  const turns = row.asked[0]?.text.includes(' in any turn of a loop')
+  const turns = row.asked[0]?.text.includes(' at any turn of a loop or depth of a call')
   const second = row.asked[1]?.text ?? ''
   const post = turns ? second.startsWith('satisfies ensures ') && second.endsWith(' whenever it returns') : second.startsWith('returns and satisfies ensures ')
   const keys = ['safe', ...(post ? ['post'] : []), ...(extra ? ['exact'] : [])]
   if (answers.length) {
     requireThat(keys.length === answers.length && row.given.length > 0, 'Incomplete list of questions.')
-    const safety = `entry is defined and admitted inputs cause no arithmetic or shift trap${turns ? ' in any turn of a loop' : ''}, including in the exit predicate`
+    const safety = `entry is defined and admitted inputs cause no arithmetic or shift trap${turns ? ' at any turn of a loop or depth of a call' : ''}, including in the exit predicate`
     // The second is about code that calls a function with a contract.
     requireThat([safety, safety + ', and meet the contract of each called function'].includes(row.asked[0].text), 'Unexpected safety question.')
     if (extra) requireThat(row.asked.at(-1)?.text.startsWith('result agrees with Spec.' + name + ' (AnTT SHA-256 '), 'Unexpected specification question.')

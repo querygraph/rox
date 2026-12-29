@@ -55,3 +55,19 @@ pub fn repeated(v: [u8], x: u8) -> bool
     let n = count(v, x)
     n > 1
 }
+
+/// The remainder by 10, by calling itself.
+pub fn digit(n: u8) -> u8
+    ensures { r => r < 10 && r <= n }
+{
+    if n < 10 { return n }
+    digit(n - 10)
+}
+
+/// The text can't fail, since the digit has a place in the row.
+pub fn named(row: [u32], n: u8) -> str
+    requires row.len() >= 10
+{
+    let n = digit(n).to_u64()
+    "digit $n is ${row[n]}"
+}

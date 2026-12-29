@@ -9,7 +9,8 @@ const SAFETY: &str = "entry is defined and admitted inputs cause no arithmetic o
 /// The same question about code that calls a function with a contract.
 const OBLIGED: &str = ", and meet the contract of each called function";
 /// The same question about code with a loop. It doesn't say that the loop ends.
-const TURNS: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap in any turn of a loop, including in the exit predicate";
+const TURNS: &str =
+    "entry is defined and admitted inputs cause no arithmetic or shift trap at any turn of a loop or depth of a call, including in the exit predicate";
 const SITES: &str = "the checks that Blood lists in it can't fail";
 const KERNELS: [&str; 2] =
     ["61008ed2c260628a2a73fdce1643d9cdcaeb02d94f9e0acd66c128da80c577f8", "388fc89b22a125f72d275cb5bb737d1a2d8ff206ea02c2fe69ac8119aa8a3be7"];

@@ -96,7 +96,7 @@ fn full_box_proofs_require_named_terms_for_every_positive_answer() {
     // With a loop, no claim says that the function returns. The two forms never mix.
     let clause = "/verdicts/functions/0/asked/1/text";
     let plain = check.pointer(clause).unwrap().as_str().unwrap();
-    let turns = short.replace(" trap,", " trap in any turn of a loop,");
+    let turns = short.replace(" trap,", " trap at any turn of a loop or depth of a call,");
     let partial = format!("{} whenever it returns", plain.strip_prefix("returns and ").unwrap());
     for (first, second, known) in [(turns.as_str(), partial.as_str(), true), (&turns, plain, false), (short, &partial, false)] {
         let mut looped = check.clone();

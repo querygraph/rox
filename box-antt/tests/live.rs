@@ -438,7 +438,12 @@ fn turns_agree_with_the_vm() {
     for name in ["package.blood", "turns.blood"] {
         fs::copy(Path::new("examples/turns").join(name), package.join(name)).unwrap();
     }
-    let report = build(&package, &tmp.path().join("good"), &["turns.find", "turns.count", "turns.Cursor.skip", "turns.climb", "turns.repeated"], 0);
+    let report = build(
+        &package,
+        &tmp.path().join("good"),
+        &["turns.find", "turns.count", "turns.Cursor.skip", "turns.climb", "turns.repeated", "turns.digit", "turns.named"],
+        0,
+    );
     let rows = report["verdicts"]["functions"].as_array().unwrap();
     let count = rows.iter().find(|r| r["function"] == "turns.count").unwrap().to_string();
     assert!(count.contains("n <= y") && count.contains("whenever it returns") && !count.contains("returns and satisfies"), "{count}");
@@ -463,7 +468,10 @@ fn turns_agree_with_the_vm() {
         c.at = 3
         c.skip(text)
         assert c.at == 3
-        assert climb(10, 4) == 12 && climb(10, 0) == 0 && climb(0, 0) == 0",
+        assert climb(10, 4) == 12 && climb(10, 0) == 0 && climb(0, 0) == 0
+        assert digit(37) == 7 && digit(9) == 9 && digit(250) == 0
+        let row: Vec<u32> = [0, 1, 2, 3, 4, 5, 6, 70, 8, 9]
+        assert named(row, 37) == \"digit 7 is 70\"",
         0,
     );
 

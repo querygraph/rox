@@ -53,7 +53,7 @@ test('a forged, stale or incomplete positive result never counts', () => {
 })
 
 test('with a loop no claim says that the function returns', () => {
-  const turns = (text: string) => text.replace(' trap,', ' trap in any turn of a loop,')
+  const turns = (text: string) => text.replace(' trap,', ' trap at any turn of a loop or depth of a call,')
   const partial = (text: string) => text.replace('returns and ', '') + ' whenever it returns'
   for (const [first, second, known] of [[true, true, true], [true, false, false], [false, true, false]]) {
     const {ended, selected, full} = sample()

@@ -100,6 +100,41 @@ fn character(token: &str) -> Result<Expr> {
 
 const LONG: [&str; 20] = ["<<=", ">>=", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "|=", "&=", "^="];
 
+/// The length of the string that starts here, with the strings inside its `${..}`.
+fn quoted(s: &str) -> Result<usize> {
+    let bytes = s.as_bytes();
+    let mut at = 1;
+    loop {
+        match bytes.get(at).context("unclosed string")? {
+            b'"' => return Ok(at + 1),
+            b'\\' => at += 2,
+            b'\n' => bail!("unsupported string of several lines"),
+            b'$' if bytes.get(at + 1) == Some(&b'$') => at += 2,
+            b'$' if bytes.get(at + 1) == Some(&b'{') => at += 1 + braced(&s[at + 1..])?,
+            _ => at += 1,
+        }
+    }
+}
+
+/// The length of the code in braces that starts here.
+fn braced(s: &str) -> Result<usize> {
+    let bytes = s.as_bytes();
+    let (mut at, mut level) = (0, 0);
+    loop {
+        match bytes.get(at).context("unclosed code in a string")? {
+            b'"' => at += quoted(&s[at..])? - 1,
+            b'\'' => bail!("unsupported character in the code of a string"),
+            b'{' => level += 1,
+            b'}' => level -= 1,
+            _ => {}
+        }
+        at += 1;
+        if level == 0 {
+            return Ok(at);
+        }
+    }
+}
+
 /// The tokens, and whether each is the first on its line.
 fn tokens(mut source: &str) -> Result<(Vec<&str>, Vec<bool>)> {
     let (mut out, mut first) = (Vec::new(), Vec::new());
@@ -119,24 +154,22 @@ fn tokens(mut source: &str) -> Result<(Vec<&str>, Vec<bool>)> {
         let b = source.as_bytes()[0];
         let len = if b.is_ascii_alphanumeric() || b == b'_' {
             let len = source.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
-            ensure!(source.as_bytes().get(len) != Some(&b'"'), "unsupported raw string");
-            len
+            let marks = source[len..].bytes().take_while(|c| *c == b'#').count();
+            if source.as_bytes().get(len + marks) != Some(&b'"') {
+                len
+            } else {
+                ensure!(&source[..len] == "r", "unsupported kind of string");
+                let open = len + marks + 1;
+                let end = format!("\"{}", "#".repeat(marks));
+                open + source[open..].find(&end).context("unclosed string")? + end.len()
+            }
         } else if b == b'\'' {
             let inside = if source[1..].starts_with('\\') { 2 } else { 1 };
             ensure!(source.as_bytes().get(1 + inside) == Some(&b'\'') && source.is_char_boundary(1 + inside), "unsupported character");
             2 + inside
         } else if b == b'"' {
-            ensure!(!source.starts_with("\"\"\""), "unsupported string");
-            let mut len = 1;
-            loop {
-                match source.as_bytes().get(len).context("unclosed string")? {
-                    b'"' => break,
-                    b'\\' => len += 2,
-                    b'$' | b'\n' => bail!("unsupported string"),
-                    _ => len += 1,
-                }
-            }
-            len + 1
+            ensure!(!source.starts_with("\"\"\""), "unsupported string of several lines");
+            quoted(source)?
         } else if let Some(t) = LONG.iter().find(|t| source.starts_with(**t)) {
             t.len()
         } else {
@@ -185,6 +218,10 @@ struct Shared<'a> {
     loops: BTreeMap<(String, usize), (String, BTreeMap<usize, String>)>,
     /// Functions without a loop of their own that call one with a loop.
     around: BTreeSet<String>,
+    /// Functions other than the first that lead back to themselves. Each is proved for all of its arguments.
+    again: BTreeSet<String>,
+    /// Read only what the next function promises.
+    promise: bool,
     /// The guesses in use.
     active: BTreeSet<usize>,
     /// Ask only for this guess, to see whether it holds.
@@ -252,6 +289,10 @@ enum Step {
 type Spot = (usize, Vec<usize>);
 
 const OUTCOME: &str = "Result<";
+
+fn text() -> Expr {
+    Expr { ty: Ty::Opaque("str".into()), kind: Kind::Tuple(vec![]) }
+}
 
 fn unit() -> Expr {
     Expr::tuple(vec![])
@@ -363,7 +404,7 @@ impl<'a, 's> Reader<'a, 's> {
         self.shared.slots - 1
     }
     fn name(&mut self, text: &'a str, value: Expr) -> Result<()> {
-        ensure!(!self.names.iter().any(|n| n.text == text), "shadowed binding {text}");
+        // An older name of that text stays, and counts again after this block.
         self.names.push(Name { text, value });
         Ok(())
     }
@@ -595,7 +636,7 @@ impl<'a, 's> Reader<'a, 's> {
                     default = Some(self.expr(1)?.resolve(&ty)?);
                 } else {
                     // A plain literal can't trap, so a value without parts stands for it.
-                    if matches!(ty, Ty::Opaque(_)) && self.peek().starts_with('"') && matches!(self.ahead(1), "," | "}") {
+                    if matches!(ty, Ty::Opaque(_)) && self.peek().starts_with('"') && !self.peek().contains('$') && matches!(self.ahead(1), "," | "}") {
                         default = Some(Expr { ty: ty.clone(), kind: Kind::Tuple(vec![]) });
                     }
                     // Without a default here, a literal that leaves the field out is refused.
@@ -729,7 +770,7 @@ impl<'a, 's> Reader<'a, 's> {
     /// A local, or a part of one, that a call can change.
     fn target(&mut self) -> Result<(Expr, Spot)> {
         let name = self.ident()?;
-        let index = self.names.iter().position(|n| n.text == name).with_context(|| format!("unsupported mut argument {name}"))?;
+        let index = self.names.iter().rposition(|n| n.text == name).with_context(|| format!("unsupported mut argument {name}"))?;
         let mut value = self.names[index].value.clone();
         let mut path = vec![];
         while self.eat(".") {
@@ -768,7 +809,7 @@ impl<'a, 's> Reader<'a, 's> {
         let mut denied = negated(self);
         // The next arm of a match can begin with a dot, so nothing follows a block.
         let block = matches!(self.peek(), "if" | "match" | "{");
-        let mut spot = self.names.iter().position(|n| n.text == self.peek()).map(|index| (index, vec![]));
+        let mut spot = self.names.iter().rposition(|n| n.text == self.peek()).map(|index| (index, vec![]));
         let mut a = self.atom()?;
         loop {
             if block {
@@ -835,6 +876,65 @@ impl<'a, 's> Reader<'a, 's> {
         Ok(a)
     }
 
+    /// How many bits are on: add neighbours, then pairs, and so on.
+    fn ones(&mut self, a: Expr, w: u8) -> Result<Expr> {
+        let ty = a.ty.clone();
+        let lit = |n: u64| Expr { ty: ty.clone(), kind: Kind::Lit(n & (u64::MAX >> (64 - w))) };
+        let masks = [0x5555_5555_5555_5555, 0x3333_3333_3333_3333, 0x0f0f_0f0f_0f0f_0f0f, 0x00ff_00ff_00ff_00ff, 0x0000_ffff_0000_ffff, 0xffff_ffff];
+        let mut lets = vec![(self.slot(), a)];
+        for (i, mask) in masks.into_iter().enumerate().take(w.ilog2() as usize) {
+            let x = Expr::var(lets[i].0, ty.clone());
+            let low = x.clone().binary("&", lit(mask))?;
+            let high = x.binary(">>", Expr::number(1 << i))?.binary("&", lit(mask))?;
+            lets.push((self.slot(), low.binary("wrapping_add", high)?));
+        }
+        let last = Expr::var(lets[lets.len() - 1].0, ty.clone());
+        Ok(lets.into_iter().rev().fold(last, |value, (slot, init)| Expr::bind(slot, init, value)))
+    }
+
+    /// Nothing reads a string, so it has no parts. The values in it are still computed.
+    fn string(&mut self, t: &'a str) -> Result<Expr> {
+        let mut rest = &t[1..t.len() - 1];
+        let mut parts = vec![];
+        while let Some(at) = rest.find(['$', '\\']) {
+            let next = &rest[at + 1..];
+            if rest.as_bytes()[at] == b'\\' || next.starts_with('$') {
+                let skipped = next.chars().next().map_or(0, char::len_utf8);
+                rest = &next[skipped..];
+                continue;
+            }
+            let (code, len) = if next.starts_with('{') {
+                let len = braced(next)?;
+                (&next[1..len - 1], len)
+            } else {
+                let len = next.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
+                ensure!(is_name(&next[..len]), "unsupported string");
+                (&next[..len], len)
+            };
+            parts.push(self.embedded(code)?);
+            rest = &next[len..];
+        }
+        let mut value = text();
+        for part in parts.into_iter().rev() {
+            // Any other type can have a `Show` of its own.
+            ensure!(matches!(&part.ty, Ty::Word(_)) || part.ty == text().ty, "unsupported {} in a string", part.ty);
+            if part.ty != Ty::Word(0) {
+                value = Expr::bind(self.slot(), part, value);
+            }
+        }
+        Ok(value)
+    }
+
+    fn embedded(&mut self, code: &'a str) -> Result<Expr> {
+        let (ts, first) = tokens(code)?;
+        let outer = (std::mem::replace(&mut self.ts, ts), std::mem::replace(&mut self.first, first), std::mem::replace(&mut self.pos, 0));
+        let value = self.whole();
+        let done = self.pos == self.ts.len();
+        (self.ts, self.first, self.pos) = outer;
+        ensure!(done || value.is_err(), "unsupported code in a string");
+        value
+    }
+
     fn member(&mut self, a: Expr, spot: &mut Option<Spot>) -> Result<Expr> {
         let method = self.take()?;
         if self.peek() != "(" || self.first[self.pos] {
@@ -861,6 +961,10 @@ impl<'a, 's> Reader<'a, 's> {
                 _ => bail!("unsupported method {method} of {}", a.ty),
             };
         }
+        if a.ty == text().ty && matches!(method, "clone" | "view_of") {
+            self.need(")")?;
+            return Ok(a);
+        }
         ensure!(matches!(a.ty, Ty::Word(_)), "unsupported method {method} of {}", a.ty);
         let w = a.word()?;
         let value = if let Some(dest) = method.strip_prefix("to_") {
@@ -870,6 +974,9 @@ impl<'a, 's> Reader<'a, 's> {
         } else if matches!(method, "wrapping_add" | "wrapping_sub" | "wrapping_mul") {
             ensure!(w > 1, "{method} needs a word of known width");
             a.binary(method, self.whole()?)?
+        } else if method == "popcount" {
+            ensure!(w > 1, "popcount needs a word of known width");
+            self.ones(a, w)?
         } else {
             bail!("unsupported method {method}")
         };
@@ -943,8 +1050,9 @@ impl<'a, 's> Reader<'a, 's> {
             _ if t.as_bytes()[0].is_ascii_digit() => numeral(t)?,
             _ if t.starts_with('\'') => character(t)?,
             // Nothing reads a string, so it has no parts.
-            _ if t.starts_with('"') => Expr { ty: Ty::Opaque("str".into()), kind: Kind::Tuple(vec![]) },
-            _ => match self.names.iter().find(|n| n.text == t) {
+            _ if t.starts_with('"') => self.string(t)?,
+            _ if t.ends_with(['"', '#']) => text(),
+            _ => match self.names.iter().rfind(|n| n.text == t) {
                 Some(n) => n.value.clone(),
                 None => {
                     ensure!(is_name(t), "unsupported expression at {t:?}");
@@ -1004,7 +1112,7 @@ impl<'a, 's> Reader<'a, 's> {
         let value = if self.eat(":") {
             self.whole()?
         } else {
-            let local = self.names.iter().find(|n| n.text == name).with_context(|| format!("unsupported field {name}"))?;
+            let local = self.names.iter().rfind(|n| n.text == name).with_context(|| format!("unsupported field {name}"))?;
             local.value.clone()
         };
         Ok((Some(name.to_owned()), value))
@@ -1113,8 +1221,12 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// Put a function in the place of its call. A receiver is the first argument.
     fn call(&mut self, name: &str, text: &'a str, receiver: Option<(Expr, Option<Spot>)>) -> Result<Expr> {
-        ensure!(!self.shared.open.iter().any(|n| n == name), "{name} calls itself");
+        let inner = self.shared.open.iter().position(|n| n == name);
+        if inner.is_some_and(|i| i > 0) && !self.shared.again.contains(name) {
+            bail!(Again(name.to_owned()));
+        }
         ensure!(self.shared.open.len() < 16, "calls are nested too deeply");
+        self.shared.promise = inner.is_some();
         self.shared.open.push(name.to_owned());
         let read = definition(self.shared, name, text)?;
         // The arguments still belong to the caller.
@@ -1148,7 +1260,7 @@ impl<'a, 's> Reader<'a, 's> {
         self.need(")")?;
         self.shared.obliged |= read.pre.is_some() || read.post.is_some();
         if read.looped {
-            return self.around(read, given, &changed);
+            return self.around(name, read, given, &changed, inner.is_some());
         }
         let mut value = read.body;
         if let Some(post) = read.post {
@@ -1171,16 +1283,36 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     /// Call a function with a loop. What it needs is asked for these arguments. Of its result only the clause is known.
-    fn around(&mut self, read: Read, given: Vec<Expr>, changed: &[Spot]) -> Result<Expr> {
+    fn around(&mut self, name: &str, read: Read, given: Vec<Expr>, changed: &[Spot], inner: bool) -> Result<Expr> {
         if self.check.is_none() {
             bail!(Around(self.shared.open.last().cloned().unwrap_or_default()));
         }
         // On a path that doesn't reach the call, its clause may be false.
         ensure!(self.ret.is_some(), "unsupported call of a function with a loop inside an expression");
+        let mut body = (!inner).then_some(read.body);
+        if self.shared.again.contains(name) {
+            // Its inner calls rest on its contract, so that has to hold for any arguments.
+            if let Some(mut all) = body.take() {
+                if let Some(pre) = &read.pre {
+                    all = Expr::choose(pre.clone(), all, Expr::truth(true))?;
+                }
+                for (slot, (text, ty)) in read.slots.iter().zip(&read.params).rev() {
+                    let open = self.fresh(format!("any {text} of {}", read.short), ty);
+                    all = Expr::bind(*slot, Expr::var(open, ty.clone()), all);
+                }
+                self.steps.push(Step::Assert(all));
+            }
+        }
+        if inner {
+            let note = format!(
+                "{name} calls itself, directly or not: Box takes the inner call by its contract. That this is sound at every depth is a rule of Box. It doesn't claim that the calls end or fit the stack"
+            );
+            self.shared.loops.insert((name.to_owned(), usize::MAX), (note, BTreeMap::new()));
+        }
         for (slot, value) in read.slots.iter().zip(given) {
             self.steps.push(Step::Let(*slot, value));
         }
-        self.steps.extend(read.pre.into_iter().chain([read.body]).map(Step::Assert));
+        self.steps.extend(read.pre.into_iter().chain(body).map(Step::Assert));
         let open = self.fresh(format!("the result of {}", read.short), &read.way.full);
         let all = Expr::var(read.out, read.way.full.clone());
         self.steps.push(Step::Let(read.out, Expr::var(open, read.way.full.clone())));
@@ -1683,6 +1815,18 @@ impl std::fmt::Display for Around {
 
 impl std::error::Error for Around {}
 
+/// This function leads back to itself.
+#[derive(Debug)]
+struct Again(String);
+
+impl std::fmt::Display for Again {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} calls itself", self.0)
+    }
+}
+
+impl std::error::Error for Again {}
+
 /// A name turned out to change in the loop at this place.
 #[derive(Debug)]
 struct Changed(usize);
@@ -2060,6 +2204,8 @@ impl<'a> Reader<'a, '_> {
 }
 
 fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<Read> {
+    // The clauses can call functions too, and those are read whole.
+    let promise = std::mem::take(&mut shared.promise);
     let mut r = Reader::open(shared, name, text)?;
     while r.eat("@") {
         if r.eat("cold") {
@@ -2149,6 +2295,11 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     r.ret = Some(way.clone());
     let looped = r.ts[r.pos..].iter().any(|t| matches!(*t, "while" | "for" | "loop")) || r.shared.around.contains(name);
     let mut want = way.full.clone();
+    if promise {
+        let short = short.rsplit('.').next().unwrap_or(&short).to_owned();
+        let body = Expr::truth(true);
+        return Ok(Read { short, signature, params, slots, out, way, looped: true, requires, ensures, pre, post, body, meaning });
+    }
     if looped {
         r.check = Some(Rc::new((out, post.clone())));
         want = BOOL;
@@ -2205,9 +2356,14 @@ pub fn settle(name: &str, text: &str, known: &Known) -> Result<Function> {
 
 /// Read a function with these guesses about its loops. Also give every guess there is.
 fn attempt(name: &str, text: &str, known: &Known, active: &BTreeSet<usize>, only: Option<usize>) -> Result<(Function, BTreeSet<usize>)> {
-    let mut around = BTreeSet::new();
+    let (mut around, mut again) = (BTreeSet::new(), BTreeSet::new());
     loop {
-        match with(name, text, known, active, only, &around) {
+        match with(name, text, known, active, only, &around, &again) {
+            Err(e) if e.is::<Again>() => {
+                let Again(name) = e.downcast()?;
+                around.insert(name.clone());
+                ensure!(again.insert(name.clone()), "{name} calls itself");
+            }
             Err(e) if e.is::<Around>() => {
                 let Around(name) = e.downcast()?;
                 ensure!(around.insert(name.clone()), "{name} needs another form");
@@ -2224,6 +2380,7 @@ fn with(
     active: &BTreeSet<usize>,
     only: Option<usize>,
     around: &BTreeSet<String>,
+    again: &BTreeSet<String>,
 ) -> Result<(Function, BTreeSet<usize>)> {
     let mut shared = Shared {
         known,
@@ -2240,6 +2397,8 @@ fn with(
         active: active.clone(),
         only,
         around: around.clone(),
+        again: again.clone(),
+        promise: false,
     };
     let Read { short, signature, mut params, mut slots, mut out, way, requires, ensures, pre, mut post, body, meaning, .. } =
         definition(&mut shared, name, text)?;
@@ -2248,8 +2407,11 @@ fn with(
     let Shared { edges, obliged, fresh, loops, slots: next, .. } = shared;
     let guesses = loops.values().flat_map(|(_, g)| g.keys().copied()).collect();
     let loops = loops
-        .into_values()
-        .map(|(header, guesses)| {
+        .into_iter()
+        .map(|((_, at), (header, guesses))| {
+            if at == usize::MAX {
+                return header;
+            }
             let held = guesses.into_iter().filter(|(id, _)| active.contains(id)).map(|(_, text)| text).collect::<Vec<_>>();
             let held = if held.is_empty() { "nothing about its state".into() } else { held.join(", ") };
             format!("{header}: before each turn it assumes {held}. Checked at the start and after a turn; that it then holds for every turn is a rule of Box")
@@ -2300,7 +2462,6 @@ mod tests {
             "{ x + LIMIT }",
             "{ x + 1u32 }",
             "{ if true { x } else { bad() } }",
-            "{ let x = 0u64 x }",
             "{ let y = 1 x + y }",
             "ensures { y => y } { x }",
             "{ x /* z */ }",
@@ -2431,7 +2592,7 @@ mod tests {
         assert_eq!(f.edges, BTreeSet::from([edge("MASK", "LOW"), edge("f", "LOW"), edge("f", "MASK"), edge("f", "half")]));
         // Only what the clause names is part of its meaning.
         assert_eq!(f.meaning, ["ns.LOW: priv const LOW: u32 = (1 << 4) - 1", "ns.MASK: const MASK: u32 = LOW | 64"]);
-        assert!(read("fn f(x: u32) -> u32 { again(x) }").unwrap_err().to_string().contains("calls itself"));
+        assert!(read("fn f(x: u32) -> u32 { again(x) }").unwrap().loops[0].contains("ns.again calls itself"));
         assert!(read("fn f(x: u32) -> u32 { half(x) }").is_err());
         assert!(read("fn f(x: u32) -> u32 { half(x, 1, 2) }").is_err());
         assert!(read("fn f(x: u32) -> u32 { half }").is_err());
@@ -2442,6 +2603,6 @@ mod tests {
         // A parameter hides the constant of the same name.
         assert_eq!(value(&read("fn f(LOW: u32) -> u32 { LOW }").unwrap(), &[3]), Some(3));
         // The callee sees its own names, never the caller's.
-        assert!(read("fn f(secret: u32) -> u32 { back(secret) }").is_err());
+        assert!(!read("fn f(secret: u32) -> u32 { back(secret) }").unwrap().plain());
     }
 }

@@ -144,7 +144,7 @@ the values of the meter and the size, and Blood's VM stops at the same input.
 ## Prove a loop
 
 The [turns example](examples/turns/turns.blood) searches and counts in a slice,
-skips spaces and climbs in steps.
+skips spaces and climbs in steps. `digit` calls itself.
 
 ```sh
 "$bx" check examples/turns --only find --only count --only Cursor.skip
@@ -301,7 +301,9 @@ only if safety is proved too.
   `is`, `let` with a pattern and `let .. else`. A field of any other type
   can be there as long as nothing reads it. `std.num.max` and `min` follow
   the rule that Blood 0.0.25 documents. Generic types,
-  writes to a slice and anything that reads a string are refused. A
+  writes to a slice and anything that reads a string are refused. A string is
+  a value without parts. The code in its `${..}` still runs, so it can trap or
+  change a local. A new name hides an older one until its block ends. A
   theorem mentions only the parts of structured parameters that the function
   or its contract reads.
 - A function with `mut` parameters or `fails` gives its result, or one of its
@@ -333,6 +335,10 @@ only if safety is proved too.
   these arguments: its `requires`, its invariants and its clause. Of the
   result it knows only the `ensures`. So a function without one tells its
   callers nothing. Box refuses such a call in a part that may not run.
+- A function that calls itself, directly or not, is proved for any arguments,
+  with the inner call taken by its contract. That this is sound at every depth
+  is again a rule of Box, listed with the assumptions. It claims neither that
+  the calls end nor that they fit the stack.
 - If one diagram of a claim is too large, Box proves it on each path through
   the branches, also those of a called function. The postcondition then
   cites the theorem about safety, if that one is proved. The kernels check
