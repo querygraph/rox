@@ -21,6 +21,7 @@ async function until<T>(get: () => Promise<T>, why: string): Promise<NonNullable
 async function projectClaims(folder: string, extension: string) {
   const commands = new Set(await vscode.commands.getCommands(true))
   for (const action of ['checkProject', 'proveProject', 'replayProject', 'selectClaims', 'selectFileClaims', 'showProjectEvidence',
+    'compareProjectFile', 'compareProjectInput',
     'reviewProjectClaim', 'compareProjectClaim', 'compareProjectExport', 'approveProjectClaim', 'forgetProjectReview', 'exportProjectReviews'])
     assert(commands.has('rox.' + action), action)
   const external = process.env.ROX_TEST_RAT || process.env.ROX_LIVE_RAT
@@ -94,6 +95,35 @@ async function projectClaims(folder: string, extension: string) {
     assert.equal(report.exit, exit)
     return report
   }
+  async function inspectFileDiff(doc: vscode.TextDocument, original: string, revised: string) {
+    const tab = await until(async () => {
+      const item = vscode.window.tabGroups.activeTabGroup.activeTab
+      const input = item?.input
+      if (item && input instanceof vscode.TabInputTextDiff && input.original.scheme === 'rox-at-approval') return {item, input}
+    }, 'no source diff for ' + path.basename(doc.fileName))
+    const left = await vscode.workspace.openTextDocument(tab.input.original)
+    assert.equal(left.getText(), original)
+    assert.equal(tab.input.modified.toString(), doc.uri.toString())
+    assert.equal((await vscode.workspace.openTextDocument(tab.input.modified)).getText(), revised)
+    assert(doc.isDirty)
+    assert.equal(await fs.readFile(doc.fileName, 'utf8'), original)
+    assert(await vscode.window.tabGroups.close(tab.item))
+    await vscode.window.showTextDocument(doc, {preview: false})
+  }
+  async function unfinishedFile(file: string, before: string, after: string) {
+    const doc = await vscode.workspace.openTextDocument(path.join(folder, file))
+    await vscode.window.showTextDocument(doc, {preview: false})
+    const text = doc.getText()
+    const at = text.indexOf(before)
+    assert(at >= 0, file)
+    const edit = new vscode.WorkspaceEdit()
+    edit.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + before.length)), after)
+    assert(await vscode.workspace.applyEdit(edit))
+    assert.equal(await execute('rox.compareProjectFile'), true, 'no comparison before a proof run')
+    await inspectFileDiff(doc, text, text.replace(before, after))
+    await execute('workbench.action.files.revert')
+    await until(async () => !doc.isDirty && doc.getText() === text, 'work in progress did not revert')
+  }
   async function compareClause(view: vscode.TextDocument, name: string, digest: string, clause: string) {
     const lenses: vscode.CodeLens[] = await execute('vscode.executeCodeLensProvider', view.uri, 32)
     const saved = await fs.readFile(exported.fsPath, 'utf8')
@@ -161,6 +191,7 @@ async function projectClaims(folder: string, extension: string) {
         assert.equal(await execute('rox.approveProjectClaim', digest), digest)
         await until(async () => view.getText().includes('Statement review · approved'), 'approval missing')
         assert.equal(await execute('rox.exportProjectReviews', exported), 1)
+        await unfinishedFile(file, 'ensures {', 'requires n < 100\n    ensures {')
         await vscode.window.showTextDocument(doc, {preview: false})
       }
     }
@@ -177,7 +208,10 @@ async function projectClaims(folder: string, extension: string) {
         await execute('rox.reviewProjectClaim', name)
         const view = vscode.window.activeTextEditor!.document
         assert.match(view.getText(), /Proof · proved[\s\S]*Statement review · changed/)
+        assert.match(view.getText(), /Files changed since approval\nwords\/words.blood/)
         pages = await compareClause(view, name, proven.statements[0].digest, previous)
+        assert.equal(await execute('rox.compareProjectInput'), true)
+        await inspectFileDiff(doc, text, text.replace(before, previous))
         await vscode.window.showTextDocument(doc, {preview: false})
       }
       const change = new vscode.WorkspaceEdit()
@@ -253,6 +287,10 @@ async function projectClaims(folder: string, extension: string) {
     return execute(link.command, ...(link.arguments ?? []))
   }
   if (process.env.ROX_TEST_PASS === 'reopen') {
+    // No check in this session yet. A half-written proof should still
+    // be comparable to the file at the time of the original decision.
+    await unfinishedFile('bridge/Proof.antt', 'proof_pair row sub =', 'proof_pair row sub = ?')
+    await vscode.window.showTextDocument(cpp, {preview: false})
     await expect('replay', 0)
     assert.equal(marks().length, 0)
     const saved = await review('approved')
@@ -285,6 +323,8 @@ async function projectClaims(folder: string, extension: string) {
     assert.equal(decisions.tool, 'unirox')
     assert.equal(decisions.rules[0].function, 'pair_is_under')
     assert.equal(decisions.rules[0].digest, digest)
+    assert(!Object.hasOwn(decisions.rules[0], 'sources'))
+    assert(!JSON.stringify(decisions).includes('proof_pair row sub'))
     await compareReplay(original, cpp, true)
     await useLink(statement, 'openProjectInput', 'bridge/Proof.antt')
     assert.equal(vscode.window.activeTextEditor?.document.fileName, path.join(folder, 'bridge/Proof.antt'))
@@ -303,6 +343,10 @@ async function projectClaims(folder: string, extension: string) {
     assert.match(error.message, /4294967296.*2147483648/)
     const failing = await review('approved')
     assert.match(failing.getText(), /Proof · refuted/)
+    assert.match(failing.getText(), /Files changed since approval\nbridge\/under.cpp/)
+    assert.equal(await useLink(failing, 'compareProjectInput', 'bridge/under.cpp'), true)
+    await inspectFileDiff(cpp, text, text.replace('<< 32', '<< 31'))
+    await vscode.window.showTextDocument(failing, {preview: false})
     await useLink(failing, 'openProjectInput', 'bridge/under.cpp')
     assert.equal(vscode.window.activeTextEditor?.document.fileName, cpp.fileName)
     const replay = await expect('replay', 1)

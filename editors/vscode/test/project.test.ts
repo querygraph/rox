@@ -11,6 +11,7 @@ import {hash} from '../core/text.ts'
 import {details, projectFolder, ProjectInputs, ProjectSession, readProject, requestProject} from '../project.ts'
 import {decision, exportDecisions, reviewStore, statementText} from '../project-review.ts'
 import {compareStatements, fromExport} from '../project-diff.ts'
+import {changedFiles, claimFiles, previousText, reviewFiles} from '../project-files.ts'
 
 const repo = path.resolve(import.meta.dirname, '../../..')
 const fresh = () => fs.mkdtemp(path.join(os.tmpdir(), 'Rox project '))
@@ -39,7 +40,7 @@ test('the picker offers the project commands in every language', async () => {
     const group = actions(file, manifest.contributes.commands).find(g => g.name.includes('rox.toml'))
     assert.deepEqual(group?.choices.map(c => c.command),
       ['rox.checkProject', 'rox.proveProject', 'rox.replayProject', 'rox.selectClaims',
-        ...(file && file !== 'rox.toml' ? ['rox.selectFileClaims'] : []),
+        ...(file && file !== 'rox.toml' ? ['rox.selectFileClaims', 'rox.compareProjectFile'] : []),
         'rox.reviewProjectClaim', 'rox.showProjectEvidence', 'rox.exportProjectReviews'])
   }
 })
@@ -271,7 +272,30 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     old.set(approvals.key(manifest, rule.name), external)
     assert.notEqual(decision(approvals, cwd, rule), 'approved')
     assert.throws(() => exportDecisions(approvals, state, file), /No current/)
-    approvals.approve(manifest, rule.name, {digest: rule.digest, contract: rule.contract}, {files: {}})
+    const files = await new ProjectInputs(cwd).verify(checked.sources, () => undefined, new Set(claimFiles(rule)))
+    const withText = {...state, files}
+    const reviewed = reviewFiles(withText, rule)
+    const proof = 'bridge/Proof.antt'
+    assert.deepEqual(Object.keys(reviewed).sort(), [proof, 'bridge/Spec.antt', 'bridge/under.cpp', 'words/words.blood'])
+    assert.deepEqual(Object.keys(reviewFiles(withText, checked.statements[0])), ['words/words.blood'])
+    assert.throws(() => reviewFiles({...state, files: new Map([[proof, Buffer.from('stale')]])}, rule), /checked text/)
+    approvals.approve(manifest, rule.name, {digest: rule.digest, contract: rule.contract}, {files: reviewed})
+    const local = approvals.get(manifest, rule.name)!
+    assert.match(previousText(local, proof)!, /pub proof_pair/)
+    assert.equal(previousText({...local, elsewhere: true}, proof), undefined)
+    assert.equal(previousText({digest: rule.digest, sources: {}}, proof), undefined)
+    assert.deepEqual(changedFiles(state, rule, local), [])
+    const revised = structuredClone(checked)
+    revised.sources[proof] = hash('another proof of this statement')
+    const editedProof = {root: cwd, report: revised}
+    assert.deepEqual(changedFiles(editedProof, rule, local), [proof])
+    assert.match(statementText(approvals, editedProof, 3), /Files changed since approval\nbridge\/Proof.antt\nThe statement still matches/)
+    assert.equal(decision(approvals, cwd, revised.statements[3]), 'approved')
+    const unsaved = 'an unsaved theorem'
+    const overlay = await new ProjectInputs(cwd).verify({...checked.sources, [proof]: hash(unsaved)},
+      file => file === path.join(cwd, proof) ? unsaved : undefined, new Set([proof]))
+    assert.equal(overlay.get(proof)?.toString(), unsaved)
+    assert.equal(overlay.size, 1)
     assert.equal(decision(approvals, cwd, rule), 'approved')
     assert.equal(decision(approvals, tmp, rule), 'new')
     const text = statementText(approvals, state, 3)
@@ -279,6 +303,8 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
       assert(text.includes(word), word)
     const sent = exportDecisions(approvals, state, file)
     assert(!sent.includes(cwd))
+    assert.doesNotMatch(sent, /"sources"|pub proof_pair|requires x < 255/)
+    assert.equal(exportDecisions(approvals, editedProof, file), sent)
     assert.equal(JSON.parse(sent).rules.length, 1)
     // A prior export stays on disk. Its contents confer no local approval.
     const other = new Approvals({get: key => old.get(key), update: (key, v) => v ? old.set(key, v) : old.delete(key)}, 'other')

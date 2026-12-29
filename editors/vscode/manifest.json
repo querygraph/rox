@@ -21,9 +21,11 @@
     {"command":"rox.replayProject","title":"Replay Project Claims","category":"Rox","enablement":"isWorkspaceTrusted"},
     {"command":"rox.selectClaims","title":"Choose Project Claims…","category":"Rox","enablement":"isWorkspaceTrusted"},
     {"command":"rox.selectFileClaims","title":"Select Project Claims for This File","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == file"},
+    {"command":"rox.compareProjectFile","title":"Compare File with Project Approval…","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == file"},
     {"command":"rox.reviewProjectClaim","title":"Review Project Claim…","category":"Rox","enablement":"isWorkspaceTrusted"},
     {"command":"rox.compareProjectClaim","title":"Compare Approved and Current Project Statements","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == rox-claim"},
     {"command":"rox.compareProjectExport","title":"Compare with Project Approval File…","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == rox-claim"},
+    {"command":"rox.compareProjectInput","title":"Compare Changed Project Input…","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == rox-claim"},
     {"command":"rox.approveProjectClaim","title":"Approve Displayed Project Statement","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == rox-claim"},
     {"command":"rox.forgetProjectReview","title":"Forget Displayed Project Approval","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == rox-claim"},
     {"command":"rox.exportProjectReviews","title":"Export Approved Project Statements…","category":"Rox","enablement":"isWorkspaceTrusted"},
@@ -40,6 +42,7 @@
       {"command":"rox.verifyRattle","when":"resourceScheme == file && resourceExtname == .rt && isWorkspaceTrusted","group":"navigation@55"}
     ],
     "editor/context": [
+      {"command":"rox.compareProjectFile","when":"resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^(\\.rs|\\.ml|\\.mli|\\.blood|\\.cpp|\\.cc|\\.cxx|\\.h|\\.hpp|\\.antt)$/","group":"1_modification@6"},
       {"command":"rox.continuousProving","when":"resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^(\\.rs|\\.rt|\\.ml|\\.blood|\\.cpp|\\.cc|\\.cxx|\\.h|\\.hpp|\\.antt|\\.toml)$/","group":"1_modification@5"},
       {"command":"rox.verifyRattle","when":"resourceScheme == file && resourceExtname == .rt && isWorkspaceTrusted","group":"1_modification@1"}
     ]

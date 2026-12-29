@@ -9,6 +9,7 @@ import type {Tool, Ended} from './core/process.ts'
 import {hash} from './core/text.ts'
 import {checkerLine, projectReviews} from './project-review.ts'
 import {readableContract} from './project-diff.ts'
+import {claimFiles} from './project-files.ts'
 import type {Current, Statement} from './project-review.ts'
 import type {Options, Tools, Verdict} from './core/types.ts'
 import type {Judged} from './report.ts'
@@ -224,9 +225,10 @@ export class ProjectInputs {
     } catch { return }
   }
 
-  async verify(sources: Record<string, string>, unsaved: (file: string) => string | undefined) {
+  async verify(sources: Record<string, string>, unsaved: (file: string) => string | undefined, keep = new Set<string>()) {
     // Invalidate on any new event during the final reads.
     this.checked = {}
+    const files = new Map<string, Buffer>()
     for (const name of this.additions) {
       if (Object.hasOwn(sources, name) ? !await this.identity(name) : !await this.unchanged(name))
         throw Error(`The project changed. A new input appeared at ${name}. Run the project check again.`)
@@ -234,10 +236,13 @@ export class ProjectInputs {
     for (const [name, expected] of Object.entries(sources)) {
       const file = path.resolve(this.root, name)
       if (relative(this.root, file) !== name) throw Error('The report names a file outside the project.')
-      if (hash(unsaved(file) ?? await fs.readFile(file)) !== expected)
+      const data = unsaved(file) ?? await fs.readFile(file)
+      if (hash(data) !== expected)
         throw Error(`The source changed. Check ${name} and run the project check again.`)
+      if (keep.has(name)) files.set(name, typeof data === 'string' ? Buffer.from(data) : data)
     }
     this.checked = sources
+    return files
   }
 }
 
@@ -294,6 +299,31 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
         if (buffers.some(buffer => buffer.fileName === doc.fileName)) onChange(doc)
       }))
   }
+
+  // A work-in-progress theorem may not parse. Read just the manifest.
+  // This lookup must leave the project's answer and claim selection alone.
+  register('compareProjectFile', async () => {
+    try {
+      const v = await import('vscode')
+      const doc = window.activeTextEditor?.document
+      if (!v.workspace.isTrusted || doc?.uri.scheme !== 'file') throw Error('Open a local project file in a trusted workspace.')
+      const folder = v.workspace.getWorkspaceFolder(doc.uri)
+      if (!folder) throw Error('Open a file inside the project.')
+      const root = await projectFolder(folder.uri.fsPath, doc.fileName)
+      const file = relative(root, doc.fileName)
+      if (!file) return
+      const manifest = path.join(root, 'rox.toml')
+      const read = async () => v.workspace.textDocuments.find(d => d.uri.scheme === 'file' && d.fileName === manifest && d.isDirty)?.getText()
+        ?? await fs.readFile(manifest, 'utf8')
+      const text = await read()
+      const result = await requestProject({...tool(tools.options(), []), cwd: root}, '', 'list-claims', [],
+        [{fileName: manifest, text}], AbortSignal.timeout(30_000), file)
+      const list: Claims = response(result)
+      if (result.status !== 0 || list.format !== 'rox-claim-list-1' || list.manifest_sha256 !== hash(text) || !list.claims?.length || text !== await read())
+        throw Error('The project changed. Compare the file again.')
+      if (doc === window.activeTextEditor?.document) return await reviews.compareFile(v, root, file, doc, list.claims.map(c => c.name))
+    } catch (e) { void window.showErrorMessage(String(e).slice(0, 1400)) }
+  })
 
   async function perform(op: ProjectOp | 'list-claims', requested?: string[] | 'current-file') {
     const reviewed = reviews.activeFolder()
@@ -370,8 +400,8 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     }
     const report = readProject(done, request, names)
     if (report.sources['rox.toml'] !== digest) throw Error('The manifest changed during the check.')
-    await inputs.verify(report.sources, file => v.workspace.textDocuments.find(d =>
-      d.uri.scheme === 'file' && d.fileName === file && d.isDirty)?.getText())
+    const files = await inputs.verify(report.sources, file => v.workspace.textDocuments.find(d =>
+      d.uri.scheme === 'file' && d.fileName === file && d.isDirty)?.getText(), new Set(report.statements.flatMap(claimFiles)))
     if (job.aborted) return
     const view = details(report)
     const byFile = new Map<string, VSCode.Diagnostic[]>()
@@ -387,7 +417,7 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
       byFile.set(row.file, existing)
     }
     for (const [file, marks] of byFile) markers!.set(v.Uri.file(path.join(root, file)), marks)
-    current = {root, report}
+    current = {root, report, files}
     display()
     channel!.show(true)
     // Another extension can invoke this command. Keep the reviewable copy private.

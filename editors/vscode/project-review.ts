@@ -9,6 +9,7 @@ import * as core from './core/approvals.ts'
 import {hash} from './core/text.ts'
 import type {Approval, Tools} from './core/types.ts'
 import {compareStatements, comparisonViews, contractLines, fromExport, readExport} from './project-diff.ts'
+import {changedFiles, claimFiles, fileDiffs, previousText, reviewFiles} from './project-files.ts'
 import type {Report} from './project.ts'
 import type {Judged} from './report.ts'
 
@@ -21,7 +22,7 @@ export type Statement = {
     scope: {unit: string, engine: string, target: string | null, flags: string[] | null, search: string[] | null}[]
   }
 }
-export type Current = {root: string, report: Report}
+export type Current = {root: string, report: Report, files?: ReadonlyMap<string, Buffer>}
 type Viewed = {uri: VSCode.Uri, project: Current, index?: number}
 const manifest = (root: string) => path.join(root, 'rox.toml')
 
@@ -87,8 +88,7 @@ export function exportDecisions(store: core.Approvals, current: Current, file: s
 
 function locations(project: Current, index: number) {
   const rule = project.report.statements[index]
-  const candidates = [...rule.contract.subjects.map(s => s.source), rule.contract.spec?.path, rule.proof, 'rox.toml']
-  return [...new Set(candidates.filter((name): name is string => !!name && Object.hasOwn(project.report.sources, name)))]
+  return [...claimFiles(rule), 'rox.toml'].filter(name => Object.hasOwn(project.report.sources, name))
 }
 
 // The CLI explains the counterexample and identifies who computed the
@@ -101,7 +101,8 @@ export function checkerLine(row: Report['evidence']['claims'][number]) {
   return label + checkers.join(', ')
 }
 
-export function statementText(store: core.Approvals, {root, report}: Current, index: number) {
+export function statementText(store: core.Approvals, project: Current, index: number) {
+  const {root, report} = project
   const row = report.evidence.claims[index]
   const rule = report.statements[index]
   const {contract} = rule
@@ -109,8 +110,15 @@ export function statementText(store: core.Approvals, {root, report}: Current, in
   const lines = [rule.name + ' · ' + contract.owner + ' · ' + contract.kind, '',
     'Proof · ' + row.verdict + ' · ' + report.run.claims[index].run,
     'Statement review · ' + status, 'Approval records the requirement you intend. It leaves the proof result unchanged.',
+    'Rox keeps a local copy of this claim’s files for comparison. The approval export omits those copies.',
     '', ...contractLines(contract)]
   if (rule.proof) lines.push('Proof companion ' + rule.proof)
+  const old = store.get(manifest(root), rule.name)
+  const changes = changedFiles(project, rule, old)
+  if (changes.length) {
+    lines.push('', 'Files changed since approval', ...changes)
+    if (status === 'approved') lines.push('The statement still matches. Review the file edits and check the current proof result.')
+  }
   if (rule.digest) lines.push('', 'Statement digest', rule.digest)
   lines.push('', 'Current evidence')
   if (row.counts) lines.push(`Blood checks · ${row.counts.proved} proved · ${row.counts.remaining} remaining`)
@@ -121,7 +129,6 @@ export function statementText(store: core.Approvals, {root, report}: Current, in
   if (checked) lines.push(checked)
   else if (!reasons.length && !row.asked?.length && !row.counts) lines.push('No checker result.')
   if (status === 'changed') {
-    const old = store.get(manifest(root), rule.name)
     lines.push('', 'Previously approved statement')
     try { lines.push(compareStatements(old, rule).before) }
     catch (e) { lines.push(String(e), 'Saved digest', old?.digest ?? 'Unavailable') }
@@ -131,6 +138,7 @@ export function statementText(store: core.Approvals, {root, report}: Current, in
 
 export function projectReviews(tools: Tools<Judged>, current: () => Current | undefined, refresh: () => void) {
   const {window, register} = tools
+  const diff = fileDiffs(tools.context)
   let store: core.Approvals | undefined
   let viewed: Viewed | undefined
   let events: VSCode.EventEmitter<VSCode.Uri> | undefined
@@ -169,15 +177,20 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
         const lens = (command: string, title: string, ...args: string[]) =>
           new v.CodeLens(new v.Range(0, 0, 0, 0), {command: 'rox.' + command, title, arguments: args})
         const actions: VSCode.CodeLens[] = []
+        const old = local().get(manifest(project.root), rule.name)
+        const changes = changedFiles(project, rule, old)
         if (rule.digest) {
           const status = decision(local(), project.root, rule)
           if (status === 'changed')
             actions.push(lens('compareProjectClaim', 'Compare approved ↔ current', rule.name, rule.digest))
           actions.push(lens('compareProjectExport', 'Compare with approval file…', rule.name, rule.digest))
           if (status !== 'approved') actions.push(lens('approveProjectClaim', '✓ Approve statement', rule.digest))
+          else if (!Object.keys(old?.sources ?? {}).length)
+            actions.push(lens('approveProjectClaim', 'Confirm statement and remember files', rule.digest))
         }
-        if (local().get(manifest(project.root), rule.name))
-          actions.push(lens('forgetProjectReview', 'Forget approval', rule.name))
+        for (const file of changes)
+          actions.push(lens('compareProjectInput', 'Compare ' + file, file, viewed.uri.toString()))
+        if (old) actions.push(lens('forgetProjectReview', 'Forget approval', rule.name))
         for (const file of locations(project, index))
           actions.push(lens('openProjectInput', 'Open ' + file, file))
         actions.push(lens('checkProject', 'Verify again'), lens('proveProject', 'Verify fresh'), lens('replayProject', 'Replay'))
@@ -223,6 +236,18 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
     const document = await v.workspace.openTextDocument(v.Uri.file(path.join(project.root, name)))
     if (current() === project) await window.showTextDocument(document, {preview: false, selection: new v.Range(line, 0, line, 0)})
   })
+  command('compareProjectInput', async (project, v, file?: string, expected?: string) => {
+    const view = active()
+    if (view?.index === undefined || (expected && expected !== view.uri.toString())) return
+    const rule = project.report.statements[view.index]
+    const old = local().get(manifest(project.root), rule.name)
+    const changes = changedFiles(project, rule, old)
+    if (!changes.length) throw Error('No changed files with saved text for this claim.')
+    const selected = file ?? (changes.length === 1 ? changes[0] : await window.showQuickPick(changes, {title: 'Compare a changed file'}))
+    if (!selected || active() !== view || !changes.includes(selected)) return
+    const before = previousText(old, selected)
+    if (before !== undefined) return diff(v, rule.name, selected, before, v.Uri.file(path.join(project.root, selected)))
+  })
   for (const action of ['compareProjectClaim', 'compareProjectExport'] as const) {
     command(action, async (project, v, name?: string, digest?: string, file?: VSCode.Uri) => {
       const view = active()
@@ -249,11 +274,19 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
     command(action, async (project, _v, expected?: string) => {
       const view = active()
       if (view?.index === undefined) throw Error('Open the current statement with Review Project Claim first.')
-      const {name, digest, contract} = project.report.statements[view.index]
+      const rule = project.report.statements[view.index]
+      const {name, digest, contract} = rule
       const file = manifest(project.root)
       if (action === 'approveProjectClaim') {
         if (!digest || (expected !== undefined && expected !== digest)) throw Error('This statement cannot be approved.')
-        await local().approve(file, name, {digest, contract}, {files: {}})
+        const old = local().get(file, name)
+        if (decision(local(), project.root, rule) === 'approved' && changedFiles(project, rule, old).length) {
+          const answer = await window.showWarningMessage('Replace the local files used for comparison?', {
+            modal: true, detail: 'The statement is already approved. This replaces the earlier file copies with the checked text.'
+          }, 'Replace')
+          if (answer !== 'Replace' || active() !== view) return
+        }
+        await local().approve(file, name, {digest, contract}, {files: reviewFiles(project, rule)})
       } else {
         if (expected !== undefined && expected !== name) throw Error('This is a different statement.')
         await local().forget(file, name)
@@ -292,6 +325,18 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
     else await fs.writeFile(file, text, {flag: 'wx', mode: 0o600})
     return JSON.parse(text).rules.length
   })
-  return {invalidate, activeFolder: () => active()?.project.root,
+  async function compareFile(v: typeof VSCode, root: string, file: string, doc: VSCode.TextDocument, names: string[]) {
+    const options = names.flatMap(name => {
+      const before = previousText(local().get(manifest(root), name), file)
+      return before === undefined ? [] : [{label: name, before}]
+    })
+    if (!options.length) throw Error('No local text at approval for this file. Check the project and confirm a statement to remember its files.')
+    const choice = options.length === 1 ? options[0] : await window.showQuickPick(options, {title: 'Compare with the file at approval of…'})
+    if (!choice || window.activeTextEditor?.document !== doc || doc.isClosed) return
+    if (previousText(local().get(manifest(root), choice.label), file) !== choice.before)
+      throw Error('The approval changed. Compare the file again.')
+    return diff(v, choice.label, file, choice.before, doc.uri)
+  }
+  return {invalidate, compareFile, activeFolder: () => active()?.project.root,
     decision: (root: string, rule: Statement) => decision(local(), root, rule)}
 }

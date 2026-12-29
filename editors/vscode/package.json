@@ -137,6 +137,12 @@
         "enablement": "isWorkspaceTrusted && resourceScheme == file"
       },
       {
+        "command": "rox.compareProjectFile",
+        "title": "Compare File with Project Approval…",
+        "category": "Rox",
+        "enablement": "isWorkspaceTrusted && resourceScheme == file"
+      },
+      {
         "command": "rox.reviewProjectClaim",
         "title": "Review Project Claim…",
         "category": "Rox",
@@ -151,6 +157,12 @@
       {
         "command": "rox.compareProjectExport",
         "title": "Compare with Project Approval File…",
+        "category": "Rox",
+        "enablement": "isWorkspaceTrusted && resourceScheme == rox-claim"
+      },
+      {
+        "command": "rox.compareProjectInput",
+        "title": "Compare Changed Project Input…",
         "category": "Rox",
         "enablement": "isWorkspaceTrusted && resourceScheme == rox-claim"
       },
@@ -239,6 +251,11 @@
           "command": "rox.verifyFile",
           "when": "resourceScheme == file && resourceExtname == .rs && isWorkspaceTrusted",
           "group": "1_modification@3"
+        },
+        {
+          "command": "rox.compareProjectFile",
+          "when": "resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^(\\.rs|\\.ml|\\.mli|\\.blood|\\.cpp|\\.cc|\\.cxx|\\.h|\\.hpp|\\.antt)$/",
+          "group": "1_modification@6"
         },
         {
           "command": "rox.continuousProving",
