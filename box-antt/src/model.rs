@@ -1789,3 +1789,37 @@ fn recursion() {
     assert_eq!(check("f", "(n:u8)->u8 requires n < 100 ensures { r => r < 200 } { held(n) }"), good);
     assert_eq!(check("f", "(n:u8)->u8 ensures { r => r < 200 } { held(n) }"), [false, false]);
 }
+
+/// What stands before a `?` has run when it leaves, so its traps count. Each case traps in the VM of Blood 0.0.25.
+#[test]
+fn traps_before_leaving() {
+    let known = [("two", "fn two(a: u8, b: u8) -> u8 { a & b }"), ("P", "struct P { a: u8, b: u8 }"), ("P.with", "fn P.with(p: P, b: u8) -> u8 { p.a & b }")];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let check = |s: &str| {
+        let mut known = known.clone();
+        let f = loop {
+            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+                Err(e) if e.is::<crate::blood::Needs>() => drop(known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()))),
+                other => break other.unwrap_or_else(|e| panic!("{s}: {e:#}")),
+            }
+        };
+        lower(&f).unwrap().claims[0].cert.as_ref().unwrap_or_else(|e| panic!("{s}: {e:#}")).answer.is_ok()
+    };
+    for (kind, body) in [
+        ("u8", ".Some((n + 1) & x?)"),
+        ("u8", ".Some(two(n + 1, x?))"),
+        ("u8", ".Some(two(two(n + 1, 3), x?))"),
+        ("u8", ".Some((n + 1).wrapping_add(x?))"),
+        ("u8", ".Some(std.num.max(n + 1, x?))"),
+        ("(u8, u8)", ".Some((n + 1, x?))"),
+        ("P", ".Some(P { a: n + 1, b: x? })"),
+        ("u8", ".Some(P { a: n + 1, b: 1 }.with(x?))"),
+        ("str", ".Some(\"${n + 1} ${x?}\")"),
+    ] {
+        let whole = |limit: &str| format!("(x: Option<u8>, n: u8) -> Option<{kind}> requires x is .None{limit} {{ {body} }}");
+        assert!(!check(&whole("")), "{body}");
+        assert!(check(&whole(" && n < 255")), "{body}");
+    }
+    // What stands after it never runs.
+    assert!(check("(x: Option<u8>, n: u8) -> Option<u8> requires x is .None { .Some(x? & (n + 1)) }"));
+}

@@ -676,6 +676,34 @@ impl<'a, 's> Reader<'a, 's> {
         Ok(value)
     }
 
+    /// These values came before the steps since `mark`. If one of those can leave, the traps of the values still count.
+    fn keep<'e>(&mut self, mark: usize, earlier: impl IntoIterator<Item = &'e mut Expr>) -> Result<()> {
+        if !self.steps[mark..].iter().any(|s| matches!(s, Step::Leave(..))) {
+            return Ok(());
+        }
+        let mut lets = vec![];
+        let mut open = earlier.into_iter().collect::<Vec<_>>();
+        open.reverse();
+        while let Some(e) = open.pop() {
+            if matches!(e.kind, Kind::Lit(_) | Kind::Var(_)) {
+                continue;
+            }
+            if e.ty.open() {
+                match &mut e.kind {
+                    Kind::Open(_, given) => open.extend(given.iter_mut().rev().map(|(_, e)| e)),
+                    Kind::Tuple(items) => open.extend(items.iter_mut().rev()),
+                    _ => bail!("a value before ? needs a type"),
+                }
+                continue;
+            }
+            let slot = self.slot();
+            let place = Expr::var(slot, e.ty.clone());
+            lets.push(Step::Let(slot, std::mem::replace(e, place)));
+        }
+        self.steps.splice(mark..mark, lets);
+        Ok(())
+    }
+
     /// What the function gives here: its result, and the present values of its `mut` parameters.
     fn leave(&self, way: &Way, outcome: Expr) -> Expr {
         let all = self.whole_result(way, outcome);
@@ -825,9 +853,11 @@ impl<'a, 's> Reader<'a, 's> {
                 a = self.propagate(a)?;
                 spot = None;
             } else if matches!(a.ty, Ty::Seq(_)) && !self.first.get(self.pos).is_none_or(|f| *f) && self.eat("[") {
+                let mark = self.steps.len();
                 let index = self.whole()?;
                 ensure!(self.peek() != ".", "unsupported slice");
                 self.need("]")?;
+                self.keep(mark, [&mut a])?;
                 a = a.at(index)?;
                 spot = None;
             } else {
@@ -851,7 +881,9 @@ impl<'a, 's> Reader<'a, 's> {
                 let held = self.names.len();
                 let also = negated(self);
                 let next = prec(op) + 1;
+                let mark = self.steps.len();
                 let b = if matches!(op, "&&" | "||") { self.sometimes(|r| r.expr(next))? } else { self.expr(next)? };
+                self.keep(mark, [&mut a])?;
                 match op {
                     "&&" => denied = false,
                     "||" if denied && also => {}
@@ -911,7 +943,10 @@ impl<'a, 's> Reader<'a, 's> {
                 ensure!(is_name(&next[..len]), "unsupported string");
                 (&next[..len], len)
             };
-            parts.push(self.embedded(code)?);
+            let mark = self.steps.len();
+            let part = self.embedded(code)?;
+            self.keep(mark, &mut parts)?;
+            parts.push(part);
             rest = &next[len..];
         }
         let mut value = text();
@@ -973,7 +1008,11 @@ impl<'a, 's> Reader<'a, 's> {
             a.cast(to)
         } else if matches!(method, "wrapping_add" | "wrapping_sub" | "wrapping_mul") {
             ensure!(w > 1, "{method} needs a word of known width");
-            a.binary(method, self.whole()?)?
+            let mark = self.steps.len();
+            let b = self.whole()?;
+            let mut a = a;
+            self.keep(mark, [&mut a])?;
+            a.binary(method, b)?
         } else if method == "popcount" {
             ensure!(w > 1, "popcount needs a word of known width");
             self.ones(a, w)?
@@ -1000,7 +1039,10 @@ impl<'a, 's> Reader<'a, 's> {
                     if self.peek() == ")" {
                         break;
                     }
-                    items.push(self.whole()?);
+                    let mark = self.steps.len();
+                    let item = self.whole()?;
+                    self.keep(mark, &mut items)?;
+                    items.push(item);
                 }
                 self.need(")")?;
                 ensure!(items.len() > 1, "unsupported tuple of one part");
@@ -1093,11 +1135,10 @@ impl<'a, 's> Reader<'a, 's> {
         };
         self.pos += 1;
         while !self.eat(end) {
-            if end == ")" {
-                given.push((None, self.whole()?));
-            } else {
-                given.push(self.named()?);
-            }
+            let mark = self.steps.len();
+            let one = if end == ")" { (None, self.whole()?) } else { self.named()? };
+            self.keep(mark, given.iter_mut().map(|(_, e)| e))?;
+            given.push(one);
             if !self.eat(",") {
                 self.need(end)?;
                 break;
@@ -1135,7 +1176,10 @@ impl<'a, 's> Reader<'a, 's> {
                 self.need("}")?;
                 break;
             }
-            given.push(self.named()?);
+            let mark = self.steps.len();
+            let one = self.named()?;
+            self.keep(mark, given.iter_mut().map(|(_, e)| e))?;
+            given.push(one);
             if !self.eat(",") {
                 self.need("}")?;
                 break;
@@ -1204,7 +1248,10 @@ impl<'a, 's> Reader<'a, 's> {
         let mut given = vec![];
         while !self.eat(")") {
             self.eat("move");
-            given.push(self.whole()?);
+            let mark = self.steps.len();
+            let one = self.whole()?;
+            self.keep(mark, &mut given)?;
+            given.push(one);
             if !self.eat(",") {
                 self.need(")")?;
                 break;
@@ -1253,7 +1300,10 @@ impl<'a, 's> Reader<'a, 's> {
                     continue;
                 }
                 self.eat("move");
-                given.push(self.whole()?.resolve(ty)?);
+                let mark = self.steps.len();
+                let one = self.whole()?.resolve(ty)?;
+                self.keep(mark, &mut given)?;
+                given.push(one);
             }
         }
         self.eat(",");
@@ -1930,7 +1980,9 @@ impl<'a> Reader<'a, '_> {
             if self.eat(".") {
                 self.need(".")?;
                 closed = self.eat("=");
+                let mark = self.steps.len();
                 to = Some(self.whole()?);
+                self.keep(mark, [&mut from])?;
             }
             let to = if let Some(to) = to {
                 item = name.map(|n| (n, None));

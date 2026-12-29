@@ -413,6 +413,17 @@ fn effects_agree_with_the_vm() {
         0,
     );
 
+    // The first operand has run when `?` leaves in the second one, so its overflow counts.
+    let file = package.join("effects.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    let late = "\npub fn late(x: Option<u8>, n: u8) -> Option<u8>\n    requires x is .None\n{\n    .Some((n + 1) & x?)\n}\n";
+    fs::write(&file, format!("{source}{late}")).unwrap();
+    let report = build(&package, &tmp.path().join("late"), &["effects.late"], 1);
+    assert_eq!(report["definitions"]["effects.late"]["claims"][0]["counterexample"]["n"], "255");
+    assert!(vm("assert late(.None, 255) is .None", 1).to_lowercase().contains("overflow"));
+    vm("assert late(.None, 254) is .None", 0);
+    fs::write(&file, source).unwrap();
+
     // Count the room before the check. Then a failure changes the meter, and the result can pass the limit.
     let file = package.join("effects.blood");
     let source = fs::read_to_string(&file).unwrap();
