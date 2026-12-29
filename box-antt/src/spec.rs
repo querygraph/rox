@@ -64,11 +64,16 @@ impl Companion {
         m.proof = self.proof.clone();
         m.foreign = self.foreign.clone();
         let term = if self.proof.is_some() { format!("  Proof.proof_{name}{params}{more}") } else { "  same".to_owned() };
-        m.claims.push(Claim { id, text: self.question(f), cert: Ok(Certificate { answer: Ok(term), nodes: 0, steps: 0 }), results: None });
+        m.claims.push(Claim {
+            id,
+            text: self.question(f),
+            cert: Ok(Certificate { answer: Ok(term), tables: Default::default(), nodes: 0, steps: 0 }),
+            results: None,
+        });
         m.extra = more;
     }
 
-    /// State that one admitted input gives two different results. All parts
+    /// State that one admitted input returns, and gives two different results. All parts
     /// compute, so the kernels need no authored proof.
     pub fn contradict(&self, f: &Function, w: &Witness, m: &mut Model) {
         let name = &f.name;
@@ -79,7 +84,7 @@ impl Companion {
         let admitted = if f.pre.is_some() { format!(" × (W.Same (Code.admitted_{name}{inputs}) W.on)") } else { String::new() };
         m.goals.insert_str(0, "use boxproof.Spec\n");
         m.goals.push_str(&format!(
-            "\nabbrev pub Goal_counter_{id} : Type 0\nGoal_counter_{id} = (W.Same (Code.value_{name}{inputs}) {blood}) × (W.Same (Spec.{name}{inputs}) {other}) × (W.Same (W.eq{} {blood} {other}) W.off){admitted}\n",
+            "\nabbrev pub Goal_counter_{id} : Type 0\nGoal_counter_{id} = (W.Same (Code.value_{name}{inputs}) {blood}) × (W.Same (Spec.{name}{inputs}) {other}) × (W.Same (W.eq{} {blood} {other}) W.off) × (W.Same (Code.safe_{name}{inputs}) W.on){admitted}\n",
             f.ret
         ));
         m.spec = Some(self.spec.clone());
@@ -88,7 +93,7 @@ impl Companion {
         m.claims.push(Claim {
             id,
             text: self.question(f),
-            cert: Ok(Certificate { answer: Err(w.inputs.clone()), nodes: 0, steps: 0 }),
+            cert: Ok(Certificate { answer: Err(w.inputs.clone()), tables: Default::default(), nodes: 0, steps: 0 }),
             results: Some((w.blood, w.specification)),
         });
     }

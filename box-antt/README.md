@@ -85,11 +85,66 @@ eight-bit shift traps. The [live test](tests/live.rs) checks the witness
 with both kernels and reproduces `shift_out_of_bounds` in the Blood VM.
 A branch that skips the shift for out-of-range counts can also prove safe.
 
+## Follow a call and a constant
+
+The [calls example](examples/calls/calls.blood) has functions that use a
+constant, call each other, return early and assign to a local.
+
+```sh
+"$bx" check examples/calls --only step --only slot
+```
+
+`step` returns early for zero because `less` requires a positive number.
+Delete that line in a copy and Box refutes the safety of `step` at `n = 0`,
+while `less` stays proved. Blood's VM reports the broken `requires` for the
+same input. Change `SLOTS` and `slot` still proves, but `rox compare` reports
+the old promise as lost, because the contract now means something else.
+
+## Use structs, enums and `match`
+
+The [shapes example](examples/shapes/shapes.blood) takes and returns
+structs, tuples and enums.
+
+```sh
+"$bx" check examples/shapes --only largest --only Row.used --only Table.room
+```
+
+In a copy, let `largest` return the smaller part of an application. Box
+refutes the contract with a value of the enum, such as `n = .App` with
+`n.App.0` and `n.App.1`, and Blood's VM reports the same broken `ensures`.
+`Table` has a field that Box can't read. `Table.room` never reads it
+either, so the theorem doesn't mention it.
+
+## Read from a slice or a `Vec`
+
+In the [tables example](examples/tables/tables.blood) rows name each other by
+number, so each read needs a bound.
+
+```sh
+"$bx" check examples/tables --only Store.first --only Store.size --only Store.last
+```
+
+Delete the early return of `Store.size` in a copy. Box refutes its safety
+with `s.rows.len() = 0`, and Blood's VM stops at the same read. A wrong
+part in `Store.first` gives a counterexample with the element itself, such
+as `s.rows[0].node = .Leaf`.
+
+## See what Box can read
+
+```sh
+"$bx" coverage "$BLEAN"
+```
+
+This lists every function of a package that has a model, and counts what
+stops Box at the others. It starts no kernel and proves nothing. With
+`--json` it names each function.
+
 ## Commands and evidence
 
 | Command | Result |
 | --- | --- |
 | `model DIR --only NAME [--out NEW]` | Print the AnTT equations. Optionally write the project with proof candidates. No verdict. |
+| `coverage DIR [--json]` | Say which functions Box can read, and why not the others. No verdict. |
 | `check DIR --only NAME [--json]` | Type-check Blood and check the generated terms with both kernels. |
 | `verdicts DIR --only NAME` | Print a portable `verdicts-1` report for review. |
 | `build DIR --only NAME --out NEW` | Keep the exact project, compiler definition, source hashes, kernel log, report and file inventory in a new folder. |
@@ -175,26 +230,63 @@ included header. The two programs never link together.
 If the two functions differ, Box first looks for an input that shows it.
 It evaluates both models at zero, one, the largest word, single bits and
 a fixed list of other values, within the `requires` of the function. An
-input that it finds becomes a theorem: both results at that input, and
-that they are different words. Once both kernels accept it, the equality
+input that it finds becomes a theorem: both results at that input, that
+they are different words, and that the Blood function returns there. Once both kernels accept it, the equality
 is `refuted`, and the report has the input with both results. Change
 `<< 32` to `<< 31` in `under.cpp` alone to see it at `a = 1, b = 0`. The
 claims about the Blood function stay proved. Without such an input the
 authored proof is tried, and a refused proof leaves the equality `open`.
 The search is a help and no part of the trusted base.
 
+The equality is about the values of the two models, and the model of a
+function has a value even where Blood traps. Read it with the safety
+claim beside it. `box claims` does this itself: it calls an equality proved
+only if safety is proved too.
+
 ## Scope and trust
 
 - Box parses one complete compiler-selected definition and checks that
-  the declaration is present in the source file. It accepts pure free
+  the declaration is present in the source file. It accepts pure
   functions with Boolean and unsigned 8-, 16-, 32- and 64-bit words,
-  explicit casts, comparisons, bitwise operations, shifts, checked and
-  wrapping addition and subtraction, short-circuit conditions, local
-  immutable bindings and branches. An unsigned shift count can be a
-  literal or an expression no wider than the shifted word. Box checks
-  the full count against the word width before accepting the shift. Numeric expressions need a known
-  width. Unsupported syntax, effects, mutation, loops and unknown calls
-  receive no proof. Computation resources are bounded.
+  character literals, explicit casts, comparisons, bitwise operations,
+  shifts, short-circuit conditions and checked and wrapping addition,
+  subtraction and multiplication. Division and remainder need a constant
+  power of two. Bodies can have local bindings, assignments, branches and
+  early returns. An unsigned shift count can be a literal or an expression
+  no wider than the shifted word. Box checks the full count against the
+  word width before accepting the shift. Numeric expressions need a known
+  width. Unsupported syntax, effects, loops, references, signed
+  words and calls into another package receive no proof. Computation
+  resources are bounded. A product of two variables usually exceeds them
+  and stays `open`; a product by a constant has a short overflow proof.
+- A constant or a free function of the same package is read from its own
+  definition and put in its place. Box takes the name in the function's
+  namespace, and Blood's list of callers has to confirm each reference.
+  Recursion is refused. If a called function has a contract, the caller
+  must meet its `requires`, and its `ensures` must hold, since Blood traps
+  on both. Definitions that a contract mentions are listed with the
+  assumptions of the claim, so a changed constant comes back for review.
+  `definition.json` keeps the text and the hash of each definition used.
+- Structs, tuples, enums and `Option` stand for their parts. An enum is a
+  number for its variant, with the fields of every variant beside it. A
+  number beyond the last variant counts as the last, and fields of other
+  variants never count in `==`, which needs a derived `Eq`. Box reads
+  literals with defaults and `..old`, field assignment, methods, `match`,
+  `is`, `let` with a pattern and `let .. else`. A field of any other type
+  can be there as long as nothing reads it. `std.num.max` and `min` follow
+  the rule that Blood 0.0.25 documents. `mut` parameters, generic types,
+  strings, loops and writes to a slice are refused. A theorem mentions only the parts
+  of structured parameters that the function or its contract reads.
+- A slice or a `Vec` in a parameter is a length and a function from indexes
+  to elements, also inside structs and other slices. A theorem holds for all
+  such functions. Every read has to be below the length. Box assumes that a
+  slice has fewer than 2^48 elements, and lists this with the assumptions of
+  the claim. Two reads are related only if Box computes their indexes the
+  same way. If a claim needs more than that, it stays `open`. Box reports a
+  counterexample only after it has found actual elements that produce it.
+- If one diagram of a postcondition is too large, Box proves it on each
+  path through the branches. The kernels check that the paths together
+  give the whole claim.
 - Entry predicates must be safe to evaluate. An unsatisfiable precondition
   earns no green verdict. For an admitted input, Box checks the selected
   branches and the safety of operations in the body and postcondition.

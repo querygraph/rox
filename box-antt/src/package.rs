@@ -1,7 +1,10 @@
 //! Bind each requested theorem to an actual checked declaration. The
 //! compiler locates the definition. A textual search alone would also
 //! find functions inside a literal, doc comment, or inactive namespace.
-use crate::tools::{self, sha};
+use crate::{
+    blood::{self, Function, Known, Needs},
+    tools::{self, sha},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,7 +46,7 @@ pub fn sources(root: &Path) -> Result<Files> {
     Ok(files)
 }
 
-#[derive(Deserialize, Serialize, Debug)]
+#[derive(Deserialize, Serialize)]
 pub struct Definition {
     pub name: String,
     pub file: String,
@@ -51,6 +54,17 @@ pub struct Definition {
     pub text: String,
     #[serde(skip)]
     pub line: u64,
+    /// The model of the function, or why Box has none.
+    #[serde(skip)]
+    pub function: Option<Result<Function, String>>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<Used>,
+}
+
+impl Definition {
+    pub fn model(&self) -> Result<&Function> {
+        self.function.as_ref().context("the definition wasn't read")?.as_ref().map_err(|why| anyhow::anyhow!("{why}"))
+    }
 }
 
 fn located(root: &Path, files: &Files, d: &Definition) -> Result<u64> {
@@ -78,6 +92,43 @@ fn located(root: &Path, files: &Files, d: &Definition) -> Result<u64> {
     Ok((lines + index + 1) as u64)
 }
 
+/// A definition that a selected function refers to, as Blood shows it.
+#[derive(Serialize, Debug, Clone)]
+pub struct Used {
+    pub name: String,
+    pub file: String,
+    pub hash: String,
+    pub text: String,
+}
+
+/// Fetch what the function refers to, until the parser has it all. Then ask Blood
+/// whether each reference is what the names suggest. Return the function, or why it has no model.
+fn follow(d: &Definition, known: &mut Known, used: &mut BTreeMap<String, Used>, fetch: &mut Fetch, callers: &mut Callers) -> Result<Result<Function, String>> {
+    let f = loop {
+        match blood::read(&d.name, &d.text, known) {
+            Ok(f) => break f,
+            Err(e) => {
+                let Some(Needs(name)) = e.downcast_ref::<Needs>() else { return Ok(Err(format!("{e:#}"))) };
+                ensure!(known.len() < 1 << 14, "too many definitions");
+                let found = fetch(name)?;
+                if let Ok(found) = &found {
+                    used.insert(name.clone(), found.clone());
+                }
+                known.insert(name.clone(), found.map(|u| u.text));
+            }
+        }
+    };
+    for (user, name) in &f.edges {
+        if !callers(name)?.contains(user) {
+            return Ok(Err(format!("Blood doesn't confirm that {user} refers to {name}")));
+        }
+    }
+    Ok(Ok(f))
+}
+
+type Fetch<'a> = dyn FnMut(&str) -> Result<Result<Used, String>> + 'a;
+type Callers<'a> = dyn FnMut(&str) -> Result<BTreeSet<String>> + 'a;
+
 pub struct Package {
     pub root: PathBuf,
     pub input: Value,
@@ -91,6 +142,7 @@ fn is_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Read the selected functions, or every function of the package if none is selected.
 pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
     let root = dir.canonicalize()?;
     let files = sources(&root)?;
@@ -99,7 +151,7 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
     let version = tools::run(Command::new(&compiler).arg("--version").current_dir(&root), seconds)?.trim().to_string();
     ensure!(version.split_ascii_whitespace().take(2).eq(["blood", "0.0.25"]), "expected Blood 0.0.25, found {version}");
     let store = tempfile::tempdir()?;
-    let query = |words: &[&str]| -> Result<Value> {
+    let query_any = |words: &[&str]| -> Result<Value> {
         let output = tools::run(
             Command::new(&compiler)
                 .current_dir(&root)
@@ -114,6 +166,10 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
             seconds,
         )?;
         let j: Value = serde_json::from_str(&output)?;
+        Ok(j)
+    };
+    let query = |words: &[&str]| -> Result<Value> {
+        let j = query_any(words)?;
         ensure!(j["ok"] == true, "Blood did not accept {}", words[0]);
         Ok(j)
     };
@@ -131,7 +187,16 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
         let key = if name.contains('.') { name.clone() } else { format!("{unit}.{name}") };
         ensure!(wanted.insert(key), "duplicate selection {name}");
     }
-    ensure!(!wanted.is_empty(), "select one or more definitions with --only");
+    if names.is_empty() {
+        let listed = query_any(&["map", ".", "--kind=fn", "--names", "--all"])?;
+        for f in listed.as_array().context("unexpected answer to blood map")? {
+            let (Some(name), Some(file)) = (f["name"].as_str(), f["file"].as_str()) else { bail!("unexpected answer to blood map") };
+            if files.contains_key(file) {
+                wanted.insert(name.to_owned());
+            }
+        }
+    }
+    ensure!(!wanted.is_empty(), "the package has no functions");
     let mut items = BTreeMap::new();
     let selections = wanted.iter().map(String::as_str).collect::<Vec<_>>();
     for chunk in selections.chunks(64) {
@@ -153,7 +218,44 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
             }
         }
     }
-    ensure!(items.len() == names.len(), "missing definition");
+    ensure!(items.len() == wanted.len(), "missing definition");
+    let mut known = Known::new();
+    let mut used = BTreeMap::new();
+    let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut fetch = |name: &str| -> Result<Result<Used, String>> {
+        let mut j = match query(&["show", name, name]) {
+            Ok(j) => j,
+            Err(e) if format!("{e:#}").contains(&format!("\"missing\":[{name:?}")) => return Ok(Err("Blood knows no such definition".into())),
+            Err(e) => return Err(e),
+        };
+        let mut entries: Vec<Definition> = serde_json::from_value(j["items"].take())?;
+        let (Some(d), true) = (entries.pop(), entries.is_empty()) else { bail!("incomplete response to blood show") };
+        ensure!(d.name == name && is_hash(&d.hash), "unexpected Blood binding");
+        if !files.contains_key(&d.file) {
+            return Ok(Err("it belongs to another package".into()));
+        }
+        located(&root, &files, &d)?;
+        Ok(Ok(Used { name: d.name, file: d.file, hash: d.hash, text: d.text }))
+    };
+    let mut callers = |name: &str| -> Result<BTreeSet<String>> {
+        if let Some(found) = edges.get(name) {
+            return Ok(found.clone());
+        }
+        let j = query_any(&["show", "--callers", "--kind=all", name])?;
+        ensure!(j["binding"] == name && j["edges"] == "all", "unexpected answer about the callers of {name}");
+        let found =
+            j["callers"].as_array().context("missing callers")?.iter().filter_map(|c| c["binding"].as_str().map(str::to_owned)).collect::<BTreeSet<_>>();
+        edges.insert(name.to_owned(), found.clone());
+        Ok(found)
+    };
+    for d in items.values_mut() {
+        let function = follow(d, &mut known, &mut used, &mut fetch, &mut callers)?;
+        if let Ok(f) = &function {
+            let names = f.edges.iter().map(|(_, name)| name).collect::<BTreeSet<_>>();
+            d.uses = names.into_iter().filter_map(|name| used.get(name).cloned()).collect();
+        }
+        d.function = Some(function);
+    }
     let input = json!({"version":version,"compiler_sha256":digest,"head":check["head"],"roots":check["roots"],"bindings":check["bindings"]});
     let package = Package { root, input, files, compiler, definitions: items.into_values().collect(), unit };
     Ok(package)

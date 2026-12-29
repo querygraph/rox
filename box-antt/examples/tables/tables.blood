@@ -1,0 +1,48 @@
+namespace tables
+
+@derive(Copy, Eq)
+pub enum Node { Leaf(u32), Join(u32, u32) }
+
+@derive(Copy, Eq)
+pub struct Row {
+    node: Node,
+    size: u32,
+}
+
+/// Rows that name each other by their numbers.
+pub struct Store {
+    rows: Vec<Row> = [],
+    lists: Vec<Vec<u32>> = [],
+    names: Vec<str> = [],
+}
+
+/// The caller has to know that the row is there.
+pub fn Store.node(s: Store, t: u32) -> Node
+    requires t.to_u64() < s.rows.len()
+{
+    s.rows[t.to_u64()].node
+}
+
+/// The first part of a join. Anything else is its own first part.
+pub fn Store.first(s: Store, t: u32) -> u32
+    requires t.to_u64() < s.rows.len()
+    ensures { r => r == t || s.rows[t.to_u64()].node is .Join(_, _) }
+{
+    if s.node(t) is .Join(a, _) { a } else { t }
+}
+
+/// The size of a row, or zero if there is no such row.
+pub fn Store.size(s: Store, t: u32) -> u32
+    ensures { n => t.to_u64() < s.rows.len() || n == 0 }
+{
+    if t.to_u64() >= s.rows.len() { return 0 }
+    s.rows[t.to_u64()].size
+}
+
+/// The last number of a list.
+pub fn Store.last(s: Store, at: u64) -> Option<u32>
+    ensures { o => o is .None || at < s.lists.len() }
+{
+    if at >= s.lists.len() || s.lists[at].is_empty() { return .None }
+    .Some(s.lists[at][s.lists[at].len() - 1])
+}

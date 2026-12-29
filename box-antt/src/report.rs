@@ -1,7 +1,7 @@
 //! Portable verdicts are for review. The project, input identities and a
 //! repeat of both kernel checks are what the "verify" command uses.
 use crate::{
-    blood::{self, Function},
+    blood::Function,
     model::{self, Model},
     package::{Definition, Package},
     spec::Companion,
@@ -73,6 +73,11 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     if !f.requires.is_empty() {
         row.given.push(f.requires.clone());
     }
+    // A constant or function in a clause is part of what the clause says.
+    row.given.extend(f.meaning.iter().cloned());
+    if m.inputs.iter().any(|i| i.length) {
+        row.given.push(model::LENGTHS.into());
+    }
     let mut results = vec![];
     let mut ids = vec![];
     for claim in &m.claims {
@@ -91,10 +96,9 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
                     Err(vs) => {
                         id = format!("counter_{id}");
                         let mut call = vec![];
-                        for ((arg, w), value) in f.args.iter().zip(vs) {
-                            let literal = decimal(*w, *value);
-                            witness.insert(arg, literal.clone());
-                            call.push(format!("{arg} = {literal}"));
+                        for (name, value) in m.describe(vs, &c.tables) {
+                            call.push(format!("{name} = {value}"));
+                            witness.insert(name, value);
                         }
                         let call = format!("{}({})", d.name, call.join(", "));
                         let message = match claim.results {
@@ -154,15 +158,42 @@ pub fn write_project(dir: &Path, m: &Model) -> Result<()> {
 pub fn models(package: &Package, out: &Path, companion: Option<&Companion>) -> Result<String> {
     let mut code = String::new();
     for d in &package.definitions {
-        let f = blood::parse(&d.name, &d.text)?;
-        let mut m = model::lower(&f)?;
+        let f = d.model()?;
+        let mut m = model::lower(f)?;
         if let Some(c) = companion {
-            c.extend(&f, &mut m);
+            ensure!(f.plain(), "a specification needs a function of single words");
+            c.extend(f, &mut m);
         }
         write_project(&out.join(&d.name), &m)?;
         code.push_str(&format!("-- {} (Blood {})\n{}", d.name, d.hash, m.code));
     }
     Ok(code)
+}
+
+/// Which functions have a model, and the first thing that stops Box at each of the others. This proves nothing.
+pub fn coverage(package: &Package, json: bool) -> Result<String> {
+    let mut rows = vec![];
+    let mut causes: BTreeMap<String, usize> = BTreeMap::new();
+    for d in &package.definitions {
+        let model = d.model().and_then(|f| model::lower(f).map(|_| f));
+        let why = model.as_ref().err().map(|e| format!("{e:#}"));
+        if let Some(why) = &why {
+            *causes.entry(why.clone()).or_default() += 1;
+        }
+        let contract = model.is_ok_and(|f| f.post.is_some());
+        rows.push(json!({"function":d.name,"file":d.file,"line":d.line,"model":why.is_none(),"contract":contract,"why":why}));
+    }
+    let read = rows.iter().filter(|r| r["model"] == true).count();
+    if json {
+        return pretty(&json!({"format":"box-coverage-1","unit":package.unit,"functions":rows.len(),"models":read,"rows":rows}));
+    }
+    let mut text = format!("{}: Box can read {read} of {} functions. Nothing was proved here.\n", package.unit, rows.len());
+    let mut causes = causes.into_iter().collect::<Vec<_>>();
+    causes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (why, count) in causes {
+        text.push_str(&format!("{count:6}  {why}\n"));
+    }
+    Ok(text)
 }
 
 pub struct Report {
@@ -178,27 +209,30 @@ pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Com
     for d in &package.definitions {
         let dir = out.join(&d.name);
         tools::write(&dir, "definition.json", pretty(d)?)?;
-        let prepared = blood::parse(&d.name, &d.text).and_then(|f| model::lower(&f).map(|m| (f, m)));
+        let prepared = d.model().and_then(|f| {
+            ensure!(companion.is_none() || f.plain(), "a specification needs a function of single words");
+            model::lower(f).map(|m| (f, m))
+        });
         let result = match prepared {
             Ok((f, mut m)) => {
-                let refuted = companion.map(|c| difference(d, &f, c, &dir, timeout)).transpose()?.flatten();
+                let refuted = companion.map(|c| difference(d, f, c, &dir, timeout)).transpose()?.flatten();
                 if let Some(c) = companion {
-                    c.extend(&f, &mut m);
+                    c.extend(f, &mut m);
                 }
                 if refuted.is_none() {
                     write_project(&dir, &m)?;
                 }
-                let mut checked = refuted.map_or_else(|| evidence(d, &f, &m, &dir, timeout), Ok);
+                let mut checked = refuted.map_or_else(|| evidence(d, f, &m, &dir, timeout), Ok);
                 // An unfinished companion needn't hide proofs already made for
                 // the embedded clauses. Recreate those in a separate clean project.
                 if let (Err(error), Some(c)) = (&checked, companion) {
                     let diagnostic = format!("{error:#}");
                     let standalone = dir.join("embedded");
-                    let base = model::lower(&f)?;
+                    let base = model::lower(f)?;
                     write_project(&standalone, &base)?;
-                    if let Ok((mut row, mut results)) = evidence(d, &f, &base, &standalone, timeout) {
+                    if let Ok((mut row, mut results)) = evidence(d, f, &base, &standalone, timeout) {
                         let verdict = if diagnostic.contains("exit status: 1\n") { Verdict::Open } else { Verdict::Unknown };
-                        row.asked.push(Asked { text: c.question(&f), verdict });
+                        row.asked.push(Asked { text: c.question(f), verdict });
                         row.why.push(reason(d, "unproved specification", diagnostic));
                         row.verdict = combine(&row);
                         results = json!({"embedded":results,"path":"embedded","specification":verdict});

@@ -450,6 +450,10 @@ fn search(f: &Function, m: &Model, spec: &str) -> Result<Option<Witness>> {
         if f.pre.is_some() && apply("Code", format!("admitted_{}", f.name), &inputs, 1)? != 1 {
             continue;
         }
+        // The model has a value even where Blood traps. Only a result that is returned can differ.
+        if apply("Code", format!("safe_{}", f.name), &inputs, 1)? != 1 {
+            continue;
+        }
         let blood = apply("Code", format!("value_{}", f.name), &inputs, f.ret)?;
         let specification = apply("Spec", f.name.clone(), &inputs, f.ret)?;
         if blood != specification {

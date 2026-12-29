@@ -180,11 +180,23 @@ fn sites(checks: Option<(usize, usize)>) -> Verdict {
     }
 }
 
-fn reasons(root: &Path, all: &[Why]) -> Vec<Value> {
+fn reasons<'a>(root: &Path, all: impl IntoIterator<Item = &'a Why>) -> Vec<Value> {
     // A tool may name a file by where the snapshot lies, which differs from one run to the next.
     let place = root.to_string_lossy();
-    all.iter().map(|why| json!({"cause": why.cause, "message": why.message.replace(place.as_ref(), "."), "line": why.line})).collect()
+    all.into_iter().map(|why| json!({"cause": why.cause, "message": why.message.replace(place.as_ref(), "."), "line": why.line})).collect()
 }
+
+/// The reasons that belong to one question. A counterexample to another question of the same function is about that one.
+fn about<'a>(row: &'a Function, text: &str) -> Vec<&'a Why> {
+    let other = |why: &Why| {
+        let breaks = |text: &str| why.message.contains(&format!(" breaks {text} in the Blood model"));
+        let differs = text.starts_with(AGREES);
+        why.cause == "counterexample" && !breaks(text) && (!differs || row.asked.iter().any(|asked| breaks(&asked.text)))
+    };
+    row.why.iter().filter(|why| !other(why)).collect()
+}
+
+const AGREES: &str = "result agrees with Spec.";
 
 /// What an AnTT run says about one kind of claim. `row` and `records` come from the same report.
 fn modelled(kind: Kind, row: &Function, records: &Value) -> Option<(Verdict, String, Value)> {
@@ -192,7 +204,7 @@ fn modelled(kind: Kind, row: &Function, records: &Value) -> Option<(Verdict, Str
         Kind::Checks => return None,
         Kind::Safety => 0,
         Kind::Postcondition => row.asked.iter().position(|asked| asked.text.starts_with("returns and satisfies ensures "))?,
-        Kind::Equality => row.asked.iter().position(|asked| asked.text.starts_with("result agrees with Spec."))?,
+        Kind::Equality => row.asked.iter().position(|asked| asked.text.starts_with(AGREES))?,
     };
     let asked = row.asked.get(index)?;
     let list = if records["path"] == "embedded" { &records["embedded"] } else { records };
@@ -427,22 +439,32 @@ impl Work<'_> {
             let found = modelled(claim.kind, row, records);
             // A function outside the model has no questions at all, and one without `ensures` lacks the postcondition.
             let missing = found.is_none() && !row.asked.is_empty();
-            let (verdict, text, record) = found.unwrap_or((Verdict::Unknown, claim.kind.word().into(), Value::Null));
+            let (mut verdict, mut text, mut record) = found.unwrap_or((Verdict::Unknown, claim.kind.word().into(), Value::Null));
+            // The kernels compare values of the model, which has one even where Blood traps. A result also has to be returned.
+            let mut returns = None;
+            if claim.kind == Kind::Equality && verdict == Verdict::Proved {
+                let (safe, question, proof) = modelled(Kind::Safety, row, records).ok_or("The function has no answer about its safety.")?;
+                if safe == Verdict::Proved {
+                    returns = Some(proof["theorem"].clone());
+                } else {
+                    (verdict, text, record) = (if safe == Verdict::Refuted { safe } else { Verdict::Open }, question, proof);
+                }
+            }
             let settled = verdict == Verdict::Proved || verdict == Verdict::Refuted;
             let mut more = vec![("checkers", if settled { json!(KERNELS) } else { json!([]) })];
             if settled {
                 more.push(("theorem", record["theorem"].clone()));
             }
-            let mut why = if verdict == Verdict::Proved { vec![] } else { reasons(&self.root, &row.why) };
+            more.extend(returns.map(|theorem| ("returns", theorem)));
+            let mut why = if verdict == Verdict::Proved { vec![] } else { reasons(&self.root, about(row, &text)) };
             if missing {
                 why.push(json!({"cause": "no answer", "message": format!("The function states no {}.", claim.kind.word()), "line": row.line}));
             }
             if verdict == Verdict::Refuted {
                 let mut witness = json!({"inputs": record["counterexample"], "checked_by": KERNELS});
-                if claim.kind == Kind::Equality {
-                    // Without another unit, the other side is the specification.
-                    let against = other.map_or("specification", |other| other.name.as_str());
-                    witness["results"] = json!({unit.name.as_str(): record["results"]["blood"], against: record["results"]["specification"]});
+                // The second value is what the specification gives. It can pass the inputs to the other side in another order.
+                if !record["results"].is_null() {
+                    witness["results"] = json!({unit.name.as_str(): record["results"]["blood"], "specification": record["results"]["specification"]});
                 }
                 more.push(("witness", witness));
             }
@@ -594,9 +616,11 @@ fn publish(work: &Work, answers: &BTreeMap<String, Answer>, compiler: &Compiler)
     }
     let mut inputs: Vec<Value> = inputs.iter().map(|(path, (input, digest))| input.record(path, digest)).collect();
     inputs.push(Input::Read.record(&compiler.path, &compiler.digest));
-    // The kernels run in a container, where Box takes their digests before each run.
+    // Name the kernels only if they ran. They do so in a container, where Box takes their digests before each run.
+    let ran = answers.values().flat_map(|each| &each.artifacts).any(|path| path.ends_with("/kernels.log"));
     let mut tools: Vec<Value> = ["antt", "antt-core"]
         .iter()
+        .filter(|_| ran)
         .zip(box_antt::KERNEL_DIGESTS)
         .map(|(name, digest)| json!({"name": name, "sha256": digest, "measured_by": ENGINE}))
         .collect();

@@ -61,6 +61,10 @@ fn the_site_count_agrees_with_the_question_and_source() {
     assert_eq!(list["scope"]["sources"], detail["sources"]);
     detail["functions"][0]["checks"]["remaining"] = json!(0);
     assert!(work(&detail.to_string()).is_err());
+    // Proved sites say nothing about a stronger question.
+    let mut label: Value = serde_json::from_str(PAGES).unwrap();
+    label["verdicts"]["functions"][0]["asked"][0]["text"] = json!("the result satisfies the postcondition");
+    assert!(work(&label.to_string()).is_err());
 }
 
 #[test]
@@ -81,6 +85,14 @@ fn full_box_proofs_require_named_terms_for_every_positive_answer() {
         "verdicts":verdicts});
     let text = check.to_string();
     assert!(compare(&text, &text).unwrap().passed);
+    // Only the exact longer question is known, for a caller of functions with contracts.
+    let question = "/verdicts/functions/0/asked/0/text";
+    let short = check.pointer(question).unwrap().as_str().unwrap();
+    for (more, known) in [(", and meet the contract of each called function", true), (", and more", false)] {
+        let mut longer = check.clone();
+        *longer.pointer_mut(question).unwrap() = json!(format!("{short}{more}"));
+        assert_eq!(work(&longer.to_string()).is_ok(), known);
+    }
     for key in [
         "/definitions/words.pair/claims/1/theorem",
         "/definitions/words.pair/claims/0/type",

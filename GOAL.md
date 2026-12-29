@@ -12,6 +12,10 @@ The same loop can span languages. In the [Box and Lox example](box/README.md#pro
 
 A second [Blood example](box-antt/README.md#check-a-shift-supplied-by-the-caller) tests the boundary between caller and implementation. Allow one more input to `words.one_hot` and Box finds an out-of-bounds shift at `n = 8`. Restore the guard, replay the proof and compare the results in Rox.
 
+The [calls example](box-antt/README.md#follow-a-call-and-a-constant) follows constants and calls between functions. A caller answers for the contract of what it calls, and a changed constant brings the contracts that mention it back for review.
+
+The [shapes example](box-antt/README.md#use-structs-enums-and-match) does the same for structs, tuples, enums and `match`. The [tables example](box-antt/README.md#read-from-a-slice-or-a-vec) proves reads from a `Vec` within bounds. `box antt coverage` says which functions of a package Box can read, and what stops it at the others.
+
 Keep the Rattle-checkable Rust shared by Box and Lox in [Rats](https://github.com/querygraph/rats). The two tools share bit layout and proof counts. Each compiler still has to justify the translation of its own source language.
 
 ## What we hold to

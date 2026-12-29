@@ -206,3 +206,172 @@ fn mixed_coverage_never_hides_the_unsupported_selection() {
     let missing = execute(Command::new(BOX).arg("verdicts").arg(package).args(["--only", "absent"]), 2);
     assert!(missing.stdout.is_empty());
 }
+
+/// The kernels prove each contract, and Blood's own VM keeps it on every input that the test tries.
+/// Without its guard `step` breaks the contract of `less`, in both.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn calls_constants_and_statements_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("calls");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "calls.blood"] {
+        fs::copy(Path::new("examples/calls").join(name), package.join(name)).unwrap();
+    }
+    let names = ["slot", "hex", "less", "step", "clamp", "triple"];
+    let report = build(&package, &tmp.path().join("good"), &names, 0);
+    let row = |report: &Value, name: &str| report["verdicts"]["functions"].as_array().unwrap().iter().find(|r| r["function"] == name).unwrap().clone();
+    assert_eq!(row(&report, "calls.slot")["given"][1], "calls.SLOTS: const SLOTS: u64 = 1 << 12");
+    assert_eq!(read(tmp.path().join("good/calls.step/definition.json"))["uses"][0]["name"], "calls.less");
+
+    let vm = |test: &str, status: i32| {
+        fs::write(package.join("test.blood"), format!("namespace calls\ntest \"Box calls\" {{\n{test}\n}}\n")).unwrap();
+        let mut cmd = blood();
+        let store = tempfile::tempdir().unwrap();
+        cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "Box calls"]);
+        let result: Value = serde_json::from_slice(&execute(&mut cmd, status).stdout).unwrap();
+        fs::remove_file(package.join("test.blood")).unwrap();
+        assert_eq!(result["choices"][0]["observation"]["ran"], 1);
+        result["choices"][0]["observation"]["detail"].clone()
+    };
+    vm(
+        "for i in 0..=255 {
+            let c = i.to_u8()
+            if (c >= 48 && c <= 57) || (c >= 97 && c <= 102) { assert hex(c) < 16 }
+            for j in 0..=255 { assert clamp(c, j.to_u8()) == (if c < j.to_u8() { c } else { j.to_u8() }) }
+            let n = i.to_u32() * 16843009
+            assert slot(n, ~n) == ((n.to_u64() ^ ((~n).to_u64() * 61)) % 4096)
+            assert step(n) == (if n == 0 { 0 } else { n - 1 })
+            assert triple(n) == n.to_u64() + n.to_u64() + n.to_u64()
+        }",
+        0,
+    );
+
+    let file = package.join("calls.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    fs::write(&file, source.replace("    if n == 0 { return 0 }\n", "")).unwrap();
+    let report = build(&package, &tmp.path().join("bad"), &["step", "less"], 1);
+    assert_eq!(row(&report, "calls.less")["verdict"], "proved");
+    let safety = &report["definitions"]["calls.step"]["claims"][0];
+    assert_eq!((&safety["verdict"], &safety["counterexample"]["n"]), (&"refuted".into(), &"0".into()));
+    let detail = vm("assert step(0) == 0", 1).to_string();
+    assert!(detail.to_lowercase().contains("requires"), "{detail}");
+}
+
+/// Structs, tuples and enums, with a false contract whose counterexample is a variant.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn shapes_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("shapes");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "shapes.blood"] {
+        fs::copy(Path::new("examples/shapes").join(name), package.join(name)).unwrap();
+    }
+    let names = ["shapes.largest", "shapes.Row.used", "shapes.ordered", "shapes.Row.swapped", "shapes.twice", "shapes.Table.room"];
+    let report = build(&package, &tmp.path().join("good"), &names, 0);
+    assert_eq!(report["verdicts"]["functions"].as_array().unwrap().len(), names.len());
+    // The type is part of what the contract means, and a field that isn't read is in no theorem.
+    let row = report["verdicts"]["functions"].as_array().unwrap().iter().find(|r| r["function"] == "shapes.largest").unwrap();
+    assert!(row["given"].as_array().unwrap().iter().any(|g| g.as_str().unwrap().starts_with("shapes.Node: pub enum Node")));
+    let goals = fs::read_to_string(tmp.path().join("good/shapes.Table.room/src/Goals.antt")).unwrap();
+    assert!(goals.contains("(x1 : W.W32)") && !goals.contains("x2"));
+
+    let vm = |test: &str, status: i32| {
+        fs::write(package.join("test.blood"), format!("namespace shapes\ntest \"Box shapes\" {{\n{test}\n}}\n")).unwrap();
+        let mut cmd = blood();
+        let store = tempfile::tempdir().unwrap();
+        cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "Box shapes"]);
+        let result: Value = serde_json::from_slice(&execute(&mut cmd, status).stdout).unwrap();
+        fs::remove_file(package.join("test.blood")).unwrap();
+        assert_eq!(result["choices"][0]["observation"]["ran"], 1);
+        result["choices"][0]["observation"]["detail"].to_string()
+    };
+    vm(
+        "for i in 0..=255 {
+            let a = i.to_u32() * 16843009
+            let b = ~a ^ 77
+            assert largest(.App(a, b)) == std.num.max(a, b)
+            assert largest(.Var(a)) == a && largest(.Unit) == 0
+            for n in [Node.App(a, b), Node.Pair { left: a, right: b }, Node.Unit] {
+                let r = Row { node: n, size: a, uses: i.to_u8() }
+                assert twice(r)
+                assert r.used().uses == (if i == 255 { 255 } else { i.to_u8() + 1 })
+            }
+            assert Table { top: a }.room(b) == (if a >= b { .None } else { .Some(b - a) })
+            assert ordered(a, b) == ordered(b, a)
+        }",
+        0,
+    );
+
+    // Return the other part of an application.
+    let file = package.join("shapes.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    assert!(source.contains(".App(a, b) if a > b => a,"));
+    fs::write(&file, source.replace(".App(a, b) if a > b => a,", ".App(a, b) if a > b => b,")).unwrap();
+    let report = build(&package, &tmp.path().join("bad"), &["shapes.largest"], 1);
+    let claims = &report["definitions"]["shapes.largest"]["claims"];
+    assert_eq!((claims[0]["verdict"].as_str(), claims[1]["verdict"].as_str()), (Some("proved"), Some("refuted")));
+    let witness = &claims[1]["counterexample"];
+    assert_eq!(witness["n"], ".App");
+    assert_eq!(witness.as_object().unwrap().len(), 3, "only the fields of the variant: {witness}");
+    let [a, b] = ["n.App.0", "n.App.1"].map(|k| witness[k].as_str().unwrap().to_owned());
+    let detail = vm(&format!("assert largest(.App({a}, {b})) == 0"), 1);
+    assert!(detail.to_lowercase().contains("ensures"), "{detail}");
+}
+
+/// Reads with bounds, and what a counterexample says about the elements.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn tables_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("tables");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "tables.blood"] {
+        fs::copy(Path::new("examples/tables").join(name), package.join(name)).unwrap();
+    }
+    let report = build(&package, &tmp.path().join("good"), &["tables.Store.node", "tables.Store.first", "tables.Store.size", "tables.Store.last"], 0);
+    for row in report["verdicts"]["functions"].as_array().unwrap() {
+        let given = row["given"].as_array().unwrap();
+        assert!(given.iter().any(|g| g == "a slice or Vec has fewer than 2^48 elements"), "{row}");
+    }
+    let vm = |test: &str, status: i32| {
+        fs::write(package.join("test.blood"), format!("namespace tables\ntest \"Box tables\" {{\n{test}\n}}\n")).unwrap();
+        let mut cmd = blood();
+        let store = tempfile::tempdir().unwrap();
+        cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "Box tables"]);
+        let result: Value = serde_json::from_slice(&execute(&mut cmd, status).stdout).unwrap();
+        fs::remove_file(package.join("test.blood")).unwrap();
+        assert_eq!(result["choices"][0]["observation"]["ran"], 1);
+        result["choices"][0]["observation"]["detail"].to_string()
+    };
+    vm(
+        "let s = Store { rows: [Row { node: .Leaf(7), size: 1 }, Row { node: .Join(5, 6), size: 2 }], lists: [[], [3, 4]] }
+        assert s.first(0) == 0 && s.first(1) == 5
+        assert s.size(1) == 2 && s.size(2) == 0
+        assert s.last(0) == .None && s.last(1) == .Some(4) && s.last(2) == .None",
+        0,
+    );
+
+    let file = package.join("tables.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    // Forget the bound, and then return the wrong part.
+    fs::write(&file, source.replace("{ return 0 }\n", "{ }\n").replace("    if t.to_u64() >= s.rows.len() { }\n", "")).unwrap();
+    let report = build(&package, &tmp.path().join("bound"), &["tables.Store.size"], 1);
+    let claim = &report["definitions"]["tables.Store.size"]["claims"][0];
+    assert_eq!((claim["verdict"].as_str(), claim["counterexample"]["s.rows.len()"].as_str()), (Some("refuted"), Some("0")));
+    let detail = vm("assert Store {}.size(0) == 0", 1);
+    assert!(detail.contains("bounds"), "{detail}");
+
+    fs::write(&file, source.replace(".Join(a, _) { a } else { t }", ".Leaf(a) { a } else { t }")).unwrap();
+    let report = build(&package, &tmp.path().join("bad"), &["tables.Store.first"], 1);
+    let claims = &report["definitions"]["tables.Store.first"]["claims"];
+    assert_eq!((claims[0]["verdict"].as_str(), claims[1]["verdict"].as_str()), (Some("proved"), Some("refuted")));
+    let witness = &claims[1]["counterexample"];
+    let t = witness["t"].as_str().unwrap();
+    assert_eq!(witness[format!("s.rows[{t}].node")], ".Leaf");
+    let leaf = witness[format!("s.rows[{t}].node.Leaf.0")].as_str().unwrap();
+    assert_eq!(t, "0", "the test builds one row");
+    let detail = vm(&format!("assert Store {{ rows: [Row {{ node: .Leaf({leaf}), size: 0 }}] }}.first(0) == {leaf}"), 1);
+    assert!(detail.to_lowercase().contains("ensures"), "{detail}");
+}
