@@ -250,7 +250,7 @@ See [the request and test procedure](rox/tests/unirox/README.md#rust-engine).
 Rat schedules the shared workers and collects the following evidence from
 the owners. The [live test procedure](rox/tests/unirox/README.md#live-joint-test)
 records the tool identities and first failing step. CI exercises the clients
-with controlled records while Rat's implementation is in progress.
+with controlled records. Track live runs in the [roadmap](#unirox-roadmap).
 
 1. Prove and replay the original pair with both AnTT kernels. Record the
    native reports, selected claims and tool revisions.
@@ -299,7 +299,10 @@ establish that the tools produced it. Keep the same cases for both.
   Intel macOS tests passed in 44 seconds with Rattle `3237c1496` for
   x86-64 Linux. The live run checked relocation, stale replay, an open
   panic claim after division by zero became possible, replay and repair.
-- [ ] Rat runs `claims check`, `prove` and `replay` headlessly. Verify
+- [x] Get the first live `rat claims check` results. Rat reported all
+  four mixed claims proved on Intel macOS with local Rat `870a88b` in
+  76 seconds and the single Rust claim in 14 seconds.
+- [ ] Verify headless `check`, `prove` and `replay` through Rat. Check
   snapshots, tool identities, reuse, cancellation and stale evidence.
 
 ### Rox CLI and shared claim rules
@@ -401,6 +404,13 @@ establish that the tools produced it. Keep the same cases for both.
   review, standalone Vox and live C++ and Blood actions passed.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
+- [ ] Check Rust with the installed extension and live Rat. Change the
+  division without saving, compare CLI replay, repair and reopen.
+- [ ] Check the mixed project with the installed extension and live
+  Rat. Review the equality and compare CLI replay before and after
+  the shift changes. Repair and reopen.
+- [ ] Check OxCaml with the installed extension and live Rat. Reproduce
+  the fee error, compare CLI replay, repair and reopen.
 
 ### Joint acceptance
 
@@ -420,13 +430,21 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### After the joint milestone
 
-- [ ] Check the proposed Box engine and both readers in an isolated
+- [x] Withdraw `6e9c566` and discard its results. Box found that a
+  later `?` could hide an earlier overflow. The joint pin refuses
+  this syntax.
+- [ ] Check that Box `b397378` catches the overflow at 255 before
+  `?` returns early. Compare with the Blood VM at 255 and 254.
+- [ ] Support the new Box inventory and caller queries in a local
+  Intel test runner. The existing Linux Blood launcher refused five
+  of ten live cases with exit 64. Keep the joint installation intact.
+- [ ] Check Box `b397378` and both readers in an isolated
   Intel Mac checkout before considering a change of pin. Include the
   live Blood VM, AnTT and the turn and recursive call examples.
-- [ ] Run the proposed Box engine’s unit tests and the Rox report
+- [ ] Run the Box `b397378` unit tests and the Rox report
   reader on Linux x86-64. Check the inventory against Blood 0.0.25.
   Record live kernel checks separately.
-- [ ] Qualify [Box `6e9c566`](https://github.com/querygraph/rox/commit/6e9c5667934ff52487ba4b42cf5b2d0fe26a483e)
+- [ ] Qualify [Box `b397378`](https://github.com/querygraph/rox/commit/b39737827cdda4295d8b5b9507094ed099604f3b)
   separately. Move the engine with both readers in `rox/src/companion.rs`
   and `editors/box/antt.ts` after Intel Mac, Linux and joint tests.
   Display reliance on the recursion rule without implying termination
