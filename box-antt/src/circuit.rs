@@ -363,7 +363,17 @@ impl Circuit {
         }
         let key = (self.shape(root, &used), high);
         ensure!(VAIN.with_borrow(|v| v.get(&key).is_none_or(|had| budget > *had)), "the decision diagram exceeded the proof budget");
-        let mut out = Diagram { circuit: self, nodes: vec![], shared: HashMap::new(), steps: HashMap::new(), script: String::new(), bindings: 0, budget, high };
+        let mut out = Diagram {
+            circuit: self,
+            nodes: vec![],
+            shared: HashMap::new(),
+            steps: HashMap::new(),
+            script: String::new(),
+            bindings: 0,
+            budget,
+            high,
+            quiet: SEEK.get() == GLANCE,
+        };
         let mut ids = vec![OFF; self.gates.len() + 2];
         ids[ON] = ON;
         for (i, gate) in self.gates.iter().enumerate() {
@@ -373,19 +383,22 @@ impl Circuit {
             }
             let (id, proof) = match *gate {
                 Gate::Known(fact) => (ON, self.facts[usize::from(fact)].clone()),
-                Gate::Input(input) => (out.node(input, [OFF, ON]), format!("ident {}", self.name(input))),
+                Gate::Input(input) => (out.node(input, [OFF, ON]), out.text(|| format!("ident {}", self.name(input)))),
                 Gate::Select(args) => {
-                    let [p, q, s] = args.map(gate_proof);
                     let found = out.reduce(args.map(|j| ids[j]));
                     if out.bindings > budget {
                         VAIN.with_borrow_mut(|v| v.insert(key, budget));
                     }
                     let (result, step) = found?;
-                    (result, format!("progress {p} {q} {s} {step}"))
+                    let show = || {
+                        let [p, q, s] = args.map(gate_proof);
+                        format!("progress {p} {q} {s} {step}")
+                    };
+                    (result, out.text(show))
                 }
             };
             ids[n] = id;
-            out.bind(&format!("p{n}"), &proof)?;
+            out.bind(&out.text(|| format!("p{n}")), &proof)?;
         }
         let result = ids[root];
         let mut tables = Tables::new();
@@ -445,14 +458,22 @@ struct Diagram<'a> {
     bindings: usize,
     budget: usize,
     high: bool,
+    /// Nobody will read the proof, so it stays unwritten.
+    quiet: bool,
 }
 
 impl Diagram<'_> {
+    fn text(&self, words: impl FnOnce() -> String) -> String {
+        if self.quiet { String::new() } else { words() }
+    }
+
     fn bind(&mut self, name: &str, rhs: &str) -> Result<()> {
         self.bindings += 1;
         ensure!(self.bindings <= self.budget, "the decision diagram exceeded the proof budget");
         spend(1)?;
-        writeln!(&mut self.script, "  let {name} = {rhs} in")?;
+        if !self.quiet {
+            writeln!(&mut self.script, "  let {name} = {rhs} in")?;
+        }
         Ok(())
     }
 
@@ -463,8 +484,10 @@ impl Diagram<'_> {
         *self.shared.entry((x, pair)).or_insert_with(|| {
             self.nodes.push((x, pair));
             let i = self.nodes.len() + 1;
-            let [l, h] = pair.map(term);
-            writeln!(&mut self.script, "  let d{i} = sel {} {l} {h} in", self.circuit.name(x)).unwrap();
+            if !self.quiet {
+                let [l, h] = pair.map(term);
+                writeln!(&mut self.script, "  let d{i} = sel {} {l} {h} in", self.circuit.name(x)).unwrap();
+            }
             i
         })
     }
@@ -476,10 +499,13 @@ impl Diagram<'_> {
     fn expand(&self, i: Id, x: Input) -> ([Id; 2], String) {
         if self.top(i) == Some(x) {
             let pair = self.nodes[i - 2].1;
-            let [a, b] = pair.map(term);
-            (pair, format!("(λ v. sel v {a} {b})"))
+            let show = || {
+                let [a, b] = pair.map(term);
+                format!("(λ v. sel v {a} {b})")
+            };
+            (pair, self.text(show))
         } else {
-            ([i, i], format!("(λ _. {})", term(i)))
+            ([i, i], self.text(|| format!("(λ _. {})", term(i))))
         }
     }
 
@@ -489,16 +515,16 @@ impl Diagram<'_> {
         let [c, l, h] = args;
         if c <= ON {
             let r = if c == OFF { l } else { h };
-            return Ok((r, format!("(same {{a = {}}})", term(r))));
+            return Ok((r, self.text(|| format!("(same {{a = {}}})", term(r)))));
         }
         if l == h {
-            return Ok((l, format!("(merge {} {})", term(c), term(l))));
+            return Ok((l, self.text(|| format!("(merge {} {})", term(c), term(l)))));
         }
         if l == OFF && h == ON {
-            return Ok((c, format!("(branch {})", term(c))));
+            return Ok((c, self.text(|| format!("(branch {})", term(c)))));
         }
         if let Some((id, i)) = self.steps.get(&args) {
-            return Ok((*id, format!("s{i}")));
+            return Ok((*id, self.text(|| format!("s{i}"))));
         }
         let x = args.into_iter().filter_map(|a| self.top(a)).min_by_key(|x| (!x.tag, rats_layout::order(x.bit, self.high), x.arg)).unwrap();
         let expanded = args.map(|i| self.expand(i, x));
@@ -506,13 +532,15 @@ impl Diagram<'_> {
         let (b, q) = self.reduce(std::array::from_fn(|i| expanded[i].0[1]))?;
         let [f, g, h] = expanded.map(|(_, fun)| fun);
         let id = self.node(x, [a, b]);
-        let proof = if a == b {
+        let proof = if self.quiet {
+            String::new()
+        } else if a == b {
             format!("agree {f} {g} {h} {} {p} {q} {}", term(a), self.circuit.name(x))
         } else {
             format!("split {f} {g} {h} {} {} {p} {q} {}", term(a), term(b), self.circuit.name(x))
         };
         let index = self.steps.len();
-        let name = format!("s{index}");
+        let name = self.text(|| format!("s{index}"));
         self.bind(&name, &proof)?;
         self.steps.insert(args, (id, index));
         Ok((id, name))

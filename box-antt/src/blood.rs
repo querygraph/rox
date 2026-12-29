@@ -200,6 +200,18 @@ fn tokens(mut source: &str) -> Result<(Vec<&str>, Vec<bool>)> {
 }
 
 // Keep the portable claim stable across formatting and comment edits.
+/// Marks a condition that is a mere guess: with a call in it, or about one turn of a loop.
+pub const LOOSE: char = '\u{3}';
+pub const TURN: char = '\u{4}';
+
+/// A condition without its marks, and how much of a guess it is: 0 for none, 1 for one about a turn, 2 for one with a call.
+pub fn unmarked(words: &str) -> (String, u8) {
+    let guess = if words.contains(LOOSE) { 2 } else { u8::from(words.contains(TURN)) };
+    (words.replace([LOOSE, TURN], ""), guess)
+}
+/// These stand before a bracket without being a function.
+const KEYWORDS: [&str; 12] = ["if", "match", "is", "in", "return", "fail", "let", "mut", "move", "else", "while", "for"];
+
 /// What a step asks for, if these tests came out as they say.
 #[derive(Clone, PartialEq)]
 struct Want {
@@ -210,7 +222,8 @@ struct Want {
 impl Want {
     fn words(&self) -> String {
         let mut all = String::new();
-        for (test, yes) in &self.tests {
+        // What a test says in one turn, it may not say in another.
+        for (test, yes) in self.tests.iter().filter(|(test, _)| !test.contains(TURN)) {
             all.push_str(&format!("{} || ", if *yes { denied(test) } else { wrap_or(test) }));
         }
         let text = format!("{all}{}", self.text);
@@ -287,7 +300,7 @@ fn merged(mut wants: Vec<Want>) -> Vec<String> {
 
 /// Words that keep their meaning beside any operator.
 fn wrap(words: String) -> String {
-    if whole(&words) { words } else { format!("({words})") }
+    if whole(&unmarked(&words).0) { words } else { format!("({words})") }
 }
 
 /// Whether the words stand together: no operator is outside of one pair of parentheses.
@@ -1407,6 +1420,19 @@ impl<'a, 's> Reader<'a, 's> {
         Ok(a)
     }
 
+    /// The highest value of a count that ends before this, and what has to hold for there to be one.
+    fn highest(&self, from: Option<String>, to: (usize, usize), closed: bool) -> Option<(String, Option<(String, bool)>)> {
+        let to = self.say(to.0, to.1)?;
+        let op = if closed { "<=" } else { "<" };
+        let test = from.map(|from| (format!("{} {op} {}", wrap(from), wrap(to.clone())), true));
+        let top = match to.parse::<u64>() {
+            _ if closed => wrap(to),
+            Ok(n) => n.saturating_sub(1).to_string(),
+            Err(_) => format!("({} - 1)", wrap(to)),
+        };
+        Some((format!("{TURN}{top}"), test))
+    }
+
     /// These words in terms of the parameters as they came in. Nothing if a contract can't say it.
     fn say(&self, from: usize, to: usize) -> Option<String> {
         let mut all = String::new();
@@ -1417,21 +1443,23 @@ impl<'a, 's> Reader<'a, 's> {
             if prev == "." {
                 let reads = t.starts_with("to_") || matches!(t, "len" | "is_empty" | "popcount" | "trailing_zeros" | "leading_zeros");
                 if next == "(" && !reads {
-                    return None;
+                    all.push(LOOSE);
                 }
             } else if let Some(n) = self.names.iter().rfind(|n| n.text == t) {
                 word = n.says.clone()?;
             } else if is_name(t) && !matches!(t, "true" | "false") {
                 // Only a constant that the caller sees under the same name.
                 let near = self.shared.open.first()?.strip_prefix(&self.space).is_some_and(|rest| self.space.is_empty() || rest.starts_with('.'));
-                if next == "(" || next == "." || !near || t.bytes().any(|b| b.is_ascii_lowercase()) {
+                if next == "(" && near && !KEYWORDS.contains(&t) {
+                    all.push(LOOSE);
+                } else if next == "(" || next == "." || !near || t.bytes().any(|b| b.is_ascii_lowercase()) {
                     return None;
                 }
-            } else if !t.as_bytes()[0].is_ascii_digit() && !matches!(t, "(" | ")" | "[" | "]" | "." | "!" | "~") && prec(t) == 0 {
+            } else if !t.as_bytes()[0].is_ascii_digit() && !matches!(t, "(" | ")" | "[" | "]" | "." | "!" | "~" | ",") && prec(t) == 0 {
                 return None;
             }
             let tight = all.is_empty()
-                || matches!(t, "." | ")" | "]")
+                || matches!(t, "." | ")" | "]" | ",")
                 || matches!(prev, "." | "(" | "[" | "!" | "~")
                 || matches!(t, "(" | "[") && (is_name(prev) || matches!(prev, ")" | "]"));
             if !tight {
@@ -1450,6 +1478,10 @@ impl<'a, 's> Reader<'a, 's> {
     /// An index has to be below the length.
     fn within(&mut self, sequence: (usize, usize), index: (usize, usize)) {
         if let (Some(v), Some(i)) = (self.say(sequence.0, sequence.1), self.say(index.0, index.1)) {
+            if unmarked(&i).1 > 0 {
+                // Often all that an index with a mask needs, and shorter.
+                self.want(format!("{TURN}{v}.len() > 0"));
+            }
             self.want(format!("{} < {v}.len()", wrap(i)));
         }
     }
@@ -3651,9 +3683,12 @@ impl<'a> Reader<'a, '_> {
         let mut range = None;
         let mut item = None;
         let mut alias = None;
+        // What the count is in the last turn. A condition for that turn is often one for all.
+        let mut last = None;
         if word == "for" {
             let name = if self.eat("_") { None } else { Some(self.ident()?) };
             ensure!(self.eat("in"), "unsupported pattern in a for");
+            let start = self.pos;
             let mut from = if self.eat("mut") {
                 // The name is another one for the element, so a write reaches the sequence at once.
                 let (value, spot) = self.target()?;
@@ -3666,11 +3701,14 @@ impl<'a> Reader<'a, '_> {
                 self.whole()?
             };
             let (mut to, mut closed) = (None, false);
+            let said = self.say(start, self.pos);
             if self.eat(".") {
                 self.need(".")?;
                 closed = self.eat("=");
                 let mark = self.steps.len();
+                let start = self.pos;
                 to = Some(self.whole()?);
+                last = self.highest(said, (start, self.pos), closed);
                 self.keep(mark, [&mut from])?;
             }
             let to = if let Some(to) = to {
@@ -3703,12 +3741,14 @@ impl<'a> Reader<'a, '_> {
         let next = self.goes_on(done);
         let number = self.ts[..at].iter().filter(|t| matches!(**t, "while" | "for" | "loop")).count() + 1;
         let mut heads = vec![];
+        let old = self.names.iter().map(|n| n.says.clone()).collect::<Vec<_>>();
         for (name, ty) in self.changed.get(&at).cloned().unwrap_or_default() {
             let first = self.names[name].value.clone().resolve(&ty)?;
             let text = self.names[name].text.to_owned();
             let slot = self.fresh(format!("{text} in loop {number}"), &ty);
             self.names[name].value = Expr::var(slot, ty);
-            self.names[name].says = None;
+            // What the first turn needs is always needed.
+            self.names[name].says = old[name].as_ref().map(|says| format!("{TURN}{says}"));
             heads.push(Head { name: Some(name), text, first, slot });
         }
         let mut counter = None;
@@ -3735,6 +3775,20 @@ impl<'a> Reader<'a, '_> {
         };
         let outside = self.names[..count].to_vec();
         let exit = self.exit();
+        let tests = self.tests.len();
+        if word == "while"
+            && self.ts[at + 2] == "<"
+            && let Some(name) = self.names[..count].iter().rposition(|n| n.text == self.ts[at + 1])
+            && this.heads.iter().any(|h| h.name == Some(name))
+        {
+            let end = self.find(at + 3, &["&&", "||", "{"])?;
+            if self.ts[end] != "||"
+                && let Some((top, test)) = self.highest(old[name].clone(), (at + 3, end), false)
+            {
+                self.names[name].says = Some(top);
+                self.tests.extend(test);
+            }
+        }
         self.guess(&mut this, [test.clone().map(|t| (t, true)), exit.map(|t| (t, false))], &range);
         let header = spelling(&self.ts[at..self.pos]);
         let note = this.guesses.iter().map(|(id, g)| (*id, self.tell(&this, g))).collect();
@@ -3750,6 +3804,11 @@ impl<'a> Reader<'a, '_> {
         self.frames.push(Frame { names: count, resume: Some(usize::MAX), turn: Some(this), sink: None, defers: vec![] });
         self.need("{")?;
         let mut element = None;
+        let mut top = None;
+        if let Some((says, test)) = last {
+            top = Some(says);
+            self.tests.extend(test);
+        }
         if let (Some((name, whole)), Some(turn)) = (&item, &turn) {
             let value = match whole {
                 Some(whole) if alias.is_some() => whole.clone(),
@@ -3763,12 +3822,16 @@ impl<'a> Reader<'a, '_> {
                 None => turn.clone(),
             };
             self.name(name, value)?;
+            if whole.is_none() {
+                self.names.last_mut().context("a name")?.says = top;
+            }
             if let Some((index, mut path)) = alias {
                 path.push(At::Item(turn.clone()));
                 self.names.last_mut().context("a name")?.alias = Some((index, path));
             }
         }
         let mut body = self.run()?;
+        self.tests.truncate(tests);
         if let Some((slot, value)) = element {
             body = Expr::bind(slot, value, body);
         }

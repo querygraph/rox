@@ -17,7 +17,7 @@ const MOST: usize = 16;
 const ROUNDS: usize = 6;
 /// The bindings of all proofs that one question about a function may take: as it is, and with some conditions.
 const WORK: usize = 2_000_000;
-const MORE: usize = 8_000_000;
+const MORE: usize = 4_000_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Found {
@@ -66,8 +66,10 @@ fn find(how: How, name: &str, text: &str, known: &mut Known) -> (Found, BTreeSet
         _ => {}
     }
     // A condition that Box can't read spoils the others.
-    let readable = |w: &&String| blood::read(name, &amended(text, &f, std::slice::from_ref(w)), known).is_ok();
-    let mut kept = f.wants.iter().take(4 * MOST).filter(readable).cloned().collect::<Vec<_>>();
+    let readable = |w: &String| blood::read(name, &amended(text, &f, std::slice::from_ref(w)), known).is_ok();
+    let mut seen = BTreeSet::new();
+    let all = f.wants.iter().map(|w| blood::unmarked(w)).filter(|(w, _)| seen.insert(w.clone())).take(4 * MOST);
+    let all = all.filter(|(w, _)| readable(w)).collect::<Vec<_>>();
     let mut spent = false;
     // Each question has the same work, so the order doesn't decide which conditions stay.
     let mut try_with = |more: &[String]| {
@@ -75,22 +77,32 @@ fn find(how: How, name: &str, text: &str, known: &mut Known) -> (Found, BTreeSet
         spent |= limit;
         matches!(found, Ok(true))
     };
-    let why = if kept.is_empty() {
-        "no step that can trap gives a condition on the parameters"
-    } else if kept.len() > MOST {
-        "too many conditions"
-    } else if !try_with(&kept) {
-        "the conditions that Box found are not enough"
-    } else {
+    if all.is_empty() {
+        return (Found::Open("no step that can trap gives a condition on the parameters".into()), uses, short);
+    }
+    if all.iter().filter(|(_, guess)| *guess == 0).count() > MOST {
+        return (Found::Open("too many conditions".into()), uses, short);
+    }
+    // First what each step asks for by itself, then with the guesses about loops, and then with calls. More can hide a proof.
+    let mut last = 0;
+    for most in 0..=2 {
+        let mut kept = all.iter().filter(|(_, guess)| *guess <= most).map(|(w, _)| w.clone()).collect::<Vec<_>>();
+        if kept.len() == last || !try_with(&kept) {
+            last = kept.len();
+            continue;
+        }
         for i in (0..kept.len()).rev() {
             let one = kept.remove(i);
             if !try_with(&kept) {
                 kept.insert(i, one);
             }
         }
-        return (Found::Proved(kept), uses, false);
-    };
-    (Found::Open(why.into()), uses, spent || short)
+        if kept.len() <= MOST {
+            return (Found::Proved(kept), uses, false);
+        }
+        return (Found::Open("too many conditions".into()), uses, spent || short);
+    }
+    (Found::Open("the conditions that Box found are not enough".into()), uses, spent || short)
 }
 
 /// Every selected function with the conditions it needs, given those that its callees need.
@@ -109,7 +121,7 @@ pub fn search(package: &Package) -> BTreeMap<String, Found> {
                 continue;
             }
             let (mut found, uses, mut spent) = find(blood::search, &d.name, &d.text, &mut known);
-            if matches!(found, Found::Open(_)) {
+            if spent && matches!(found, Found::Open(_)) {
                 // Apart from its calls it has the same work again.
                 let (other, _, limit) = find(blood::apart, &d.name, &d.text, &mut known);
                 if matches!(other, Found::Proved(_)) {
@@ -170,6 +182,7 @@ mod tests {
             ("S", "pub struct S { rows: Vec<u32>, n: u32 }"),
             ("LIMIT", "const LIMIT: u32 = 9"),
             ("S.at", "fn S.at(s: S, t: u32) -> u32 { s.rows[t.to_u64()] }"),
+            ("slot", "fn slot(h: u64, mask: u64) -> u64 { let y = h ^ (h >> 31)\n (y >> 5) & mask }"),
             ("low", "fn low(n: u8) -> u8 requires n > 3 { n - 3 }"),
         ];
         let mut known: Known = texts.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
@@ -204,6 +217,19 @@ mod tests {
             // Through a call, in the words of the caller.
             ("(s:S, a:u32)->u32 { s.at(a & LIMIT) }", vec!["(a & LIMIT).to_u64() < s.rows.len()"]),
             ("(a:u8)->u8 { low(a) }", vec!["a > 3"]),
+            // The last turn of a loop, and a call in a condition.
+            ("(v:Vec<u8>, n:u64) { for i in 0..n { let x = v[i] } }", vec!["(0 >= n || (n - 1) < v.len())"]),
+            ("(v:Vec<u8>, n:u64) { let i: u64 = 0\n while i < n { let x = v[i]\n i += 1 } }", vec!["(0 >= n || (n - 1) < v.len())"]),
+            ("(v:Vec<u8>, n:u8) { for i in 1..=n { let x = v[i.to_u64()] } }", vec!["(1 > n || n.to_u64() < v.len())"]),
+            ("(v:Vec<u8>, i:u64)->u8 { v[i.wrapping_sub(1)] }", vec!["i.wrapping_sub(1) < v.len()"]),
+            (
+                "(v:Vec<u32>, h:u64)->u64 { let mask = v.len().wrapping_sub(1)\n let i = h & mask\n loop { if v[i] == 0 { return i }\n i = i.wrapping_add(1) & mask } }",
+                vec!["v.len() > 0"],
+            ),
+            (
+                "(v:Vec<u32>, h:u64)->u64 { let mask = v.len().wrapping_sub(1)\n let i = slot(h, mask)\n loop { if v[i] == 0 { return i }\n i = (i + 1) & mask } }",
+                vec!["v.len() > 0"],
+            ),
             // Only where the step runs. What both arms ask for needs no test.
             (
                 "(v:Vec<u8>, i:u64, n:u8)->bool { i < 3 && v[i] > 2 || i >= 9 && v[i - 9] > n }",
@@ -213,7 +239,7 @@ mod tests {
             ("(v:Vec<u8>, i:u64, b:bool)->u8 { let n: u8 = 0\n if b { n = 1 }\n v[i] & n }", vec!["i < v.len()"]),
             ("(v:Vec<u8>, i:u64, b:bool)->u8 { if b && i > 3 { return 0 }\n v[i] }", vec!["((b && i > 3) || i < v.len())"]),
             ("(s:S, t:u32, b:bool)->u32 { if !b { s.at(t) } else { 0 } }", vec!["(b || t.to_u64() < s.rows.len())"]),
-            ("(v:Vec<u8>, n:u64)->u8 { let r: u8 = 0\n for i in 0..n { r = v[n] }\n r }", vec!["n < v.len()"]),
+            ("(v:Vec<u8>, n:u64)->u8 { let r: u8 = 0\n for i in 0..n { r = v[n] }\n r }", vec!["(0 >= n || n < v.len())"]),
         ] {
             assert_eq!(ask(&known, s), needs(&all), "{s}");
         }
