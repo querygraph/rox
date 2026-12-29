@@ -2730,3 +2730,74 @@ fn quotients() {
         assert!(!model(bad).is_ok_and(|m| m.claims.iter().any(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok()))), "{bad}");
     }
 }
+
+/// Each case agrees with a test that passed in the VM.
+#[test]
+fn deferred_blocks() {
+    let known = [
+        ("K", "pub struct K { n: u64, log: u64 }"),
+        ("Bad", "pub struct Bad { at: u64 }"),
+        ("end", "fn end(mut k: K, tag: u64) requires tag < 10 { k.log = ((k.log & 255) << 4) | tag\n k.n = k.n.wrapping_add(1) }"),
+        ("failing", "fn failing(mut k: K, b: bool) -> u64 fails { Bad } { defer { end(mut k, 1) }\n if b { fail Bad { at: k.n } }\n 3 }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let model = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+                Ok(f) => return lower(&f),
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => return Err(e),
+                },
+            }
+        }
+    };
+    let given = "requires k.n == 0 && k.log == 0";
+    for (s, want) in [
+        // After the result, and before the clause.
+        (format!("(mut k:K)->u64 {given} ensures {{ r => r == 0 && k.n == 1 }} {{ defer {{ end(mut k, 1) }}\n k.n }}"), [true, true]),
+        ("(mut k:K)->u64 ensures { r => r == k.n } { defer { end(mut k, 1) }\n k.n }".into(), [true, false]),
+        // On each way out, but not before the statement.
+        (
+            format!(
+                "(mut k:K,b:bool)->u64 {given} ensures {{ r => k.n == if b {{ 1 }} else {{ 6 }} && r == if b {{ 10 }} else {{ 5 }} }} {{ defer {{ end(mut k, 1) }}\n if b {{ return k.n + 10 }}\n k.n += 5\n k.n }}"
+            ),
+            [true, true],
+        ),
+        (
+            format!(
+                "(mut k:K,b:bool)->u64 {given} ensures {{ r => k.n == if b {{ 0 }} else {{ 1 }} }} {{ if b {{ return 7 }}\n defer {{ end(mut k, 1) }}\n 8 }}"
+            ),
+            [true, true],
+        ),
+        // The last one first.
+        (format!("(mut k:K)->u64 {given} ensures {{ r => k.log == 0x21 }} {{ defer {{ end(mut k, 1) }}\n defer {{ end(mut k, 2) }}\n 0 }}"), [true, true]),
+        // It reads what a local holds at the end, and no later name.
+        (
+            format!("(mut k:K)->u64 {given} ensures {{ r => k.log == 5 }} {{ let t: u64 = 1\n defer {{ end(mut k, t) }}\n t = 5\n let t: u64 = 7\n t }}"),
+            [true, true],
+        ),
+        ("(mut k:K,t:u64)->u64 { defer { end(mut k, t) }\n 0 }".into(), [false, true]),
+        ("(mut k:K,t:u64)->u64 { defer { k.n = t + 1 }\n if t == 18446744073709551615 { t = 0 }\n 0 }".replace("{ defer", "{ let t = t\n defer"), [true, true]),
+        // A turn of a loop can leave too.
+        ("(mut k:K,n:u8)->u64 ensures { r => k.n == 9 } { defer { k.n = 9 }\n for i in 0..n { if i == 3 { return 1 } }\n 0 }".into(), [true, true]),
+    ] {
+        let m = model(&s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        let found = m.claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>();
+        assert_eq!(found, want[..m.claims.len()], "{s}");
+    }
+    // A failure runs it too, also one that comes through `?`.
+    let s = format!(
+        "(mut k:K,b:bool)->u64 fails {{ Bad }} {given} ensures {{ r => k.log == 0x19 }} {{ defer {{ end(mut k, 9) }}\n let x = failing(mut k, b)?\n x + 1 }}"
+    );
+    let m = model(&s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+    assert!(m.claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())), "{s}");
+    for bad in [
+        "(mut k:K)->u64 { if k.n == 0 { defer { end(mut k, 1) }\n k.log = 3 }\n k.n }",
+        "(mut k:K,n:u8)->u64 { for i in 0..n { defer { end(mut k, 1) }\n k.log = 3 }\n k.n }",
+        "(mut k:K)->u64 { defer { if k.n > 1 { k.n = 0 } }\n k.n }",
+    ] {
+        assert!(model(bad).is_err(), "{bad}");
+    }
+}

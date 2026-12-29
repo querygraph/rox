@@ -346,6 +346,7 @@ fn tables_agree_with_the_vm() {
             "tables.rest",
             "tables.Cache.put",
             "tables.Meter.spend",
+            "tables.Meter.run",
             "tables.lower",
             "tables.slot",
             "tables.same",
@@ -357,7 +358,7 @@ fn tables_agree_with_the_vm() {
         let given = row["given"].as_array().unwrap();
         // No length of an array is assumed, and none where the claim needs none.
         let name = row["function"].as_str().unwrap();
-        let array = ["tables.Cache.put", "tables.Meter.spend", "tables.lower", "tables.same", "tables.has"].contains(&name);
+        let array = ["tables.Cache.put", "tables.Meter.spend", "tables.Meter.run", "tables.lower", "tables.same", "tables.has"].contains(&name);
         assert_eq!(given.iter().any(|g| g == "a slice or Vec has fewer than 2^48 elements"), !array, "{row}");
     }
     let vm = |test: &str, status: i32| {
@@ -388,6 +389,8 @@ fn tables_agree_with_the_vm() {
         assert rest([1, 2, 3], 1, .None) == 2 && rest([1, 2, 3], 1, .Some(2)) == 0 && rest([1, 2, 3], 1, .Some(3)) == 0
         let m = Meter {}
         assert m.spend(100) && m.left == 0 && !m.spend(1) && m.left == -1
+        let w = Meter { last: 8 }
+        assert w.run(0) == 8 && w.last == 9 && w.left == 0 && w.run(1) == 3 && w.last == 10
         assert lower(5, -7) == -2 && lower(0, -2147483648) == -2147483648
         assert slot([], 5) == 0 && slot([4, 5, 6], 5) == 6
         assert same([1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 3, 0, 0, 0, 0, 8], 8) == 133
@@ -413,6 +416,13 @@ fn tables_agree_with_the_vm() {
     let key = claim["counterexample"]["key"].as_str().unwrap();
     let detail = vm(&format!("let c = Cache {{}}\nassert c.put({key}) == 0"), 1);
     assert!(detail.contains("bounds"), "{detail}");
+
+    // Without the bound the block of `defer` traps.
+    fs::write(&file, source.replace("    requires m.last < 1000\n", "")).unwrap();
+    let report = build(&package, &tmp.path().join("defer"), &["tables.Meter.run"], 1);
+    assert_ne!(report["definitions"]["tables.Meter.run"]["claims"][0]["verdict"], "proved");
+    let detail = vm("let m = Meter { last: 4294967295 }\nassert m.run(0) == 0", 1);
+    assert!(detail.contains("overflow"), "{detail}");
 
     // The sign of a counterexample is the one that Blood reads.
     fs::write(&file, source.replace("requires a >= 0 && by < 0", "requires by < 0")).unwrap();

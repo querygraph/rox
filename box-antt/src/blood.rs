@@ -358,6 +358,8 @@ struct Frame {
     turn: Option<Rc<Turn>>,
     /// Where the value of the block goes, if a statement takes it.
     sink: Option<Rc<Sink>>,
+    /// Each `defer` that has run here: the place of its block, and how many names there were.
+    defers: Vec<(usize, usize)>,
 }
 
 /// A `let` or an assignment whose value comes from an `if`, a `match` or a loop. Each arm goes on with the code after it.
@@ -1060,7 +1062,56 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     /// What the function gives here: its result, and the present values of its `mut` parameters.
-    fn leave(&self, way: &Way, outcome: Expr) -> Expr {
+    ///
+    /// Each `defer` runs after the result, the last one first, and before the clause is asked.
+    fn leave(&mut self, way: &Way, outcome: Expr) -> Result<Expr> {
+        let defers = self.frames.first().map(|f| f.defers.clone()).unwrap_or_default();
+        if defers.is_empty() {
+            return Ok(self.left(way, outcome));
+        }
+        let (mark, pos, names) = (self.steps.len(), self.pos, self.names.clone());
+        let slot = self.slot();
+        let place = Expr::var(slot, outcome.ty.clone());
+        self.steps.push(Step::Let(slot, outcome));
+        let ret = self.ret.take();
+        for (at, count) in defers.into_iter().rev() {
+            // Names that came later mean nothing in the block.
+            let later = self.names.split_off(count);
+            self.pos = at;
+            self.deferred()?;
+            self.names.truncate(count);
+            self.names.extend(later);
+        }
+        self.ret = ret;
+        let all = self.left(way, place);
+        (self.pos, self.names) = (pos, names);
+        self.flush(mark, all)
+    }
+
+    /// The block of a `defer`: assignments, and calls without a value.
+    fn deferred(&mut self) -> Result<()> {
+        self.need("{")?;
+        while !self.eat("}") {
+            if self.assigns() {
+                let (old, spot) = self.target()?;
+                self.need("=")?;
+                ensure!(spot.1.iter().all(|at| matches!(at, At::Part(_))), "unsupported assignment in a defer");
+                self.eat("move");
+                let value = self.whole()?.resolve(&old.ty)?;
+                self.change(&spot, value)?;
+            } else {
+                ensure!(!matches!(self.peek(), "let" | "if" | "match"), "unsupported {} in a defer", self.peek());
+                let value = self.whole()?;
+                ensure!(value.ty == unit().ty, "unsupported value in a defer");
+                let slot = self.slot();
+                self.steps.push(Step::Let(slot, value));
+            }
+            self.eat(";");
+        }
+        Ok(())
+    }
+
+    fn left(&self, way: &Way, outcome: Expr) -> Expr {
         let all = self.whole_result(way, outcome);
         let Some(check) = &self.check else { return all };
         Expr::bind(check.0, all, check.1.clone().unwrap_or(Expr::truth(true)))
@@ -1074,10 +1125,10 @@ impl<'a, 's> Reader<'a, 's> {
         Expr { ty: way.full.clone(), kind: Kind::Tuple(std::iter::once(outcome).chain(last).collect()) }
     }
 
-    fn finish(&self, way: &Way, value: Expr) -> Result<Expr> {
+    fn finish(&mut self, way: &Way, value: Expr) -> Result<Expr> {
         let value = value.resolve(&way.ret)?;
         let outcome = if let Some(all) = &way.outcome { all.build("Ok", vec![(None, value)])? } else { value };
-        Ok(self.leave(way, outcome))
+        self.leave(way, outcome)
     }
 
     /// The value at the end of a block. At the end of the function it is the result.
@@ -1085,10 +1136,10 @@ impl<'a, 's> Reader<'a, 's> {
         if let Some(sink) = self.frames.last().and_then(|f| f.sink.clone()) {
             return self.sink(&sink, value);
         }
-        if let Some(way) = &self.ret { self.finish(way, value) } else { Ok(value) }
+        if let Some(way) = self.ret.clone() { self.finish(&way, value) } else { Ok(value) }
     }
 
-    fn failure(&self, way: &Way, error: Expr) -> Result<Expr> {
+    fn failure(&mut self, way: &Way, error: Expr) -> Result<Expr> {
         let all = way.outcome.as_ref().context("a failure in a function that has none")?;
         let fits = |ty: &Ty| match (&error.kind, ty) {
             (Kind::Open(name, _), Ty::Enum(e)) => e.index(name).is_ok(),
@@ -1097,7 +1148,7 @@ impl<'a, 's> Reader<'a, 's> {
         let mut kinds = all.variants[1..].iter().filter(|(_, fields)| fits(&fields[0].ty));
         let (Some((name, _)), None) = (kinds.next(), kinds.next()) else { bail!("unsupported failure {}", error.ty) };
         let outcome = all.build(name, vec![(None, error)])?;
-        Ok(self.leave(way, outcome))
+        self.leave(way, outcome)
     }
 
     /// The value of a call that can fail, or of an `Option`, and whether it is there.
@@ -2868,7 +2919,7 @@ impl<'a, 's> Reader<'a, 's> {
     fn arm(&mut self, resume: Option<usize>, names: usize) -> Result<Expr> {
         self.need("{")?;
         let sink = if resume.is_none() { self.frames.last().and_then(|f| f.sink.clone()) } else { None };
-        self.frames.push(Frame { names, resume, turn: None, sink });
+        self.frames.push(Frame { names, resume, turn: None, sink, defers: vec![] });
         self.run()
     }
 
@@ -2906,6 +2957,16 @@ impl<'a, 's> Reader<'a, 's> {
                 }
             }
             "let" => self.local()?,
+            "defer" => {
+                ensure!(self.frames.len() == 1 && self.ret.is_some(), "unsupported defer in an inner block");
+                self.pos += 1;
+                ensure!(self.peek() == "{", "unsupported defer without a block");
+                let one = (self.pos, self.names.len());
+                self.pos = self.close(self.pos)? + 1;
+                self.eat(";");
+                self.frames[0].defers.push(one);
+                self.run()?
+            }
             "while" | "for" | "loop" => self.looping()?,
             "break" | "continue" => self.jump()?.0,
             "return" | "fail" => {
@@ -3041,7 +3102,7 @@ impl<'a, 's> Reader<'a, 's> {
             };
             let known = ty.clone().or(self.sunk.get(&at).cloned());
             let sink = Sink { at, after, names: names.len(), frames: frames.len(), ty: known, into: into.clone() };
-            self.frames.push(Frame { names: names.len(), resume: None, turn: None, sink: Some(Rc::new(sink)) });
+            self.frames.push(Frame { names: names.len(), resume: None, turn: None, sink: Some(Rc::new(sink)), defers: vec![] });
             let value = match word {
                 "if" => self.branch(None, None)?,
                 "match" => self.matching(None, None)?,
@@ -3608,7 +3669,7 @@ impl<'a> Reader<'a, '_> {
         let frames = self.frames.clone();
         let this = Rc::new(this);
         // The block of a turn never gives a value, so what stands last in it is a statement.
-        self.frames.push(Frame { names: count, resume: Some(usize::MAX), turn: Some(this), sink: None });
+        self.frames.push(Frame { names: count, resume: Some(usize::MAX), turn: Some(this), sink: None, defers: vec![] });
         self.need("{")?;
         let mut element = None;
         if let (Some((name, whole)), Some(turn)) = (&item, &turn) {

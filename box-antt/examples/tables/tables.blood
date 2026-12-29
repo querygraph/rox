@@ -148,3 +148,13 @@ pub fn same(cells: [u32; 16], at: u64) -> u32
 { (std.simd.u32x8.load_slice(cells[0..16], at) == std.simd.u32x8.load_slice(cells[0..8], 0)).bitmask() }
 
 pub fn has(cells: Vec<u32>, k: u32) -> bool { cells.any { c => c >= 10 && c - 10 == k } }
+
+// Each run counts, also one that ends early. The result is from before that.
+pub fn Meter.run(mut m: Meter, n: u32) -> u32
+    requires m.last < 1000
+    ensures { r => r < m.last && (n != 0 || m.left == 0) }
+{
+    defer { m.last = m.last + 1 }
+    if n == 0 { m.left = 0; return m.last }
+    m.last / 3
+}
