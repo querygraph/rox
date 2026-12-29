@@ -85,10 +85,10 @@ representations. Both AnTT kernels check the
 
 Changing a shift from 32 to 31 can leave the operation in range while breaking
 agreement. For inputs 1 and 0 the expected result is 4,294,967,296 and the
-edited result is 2,147,483,648. The
-[current C++ edit test](editors/box/test/proofs.ts#L79-L94) keeps the safety
-proof and reports the equality as `open`. To call the equality `refuted`,
-both kernels must check the counterexample.
+edited result is 2,147,483,648. The [engine test](box/tests/claims.rs)
+keeps all three Blood claims proved and reports the equality as `refuted`
+after both kernels check the counterexample. A rejected proof without a
+checked witness leaves the equality `open`.
 
 ## Proposed user interface
 
@@ -200,8 +200,9 @@ establish that the tools produced it. Keep the same cases for both.
   output to Box.
 - [x] Check the Vox postage contract and its failing edit with `vox claims`.
   Vox tested `28a9133` on Intel macOS, including replay and a weakened rule.
-- [ ] Exercise the [Lox to Box handoff](box/tests/claims.rs) on Intel macOS
-  with Linux FTLC, Blood and both kernels, without rewriting a report.
+- [x] Exercise the [Lox to Box handoff](box/tests/claims.rs) on Intel macOS.
+  On 28 December the live test passed in 189 seconds with the Intel FTLC
+  runner, Blood 0.0.25 and both kernels. Box read the original Lox files.
 - [ ] Exercise a Rust crate and a failing edit through Rattle under the
   engine request, preserving target, assumptions and review scope.
 - [ ] Rat runs `claims check`, `prove` and `replay` headlessly. Verify

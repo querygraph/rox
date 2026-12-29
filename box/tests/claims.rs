@@ -1,5 +1,6 @@
 //! `box claims` on the example of Blood and C++, with the real tools.
 //! Set BOX_BLOOD (or BLOOD), LOX and FTLC. The pinned AnTT image must be loaded.
+//! Use LOX_TARGET=x86_64-linux with the Intel Mac's Linux FTLC runner.
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -35,17 +36,27 @@ fn edit(path: &Path, from: &str, to: &str) {
     fs::write(path, text.replace(from, to)).unwrap();
 }
 
-/// Lox's model, named as Rat names it: by the path in the project.
+/// Use exactly what the Lox engine gives Rat, including the original report bytes.
 fn model(project: &Path, out: &Path) {
     let lox = env::var_os("LOX").unwrap_or_else(|| "lox".into());
-    let run = Command::new(lox).arg("model").arg(project.join("bridge/under.cpp")).args(["--only", "FK::under", "--out"]).arg(out).output().unwrap();
+    // The Intel Mac uses Linux FTLC. Each engine has its own target.
+    let target = env::var("LOX_TARGET").unwrap_or_else(|_| format!("{}-{}", env::consts::ARCH, env::consts::OS));
+    let request = json!({
+        "format": "engine-request-1", "engine": "lox", "operation": "model", "root": ".", "target": target,
+        "units": [{"name":"under", "source":"bridge/under.cpp", "symbol":"FK::under"}], "claims": [], "supplied":[]
+    });
+    let file = out.with_extension("json");
+    fs::write(&file, request.to_string()).unwrap();
+    let run = Command::new(lox).current_dir(project).arg("claims").arg(file).arg("--out").arg(out).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-    let path = out.join("report.json");
-    // Lox names the file by its whole path here and in its diagnostics. Its answer to Rat names it from the project.
-    let text = fs::read_to_string(&path).unwrap().replace(&format!("{}/", project.canonicalize().unwrap().display()), "");
-    let mut report: Value = serde_json::from_str(&text).unwrap();
-    report["units"][0]["source"] = json!("bridge/under.cpp");
-    fs::write(path, report.to_string()).unwrap();
+    let line: Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(line["format"], "engine-run-1");
+    assert_eq!(line["exit"], 0);
+    let result: Value = serde_json::from_slice(&fs::read(out.join("result.json")).unwrap()).unwrap();
+    assert_eq!(result["format"], "engine-claims-1");
+    assert_eq!(result["model"], json!({"unit":"under","report":"report.json","files":["src/Code.antt","src/Word.antt"]}));
+    let report: Value = serde_json::from_slice(&fs::read(out.join("report.json")).unwrap()).unwrap();
+    assert_eq!(report["units"][0]["source"], "bridge/under.cpp");
 }
 
 struct Answer {
