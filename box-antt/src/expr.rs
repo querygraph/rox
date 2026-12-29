@@ -53,6 +53,33 @@ pub struct Enum {
 pub const BOOL: Ty = Ty::Word(1);
 pub const TAG: Ty = Ty::Word(8);
 
+/// `i8` to `i64`: a structure around one word that holds the bits in two's complement.
+pub fn signed(w: u8) -> Ty {
+    let fields = vec![Field { name: "bits".into(), ty: Ty::Word(w), default: None }];
+    Ty::Struct(Rc::new(Struct { name: format!("i{w}"), fields, eq: true, hash: true }))
+}
+
+/// The value of an integer without a type, if each step fits `iW`.
+fn constant(e: &Expr, w: u8) -> Option<i128> {
+    let value = match &e.kind {
+        Kind::Lit(x) => i128::from(*x),
+        // The smallest number has no positive counterpart.
+        Kind::Unary(op, x) if op == "-" => -(if let Kind::Lit(x) = x.kind { i128::from(x) } else { constant(x, w)? }),
+        Kind::Binary(op, a, b) => {
+            let (a, b) = (constant(a, w)?, constant(b, w)?);
+            match op.as_str() {
+                "+" => a + b,
+                "-" => a - b,
+                "*" => a * b,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let most = 1i128 << (w - 1);
+    (-most..most).contains(&value).then_some(value)
+}
+
 impl PartialEq for Ty {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -90,6 +117,12 @@ impl std::fmt::Display for Ty {
 }
 
 impl Ty {
+    /// The width of a signed integer.
+    pub fn signed(&self) -> Option<u8> {
+        let Ty::Struct(s) = self else { return None };
+        ["i8", "i16", "i32", "i64"].contains(&s.name.as_str()).then(|| s.name[1..].parse().ok()).flatten()
+    }
+
     /// The type of the elements of a sequence.
     pub fn element(&self) -> Option<&Rc<Ty>> {
         if let Ty::Seq(t) | Ty::Array(t, _) = self { Some(t) } else { None }
@@ -400,6 +433,13 @@ impl Expr {
             return Ok(self);
         }
         ensure!(!want.open(), "ambiguous type, add an annotation");
+        if let Some(w) = want.signed()
+            && matches!(self.kind, Kind::Lit(_) | Kind::Unary(..) | Kind::Binary(..))
+        {
+            let value = constant(&self, w).with_context(|| format!("a number outside {want}, or one that Box can't compute"))?;
+            let bits = Expr { ty: Ty::Word(w), kind: Kind::Lit(value as u64 & (u64::MAX >> (64 - w))) };
+            return Ok(Expr { ty: want.clone(), kind: Kind::Tuple(vec![bits]) });
+        }
         let sub = |e: Box<Expr>| e.resolve(want).map(Box::new);
         let kind = match (self.kind, want) {
             (Kind::If(c, a, b), _) => Kind::If(c, sub(a)?, sub(b)?),

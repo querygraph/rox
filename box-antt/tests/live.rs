@@ -345,13 +345,19 @@ fn tables_agree_with_the_vm() {
             "tables.clean",
             "tables.rest",
             "tables.Cache.put",
+            "tables.Meter.spend",
+            "tables.lower",
+            "tables.slot",
+            "tables.same",
+            "tables.has",
         ],
         0,
     );
     for row in report["verdicts"]["functions"].as_array().unwrap() {
         let given = row["given"].as_array().unwrap();
-        // No length of an array is assumed.
-        let array = row["function"] == "tables.Cache.put";
+        // No length of an array is assumed, and none where the claim needs none.
+        let name = row["function"].as_str().unwrap();
+        let array = ["tables.Cache.put", "tables.Meter.spend", "tables.lower", "tables.same", "tables.has"].contains(&name);
         assert_eq!(given.iter().any(|g| g == "a slice or Vec has fewer than 2^48 elements"), !array, "{row}");
     }
     let vm = |test: &str, status: i32| {
@@ -379,7 +385,13 @@ fn tables_agree_with_the_vm() {
         let c = Cache { used: 4294967295 }
         assert c.put(6) == 0 && c.put(10) == 6 && c.keys[2] == 10 && c.used == 1
         assert clean([0, 0]) && clean([]) && !clean([0, 1])
-        assert rest([1, 2, 3], 1, .None) == 2 && rest([1, 2, 3], 1, .Some(2)) == 0 && rest([1, 2, 3], 1, .Some(3)) == 0",
+        assert rest([1, 2, 3], 1, .None) == 2 && rest([1, 2, 3], 1, .Some(2)) == 0 && rest([1, 2, 3], 1, .Some(3)) == 0
+        let m = Meter {}
+        assert m.spend(100) && m.left == 0 && !m.spend(1) && m.left == -1
+        assert lower(5, -7) == -2 && lower(0, -2147483648) == -2147483648
+        assert slot([], 5) == 0 && slot([4, 5, 6], 5) == 6
+        assert same([1, 2, 3, 4, 5, 6, 7, 8, 1, 0, 3, 0, 0, 0, 0, 8], 8) == 133
+        assert has([3, 15], 5) && !has([3, 15], 6) && !has([], 0)",
         0,
     );
 
@@ -400,6 +412,25 @@ fn tables_agree_with_the_vm() {
     assert_eq!(claim["verdict"], "refuted");
     let key = claim["counterexample"]["key"].as_str().unwrap();
     let detail = vm(&format!("let c = Cache {{}}\nassert c.put({key}) == 0"), 1);
+    assert!(detail.contains("bounds"), "{detail}");
+
+    // The sign of a counterexample is the one that Blood reads.
+    fs::write(&file, source.replace("requires a >= 0 && by < 0", "requires by < 0")).unwrap();
+    let report = build(&package, &tmp.path().join("sign"), &["tables.lower"], 1);
+    let claim = &report["definitions"]["tables.lower"]["claims"][0];
+    assert_eq!(claim["verdict"], "refuted");
+    let [a, by] = ["a", "by"].map(|n| claim["counterexample"][n].as_str().unwrap());
+    assert!(a.starts_with('-') && by.starts_with('-'), "{claim}");
+    let detail = vm(&format!("assert lower({a}, {by}) == 0"), 1);
+    assert!(detail.contains("overflow"), "{detail}");
+
+    // One place too far.
+    fs::write(&file, source.replace("requires at <= 8", "requires at <= 9")).unwrap();
+    let report = build(&package, &tmp.path().join("lanes"), &["tables.same"], 1);
+    let claim = &report["definitions"]["tables.same"]["claims"][0];
+    // The mask is a value that Box leaves open, so it gives no counterexample.
+    assert!(claim["error"].as_str().is_some_and(|e| e.contains("leaves open")), "{claim}");
+    let detail = vm("assert same([0; 16], 9) == 0", 1);
     assert!(detail.contains("bounds"), "{detail}");
 
     fs::write(&file, source.replace(".Join(a, _) { a } else { t }", ".Leaf(a) { a } else { t }")).unwrap();

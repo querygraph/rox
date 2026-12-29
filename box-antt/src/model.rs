@@ -819,6 +819,8 @@ pub struct Input {
     /// How many indexes it takes. The name has `[]` for each.
     pub depth: usize,
     pub length: bool,
+    /// Whether the bits are a signed integer.
+    pub signed: bool,
     /// Which of these indexes is into an array, with its length.
     pub sizes: Vec<(usize, u64)>,
     /// The tags around this word, with the variant that it belongs to.
@@ -855,6 +857,9 @@ impl Input {
             format!(".{}", self.variants[self.variant(value)])
         } else if self.width == 1 {
             (value != 0).to_string()
+        } else if self.signed {
+            let above = 64 - u32::from(self.width);
+            (((value << above) as i64) >> above).to_string()
         } else {
             value.to_string()
         }
@@ -864,11 +869,16 @@ impl Input {
 /// The words of a parameter, each with the name that a person can read.
 fn inputs(ty: &Ty, name: String, within: &[(String, usize)], all: &mut Vec<Input>) {
     let depth = name.matches("[]").count();
-    let mut push =
-        |width, name: &str, variants| all.push(Input { name: name.to_owned(), width, variants, depth, length: false, sizes: vec![], within: within.to_vec() });
+    let mut push = |width, name: &str, variants| {
+        all.push(Input { name: name.to_owned(), width, variants, depth, length: false, signed: false, sizes: vec![], within: within.to_vec() })
+    };
     match ty {
         Ty::Word(w) => push(*w, &name, vec![]),
         Ty::Tuple(parts) => parts.iter().enumerate().for_each(|(i, t)| inputs(t, format!("{name}.{i}"), within, all)),
+        Ty::Struct(s) if ty.signed().is_some() => {
+            inputs(&s.fields[0].ty, name, within, all);
+            all.last_mut().expect("a word").signed = true;
+        }
         Ty::Struct(s) => s.fields.iter().for_each(|f| inputs(&f.ty, format!("{name}.{}", f.name), within, all)),
         Ty::Enum(e) => {
             push(8, &name, e.variants.iter().map(|(v, _)| v.clone()).collect());
@@ -879,7 +889,16 @@ fn inputs(ty: &Ty, name: String, within: &[(String, usize)], all: &mut Vec<Input
             }
         }
         Ty::Seq(t) => {
-            all.push(Input { name: format!("{name}.len()"), width: 64, variants: vec![], depth, length: true, sizes: vec![], within: within.to_vec() });
+            all.push(Input {
+                name: format!("{name}.len()"),
+                width: 64,
+                variants: vec![],
+                depth,
+                length: true,
+                signed: false,
+                sizes: vec![],
+                within: within.to_vec(),
+            });
             inputs(t, format!("{name}[]"), within, all);
         }
         Ty::Array(t, n) => {
@@ -2503,5 +2522,211 @@ fn results_of_the_library() {
         "(m:Map<u8,u8>)->bool ensures { r => m.is_empty() } { true }",
     ] {
         assert!(read(bad).is_err(), "{bad}");
+    }
+}
+
+/// Everything here agrees with a test that passed in the VM.
+#[test]
+fn signed_integers() {
+    let known = [
+        ("LOW", "const LOW: i64 = -5"),
+        ("K", "@derive(Copy, Eq)\npub struct K { left: i64 = 7, room: i32 = -1 }"),
+        ("K.spend", "fn K.spend(mut k: K, n: u64) { k.left = k.left.wrapping_sub(std.num.min(n, 100).to_i64()) }"),
+        ("wraps", "@overflow(wrap)\nfn wraps(a: i8, b: i8) -> i8 { a * b - 1 }"),
+        ("Vec", ""),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), if t.is_empty() { Err("missing".into()) } else { Ok(t.to_string()) })).collect();
+    let model = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+                Ok(f) => return lower(&f),
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => return Err(e),
+                },
+            }
+        }
+    };
+    let check = |s: &str| {
+        let m = model(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        let show = |c: &Certificate| match &c.answer {
+            Ok(_) => "ok".to_owned(),
+            Err(v) => m.describe(v, &c.tables).into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "),
+        };
+        m.claims.iter().map(|c| c.cert.as_ref().map_or("open".into(), show)).collect::<Vec<_>>()
+    };
+    for all in [
+        "LOW == -5 && LOW < 0 && (K {}).room == -1 && K {} == K { left: 7, room: -1 }",
+        "(-100i8) + -28 == -128 && (-100i8) - 28 == -128 && (-64i8) * 2 == -128 && -(127i8) == -127",
+        "(-128i8).wrapping_sub(1) == 127 && (127i8).wrapping_add(1) == -128 && (-128i8).wrapping_mul(-1) == -128",
+        "(-1i8) < 0 && !(0i8 < -1) && (-128i8) < 127 && (0i8) >= -1",
+        "(-1i8).to_i32() == -1 && (-1i8).to_u32() == 4294967295 && (-1i8).to_u8() == 255 && (255u8).to_i8() == -1",
+        "(511u32).to_i8() == -1 && (255u8).to_i32() == 255 && ((-1i8) & 3) == 3",
+        "std.num.max(-1i64, 3) == 3 && std.num.min(-1i64, 3) == -1 && std.i64.MIN < 0 && std.i64.MAX.to_u64() == 9223372036854775807",
+        "wraps(-128, 1) == 127",
+        "std.i8.MIN == -128 && std.i8.MAX + -1 == 126",
+    ] {
+        assert_eq!(check(&format!("()->bool ensures {{ b => b }} {{ {all} }}")), ["ok", "ok"], "{all}");
+    }
+    for (s, first) in [
+        ("(a:i8)->i8 { -a }", "a=-128"),
+        ("(a:i8)->i8 requires a > 5 { a + 1 }", "a=127"),
+        ("(a:i8)->i8 requires a < 5 { a - 1 }", "a=-128"),
+        ("(a:i8)->i8 requires a < 64 { a * 2 }", "a=-128"),
+        ("(a:i8)->i8 requires a < 64 && a >= -64 { a * 2 }", "ok"),
+        ("(a:i64,b:i64)->i64 requires a >= 0 && b >= 0 { a - b }", "ok"),
+        ("(a:i64,b:i64)->i64 requires a >= 0 && b < 0 { a + b }", "ok"),
+        ("(k:K)->i64 { let k = k\n k.left -= 1\n k.left }", "k.left=-9223372036854775808"),
+        ("(k:K)->i64 { let k = k\n k.spend(18446744073709551615)\n k.left }", "ok"),
+        ("(v:Vec<i32>)->i32 requires v.len() > 0 && v[0] < 0 { -(v[0] + 1) }", "ok"),
+        ("(v:Vec<i64>)->i64 { let t: i64 = 0\n for x in v { t = t.wrapping_add(x) }\n t }", "ok"),
+    ] {
+        assert_eq!(check(s)[0], first, "{s}");
+    }
+    // Both claims, with the sign in the counterexample.
+    assert_eq!(check("(a:i32)->u32 ensures { r => r != 4294967295 } { a.to_u32() }"), ["ok", "a=-1"]);
+    for bad in [
+        "()->i8 { 128 }",
+        "()->i8 { -129 }",
+        "()->u8 { -1 }",
+        "(a:i64)->i64 { a / 3 }",
+        "(a:i8)->i8 { a >> 1 }",
+        "(a:i64,b:i64)->i64 { a * b }",
+        "(a:i8,b:u8)->bool { a == b }",
+        "(a:u8)->u8 { -a }",
+        "(a:i8,b:i16)->bool { a < b }",
+    ] {
+        assert!(model(bad).is_err(), "{bad}");
+    }
+}
+
+/// Each length and each trap agrees with a test that passed in the VM.
+#[test]
+fn library_values() {
+    let known = [
+        ("P", "pub struct P { a: u8, v: Vec<u8> }"),
+        ("K", "pub struct K { cells: Vec<u32>, n: u64, seen: [u32; 16] }"),
+        ("M", "pub struct M { m: Map<u32, P> }"),
+        ("A", "pub struct A { hits: std.sync.Atomic<u64> }"),
+        ("D", "pub struct D { ids: Vec<u32> = [3, 4], names: Vec<Vec<u32>> = [[]], near: Vec<u8> = Vec.filled(9, 1) }"),
+        ("down", "fn down(n: u8) -> u8 { let n = n\n while n > 0 { n -= 1 }\n n }"),
+        ("low", "fn low(n: u8) -> u8 requires n > 3 { let n = n\n while n > 0 { n -= 1 }\n n }"),
+        ("never", "fn never(n: u8) -> u8 ensures { r => r != r } { let n = n\n loop { n = 0 }\n n }"),
+    ];
+    let mut known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    known.insert("Vec.filled".into(), Err("Blood takes it for std.Vec.filled".into()));
+    let model = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+                Ok(f) => return lower(&f),
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => return Err(e),
+                },
+            }
+        }
+    };
+    let safe = |s: &str| {
+        let m = model(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        m.claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>()
+    };
+    let load = "std.simd.u32x8.load_slice";
+    for (s, want) in [
+        ("(v:Vec<u8>,k:u8)->bool { v.any { x => x == k } }".to_owned(), true),
+        ("(v:[u8],k:u8)->bool { v.all { x => x < k } }".into(), true),
+        ("(v:Vec<u8>)->bool { v.any { x => x + 1 == 2 } }".into(), false),
+        ("(v:Vec<u8>)->bool { v.any { x => x < 255 && x + 1 == 2 } }".into(), true),
+        (format!("(xs:[u32],at:u64)->simd8 requires xs.len() >= 8 && at <= xs.len() - 8 {{ {load}(xs, at) }}").replace("simd8", "std.simd.u32x8"), true),
+        (format!("(xs:[u32],at:u64)->u32 requires at < 1000 && at + 7 <= xs.len() {{ std.simd.u32x8.to_array({load}(xs, at))[7] }}"), false),
+        (format!("(xs:[u32],at:u64)->u32 requires at < 1000 && at + 7 < xs.len() {{ std.simd.u32x8.to_array({load}(xs, at))[7] }}"), true),
+        (format!("(xs:[u32;16])->u32 {{ ({load}(xs[0..16], 8) == {load}(xs[0..8], 0)).bitmask() }}"), true),
+        (format!("(xs:[u32;16])->u32 {{ ({load}(xs[0..16], 9) == {load}(xs[0..8], 0)).bitmask() }}"), false),
+        ("(k:K,at:u64) requires at <= 4 && k.cells.len() >= 12 { let k = k\n std.simd.u32x8.splat(7).store_slice(mut k.cells[0..12], at) }".into(), true),
+        ("(k:K,at:u64) requires at <= 5 && k.cells.len() >= 12 { let k = k\n std.simd.u32x8.splat(7).store_slice(mut k.cells[0..12], at) }".into(), false),
+        // The length stays, so a later index is inside too.
+        ("(k:K)->u32 requires k.cells.len() == 12 { let k = k\n std.simd.u32x8.splat(7).store_slice(mut k.cells, 4)\n k.cells[11] }".into(), true),
+        ("(k:K)->u32 { let k = k\n std.simd.u32x8.splat(7).store_slice(mut k.seen[0..16], 8)\n k.seen[15] }".into(), true),
+        ("(p:P)->P { p.clone() }".into(), true),
+        ("(m:M)->bool { let m = m\n m.m.insert(1, P { a: 1, v: [] })\n m.m.lookup(2) is .Some(p) && !m.m.is_empty() }".into(), true),
+        ("(n:u64)->A { A { hits: std.sync.Atomic.new(n) } }".into(), true),
+        ("()->D { D {} }".into(), true),
+        ("()->u64 { D {}.ids[1].to_u64() + D {}.names.len() + D {}.near.len() }".into(), true),
+        ("()->u32 { D {}.ids[2] }".into(), false),
+        ("(a:simd<u32, 8>)->simd<u32, 8> { a ^ a }".into(), true),
+        ("(v:Vec<u32>)->u32 requires v.len() > 3 { let v = v\n v.reverse()\n v.sort()\n v.reserve(9)\n v[3] }".into(), true),
+        ("(v:Vec<u32>)->u32 requires v.len() > 3 { let v = v\n v.reverse()\n v[4] }".into(), false),
+        // A call of a function with a loop, where it may not run.
+        ("(n:u8)->bool { n > 3 && down(n) == 0 }".into(), true),
+        ("(n:u8)->bool { n > 3 && low(n) == 0 }".into(), true),
+        ("(n:u8)->bool { n > 2 && low(n) == 0 }".into(), false),
+        ("(v:Vec<u8>)->bool { v.any { x => down(x) == 0 } }".into(), true),
+        ("(v:Vec<u8>)->bool { v.any { x => low(x) == 0 } }".into(), false),
+    ] {
+        assert_eq!(safe(&s)[0], want, "{s}");
+    }
+    // Its clause is false for each result. So nothing may rest on it where the call may not run.
+    for s in ["(v:Vec<u8>)->u8 { v.any { x => never(x) == 0 }\n 1 / 0 }", "(n:u8)->u8 { n > 3 && never(n) == 0\n 1 / 0 }"] {
+        assert!(!model(s).is_ok_and(|m| m.claims[0].cert.as_ref().is_ok_and(|c| c.answer.is_ok())), "{s}");
+    }
+    // What a vector holds isn't known, nor what the place holds after a store.
+    for s in [
+        format!("(xs:[u32;8])->u32 ensures {{ r => r == 0 }} {{ ({load}(xs[0..8], 0) == {load}(xs[0..8], 0)).bitmask() }}"),
+        "(k:K)->u32 ensures { r => r == k.cells[0] } requires k.cells.len() == 8 { let k = k\n std.simd.u32x8.splat(7).store_slice(mut k.cells, 0)\n k.cells[0] }".into(),
+        "(v:Vec<u8>)->bool ensures { b => b } { v.all { x => x < 3 } }".into(),
+    ] {
+        assert!(!model(&s).is_ok_and(|m| m.claims[1].cert.as_ref().is_ok_and(|c| c.answer.is_ok())), "{s}");
+    }
+    for bad in [
+        "(xs:[u8])->std.simd.u32x8 { std.simd.u32x8.load_slice(xs, 0) }",
+        "(xs:[u32])->std.simd.u32x7 { std.simd.u32x7.load_slice(xs, 0) }",
+        "(a:std.simd.u32x8)->std.simd.u32x8 { a + a }",
+        "(a:std.simd.u32x8)->u32 { a.bitmask() }",
+        "(a:std.simd.u32x8,b:std.simd.u8x32)->u32 { (a == b).bitmask() }",
+        "(v:Vec<u8>)->bool { let n: u8 = 0\n v.any { x => { n = x\n true } } }",
+    ] {
+        assert!(model(bad).is_err(), "{bad}");
+    }
+}
+
+/// By a divisor that isn't a power of two, Box knows the range of the result, and that zero traps.
+#[test]
+fn quotients() {
+    let known: crate::blood::Known = [("SIZE", "const SIZE: u64 = 1000 / 3")].iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let model = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+                Ok(f) => return lower(&f),
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => return Err(e),
+                },
+            }
+        }
+    };
+    for (s, want) in [
+        ("(a:u64,b:u64)->u64 { a / b }", false),
+        ("(a:u64,b:u64)->u64 requires b != 0 { a / b }", true),
+        ("(a:u64)->u64 { a / 3 }", true),
+        ("(a:u64)->u64 { a / 0 }", false),
+        ("(v:Vec<u8>,i:u64)->u8 requires v.len() > 0 { v[i % v.len()] }", true),
+        ("(v:Vec<u8>,i:u64)->u8 requires v.len() > 0 { v[i / v.len()] }", false),
+        ("(v:Vec<u8>,i:u64)->u8 requires i < v.len() { v[i / 3] }", true),
+        ("(v:Vec<u8>)->u8 requires v.len() == 334 { v[SIZE] }", true),
+        ("(a:u32)->u32 { a / 10 * 10 }", true),
+        ("(a:u32)->u32 { a / 10 * 11 }", false),
+        ("(a:u32,b:u32)->u32 requires b > 0 { let a = a\n a %= b\n b - a }", true),
+    ] {
+        let m = model(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        assert_eq!(m.claims[0].cert.as_ref().is_ok_and(|c| c.answer.is_ok()), want, "{s}");
+    }
+    // Two quotients are two unknown values, so this stays open.
+    let same = model("(a:u64)->bool ensures { b => b } { a / 3 == a / 3 }").unwrap();
+    assert!(!same.claims[1].cert.as_ref().is_ok_and(|c| c.answer.is_ok()));
+    // Box may not assume a condition of which it knows less than its value.
+    for bad in ["(a:u64)->u64 requires a / 3 == 1 { a }", "(a:u64)->u64 ensures { r => r / 3 == 1 } { a }"] {
+        assert!(!model(bad).is_ok_and(|m| m.claims.iter().any(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok()))), "{bad}");
     }
 }

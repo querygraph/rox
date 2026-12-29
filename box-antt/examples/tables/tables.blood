@@ -119,3 +119,32 @@ pub fn Cache.put(mut c: Cache, key: u32) -> u32
     c.used += 1
     old
 }
+
+// How far a budget is spent. It can go below zero.
+@derive(Copy, Eq)
+pub struct Meter { left: i64 = 100, last: u32 = 0 }
+
+pub fn Meter.spend(mut m: Meter, n: u64) -> bool
+    ensures { r => r == (m.left >= 0) }
+{
+    m.left = m.left.wrapping_sub(std.num.min(n, 1000).to_i64())
+    m.left >= 0
+}
+
+pub fn lower(a: i32, by: i32) -> i32
+    requires a >= 0 && by < 0
+    ensures { r => r < a && r >= by }
+{ a + by }
+
+// The slot of a hash, for a table of any size.
+pub fn slot(cells: Vec<u32>, h: u64) -> u32 {
+    if cells.is_empty() { return 0 }
+    cells[h % cells.len()]
+}
+
+// Which of the eight cells from `at` are the same as the first eight.
+pub fn same(cells: [u32; 16], at: u64) -> u32
+    requires at <= 8
+{ (std.simd.u32x8.load_slice(cells[0..16], at) == std.simd.u32x8.load_slice(cells[0..8], 0)).bitmask() }
+
+pub fn has(cells: Vec<u32>, k: u32) -> bool { cells.any { c => c >= 10 && c - 10 == k } }

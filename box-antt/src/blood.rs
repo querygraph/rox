@@ -2,7 +2,7 @@
 //! comes first. A name that isn't local stands for a constant, a type or a
 //! free function of the package, read from its own definition and put in its
 //! place. Never guess the meaning of a type, method, attribute or effect.
-use crate::expr::{At, BOOL, Enum, Expr, Field, IS, Kind, PREFIX, Struct, TAG, Ty, prec, run};
+use crate::expr::{At, BOOL, Enum, Expr, Field, IS, Kind, PREFIX, Struct, TAG, Ty, prec, run, signed};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -78,7 +78,14 @@ fn width(token: &str) -> Option<u8> {
     })
 }
 
+fn signed_width(token: &str) -> Option<u8> {
+    token.starts_with('i').then(|| width(&token.replacen('i', "u", 1))).flatten()
+}
+
 fn numeral(token: &str) -> Result<Expr> {
+    if let Some((s, suffix)) = token.split_once('i') {
+        return numeral(s)?.resolve(&signed(signed_width(&format!("i{suffix}")).context("unsupported numeral")?));
+    }
     let (s, w) = if let Some((s, suffix)) = token.split_once('u') { (s, width(&format!("u{suffix}")).context("unsupported numeral")?) } else { (token, 0) };
     let (digits, radix) = if let Some(t) = s.strip_prefix("0x") {
         (t, 16)
@@ -453,6 +460,20 @@ const BOXED: &str = "std.Box";
 /// An atomic word, before its type.
 const ATOMIC: &str = "std.sync.Atomic<";
 
+/// A SIMD vector as `simd<u32, 8>`. Box knows its type, and nothing of what it holds.
+const SIMD: &str = "simd<";
+
+fn simd(of: &str, lanes: u64) -> Ty {
+    Ty::Opaque(format!("{SIMD}{of}, {lanes}>"))
+}
+
+/// The type of a lane and the number of lanes, as in `u32x8`.
+fn lanes(name: &str) -> Option<(&str, u64)> {
+    let (of, n) = name.split_once('x')?;
+    let n = n.parse::<u64>().ok().filter(|n| matches!(n, 2 | 4 | 8 | 16 | 32 | 64))?;
+    (of != "bool" && width(of).or(signed_width(of)).is_some()).then_some((of, n))
+}
+
 fn option(ty: Ty) -> Ty {
     let value = Field { name: "value".into(), ty: ty.clone(), default: None };
     let variants = vec![("None".into(), vec![]), ("Some".into(), vec![value])];
@@ -470,6 +491,7 @@ fn ordering() -> Ty {
 fn plain(ty: &Ty, own: &dyn Fn(bool, bool) -> bool) -> bool {
     match ty {
         Ty::Word(w) => *w > 0,
+        Ty::Struct(_) if ty.signed().is_some() => true,
         Ty::Seq(ty) | Ty::Array(ty, _) => plain(ty, own),
         Ty::Opaque(name) => name == "str" || name == BIG,
         Ty::Tuple(ts) => ts.iter().all(|t| plain(t, own)),
@@ -696,6 +718,10 @@ impl<'a, 's> Reader<'a, 's> {
                     self.pos += 1;
                     return Ok(Ty::Word(w));
                 }
+                if let Some(w) = signed_width(t) {
+                    self.pos += 1;
+                    return Ok(signed(w));
+                }
                 ensure!(is_name(t) && t != "fn", "unsupported Blood type {t:?}");
                 if t == "str" {
                     self.pos += 1;
@@ -722,6 +748,15 @@ impl<'a, 's> Reader<'a, 's> {
                     return Ok(Ty::Seq(Rc::new(ty)));
                 }
                 let path = self.path()?;
+                if path == "simd" && self.peek() == "<" {
+                    self.need("<")?;
+                    let of = self.take()?;
+                    self.need(",")?;
+                    let n = self.take()?.parse()?;
+                    self.closing()?;
+                    ensure!(of == "bool" || lanes(&format!("{of}x{n}")).is_some(), "unsupported vector of {of}");
+                    return Ok(simd(of, n));
+                }
                 if self.peek() == "<" {
                     let inner = self.pos + 1;
                     self.group()?;
@@ -738,6 +773,11 @@ impl<'a, 's> Reader<'a, 's> {
                         return Ok(Ty::Opaque(BOXED.into()));
                     }
                     return opaque(self);
+                }
+                if let Some((of, n)) = path.strip_prefix("std.simd.").and_then(lanes)
+                    && self.reference(&path)?.1.is_err()
+                {
+                    return Ok(simd(of, n));
                 }
                 if path == "Ordering" && self.reference(&path)?.1.is_err() {
                     return Ok(ordering());
@@ -785,7 +825,7 @@ impl<'a, 's> Reader<'a, 's> {
             return Ok(Some(ty.clone()));
         }
         ensure!(!self.shared.open.iter().any(|n| n == name), "{name} contains itself");
-        ensure!(self.shared.open.len() < 16, "definitions are nested too deeply");
+        ensure!(self.shared.open.len() < 24, "definitions are nested too deeply");
         self.shared.open.push(name.to_owned());
         let read = Reader::open(self.shared, name, text).and_then(|mut r| r.declaration(name));
         self.shared.open.pop();
@@ -888,6 +928,9 @@ impl<'a, 's> Reader<'a, 's> {
                     } else if matches!(ty, Ty::Seq(_)) && self.peek() == "[" && self.ahead(1) == "]" {
                         default = Some(ty.zero());
                     }
+                    if default.is_none() {
+                        default = self.plain_default(&ty)?;
+                    }
                     // Without a default here, a literal that leaves the field out is refused.
                     while !matches!(self.peek(), "," | "}") {
                         if matches!(self.peek(), "(" | "[" | "{") {
@@ -902,6 +945,24 @@ impl<'a, 's> Reader<'a, 's> {
             self.eat(",");
         }
         Ok(fields)
+    }
+
+    /// A default without effects, or nothing. The place in the text stays.
+    fn plain_default(&mut self, ty: &Ty) -> Result<Option<Expr>> {
+        let (pos, half, steps, names) = (self.pos, self.half, self.steps.len(), self.names.len());
+        let (open, depth) = (self.shared.open.len(), self.shared.depth);
+        let value = self.sometimes(Reader::whole).and_then(|v| v.resolve(ty));
+        let whole = matches!(self.peek(), "," | "}");
+        (self.pos, self.half) = (pos, half);
+        self.steps.truncate(steps);
+        self.names.truncate(names);
+        self.shared.open.truncate(open);
+        self.shared.depth = depth;
+        match value {
+            Ok(value) if whole => Ok(Some(value)),
+            Err(e) if e.is::<Needs>() => Err(e),
+            _ => Ok(None),
+        }
     }
 
     /// Read something that may not run. An effect in it would count even if it doesn't.
@@ -1119,8 +1180,25 @@ impl<'a, 's> Reader<'a, 's> {
         let (index, mut path) = self.behind(index);
         let mut value = self.present(&(index, path.clone()))?;
         loop {
-            if !self.first[self.pos] && self.eat("[") {
-                let bracket = self.pos - 1;
+            if !self.first[self.pos] && self.peek() == "[" {
+                let bracket = self.pos;
+                let mut depth = 0;
+                let mut sliced = false;
+                for i in bracket..self.ts.len() {
+                    match self.ts[i] {
+                        "(" | "[" | "{" => depth += 1,
+                        ")" | "]" | "}" => depth -= 1,
+                        "." if depth == 1 => sliced |= self.ts.get(i + 1) == Some(&"."),
+                        _ => {}
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                if sliced {
+                    break;
+                }
+                self.pos += 1;
                 let index = self.whole()?.resolve(&Ty::Word(64))?;
                 self.need("]")?;
                 self.within((begin, bracket), (bracket + 1, self.pos - 1));
@@ -1323,10 +1401,16 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// What keeps this operator from a trap, for words of this type.
     fn fits_word(&mut self, op: &str, ty: &Ty, a: (usize, usize), b: (usize, usize)) {
-        if self.wrap {
+        if self.wrap && !matches!(op, "/" | "%") {
             return;
         }
         let (Ty::Word(w @ 2..), Some(a), Some(b)) = (ty, self.say(a.0, a.1), self.say(b.0, b.1)) else { return };
+        if matches!(op, "/" | "%") {
+            if b.parse::<u64>().is_err() {
+                self.want(format!("{} != 0", wrap(b)));
+            }
+            return;
+        }
         let most = u64::MAX >> (64 - w);
         let number = |s: &str| s.parse::<u64>().ok();
         let want = match (op, number(&a), number(&b)) {
@@ -1344,6 +1428,12 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// An operator in the body of a function with `@overflow(wrap)`.
     fn wrapped(&mut self, a: Expr, op: &str, mut b: Expr) -> Result<Expr> {
+        if a.ty.signed().or(b.ty.signed()).is_some() {
+            return self.integers(a, op, b, true);
+        }
+        if matches!(&a.ty, Ty::Opaque(name) if name.starts_with(SIMD)) {
+            return self.compared(a, op, b);
+        }
         let op = match op {
             "+" => "wrapping_add",
             "-" => "wrapping_sub",
@@ -1365,6 +1455,29 @@ impl<'a, 's> Reader<'a, 's> {
     /// An operator between two values. Whether two sequences or strings are equal stays open.
     fn compared(&mut self, a: Expr, op: &str, b: Expr) -> Result<Expr> {
         let ty = if a.ty.open() { b.ty.clone() } else { a.ty.clone() };
+        if ty.signed().is_some() {
+            return self.integers(a, op, b, false);
+        }
+        if let Ty::Opaque(name) = &ty
+            && let Some(of) = name.strip_prefix(SIMD)
+        {
+            let (of, n) = of.trim_end_matches('>').split_once(", ").context("a SIMD vector")?;
+            let result = match op {
+                "&" | "|" | "^" => ty.clone(),
+                "==" | "!=" | "<" | "<=" | ">" | ">=" if of != "bool" => simd("bool", n.parse()?),
+                _ => bail!("unsupported {op} of {ty}"),
+            };
+            for one in [a, b] {
+                let slot = self.slot();
+                let one = one.resolve(&ty)?;
+                self.steps.push(Step::Let(slot, one));
+            }
+            return self.any(&format!("{op} of {ty}"), &result);
+        }
+        let exact = matches!(b.kind, Kind::Lit(n) if n.is_power_of_two());
+        if matches!((op, &ty), ("/" | "%", Ty::Word(0 | 2..))) && !exact {
+            return self.quotient(a, op, b);
+        }
         if !matches!(op, "==" | "!=") || ty.open() || ty.comparable() || !plain(&ty, &|eq, _| eq) {
             return a.binary(op, b);
         }
@@ -1374,6 +1487,120 @@ impl<'a, 's> Reader<'a, 's> {
             self.steps.push(Step::Let(slot, one));
         }
         self.any(&format!("{op} of {ty}"), &BOOL)
+    }
+
+    /// `/` and `%` by any divisor. Box knows only how large the result can be, and that zero traps.
+    fn quotient(&mut self, a: Expr, op: &str, b: Expr) -> Result<Expr> {
+        let ty = if a.ty.open() { b.ty.clone() } else { a.ty.clone() };
+        if let (Kind::Lit(a), Kind::Lit(b @ 1..)) = (&a.kind, &b.kind) {
+            let value = Expr::number(if op == "/" { a / b } else { a % b });
+            return if ty.open() { Ok(value) } else { value.resolve(&ty) };
+        }
+        ensure!(ty != Ty::Word(0), "{op} needs a type");
+        let (a, b) = (a.resolve(&ty)?, b.resolve(&ty)?);
+        let divisor = if let Kind::Lit(n) = b.kind { Some(n) } else { None };
+        let slots = [self.slot(), self.slot()];
+        self.steps.extend([Step::Let(slots[0], a), Step::Let(slots[1], b)]);
+        let [a, b] = slots.map(|slot| Expr::var(slot, ty.clone()));
+        let lit = |n: u64| Expr { ty: ty.clone(), kind: Kind::Lit(n) };
+        if divisor.is_none_or(|n| n == 0) {
+            self.steps.push(Step::Assert(b.clone().binary("!=", lit(0))?));
+        }
+        let some = self.any(&format!("{op} of {ty}"), &ty)?;
+        if op == "%" {
+            return Expr::choose(some.clone().binary("<", b)?, some, lit(0));
+        }
+        let some = Expr::choose(some.clone().binary("<=", a.clone())?, some, a)?;
+        let Some(n) = divisor.filter(|n| *n > 0) else { return Ok(some) };
+        let most = lit((u64::MAX >> (64 - lit(0).word()?)) / n);
+        let slot = self.slot();
+        self.steps.push(Step::Let(slot, some));
+        let some = Expr::var(slot, ty);
+        Expr::choose(some.clone().binary("<=", most.clone())?, some, most)
+    }
+
+    /// An operator between two signed integers, over their bits. The first operand runs first.
+    fn integers(&mut self, a: Expr, op: &str, b: Expr, wrap: bool) -> Result<Expr> {
+        let ty = if a.ty.open() { b.ty.clone() } else { a.ty.clone() };
+        let w = ty.signed().context("expected a signed integer")?;
+        ensure!(!matches!(op, "<<" | ">>" | "/" | "%"), "unsupported {op} of {ty}");
+        let (a, b) = (a.resolve(&ty)?, b.resolve(&ty)?);
+        if matches!(op, "==" | "!=") {
+            return a.binary(op, b);
+        }
+        let sign = || Expr { ty: Ty::Word(w), kind: Kind::Lit(1 << (w - 1)) };
+        let zero = || Expr { ty: Ty::Word(w), kind: Kind::Lit(0) };
+        let whole = |bits: Expr| Expr { ty: ty.clone(), kind: Kind::Tuple(vec![bits]) };
+        let slots = [self.slot(), self.slot()];
+        let [x, y] = slots.map(|slot| move || Expr::var(slot, Ty::Word(w)));
+        let value = match op {
+            // With the sign turned over the order is the one of the bits.
+            "<" | "<=" | ">" | ">=" => x().binary("^", sign())?.binary(op, y().binary("^", sign())?)?,
+            "&" | "|" | "^" | "wrapping_add" | "wrapping_sub" | "wrapping_mul" => whole(x().binary(op, y())?),
+            "+" | "-" | "*" if wrap => {
+                let op = ["wrapping_add", "wrapping_sub", "wrapping_mul"]["+-*".find(op).context("an operator")?];
+                whole(x().binary(op, y())?)
+            }
+            "+" | "-" => {
+                let slot = self.slot();
+                let r = || Expr::var(slot, Ty::Word(w));
+                // It leaves the range only if the sign of the result fits neither operand.
+                let (sum, off) = if op == "+" {
+                    (x().binary("wrapping_add", y())?, x().binary("^", r())?.binary("&", y().binary("^", r())?)?)
+                } else {
+                    (x().binary("wrapping_sub", y())?, x().binary("^", y())?.binary("&", x().binary("^", r())?)?)
+                };
+                let fits = off.binary("&", sign())?.binary("==", zero())?;
+                Expr::bind(slot, sum, Expr::assert(fits, whole(r())))
+            }
+            "*" if w < 64 => {
+                let slot = self.slot();
+                let product = self.extended(x(), 2 * w)?.binary("wrapping_mul", self.extended(y(), 2 * w)?)?;
+                let r = || Expr::var(slot, Ty::Word(2 * w));
+                let fits = self.extended(r().cast(w), 2 * w)?.binary("==", r())?;
+                Expr::bind(slot, product, Expr::assert(fits, whole(r().cast(w))))
+            }
+            _ => bail!("unsupported {op} of {ty}"),
+        };
+        Ok(Expr::bind(slots[0], a.part(0)?, Expr::bind(slots[1], b.part(0)?, value)))
+    }
+
+    /// The bits of a signed integer in another width.
+    fn extended(&mut self, bits: Expr, to: u8) -> Result<Expr> {
+        let w = bits.word()?;
+        if to <= w {
+            return Ok(if to == w { bits } else { bits.cast(to) });
+        }
+        let slot = self.slot();
+        let x = || Expr::var(slot, Ty::Word(w));
+        let lit = |ty: u8, n: u64| Expr { ty: Ty::Word(ty), kind: Kind::Lit(n) };
+        let high = (u64::MAX >> (64 - to)) & !(u64::MAX >> (64 - w));
+        let negative = x().binary("&", lit(w, 1 << (w - 1)))?.binary("!=", lit(w, 0))?;
+        let value = Expr::choose(negative, x().cast(to).binary("|", lit(to, high))?, x().cast(to))?;
+        Ok(Expr::bind(slot, bits, value))
+    }
+
+    /// A method of a signed integer.
+    fn integer(&mut self, method: &str, a: Expr, w: u8) -> Result<Expr> {
+        let value = if let Some(dest) = method.strip_prefix("to_") {
+            let bits = a.part(0)?;
+            if let Some(to) = signed_width(dest) {
+                Expr { ty: signed(to), kind: Kind::Tuple(vec![self.extended(bits, to)?]) }
+            } else {
+                let to = width(dest).filter(|to| *to > 1).with_context(|| format!("unsupported method {method} of i{w}"))?;
+                self.extended(bits, to)?
+            }
+        } else {
+            ensure!(matches!(method, "wrapping_add" | "wrapping_sub" | "wrapping_mul"), "unsupported method {method} of i{w}");
+            let mark = self.steps.len();
+            let b = self.whole()?;
+            let mut a = a;
+            self.keep(mark, [&mut a])?;
+            self.integers(a, method, b, true)?
+        };
+        self.eat(",");
+        self.need(")")?;
+        Ok(value)
     }
 
     /// How many bits are on: add neighbours, then pairs, and so on.
@@ -1443,6 +1670,12 @@ impl<'a, 's> Reader<'a, 's> {
         if let (Ty::Seq(ty), "sort_by" | "retain", "{") = (&a.ty, method, self.peek()) {
             return self.arranged(method, ty.clone(), a, spot.take());
         }
+        if let (Some(ty), "any" | "all", "{") = (a.ty.element().cloned(), method, self.peek()) {
+            let slot = self.slot();
+            self.steps.push(Step::Let(slot, a));
+            self.closure(method, &ty, 1)?;
+            return self.any(&format!("{method} of a sequence"), &BOOL);
+        }
         if self.peek() != "(" || self.first[self.pos] {
             let part = a.field(method)?;
             if let (Some((_, path)), Kind::Field(_, i)) = (spot, &part.kind) {
@@ -1451,7 +1684,12 @@ impl<'a, 's> Reader<'a, 's> {
             return Ok(part);
         }
         let spot = spot.take();
-        if let Ty::Struct(_) | Ty::Enum(_) = &a.ty {
+        if matches!(&a.ty, Ty::Struct(_) | Ty::Enum(_)) && a.ty.signed().is_none() {
+            // Blood reserves this name, so it is never a function of the package.
+            if method == "clone" && self.eat("(") {
+                self.need(")")?;
+                return Ok(a);
+            }
             let name = format!("{}.{method}", a.ty);
             let (name, text) = self.absolute(&name)?;
             let text = text.map_err(|why| anyhow::anyhow!("unsupported method {name}: {why}"))?;
@@ -1461,6 +1699,20 @@ impl<'a, 's> Reader<'a, 's> {
         if let Some(ty) = a.ty.element() {
             if matches!((&a.ty, method), (Ty::Seq(_), "push" | "truncate" | "clear")) {
                 return self.resized(method, ty.clone(), a, spot);
+            }
+            // `sort` compares by code of the library only for these.
+            if matches!(&a.ty, Ty::Seq(_)) && (method == "reverse" || method == "sort" && matches!(**ty, Ty::Word(2..))) {
+                self.need(")")?;
+                let spot = spot.with_context(|| format!("unsupported receiver of {method}"))?;
+                let len = self.slot();
+                self.steps.push(Step::Let(len, a.clone().len()));
+                let now = self.any(&format!("{method} of a Vec"), &a.ty)?.sized(Expr::var(len, Ty::Word(64)));
+                self.change(&spot, now)?;
+                return Ok(unit());
+            }
+            if matches!(&a.ty, Ty::Seq(_)) && method == "reserve" {
+                self.arguments(&[Ty::Word(64)])?;
+                return self.any("reserve of a Vec", &unit().ty);
             }
             if method == "get_view" || method == "get_cloned" && plain(ty, &|_, _| false) {
                 let some = option((**ty).clone());
@@ -1487,6 +1739,9 @@ impl<'a, 's> Reader<'a, 's> {
                 _ => bail!("unsupported method {method} of {}", a.ty),
             };
         }
+        if let Some(w) = a.ty.signed() {
+            return self.integer(method, a, w);
+        }
         if matches!(a.ty, Ty::Map(_)) || a.ty == text().ty || a.ty == Ty::Opaque(BIG.into()) {
             return self.library(method, a, spot.is_some());
         }
@@ -1496,9 +1751,19 @@ impl<'a, 's> Reader<'a, 's> {
             let of = Ty::Word(width(of.trim_end_matches('>')).context("an atomic word")?);
             return self.atomic(method, a, &of);
         }
+        if let Ty::Opaque(name) = &a.ty
+            && let Some(of) = name.strip_prefix(SIMD)
+        {
+            let (of, n) = of.trim_end_matches('>').split_once(", ").context("a SIMD vector")?;
+            let (of, n) = (of.to_owned(), n.parse::<u64>()?);
+            return self.vector(method, a, &of, n);
+        }
         ensure!(matches!(a.ty, Ty::Word(_)), "unsupported method {method} of {}", a.ty);
         let w = a.word()?;
-        let value = if let Some(dest) = method.strip_prefix("to_") {
+        let value = if let Some(to) = method.strip_prefix("to_").and_then(signed_width) {
+            ensure!(w > 1, "cast must be from a word of known width");
+            Expr { ty: signed(to), kind: Kind::Tuple(vec![a.cast(to)]) }
+        } else if let Some(dest) = method.strip_prefix("to_") {
             let to = width(dest).with_context(|| format!("unsupported method {method}"))?;
             ensure!(w > 1 && to > 1, "cast must be between unsigned words of known width");
             a.cast(to)
@@ -1680,6 +1945,27 @@ impl<'a, 's> Reader<'a, 's> {
             "for" | "while" | "loop" | "fail" | "try" | "break" | "continue" | "defer" | "provide" | "unsafe" | "dbg" | "return" => {
                 bail!("unsupported {t}")
             }
+            "-" => {
+                let minus = |e: Expr| Expr { ty: e.ty.clone(), kind: Kind::Unary("-".into(), Box::new(e)) };
+                // `-128i8` is one number: there is no 128 of that type.
+                if self.peek().starts_with(|c: char| c.is_ascii_digit()) && self.ahead(1) != "." {
+                    let t = self.take()?;
+                    let (digits, suffix) = t.split_once('i').map_or((t, None), |(s, w)| (s, Some(format!("i{w}"))));
+                    let value = minus(numeral(digits)?);
+                    ensure!(value.ty.open(), "unsupported negative number");
+                    return match suffix {
+                        Some(suffix) => value.resolve(&signed(signed_width(&suffix).context("unsupported numeral")?)),
+                        None => Ok(value),
+                    };
+                }
+                let a = self.expr(PREFIX)?;
+                if a.ty == Ty::Word(0) {
+                    return Ok(minus(a));
+                }
+                let zero = Expr::number(0).resolve(&a.ty)?;
+                ensure!(a.ty.signed().is_some(), "unsupported unary operand");
+                self.integers(zero, "-", a, self.wrap)?
+            }
             _ if t.as_bytes()[0].is_ascii_digit() => numeral(t)?,
             _ if t.starts_with('\'') => character(t)?,
             // Nothing reads a string, so it has no parts.
@@ -1794,6 +2080,15 @@ impl<'a, 's> Reader<'a, 's> {
                 return Ok(Outside::Value(Expr { ty: Ty::Variant, kind: Kind::Open(variant, given) }));
             }
             if t == "std"
+                && self.ahead(2) == "."
+                && let (Some(w), end @ ("MAX" | "MIN")) = (signed_width(self.ahead(1)), self.ahead(3))
+            {
+                self.pos += 4;
+                let bits = 1 << (w - 1);
+                let value = Expr { ty: Ty::Word(w), kind: Kind::Lit(if end == "MIN" { bits } else { bits - 1 }) };
+                return Ok(Outside::Value(Expr { ty: signed(w), kind: Kind::Tuple(vec![value]) }));
+            }
+            if t == "std"
                 && let ("u8" | "u16" | "u32" | "u64", ".", end @ ("MAX" | "MIN")) = (self.ahead(1), self.ahead(2), self.ahead(3))
             {
                 let w = width(self.ahead(1)).context("a width")?;
@@ -1822,6 +2117,21 @@ impl<'a, 's> Reader<'a, 's> {
             if found.is_err() && (path.starts_with("std.bytes.load_") || path.starts_with("std.bigint.BigInt.")) {
                 return Ok(Outside::Value(self.shelf(&path)?));
             }
+            if found.is_err() && path.starts_with("std.simd.") {
+                return Ok(Outside::Value(self.lane_call(&path)?));
+            }
+            if path == "std.sync.Atomic.new" && found.is_err() {
+                self.need("(")?;
+                self.eat("move");
+                let one = self.whole()?;
+                ensure!(matches!(one.ty, Ty::Word(1..)), "an atomic word needs a type");
+                self.eat(",");
+                self.need(")")?;
+                let ty = Ty::Opaque(format!("{ATOMIC}{}>", one.ty));
+                let slot = self.slot();
+                self.steps.push(Step::Let(slot, one));
+                return Ok(Outside::Value(Expr { ty, kind: Kind::Tuple(vec![]) }));
+            }
             if found.is_err() && matches!(path.as_str(), "std.num.max" | "std.num.min") {
                 return Ok(Outside::Value(self.extreme(path == "std.num.max")?));
             }
@@ -1834,7 +2144,7 @@ impl<'a, 's> Reader<'a, 's> {
             return Ok(Outside::Type(name, ty));
         }
         ensure!(!self.shared.open.contains(&name), "{name} needs itself");
-        ensure!(self.shared.open.len() < 16, "definitions are nested too deeply");
+        ensure!(self.shared.open.len() < 24, "definitions are nested too deeply");
         self.shared.open.push(name.clone());
         let mut r = Reader::open(self.shared, &name, text)?;
         let head = r.pos;
@@ -1846,16 +2156,18 @@ impl<'a, 's> Reader<'a, 's> {
         ensure!(r.full(&short) == name, "unexpected binding for {name}");
         r.need(":")?;
         let ty = r.ty()?;
-        ensure!(matches!(ty, Ty::Word(_)), "unsupported constant {name}: {ty}");
+        ensure!(matches!(ty, Ty::Word(_)) || ty.signed().is_some(), "unsupported constant {name}: {ty}");
         r.need("=")?;
         let value = r.expr(1)?.resolve(&ty)?;
         ensure!(r.pos == r.ts.len(), "trailing tokens after {name}");
         // The bits decide, so a product or a quotient by a constant has a short proof.
-        let n = run(&value, &mut vec![]).with_context(|| format!("{name} has no value"))?;
+        let bits = if let Kind::Tuple(mut parts) = value.kind { parts.remove(0) } else { value };
+        let n = run(&bits, &mut vec![]).with_context(|| format!("{name} has no value"))?;
         let text = format!("{name}: {}", spelling(&r.ts[head..]));
         self.shared.used.insert(name, text);
         self.shared.open.pop();
-        Ok(Outside::Value(Expr { ty, kind: Kind::Lit(n) }))
+        let bits = Expr { ty: bits.ty, kind: Kind::Lit(n) };
+        Ok(Outside::Value(if ty.signed().is_some() { Expr { ty, kind: Kind::Tuple(vec![bits]) } } else { bits }))
     }
 
     /// Any value of this type, for the result of something in the library.
@@ -1949,7 +2261,7 @@ impl<'a, 's> Reader<'a, 's> {
         let (types, result) = match (&a.ty, method) {
             (Ty::Map(of), _) => {
                 let (key, value) = (&of.0, &of.1);
-                ensure!(plain(key, &|eq, hash| eq && hash) && plain(value, &|_, _| false), "unsupported method {name}");
+                ensure!(plain(key, &|eq, hash| eq && hash), "unsupported method {name}");
                 match method {
                     "lookup" => (vec![key.clone()], option(value.clone())),
                     "contains" => (vec![key.clone()], BOOL),
@@ -1969,6 +2281,8 @@ impl<'a, 's> Reader<'a, 's> {
             (Ty::Opaque(of), "len") if of == "str" => (vec![], number),
             (Ty::Opaque(of), "bit_len") if of == BIG => (vec![], number),
             (Ty::Opaque(of), "is_zero") if of == BIG => (vec![], BOOL),
+            (Ty::Opaque(of), "to_u64_wrapping") if of == BIG => (vec![], number),
+            (Ty::Opaque(of), "is_empty") if of == "str" => (vec![], BOOL),
             _ => bail!("unsupported method {name}"),
         };
         if !a.place() {
@@ -2001,6 +2315,94 @@ impl<'a, 's> Reader<'a, 's> {
         if method == "store" { Ok(unit()) } else { self.any(&format!("{method} of an atomic word"), of) }
     }
 
+    /// A method of a SIMD vector.
+    fn vector(&mut self, method: &str, a: Expr, of: &str, n: u64) -> Result<Expr> {
+        let slot = self.slot();
+        self.steps.push(Step::Let(slot, a));
+        if method == "bitmask" && of == "bool" {
+            self.need(")")?;
+            return self.any("bitmask of a SIMD vector", &Ty::Word(32));
+        }
+        ensure!(method == "store_slice" && of != "bool", "unsupported method {method} of simd<{of}, {n}>");
+        self.need("mut")?;
+        let begin = self.pos;
+        let (whole, spot) = self.target()?;
+        let ty = whole.ty.clone();
+        ensure!(ty.element().is_some_and(|t| t.to_string() == of), "unexpected target of store_slice");
+        // The whole place, or a part of it.
+        let part = if self.peek() == "[" && !self.first[self.pos] {
+            let bracket = self.pos;
+            self.pos += 1;
+            let from = if self.peek() == "." { Expr::number(0) } else { self.whole()? };
+            self.slice(whole.clone(), from, (begin, bracket))?
+        } else {
+            whole.clone()
+        };
+        let said = self.say(begin, self.pos);
+        let len = self.slot();
+        self.steps.push(Step::Let(len, part.len()));
+        self.need(",")?;
+        let from = self.pos;
+        let at = self.whole()?.resolve(&Ty::Word(64))?;
+        let index = self.say(from, self.pos);
+        self.eat(",");
+        self.need(")")?;
+        self.lanes_fit((said, index), Expr::var(len, Ty::Word(64)), at, n)?;
+        // Of the elements nothing is known now. How many there are stays.
+        let count = self.slot();
+        self.steps.push(Step::Let(count, whole.len()));
+        let now = self.any("store_slice of a SIMD vector", &ty)?;
+        let now = if matches!(ty, Ty::Seq(_)) { now.sized(Expr::var(count, Ty::Word(64))) } else { now };
+        self.change(&spot, now)?;
+        Ok(unit())
+    }
+
+    /// `n` elements from `at` have to be inside.
+    fn lanes_fit(&mut self, said: (Option<String>, Option<String>), len: Expr, at: Expr, n: u64) -> Result<()> {
+        if let (Some(v), Some(at)) = said {
+            self.want(format!("{v}.len() >= {n}"));
+            self.want(format!("{at} <= {v}.len() - {n}"));
+        }
+        let slot = self.slot();
+        self.steps.push(Step::Let(slot, at));
+        let at = Expr::var(slot, Ty::Word(64));
+        let room = len.clone().binary("wrapping_sub", at.clone())?.binary(">=", Expr::number(n))?;
+        self.steps.push(Step::Assert(at.binary("<=", len)?.binary("&&", room)?));
+        Ok(())
+    }
+
+    /// A function of `std.simd`, such as `std.simd.u32x8.load_slice`.
+    fn lane_call(&mut self, path: &str) -> Result<Expr> {
+        let missing = || format!("unsupported call of {path}");
+        let (name, method) = path.trim_start_matches("std.simd.").split_once('.').with_context(missing)?;
+        let (of, n) = lanes(name).with_context(missing)?;
+        let one = width(of).map(Ty::Word).or(signed_width(of).map(signed)).with_context(missing)?;
+        let (ty, array) = (simd(of, n), Ty::Array(Rc::new(one.clone()), n));
+        self.need("(")?;
+        let (types, result) = match method {
+            "load_slice" => {
+                let given = self.arguments(&[Ty::Seq(Rc::new(one)), Ty::Word(64)])?;
+                let said = self.said.clone();
+                if let [v, at] = &said[..] {
+                    self.lanes_fit((v.clone(), at.clone()), given[0].clone().len(), given[1].clone(), n)?;
+                } else {
+                    bail!(missing());
+                }
+                return self.any(path, &ty);
+            }
+            "splat" => (vec![one], ty),
+            "from_array" => (vec![array], ty),
+            "to_array" => (vec![ty], array),
+            "max" | "min" | "wrapping_add" | "wrapping_sub" => (vec![ty.clone(), ty.clone()], ty),
+            "swizzle" if name == "u8x32" || name == "u8x16" => (vec![ty.clone(), ty.clone()], ty),
+            "madd" if name == "i16x16" || name == "i16x8" => (vec![ty.clone(), ty], simd("i32", n / 2)),
+            "widen_u8" if name == "i16x16" => (vec![simd("u8", n)], ty),
+            _ => bail!(missing()),
+        };
+        self.arguments(&types)?;
+        self.any(path, &result)
+    }
+
     /// A function of the library whose result Box leaves open.
     fn shelf(&mut self, path: &str) -> Result<Expr> {
         self.need("(")?;
@@ -2031,17 +2433,16 @@ impl<'a, 's> Reader<'a, 's> {
         self.any(path, &Ty::Word(width))
     }
 
-    /// `v.sort_by { a, b => .. }` and `v.retain { a => .. }`. The closure can run for any elements.
-    fn arranged(&mut self, method: &str, ty: Rc<Ty>, a: Expr, spot: Option<Spot>) -> Result<Expr> {
-        let spot = spot.with_context(|| format!("unsupported receiver of {method}"))?;
+    /// The block of a method, such as `{ x => x > 0 }`. It can run for any elements, or for none.
+    fn closure(&mut self, method: &str, ty: &Ty, arity: usize) -> Result<()> {
         let end = self.close(self.pos)?;
         self.need("{")?;
         let count = self.names.len();
-        for i in 0..if method == "sort_by" { 2 } else { 1 } {
+        for i in 0..arity {
             ensure!(i == 0 || self.eat(","), "unsupported closure");
             let name = self.ident()?;
-            let one = self.any(&format!("{method} of a Vec"), &ty)?;
-            let slot = self.bind(name, (*ty).clone())?;
+            let one = self.any(&format!("{method} of a sequence"), ty)?;
+            let slot = self.bind(name, ty.clone())?;
             self.steps.push(Step::Let(slot, one));
         }
         self.need("=>")?;
@@ -2055,6 +2456,13 @@ impl<'a, 's> Reader<'a, 's> {
         self.names.truncate(count);
         let slot = self.slot();
         self.steps.push(Step::Let(slot, value));
+        Ok(())
+    }
+
+    /// `v.sort_by { a, b => .. }` and `v.retain { a => .. }`. The closure can run for any elements.
+    fn arranged(&mut self, method: &str, ty: Rc<Ty>, a: Expr, spot: Option<Spot>) -> Result<Expr> {
+        let spot = spot.with_context(|| format!("unsupported receiver of {method}"))?;
+        self.closure(method, &ty, if method == "sort_by" { 2 } else { 1 })?;
         let all = self.any(&format!("{method} of a Vec"), &a.ty)?;
         let n = self.slot();
         let len = Expr::var(n, Ty::Word(64));
@@ -2087,11 +2495,17 @@ impl<'a, 's> Reader<'a, 's> {
             }
         }
         let (Some(b), Some(a), true) = (given.pop(), given.pop(), given.is_empty()) else { bail!("expected two arguments") };
-        let ty = Ty::Word(a.word()?.max(b.word()?));
+        let ty = if a.ty.signed().is_some() {
+            a.ty.clone()
+        } else if b.ty.signed().is_some() {
+            b.ty.clone()
+        } else {
+            Ty::Word(a.word()?.max(b.word()?))
+        };
         ensure!(ty != BOOL, "unsupported comparison of bool");
         let (a, b) = (a.resolve(&ty)?, b.resolve(&ty)?);
         let [x, y] = slots.map(|slot| Expr::var(slot, ty.clone()));
-        let c = y.clone().binary(if larger { ">" } else { "<" }, x.clone())?;
+        let c = self.compared(y.clone(), if larger { ">" } else { "<" }, x.clone())?;
         Ok(Expr::bind(slots[0], a, Expr::bind(slots[1], b, Expr::choose(c, y, x)?)))
     }
 
@@ -2124,7 +2538,7 @@ impl<'a, 's> Reader<'a, 's> {
         if inner.is_some_and(|i| i > 0) && !self.shared.again.contains(name) {
             bail!(Again(name.to_owned()));
         }
-        ensure!(self.shared.open.len() < 16, "calls are nested too deeply");
+        ensure!(self.shared.open.len() < 24, "calls are nested too deeply");
         self.shared.promise = inner.is_some();
         let mut said = vec![];
         let first = self.receiver.take();
@@ -2216,8 +2630,8 @@ impl<'a, 's> Reader<'a, 's> {
         if self.check.is_none() {
             bail!(Around(self.shared.open.last().cloned().unwrap_or_default()));
         }
-        // On a path that doesn't reach the call, its clause may be false.
-        ensure!(self.ret.is_some(), "unsupported call of a function with a loop inside an expression");
+        // On a path that doesn't reach the call, its clause may be false. Without a clause Box takes nothing for granted.
+        ensure!(self.ret.is_some() || read.post.is_none(), "unsupported call of a function with a loop inside an expression");
         let mut body = (!inner).then_some(read.body);
         if self.shared.again.contains(name) {
             // Its inner calls rest on its contract, so that has to hold for any arguments.
@@ -2529,7 +2943,7 @@ impl<'a, 's> Reader<'a, 's> {
                 if op != "=" {
                     ensure!(self.steps.len() == before, "unsupported effect in {op}");
                     let op = &op[..op.len() - 1];
-                    value = if self.wrap { self.wrapped(old, op, value)? } else { old.binary(op, value)? };
+                    value = if self.wrap { self.wrapped(old, op, value)? } else { self.compared(old, op, value)? };
                     self.fits_word(op, &value.ty, (begin, at), (at + 1, self.pos));
                 }
                 self.change(&spot, value)?;
@@ -3739,9 +4153,6 @@ mod tests {
             "{ x } trailing",
             "{ x + 1 } { x }",
             "{ x.abs() }",
-            "{ x / 3 }",
-            "{ x / 0 }",
-            "{ 8 / x }",
             "{ f(x) }",
             "{ g(x) }",
             "{ x + LIMIT }",

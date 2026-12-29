@@ -297,15 +297,22 @@ only if safety is proved too.
   functions with Boolean and unsigned 8-, 16-, 32- and 64-bit words,
   character literals, explicit casts, comparisons, bitwise operations,
   shifts, short-circuit conditions and checked and wrapping addition,
-  subtraction and multiplication. Division and remainder need a constant
-  power of two. Bodies can have local bindings, assignments, branches and
+  subtraction and multiplication. Of a quotient or remainder by anything but
+  a constant power of two, Box knows only the range, and that zero traps. Bodies can have local bindings, assignments, branches and
   early returns. An unsigned shift count can be a literal or an expression
   no wider than the shifted word. Box checks the full count against the
   word width before accepting the shift. Numeric expressions need a known
-  width. Unsupported syntax, effects, loops, references, signed
-  words and calls into another package receive no proof. Computation
+  width. Unsupported syntax, effects, references
+  and calls into another package receive no proof. Computation
   resources are bounded. A product of two variables usually exceeds them
   and stays `open`; a product by a constant has a short overflow proof.
+- `i8` to `i64` are words in two's complement, with Blood's overflow traps for
+  `+`, `-`, `*` and negation, and with their sign in a counterexample. Their
+  division and shifts, and `*` of `i64`, have no model yet.
+- Of a SIMD vector Box knows only the type. `load_slice` and `store_slice`
+  have to stay inside the slice; every other result is any value. The same
+  holds for `any`, `all`, `sort` and `reverse`: the block of `any` or `all`
+  has to be safe for every element, and the length stays.
 - A constant or a free function of the same package is read from its own
   definition and put in its place. Box takes the name in the function's
   namespace, and Blood's list of callers has to confirm each reference.
