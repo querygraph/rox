@@ -1,168 +1,18 @@
 //! End-to-end acceptance with a real Rat and installed engines. No engine
 //! or Rat response is constructed here. Run the tests serially.
+use live::{MIXED, Project, files};
 use rox::rules::sha256;
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    env, fs,
-    path::{Path, PathBuf},
-    process::Command,
-    time::Instant,
-};
+use std::{env, fs};
 
-const MIXED: &str = "../box-antt/examples";
 const SHIFT: &str = "bridge/under.cpp";
 
+#[path = "unirox/live.rs"]
+mod live;
 #[path = "unirox/requests.rs"]
 mod requests;
-
-fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    fn read(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
-        for entry in fs::read_dir(dir).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            let kind = entry.file_type().unwrap();
-            if kind.is_dir() {
-                read(root, &path, out);
-            } else {
-                assert!(kind.is_file(), "unexpected link in {}", path.display());
-                out.insert(path.strip_prefix(root).unwrap().into(), fs::read(path).unwrap());
-            }
-        }
-    }
-    let mut all = BTreeMap::new();
-    read(root, root, &mut all);
-    all
-}
-
-struct Project {
-    dir: PathBuf,
-    root: PathBuf,
-    rox: PathBuf,
-    rat: PathBuf,
-    engines: Option<PathBuf>,
-}
-
-impl Drop for Project {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
-impl Project {
-    fn new(example: &str) -> Self {
-        let rat = PathBuf::from(env::var_os("ROX_RAT").expect("Set ROX_RAT to the absolute path of a Rat with claims."));
-        let rox = PathBuf::from(env::var_os("ROX_PROGRAM").unwrap_or_else(|| env!("CARGO_BIN_EXE_rox").into()));
-        for (name, binary, pin_var) in [("rat", &rat, "ROX_RAT_SHA256"), ("rox", &rox, "ROX_PROGRAM_SHA256")] {
-            assert!(binary.is_absolute() && binary.is_file(), "expected the absolute path to {name}");
-            let digest = sha256(&fs::read(binary).unwrap());
-            eprintln!("{name} sha256 {digest}");
-            if let Ok(pin) = env::var(pin_var) {
-                assert_eq!(digest, pin, "unexpected {name} binary");
-            }
-        }
-        let dir = env::temp_dir().join(format!("rox-live-{}", rox::rattle::unique()));
-        fs::create_dir(&dir).unwrap();
-        let dir = dir.canonicalize().unwrap();
-        let root = dir.join("project");
-        let project = Self { dir, root, rox, rat, engines: None };
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(example);
-        let mut inputs = files(&source);
-        if example == MIXED {
-            inputs.retain(|name, _| name == Path::new("rox.toml") || name.starts_with("bridge") || name.starts_with("words"));
-            // The Intel Mac uses the Linux FTLC runner. Only the Lox call targets Linux.
-            if let Ok(target) = env::var("LOX_TARGET") {
-                let manifest = inputs.get_mut(Path::new("rox.toml")).unwrap();
-                let value = String::from_utf8(manifest.clone()).unwrap().replace("engine = \"lox\"", &format!("engine = \"lox\"\ntarget = {target:?}"));
-                *manifest = value.into_bytes();
-            }
-        }
-        for (name, bytes) in inputs {
-            let path = project.root.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, bytes).unwrap();
-        }
-        project
-    }
-
-    fn command(&self, binary: &Path, args: &[&str], exit: i32) -> Value {
-        let start = Instant::now();
-        let mut cmd = Command::new(binary);
-        if let Some(file) = &self.engines {
-            cmd.env("RAT_ENGINES", file);
-        }
-        let output = cmd
-            .args(args)
-            .current_dir(&self.dir)
-            .env("RAT_CACHE", self.dir.join("rat-cache"))
-            .env("ROX_RAT", &self.rat)
-            .env_remove("ROX_TEST_RAT")
-            .env_remove("ROX_TEST_CASE")
-            .env_remove("ROX_TEST_EDITOR")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        eprintln!("{} {args:?} → {:?} in {:.1}s", binary.file_name().unwrap().to_string_lossy(), output.status.code(), start.elapsed().as_secs_f64());
-        assert_eq!(output.status.code(), Some(exit), "{args:?}\n{stderr}\n{}", stdout.chars().take(2500).collect::<String>());
-        serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("invalid JSON from {args:?}: {e} {stderr}"))
-    }
-
-    fn request(&self, op: &str, overlay: bool, exit: i32) -> Value {
-        let mut args = vec![op, "project", "--out", "proofs", "--json"];
-        if overlay {
-            args.extend(["--overlay", "edited"]);
-        }
-        let report = self.command(&self.rox, &args, exit);
-        assert_eq!(report["exit"], exit);
-        if exit == 2 {
-            assert_eq!(report["format"], "rox-claims-error-1");
-            assert!(report.get("verdicts").is_none());
-        } else {
-            assert_eq!(report["format"], "rox-claims-1");
-            assert_eq!(report["run"]["operation"], op);
-            assert!(report["evidence"].get("example").is_none() && report["evidence"].get("synthetic_test").is_none());
-            assert_eq!(report["evidence"], self.evidence());
-            assert_eq!(report["run"]["evidence"]["sha256"], sha256(&fs::read(self.dir.join("proofs/evidence.json")).unwrap()));
-        }
-        report
-    }
-
-    fn evidence(&self) -> Value {
-        serde_json::from_slice(&fs::read(self.dir.join("proofs/evidence.json")).unwrap()).unwrap()
-    }
-
-    fn overlay(&self, file: &str, edit: impl FnOnce(&str) -> String) {
-        let editable = self.dir.join("edited");
-        if editable.exists() {
-            fs::remove_dir_all(&editable).unwrap();
-        }
-        let target = editable.join(file);
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        let original = fs::read_to_string(self.root.join(file)).unwrap();
-        let after = edit(&original);
-        assert_ne!(after, original);
-        fs::write(target, after).unwrap();
-    }
-
-    fn stale(&self, file: &str) {
-        let saved = files(&self.dir.join("proofs"));
-        let stale = self.request("replay", true, 2);
-        assert!(stale["message"].as_str().unwrap().contains(file), "{stale}");
-        assert_eq!(saved, files(&self.dir.join("proofs")), "replay rewrote evidence");
-    }
-
-    fn compare(&self, before: &Value, after: &Value, expected: &str) {
-        for (name, value) in [("base.json", before), ("edit.json", after)] {
-            fs::write(self.dir.join(name), serde_json::to_vec(value).unwrap()).unwrap();
-        }
-        let diff = self.command(&self.rox, &["compare", "base.json", "edit.json"], 1);
-        assert_eq!(diff["lost"], 1);
-        assert_eq!(diff["changes"][0]["claim"], expected);
-        let work = self.command(&self.rox, &["work", "edit.json"], 0);
-        assert_eq!(work["items"].as_array().unwrap().len(), 1);
-    }
-}
+#[path = "unirox/translation.rs"]
+mod translation;
 
 #[test]
 #[ignore = "needs Rat claims, Box, Blood, Lox, FTLC and both AnTT kernels"]
@@ -170,13 +20,27 @@ fn mixed_project() {
     let p = Project::new(MIXED);
     let original = files(&p.root);
     let output = p.dir.join("proofs");
-    let direct = p.command(&p.rat, &["claims", "check", p.root.to_str().unwrap(), "--out", output.to_str().unwrap(), "--json"], 0);
+    let rat = |op, overlay, exit| {
+        let mut args = vec!["claims", op, "project", "--out", "proofs", "--json"];
+        if overlay {
+            args.extend(["--overlay", "edited"]);
+        }
+        p.command(&p.rat, &args, exit)
+    };
+    let direct = rat("check", false, 0);
     assert_eq!(direct["format"], "rat-claims-1");
     assert_eq!(direct["selection"], json!(["pair_checks", "pair_safe", "pair_post", "pair_is_under"]));
     let record = p.evidence();
     assert_eq!(direct["evidence"]["sha256"], sha256(&fs::read(output.join("evidence.json")).unwrap()));
     eprintln!("calls {}\ntools {}", record["calls"], record["tools"]);
     let saved = files(&p.dir.join("proofs"));
+    let replayed = rat("replay", false, 0);
+    assert_eq!(replayed["evidence"], direct["evidence"]);
+    assert_eq!(replayed["selection"], direct["selection"]);
+    let steps = replayed["claims"].as_array().unwrap();
+    assert_eq!(steps.len(), 4);
+    assert!(steps.iter().all(|c| c["run"] == "replayed"));
+    assert_eq!(files(&output), saved);
     let good = p.request("replay", false, 0);
     assert_eq!(good["evidence"], record);
     assert_eq!(files(&p.dir.join("proofs")), saved);
@@ -198,6 +62,18 @@ fn mixed_project() {
         p.stale(file);
     }
     p.overlay(SHIFT, |text| text.replace("<< 32", "<< 31"));
+    let refused = rat("replay", true, 2);
+    assert_eq!(refused["selection"], direct["selection"]);
+    assert_eq!(
+        refused["claims"],
+        json!([
+            {"name":"pair_checks", "run":"not_run"},
+            {"name":"pair_safe", "run":"not_run"},
+            {"name":"pair_post", "run":"not_run"},
+            {"name":"pair_is_under", "run":"stale"}
+        ])
+    );
+    assert_eq!(files(&output), saved);
     p.stale(SHIFT);
     let bad = p.request("check", true, 1);
     assert_eq!(bad["coverage"]["proved"], 3);
@@ -215,7 +91,11 @@ fn mixed_project() {
     assert_eq!(files(&p.root), original);
     let artifact = repaired["evidence"]["claims"][3]["artifacts"][0].as_str().unwrap();
     fs::rename(p.dir.join("proofs").join(artifact), p.dir.join("withheld")).unwrap();
-    p.request("replay", false, 2);
+    let damaged = files(&output);
+    let missing = p.request("replay", false, 2);
+    assert_eq!(missing["format"], "rox-claims-error-1");
+    assert!(missing["message"].as_str().unwrap().contains(artifact), "{missing}");
+    assert_eq!(files(&output), damaged);
 }
 
 #[test]
@@ -319,20 +199,18 @@ units = ["identity"]
     // stale snapshot would instead have no current verdicts at all.
     let mut record = None;
     for op in ["check", "replay"] {
-        let report = p.command(&p.rox, &[op, "project", "--out", "proofs", "--json"], 2);
+        let report = p.request(op, false, 2);
         assert_eq!(report["format"], "rox-claims-1", "{report}");
         assert_eq!(report["exit"], 2);
         assert_eq!(report["run"]["selection"], json!(["half_safe", "identity_safe"]));
         assert_eq!(report["coverage"]["proved"], 1);
         assert_eq!(report["coverage"]["unknown"], 1);
-        let evidence = p.evidence();
-        assert_eq!(report["evidence"], evidence);
-        assert!(evidence.get("example").is_none() && evidence.get("synthetic_test").is_none());
+        let evidence = &report["evidence"];
         assert_eq!(evidence["claims"][0]["verdict"], "proved");
         assert_eq!(evidence["claims"][1]["verdict"], "unknown");
         assert_eq!(evidence["claims"][1]["checkers"], json!([]));
         assert!(report["statements"][1]["digest"].is_null());
-        if let Some(saved) = record.replace(evidence) {
+        if let Some(saved) = record.replace(evidence.clone()) {
             assert_eq!(report["evidence"], saved);
         }
     }

@@ -1,8 +1,33 @@
-//! Changes between live requests. Both tests use a private Rat cache.
+//! Changes between live requests. Each test uses a private Rat cache.
 use super::{Project, Value, env, fs, json, sha256};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[test]
+#[ignore = "needs Rat claims and the Rattle prover"]
+fn proposed_repair() {
+    let p = Project::new("tests/unirox/rust");
+    let file = "src/lib.rs";
+    let source = p.root.join(file);
+    let broken = fs::read_to_string(&source).unwrap().replace("n / 2", "n / n");
+    fs::write(&source, broken).unwrap();
+    let original = super::files(&p.root);
+    let failure = p.request("check", false, 1);
+    assert_eq!(failure["coverage"]["open"], 1);
+    let saved = super::files(&p.dir.join("proofs"));
+    p.overlay(file, |text| text.replace("n / n", "n / 2"));
+    let proposed = |op| p.command(&p.rox, &[op, "project", "--overlay", "edited", "--out", "proposal", "--json"], 0);
+    let result = proposed("prove");
+    assert_eq!(result["run"]["claims"][0]["run"], "fresh");
+    assert_eq!(result["coverage"]["proved"], 1);
+    assert_ne!(result["sources"][file], failure["sources"][file]);
+    assert_eq!(result["statements"], failure["statements"]);
+    assert_eq!(proposed("replay")["evidence"], result["evidence"]);
+    assert_eq!(super::files(&p.dir.join("proofs")), saved);
+    assert_eq!(p.request("replay", false, 1)["verdicts"], failure["verdicts"]);
+    assert_eq!(super::files(&p.root), original);
+}
 
 #[test]
 #[ignore = "needs Rat claims and the Rattle prover"]
@@ -62,6 +87,7 @@ fn replaced_engine() {
     let saved = super::files(&p.dir.join("proofs"));
     let two = engine(&mut p, &second);
     let refused = p.request("replay", false, 2);
+    assert_eq!(refused["format"], "rox-claims-error-1");
     assert!(refused["message"].as_str().unwrap().contains("differs"), "{refused}");
     assert_eq!(super::files(&p.dir.join("proofs")), saved);
     let fresh = p.request("check", false, 0);
