@@ -438,9 +438,13 @@ establish that the tools produced it. Keep the same cases for both.
   the local and exported comparisons showed each change. CLI replay
   with `--require-reviewed` returned 1 for both edits against the
   original approval. Reopening restored the approved original.
-- [ ] Repeat the live Blood edits in a new profile to check the
-  notification fix again. Repeat the separate language actions
-  with `0.3.0-unirox.9`.
+- [x] Repeat the live Blood edits in a second clean profile. Both
+  sessions passed again in `0.3.0-unirox.9`. The separate Blood
+  review and Vox coexistence checks passed as well.
+- [ ] Complete the direct Box bridge rerun with `0.3.0-unirox.9`
+  and `ROX_TEST_CPP_HOLD=1`. The run stopped before a host restart.
+  Build 8 passed this test. The unpacked native tools and Box,
+  Lox and Vox adapters matched byte for byte in both builds.
 - [x] Compare an unfinished theorem, then prove an edited theorem
   with the same statement. On reopening the mixed project,
   `0.3.0-unirox.8` showed the incomplete proof before checking.

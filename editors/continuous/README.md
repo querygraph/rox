@@ -50,6 +50,11 @@ The [language test](host.ts) uses the real compilers and both AnTT kernels.
 Reassembling builds 2 through 9 from the saved adapter sources and native
 programs reproduced their exact bytes. The SHA-256 of the ninth package is
 `2e44bfc382615487834ed7ee58856659f307ceb26cacffb4112b891c02434654`.
+In build 9, a second clean profile also passed the conditional Blood
+checks. The separate Blood review and Vox coexistence tests passed.
+The repeat of the direct bridge test stopped for a machine restart.
+The last complete live bridge run used build 8. The native programs
+and other language adapters matched byte for byte in both packages.
 The installation tests do not publish an extension or install it into
 the developer's normal profile.
 
