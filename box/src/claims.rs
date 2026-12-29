@@ -465,6 +465,9 @@ impl Work<'_> {
                 // The second value is what the specification gives. It can pass the inputs to the other side in another order.
                 if !record["results"].is_null() {
                     witness["results"] = json!({unit.name.as_str(): record["results"]["blood"], "specification": record["results"]["specification"]});
+                } else if claim.kind == Kind::Equality {
+                    // Blood stops at this input, so there is no result to compare.
+                    witness["traps"] = json!(true);
                 }
                 more.push(("witness", witness));
             }
