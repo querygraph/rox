@@ -918,9 +918,13 @@ impl std::fmt::Display for Weak {
 
 impl std::error::Error for Weak {}
 
-/// Whether some state breaks a claim about this function with a loop.
-pub fn unreached(f: &Function) -> bool {
-    lower(f).map_or(true, |m| m.claims.iter().any(|c| c.cert.as_ref().is_err_and(|e| e.is::<Weak>())))
+/// Whether every claim about a function with a loop is proved. Nothing if Box can't tell.
+pub fn holds(f: &Function) -> Option<bool> {
+    let Ok(model) = lower(f) else { return Some(false) };
+    if model.claims.iter().any(|c| c.cert.as_ref().is_err_and(|e| e.is::<Weak>())) {
+        return Some(false);
+    }
+    model.claims.iter().all(|c| c.cert.is_ok()).then_some(true)
 }
 
 /// No input may lead to the state between two turns that a counterexample needs. So it refutes nothing.
@@ -996,8 +1000,13 @@ pub fn lower(f: &Function) -> Result<Model> {
         claims.push(Claim { id, text, cert, results: None });
     };
     let safe = c.certify(total.wire(), n).or_else(|why| {
-        // Without a clause nothing depends on the result, so a path would be no smaller.
-        let Some(post) = &f.post else { return Err(why) };
+        // Without a clause or a loop nothing depends on the path, so one would be no smaller.
+        let none = Expr::truth(true);
+        let post = match &f.post {
+            Some(post) => post,
+            None if !f.loops.is_empty() => &none,
+            None => return Err(why),
+        };
         let paths = Paths { post, pre: &pre, safe: None, inputs: n, leaves: 0, slots, out: f.out, deep: false };
         paths.run(&mut c, &mut lib, &f.body, &env).map_err(|_| why)
     });
@@ -1593,7 +1602,7 @@ fn loops() {
     let read = |s: &str| {
         let mut known = known.clone();
         loop {
-            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+            match crate::blood::settle("f", &format!("fn f{s}"), &known) {
                 Err(e) if e.downcast_ref::<crate::blood::Needs>().is_some() => {
                     known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()));
                 }
@@ -1649,5 +1658,50 @@ fn loops() {
         "(n:u8)->u8 { break }",
     ] {
         assert!(read(bad).is_err(), "{bad}");
+    }
+}
+
+/// A caller asks for what a function with a loop needs, and knows its clause alone.
+#[test]
+fn calls_around_loops() {
+    let known = [
+        ("up", "fn up(n: u8) -> u8 requires n < 200 ensures { r => r == n } { let i: u8 = 0\n while i < n { i += 1 }\n i }"),
+        ("vague", "fn vague(n: u8) -> u8 { let i: u8 = 0\n while i < n { i += 1 }\n i }"),
+        ("wrong", "fn wrong(n: u8) -> u8 ensures { r => r == 7 } { let i: u8 = 0\n while i < n { i += 1 }\n i }"),
+        ("trap", "fn trap(n: u8) -> u8 { for i in 0..n { let x = 3 - i }\n n }"),
+        ("over", "fn over(n: u8) -> u8 requires n < 100 ensures { r => r == n + 1 } { up(n) + 1 }"),
+        ("P", "pub struct P { x: u8, y: u8 }"),
+        ("P.fill", "fn P.fill(mut p: P) -> bool ensures { _ => p.x >= 9 } { while p.x < 9 { p.x += 1 }\n true }"),
+        ("Bad", "pub struct Bad { at: u8 }"),
+        (
+            "until",
+            "fn until(n: u8) -> u8 fails { Bad } ensures { r => r == n } { let i: u8 = 0\n while i < n { if i == 50 { fail Bad { at: i } }\n i += 1 }\n i }",
+        ),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let check = |s: &str| {
+        let f = crate::blood::settle("f", &format!("fn f{s}"), &known).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        assert!(!f.loops.is_empty() && !f.plain());
+        lower(&f).unwrap().claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>()
+    };
+    let good = [true, true];
+    assert_eq!(check("(n:u8)->u8 requires n < 100 ensures { r => r == n + n } { up(n) + up(n) }"), good);
+    assert_eq!(check("(n:u8)->u8 requires n < 90 ensures { r => r == n + 2 } { over(n) + 1 }"), good);
+    assert_eq!(check("(n:u8)->u8 { up(n) }"), [false]);
+    // Nothing but the clause is known.
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == n } { vague(n) }"), [true, false]);
+    // A clause that is false, or a trap inside, counts against the caller. It proves nothing else.
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == 7 } { wrong(n) }"), [false, false]);
+    assert_eq!(check("(n:u8)->u8 { trap(n) }"), [false]);
+    assert_eq!(check("(n:u8)->u8 requires n < 5 { trap(n) }"), [true]);
+    assert_eq!(check("(n:u8)->u8 ensures { r => r >= 9 && r < 255 } { let p = P { x: n, y: 3 }\n if p.fill() && p.x < 255 { return p.x }\n 9 }"), good);
+    // Another field could have changed too, since the clause doesn't say.
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == 3 } { let p = P { x: n, y: 3 }\n let b = p.fill()\n p.y }"), [true, false]);
+    assert_eq!(check("(n:u8)->u8 fails { Bad } ensures { r => r == n } { let a = until(n)?\n a }"), good);
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == n || r == 77 } { until(n) ?? 77 }"), good);
+    // In a loop, on each turn.
+    assert_eq!(check("(n:u8) { for i in 0..n { if i < 200 { let a = up(i)\n if a != i { let x = 0 - a } } } }"), [true]);
+    for bad in ["(n:u8)->bool { n > 3 && up(n) == 3 }", "(n:u8)->u8 { let x = if n > 1 { up(1) } else { 2 }\n x }"] {
+        assert!(crate::blood::read("f", &format!("fn f{bad}"), &known).is_err(), "{bad}");
     }
 }

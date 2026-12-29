@@ -438,7 +438,7 @@ fn turns_agree_with_the_vm() {
     for name in ["package.blood", "turns.blood"] {
         fs::copy(Path::new("examples/turns").join(name), package.join(name)).unwrap();
     }
-    let report = build(&package, &tmp.path().join("good"), &["turns.find", "turns.count", "turns.Cursor.skip", "turns.climb"], 0);
+    let report = build(&package, &tmp.path().join("good"), &["turns.find", "turns.count", "turns.Cursor.skip", "turns.climb", "turns.repeated"], 0);
     let rows = report["verdicts"]["functions"].as_array().unwrap();
     let count = rows.iter().find(|r| r["function"] == "turns.count").unwrap().to_string();
     assert!(count.contains("n <= y") && count.contains("whenever it returns") && !count.contains("returns and satisfies"), "{count}");
@@ -455,7 +455,7 @@ fn turns_agree_with_the_vm() {
     vm(
         "let v: Vec<u8> = [7, 8, 8]
         assert (find(v, 8) ?? 9) == 1 && find(v, 9) is .None
-        assert count(v, 8) == 2 && count([], 8) == 0
+        assert count(v, 8) == 2 && count([], 8) == 0 && repeated(v, 8) && !repeated(v, 7)
         let text: Vec<u8> = [' ', ' ', 'a']
         let c = Cursor {}
         c.skip(text)

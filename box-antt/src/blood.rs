@@ -182,7 +182,9 @@ struct Shared<'a> {
     /// Values that a loop leaves open. The theorem holds for all of them.
     fresh: Vec<(String, usize, Ty)>,
     /// Each loop by its place, with the guesses about it.
-    loops: BTreeMap<usize, (String, BTreeMap<usize, String>)>,
+    loops: BTreeMap<(String, usize), (String, BTreeMap<usize, String>)>,
+    /// Functions without a loop of their own that call one with a loop.
+    around: BTreeSet<String>,
     /// The guesses in use.
     active: BTreeSet<usize>,
     /// Ask only for this guess, to see whether it holds.
@@ -242,6 +244,8 @@ enum Step {
     Let(usize, Expr),
     /// End the function with the second if the first holds.
     Leave(Expr, Expr),
+    /// This has to hold.
+    Assert(Expr),
 }
 
 /// A local by its place in the names, and the way to a part of it.
@@ -261,6 +265,8 @@ struct Read {
     slots: Vec<usize>,
     out: usize,
     way: Rc<Way>,
+    /// Whether the body gives the truth of the clause on every path, and not the result.
+    looped: bool,
     requires: String,
     ensures: String,
     pre: Option<Expr>,
@@ -623,6 +629,7 @@ impl<'a, 's> Reader<'a, 's> {
             value = match step {
                 Step::Let(slot, init) => Expr::bind(slot, init, value),
                 Step::Leave(test, with) => Expr::choose(test, with, value)?,
+                Step::Assert(holds) => Expr::assert(holds, value),
             };
         }
         Ok(value)
@@ -1140,6 +1147,9 @@ impl<'a, 's> Reader<'a, 's> {
         self.eat(",");
         self.need(")")?;
         self.shared.obliged |= read.pre.is_some() || read.post.is_some();
+        if read.looped {
+            return self.around(read, given, &changed);
+        }
         let mut value = read.body;
         if let Some(post) = read.post {
             value = Expr::bind(read.out, value, Expr::assert(post, Expr::var(read.out, read.way.full.clone())));
@@ -1154,6 +1164,33 @@ impl<'a, 's> Reader<'a, 's> {
         let slot = self.slot();
         let all = Expr::var(slot, value.ty.clone());
         self.steps.push(Step::Let(slot, value));
+        for (i, spot) in changed.iter().enumerate() {
+            self.change(spot, all.clone().part(i + 1)?)?;
+        }
+        all.part(0)
+    }
+
+    /// Call a function with a loop. What it needs is asked for these arguments. Of its result only the clause is known.
+    fn around(&mut self, read: Read, given: Vec<Expr>, changed: &[Spot]) -> Result<Expr> {
+        if self.check.is_none() {
+            bail!(Around(self.shared.open.last().cloned().unwrap_or_default()));
+        }
+        // On a path that doesn't reach the call, its clause may be false.
+        ensure!(self.ret.is_some(), "unsupported call of a function with a loop inside an expression");
+        for (slot, value) in read.slots.iter().zip(given) {
+            self.steps.push(Step::Let(*slot, value));
+        }
+        self.steps.extend(read.pre.into_iter().chain([read.body]).map(Step::Assert));
+        let open = self.fresh(format!("the result of {}", read.short), &read.way.full);
+        let all = Expr::var(read.out, read.way.full.clone());
+        self.steps.push(Step::Let(read.out, Expr::var(open, read.way.full.clone())));
+        if let Some(post) = read.post {
+            let not = Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(post)) };
+            self.steps.push(Step::Leave(not, Expr::truth(true)));
+        }
+        if changed.is_empty() {
+            return Ok(all);
+        }
         for (i, spot) in changed.iter().enumerate() {
             self.change(spot, all.clone().part(i + 1)?)?;
         }
@@ -1634,6 +1671,18 @@ enum Guess {
     Against(usize, &'static str, usize),
 }
 
+/// This function calls one with a loop, so it needs the same form.
+#[derive(Debug)]
+struct Around(String);
+
+impl std::fmt::Display for Around {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} calls a function with a loop", self.0)
+    }
+}
+
+impl std::error::Error for Around {}
+
 /// A name turned out to change in the loop at this place.
 #[derive(Debug)]
 struct Changed(usize);
@@ -1698,7 +1747,7 @@ impl<'a> Reader<'a, '_> {
     fn looping(&mut self) -> Result<Expr> {
         let at = self.pos;
         ensure!(self.ret.is_some(), "unsupported {} inside an expression", self.peek());
-        ensure!(self.check.is_some(), "unsupported call of a function with a loop");
+        ensure!(self.check.is_some(), "a loop without its function");
         let (names, frames, steps) = (self.names.clone(), self.frames.clone(), self.steps.len());
         let (fresh, depth) = (self.shared.fresh.len(), self.shared.depth);
         loop {
@@ -1801,7 +1850,9 @@ impl<'a> Reader<'a, '_> {
         self.guess(&mut this, [test.clone().map(|t| (t, true)), exit.map(|t| (t, false))], &range);
         let header = spelling(&self.ts[at..self.pos]);
         let note = this.guesses.iter().map(|(id, g)| (*id, self.tell(&this, g))).collect();
-        self.shared.loops.insert(at, (format!("loop {number}, `{header}`"), note));
+        let owner = self.shared.open.last().cloned().unwrap_or_default();
+        let of = if self.shared.open.len() > 1 { format!(" of {owner}") } else { String::new() };
+        self.shared.loops.insert((owner, at), (format!("loop {number}{of}, `{header}`"), note));
         let known = this.guesses.iter().filter(|(id, _)| self.shared.active.contains(id));
         let known = known.map(|(id, g)| Ok((*id, this.holds(g, &first)?, this.holds(g, &head)?))).collect::<Result<Vec<_>>>()?;
 
@@ -1968,7 +2019,10 @@ impl<'a> Reader<'a, '_> {
                 }
             }
         }
-        turn.guesses = all.into_iter().take(48).enumerate().map(|(i, g)| (turn.at * 64 + i, g)).collect();
+        // The same loop has the same numbers each time that the text is read.
+        let owner = self.shared.open.last().map_or(0, |n| n.bytes().fold(0xcbf2_9ce4u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)));
+        let first = ((owner as usize) << 17) + turn.at * 64;
+        turn.guesses = all.into_iter().take(48).enumerate().map(|(i, g)| (first + i, g)).collect();
     }
 
     /// A guess in words.
@@ -2093,9 +2147,9 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let ensures = spelling(&r.ts[start..r.pos]);
     let meaning = r.shared.used.values().cloned().collect();
     r.ret = Some(way.clone());
-    let looped = r.ts[r.pos..].iter().any(|t| matches!(*t, "while" | "for" | "loop"));
+    let looped = r.ts[r.pos..].iter().any(|t| matches!(*t, "while" | "for" | "loop")) || r.shared.around.contains(name);
     let mut want = way.full.clone();
-    if looped && r.shared.open.len() == 1 {
+    if looped {
         r.check = Some(Rc::new((out, post.clone())));
         want = BOOL;
     }
@@ -2104,27 +2158,37 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let whole = format!("{name}: {}", spelling(&r.ts[head..]));
     r.shared.used.insert(name.to_owned(), whole);
     let short = short.rsplit('.').next().unwrap_or(&short).to_owned();
-    Ok(Read { short, signature, params, slots, out, way, requires, ensures, pre, post, body, meaning })
+    Ok(Read { short, signature, params, slots, out, way, looped, requires, ensures, pre, post, body, meaning })
 }
 
 /// Read a function, with every definition of the package that it refers to.
 /// The error is `Needs` as long as `known` lacks one of them.
 pub fn read(name: &str, text: &str, known: &Known) -> Result<Function> {
-    let plain = attempt(name, text, known, &BTreeSet::new(), None)?.0;
-    let holds = |f: &Function| crate::model::lower(f).is_ok_and(|m| m.claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())));
-    if plain.loops.is_empty() || holds(&plain) {
+    Ok(attempt(name, text, known, &BTreeSet::new(), None)?.0)
+}
+
+/// How many proofs the search for the invariants of one function may try. A count gives the same answer on every machine.
+const TRIES: usize = 160;
+
+/// Read a function, and find out what holds before each turn of its loops.
+pub fn settle(name: &str, text: &str, known: &Known) -> Result<Function> {
+    let (plain, mut active) = attempt(name, text, known, &BTreeSet::new(), None)?;
+    if plain.loops.is_empty() || crate::model::holds(&plain) == Some(true) {
         return Ok(plain);
     }
     // Drop each guess that fails, until all that are left support one another.
-    let mut active = attempt(name, text, known, &BTreeSet::new(), None)?.1;
+    let mut tries = 0;
     loop {
         let (mut kept, mut unsure) = (BTreeSet::new(), BTreeSet::new());
         for &guess in &active {
-            let one = attempt(name, text, known, &active, Some(guess))?.0;
-            if holds(&one) {
-                kept.insert(guess);
-            } else if !crate::model::unreached(&one) {
-                unsure.insert(guess);
+            tries += 1;
+            if tries > TRIES {
+                return Ok(plain);
+            }
+            match crate::model::holds(&attempt(name, text, known, &active, Some(guess))?.0) {
+                Some(true) => drop(kept.insert(guess)),
+                Some(false) => {}
+                None => drop(unsure.insert(guess)),
             }
         }
         if kept.len() == active.len() {
@@ -2141,6 +2205,26 @@ pub fn read(name: &str, text: &str, known: &Known) -> Result<Function> {
 
 /// Read a function with these guesses about its loops. Also give every guess there is.
 fn attempt(name: &str, text: &str, known: &Known, active: &BTreeSet<usize>, only: Option<usize>) -> Result<(Function, BTreeSet<usize>)> {
+    let mut around = BTreeSet::new();
+    loop {
+        match with(name, text, known, active, only, &around) {
+            Err(e) if e.is::<Around>() => {
+                let Around(name) = e.downcast()?;
+                ensure!(around.insert(name.clone()), "{name} needs another form");
+            }
+            other => return other,
+        }
+    }
+}
+
+fn with(
+    name: &str,
+    text: &str,
+    known: &Known,
+    active: &BTreeSet<usize>,
+    only: Option<usize>,
+    around: &BTreeSet<String>,
+) -> Result<(Function, BTreeSet<usize>)> {
     let mut shared = Shared {
         known,
         open: vec![name.to_owned()],
@@ -2155,8 +2239,10 @@ fn attempt(name: &str, text: &str, known: &Known, active: &BTreeSet<usize>, only
         loops: BTreeMap::new(),
         active: active.clone(),
         only,
+        around: around.clone(),
     };
-    let Read { short, signature, mut params, mut slots, mut out, way, requires, ensures, pre, mut post, body, meaning } = definition(&mut shared, name, text)?;
+    let Read { short, signature, mut params, mut slots, mut out, way, requires, ensures, pre, mut post, body, meaning, .. } =
+        definition(&mut shared, name, text)?;
     let mut args = params.iter().filter_map(|(name, ty)| if let Ty::Word(w) = ty { Some((name.clone(), *w)) } else { None }).collect::<Vec<_>>();
     let mut ret = if let Ty::Word(w) = way.full { w } else { 0 };
     let Shared { edges, obliged, fresh, loops, slots: next, .. } = shared;

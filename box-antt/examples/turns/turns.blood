@@ -47,3 +47,11 @@ pub fn climb(low: u8, step: u8) -> u8
     }
     at
 }
+
+/// Whether `x` stands there more than once.
+pub fn repeated(v: [u8], x: u8) -> bool
+    ensures { r => !r || v.len() > 1 }
+{
+    let n = count(v, x)
+    n > 1
+}

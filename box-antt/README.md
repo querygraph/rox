@@ -328,8 +328,11 @@ only if safety is proved too.
   assumptions of the claim. Such claims never say that the function returns:
   the contract holds "whenever it returns". A state that breaks a turn may
   not be reachable, so it leaves the claim `open` and refutes nothing. A
-  function with a loop can't be compared with a companion yet, and a call of
-  one is refused.
+  function with a loop can't be compared with a companion yet.
+- The caller of a function with a loop proves what that function needs for
+  these arguments: its `requires`, its invariants and its clause. Of the
+  result it knows only the `ensures`. So a function without one tells its
+  callers nothing. Box refuses such a call in a part that may not run.
 - If one diagram of a claim is too large, Box proves it on each path through
   the branches, also those of a called function. The postcondition then
   cites the theorem about safety, if that one is proved. The kernels check

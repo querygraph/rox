@@ -103,7 +103,14 @@ pub struct Used {
 
 /// Fetch what the function refers to, until the parser has it all. Then ask Blood
 /// whether each reference is what the names suggest. Return the function, or why it has no model.
-fn follow(d: &Definition, known: &mut Known, used: &mut BTreeMap<String, Used>, fetch: &mut Fetch, callers: &mut Callers) -> Result<Result<Function, String>> {
+fn follow(
+    d: &Definition,
+    prove: bool,
+    known: &mut Known,
+    used: &mut BTreeMap<String, Used>,
+    fetch: &mut Fetch,
+    callers: &mut Callers,
+) -> Result<Result<Function, String>> {
     let f = loop {
         match blood::read(&d.name, &d.text, known) {
             Ok(f) => break f,
@@ -122,6 +129,9 @@ fn follow(d: &Definition, known: &mut Known, used: &mut BTreeMap<String, Used>, 
         if !callers(name)?.contains(user) {
             return Ok(Err(format!("Blood doesn't confirm that {user} refers to {name}")));
         }
+    }
+    if prove && !f.loops.is_empty() {
+        return Ok(blood::settle(&d.name, &d.text, known).map_err(|e| format!("{e:#}")));
     }
     Ok(Ok(f))
 }
@@ -143,7 +153,8 @@ fn is_hash(s: &str) -> bool {
 }
 
 /// Read the selected functions, or every function of the package if none is selected.
-pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
+/// To prove them, find the invariants of their loops too.
+pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool) -> Result<Package> {
     let root = dir.canonicalize()?;
     let files = sources(&root)?;
     let compiler = tools::find(crate::blood_program())?;
@@ -253,7 +264,7 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
         Ok(found)
     };
     for d in items.values_mut() {
-        let function = follow(d, &mut known, &mut used, &mut fetch, &mut callers)?;
+        let function = follow(d, prove, &mut known, &mut used, &mut fetch, &mut callers)?;
         if let Ok(f) = &function {
             let names = f.edges.iter().map(|(_, name)| name).collect::<BTreeSet<_>>();
             d.uses = names.into_iter().filter_map(|name| used.get(name).cloned()).collect();

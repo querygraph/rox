@@ -65,7 +65,7 @@ pub fn prove(job: Job) -> Result<serde_json::Value, String> {
                 c.foreign = Some(lox::Foreign::supplied(model)?);
             }
         }
-        let package = package::checked(job.package, &[job.name.to_owned()], job.timeout)?;
+        let package = package::checked(job.package, &[job.name.to_owned()], job.timeout, true)?;
         let report = report::check(&package, job.out, job.timeout, companion.as_ref())?;
         package.unchanged()?;
         if let Some(c) = companion {
@@ -168,7 +168,7 @@ fn execute(o: Options) -> Result<i32> {
     if let (Some(c), Some(source), Some(symbol)) = (&mut companion, &o.lox, &o.cpp_symbol) {
         c.foreign = Some(lox::Foreign::load(source, symbol, o.timeout)?);
     }
-    let package = package::checked(&o.package, &o.only, o.timeout)?;
+    let package = package::checked(&o.package, &o.only, o.timeout, o.action != Action::Coverage)?;
     if o.action == Action::Coverage {
         ensure!(o.out.is_none() && o.spec.is_none(), "coverage takes no --out or --spec");
         let text = report::coverage(&package, o.json)?;
