@@ -46,3 +46,31 @@ pub fn Store.last(s: Store, at: u64) -> Option<u32>
     if at >= s.lists.len() || s.lists[at].is_empty() { return .None }
     .Some(s.lists[at][s.lists[at].len() - 1])
 }
+
+/// Add a row, and give its number.
+pub fn Store.add(mut s: Store, node: Node) -> u64
+    ensures { at => at + 1 == s.rows.len() && s.rows[at].node == node }
+{
+    let at = s.rows.len()
+    s.rows.push(Row { node, size: 1 })
+    at
+}
+
+/// Change the size of one row. The others stay as they are.
+pub fn Store.resize(mut s: Store, at: u64, other: u64, size: u32) -> u32
+    requires at < s.rows.len() && other < s.rows.len() && at != other
+    ensures { before => s.rows[at].size == size && s.rows[other].size == before }
+{
+    let before = s.rows[other].size
+    s.rows[at].size = size
+    before
+}
+
+/// As many zeros as asked for.
+pub fn zeros(n: u64) -> Vec<u32>
+    ensures { v => v.len() == n }
+{
+    let v: Vec<u32> = []
+    for i in 0..n { v.push(0) }
+    v
+}

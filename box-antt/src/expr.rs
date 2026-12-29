@@ -12,6 +12,8 @@ pub enum Ty {
     Enum(Rc<Enum>),
     /// A slice or a `Vec`: a length, and an element for each index. Only for reading.
     Seq(Rc<Ty>),
+    /// `[a, b]` before the type of its elements is known.
+    List,
     /// `.Name(..)` before the enum is known.
     Variant,
     /// Box has no model of it. It can be handed on, never looked at.
@@ -51,6 +53,7 @@ impl PartialEq for Ty {
             (Ty::Struct(a), Ty::Struct(b)) => a.name == b.name,
             (Ty::Enum(a), Ty::Enum(b)) => a.name == b.name,
             (Ty::Seq(a), Ty::Seq(b)) => a == b,
+            (Ty::List, Ty::List) => true,
             (Ty::Opaque(a), Ty::Opaque(b)) => a == b,
             _ => false,
         }
@@ -67,6 +70,7 @@ impl std::fmt::Display for Ty {
             Ty::Struct(s) => write!(f, "{}", s.name),
             Ty::Enum(e) => write!(f, "{}", e.name),
             Ty::Seq(t) => write!(f, "[{t}]"),
+            Ty::List => write!(f, "a list without a type"),
             Ty::Variant => write!(f, "a variant without a type"),
             Ty::Opaque(s) => write!(f, "{s}"),
         }
@@ -76,7 +80,7 @@ impl std::fmt::Display for Ty {
 impl Ty {
     pub fn open(&self) -> bool {
         match self {
-            Ty::Word(0) | Ty::Variant => true,
+            Ty::Word(0) | Ty::Variant | Ty::List => true,
             Ty::Tuple(ts) => ts.iter().any(Ty::open),
             _ => false,
         }
@@ -108,7 +112,11 @@ impl Ty {
     }
 
     fn zero(&self) -> Expr {
-        let kind = if let Ty::Word(_) = self { Kind::Lit(0) } else { Kind::Tuple(self.parts().iter().map(Ty::zero).collect()) };
+        let kind = match self {
+            Ty::Word(_) => Kind::Lit(0),
+            Ty::Seq(t) => Kind::Fill(Box::new(Expr { ty: Ty::Word(64), kind: Kind::Lit(0) }), Box::new(t.zero())),
+            _ => Kind::Tuple(self.parts().iter().map(Ty::zero).collect()),
+        };
         Expr { ty: self.clone(), kind }
     }
 }
@@ -137,6 +145,14 @@ pub enum Kind {
     /// An element of a sequence. Traps outside of its length.
     Index(Box<Expr>, Box<Expr>),
     Len(Box<Expr>),
+    /// This many copies of a value.
+    Fill(Box<Expr>, Box<Expr>),
+    /// A sequence with another element at an index. Traps outside of its length.
+    Put(Box<Expr>, Box<Expr>, Box<Expr>),
+    /// The same elements with another length. Those beyond the old length are only there to be written.
+    Sized(Box<Expr>, Box<Expr>),
+    /// The elements as written, before their type is known.
+    List(Vec<Expr>),
     /// A variant before its enum is known, with its fields as written.
     Open(String, Vec<(Option<String>, Expr)>),
 }
@@ -157,6 +173,13 @@ pub fn prec(op: &str) -> u8 {
         _ => 0,
     }
 }
+/// The way from a local to a part of it.
+#[derive(Clone, Debug)]
+pub enum At {
+    Part(usize),
+    Item(Expr),
+}
+
 pub const IS: u8 = 3;
 pub const PREFIX: u8 = 12;
 
@@ -229,7 +252,10 @@ impl Expr {
     pub fn choose(c: Self, a: Self, b: Self) -> Result<Self> {
         let ty = if a.ty.open() { b.ty.clone() } else { a.ty.clone() };
         let (a, b) = if ty.open() {
-            ensure!(matches!((&a.ty, &b.ty), (Ty::Word(0), Ty::Word(0)) | (Ty::Variant, Ty::Variant)) || a.ty == b.ty, "the branches need a type");
+            ensure!(
+                matches!((&a.ty, &b.ty), (Ty::Word(0), Ty::Word(0)) | (Ty::Variant, Ty::Variant) | (Ty::List, Ty::List)) || a.ty == b.ty,
+                "the branches need a type"
+            );
             (a, b)
         } else {
             (a.resolve(&ty)?, b.resolve(&ty)?)
@@ -286,9 +312,24 @@ impl Expr {
         self.part(index)
     }
 
+    /// The part of this value at the end of a way.
+    pub fn along(self, path: &[At]) -> Result<Self> {
+        path.iter().try_fold(self, |e, at| match at {
+            At::Part(i) => e.part(*i),
+            At::Item(i) => e.at(i.clone()),
+        })
+    }
+
     /// This place with one part of a part replaced.
-    pub fn with(self, path: &[usize], value: Self) -> Result<Self> {
-        let Some((&first, rest)) = path.split_first() else { return value.resolve(&self.ty) };
+    pub fn with(self, path: &[At], value: Self) -> Result<Self> {
+        let Some((first, rest)) = path.split_first() else { return value.resolve(&self.ty) };
+        let first = match first {
+            At::Part(first) => *first,
+            At::Item(i) => {
+                let value = self.clone().at(i.clone())?.with(rest, value)?;
+                return self.put(i.clone(), value);
+            }
+        };
         let ty = self.ty.clone();
         let mut value = Some(value);
         let parts = (0..ty.parts().len()).map(|i| {
@@ -296,6 +337,31 @@ impl Expr {
             if i == first { part.with(rest, value.take().context("a field assigned twice")?) } else { Ok(part) }
         });
         Ok(Expr { kind: Kind::Tuple(parts.collect::<Result<_>>()?), ty })
+    }
+
+    pub fn put(self, index: Self, value: Self) -> Result<Self> {
+        let ty = self.ty.clone();
+        let Ty::Seq(t) = &ty else { bail!("unsupported write to {ty}") };
+        let (index, value) = (index.resolve(&Ty::Word(64))?, value.resolve(t)?);
+        Ok(Expr { kind: Kind::Put(Box::new(self), Box::new(index), Box::new(value)), ty })
+    }
+
+    pub fn sized(self, len: Self) -> Self {
+        Expr { ty: self.ty.clone(), kind: Kind::Sized(Box::new(self), Box::new(len)) }
+    }
+
+    /// One more element at the end.
+    pub fn push(self, value: Self) -> Result<Self> {
+        let len = self.clone().len();
+        let more = len.clone().binary("wrapping_add", Self::number(1))?;
+        self.sized(more).put(len, value)
+    }
+
+    /// `[a, b]`.
+    pub fn list(items: Vec<Self>) -> Result<Self> {
+        let ty = items.iter().map(|e| &e.ty).find(|t| !t.open()).cloned();
+        let list = Expr { ty: Ty::List, kind: Kind::List(items) };
+        if let Some(ty) = ty { list.resolve(&Ty::Seq(Rc::new(ty))) } else { Ok(list) }
     }
 
     pub fn resolve(self, want: &Ty) -> Result<Self> {
@@ -323,6 +389,12 @@ impl Expr {
                 Kind::Tuple(items.into_iter().zip(ts).map(|(e, t)| e.resolve(t)).collect::<Result<_>>()?)
             }
             (Kind::Open(name, given), Ty::Enum(e)) => return e.build(&name, given),
+            (Kind::Fill(n, x), Ty::Seq(t)) => Kind::Fill(n, Box::new(x.resolve(t)?)),
+            (Kind::List(items), Ty::Seq(t)) => {
+                let len = Self::number(items.len() as u64).resolve(&Ty::Word(64))?;
+                let none = Expr { ty: want.clone(), kind: Kind::Fill(Box::new(len), Box::new(t.zero())) };
+                return items.into_iter().enumerate().try_fold(none, |all, (i, item)| all.put(Self::number(i as u64), item));
+            }
             _ => bail!("expected {want}, found {}", self.ty),
         };
         Ok(Expr { ty: want.clone(), kind })

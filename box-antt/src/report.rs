@@ -76,7 +76,7 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     row.given.extend(f.loops.iter().cloned());
     // A constant or function in a clause is part of what the clause says.
     row.given.extend(f.meaning.iter().cloned());
-    if m.inputs.iter().any(|i| i.length) {
+    if f.filled || m.inputs.iter().any(|i| i.length) {
         row.given.push(model::LENGTHS.into());
     }
     let mut results = vec![];

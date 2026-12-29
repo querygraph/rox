@@ -262,6 +262,13 @@ enum Tree {
         numbers: Vec<Option<usize>>,
         index: Vec<Value>,
     },
+    /// Copies of one value.
+    Fill(Value, Box<Tree>),
+    /// The element at an index is this one.
+    Put(Box<Tree>, Value, Box<Tree>),
+    Sized(Box<Tree>, Value),
+    /// The first sequence if the bit is on.
+    Either(Value, Box<Tree>, Box<Tree>),
 }
 
 impl Tree {
@@ -273,20 +280,66 @@ impl Tree {
         match self {
             Tree::Word(v) => vec![v],
             Tree::Parts(ts) => ts.iter().flat_map(Tree::words).collect(),
-            Tree::Seq { .. } => vec![],
+            _ => vec![],
         }
     }
 
-    fn change(self, f: &mut impl FnMut(Value) -> Value) -> Self {
+    fn change(self, f: &mut dyn FnMut(Value) -> Value) -> Self {
         match self {
             Tree::Word(v) => Tree::Word(f(v)),
             Tree::Parts(ts) => Tree::Parts(ts.into_iter().map(|t| t.change(f)).collect()),
             // An index can use a local name.
-            Tree::Seq { element, numbers, index } => Tree::Seq { element, numbers, index: index.into_iter().map(f).collect() },
+            Tree::Seq { element, numbers, index } => Tree::Seq { element, numbers, index: index.into_iter().map(&mut *f).collect() },
+            Tree::Fill(n, x) => Tree::Fill(f(n), Box::new(x.change(f))),
+            Tree::Put(s, i, x) => Tree::Put(Box::new(s.change(f)), f(i), Box::new(x.change(f))),
+            Tree::Sized(s, n) => Tree::Sized(Box::new(s.change(f)), f(n)),
+            Tree::Either(t, a, b) => Tree::Either(f(t), Box::new(a.change(f)), Box::new(b.change(f))),
         }
     }
 
-    /// Like `change`, but a sequence stays the one that the parameter holds.
+    /// Whether two sequences come from the same steps.
+    fn alike(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Tree::Word(x), Tree::Word(y)) => x.is(y),
+            (Tree::Parts(x), Tree::Parts(y)) => x.len() == y.len() && x.iter().zip(y).all(|(x, y)| x.alike(y)),
+            (Tree::Seq { numbers: a, index: i, .. }, Tree::Seq { numbers: b, index: j, .. }) => {
+                a == b && i.len() == j.len() && i.iter().zip(j).all(|(i, j)| i.is(j))
+            }
+            (Tree::Fill(n, x), Tree::Fill(m, y)) => n.is(m) && x.alike(y),
+            (Tree::Put(s, i, x), Tree::Put(t, j, y)) => i.is(j) && x.alike(y) && s.alike(t),
+            (Tree::Sized(s, n), Tree::Sized(t, m)) => n.is(m) && s.alike(t),
+            (Tree::Either(t, a, b), Tree::Either(u, x, y)) => t.is(u) && a.alike(x) && b.alike(y),
+            _ => false,
+        }
+    }
+
+    /// The length of all terms in it.
+    fn size(&self) -> usize {
+        match self {
+            Tree::Word(v) => v.text.len(),
+            Tree::Parts(ts) => ts.iter().map(Tree::size).sum(),
+            Tree::Seq { index, .. } => index.iter().map(|v| v.text.len()).sum(),
+            Tree::Fill(n, x) => n.text.len() + x.size(),
+            Tree::Put(s, i, x) => i.text.len() + s.size() + x.size(),
+            Tree::Sized(s, n) => n.text.len() + s.size(),
+            Tree::Either(t, a, b) => t.text.len() + a.size() + b.size(),
+        }
+    }
+
+    /// This value on one side of a test, as the whole term has it with the test decided. `a` and `b` are both sides there.
+    fn side(self, a: &Self, b: &Self, yes: bool) -> Self {
+        match (self, a, b) {
+            (Tree::Word(v), Tree::Word(x), Tree::Word(y)) => Tree::Word(if x.is(y) { v } else { held(Value::new(v.text, v.bits)) }),
+            (Tree::Parts(vs), Tree::Parts(x), Tree::Parts(y)) => {
+                Tree::Parts(vs.into_iter().zip(x.iter().zip(y)).map(|(v, (x, y))| v.side(x, y, yes)).collect())
+            }
+            (v, a, b) if a.alike(b) => v,
+            (v, _, b) if yes => Tree::Either(Value::bit("(W.on)".into(), ON), Box::new(v), Box::new(b.clone())),
+            (v, a, _) => Tree::Either(Value::bit("(W.off)".into(), OFF), Box::new(a.clone()), Box::new(v)),
+        }
+    }
+
+    /// Like `change`, but only for words outside of sequences.
     fn change_words(self, f: &mut impl FnMut(Value) -> Value) -> Self {
         match self {
             Tree::Word(v) => Tree::Word(f(v)),
@@ -301,12 +354,9 @@ impl Tree {
             (Tree::Parts(x), Tree::Parts(y)) if x.len() == y.len() => {
                 Tree::Parts(x.iter().zip(y).map(|(x, y)| Self::choose(c, t, x, y)).collect::<Result<_>>()?)
             }
-            (Tree::Seq { numbers: a, index: i, .. }, Tree::Seq { numbers: b, index: j, .. }) => {
-                let same = a == b && i.len() == j.len() && i.iter().zip(j).all(|(i, j)| i.bits == j.bits);
-                ensure!(same, "unsupported choice between two sequences");
-                x.clone()
-            }
-            _ => bail!("the branches differ in shape"),
+            (Tree::Word(_) | Tree::Parts(_), _) | (_, Tree::Word(_) | Tree::Parts(_)) => bail!("the branches differ in shape"),
+            (x, y) if x.alike(y) => x.clone(),
+            (x, y) => Tree::Either(t.clone(), Box::new(x.clone()), Box::new(y.clone())),
         })
     }
 
@@ -330,6 +380,7 @@ impl Tree {
     }
 }
 
+#[derive(Clone)]
 struct Outcome {
     value: Tree,
     safe: Value,
@@ -467,18 +518,42 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
         Kind::Index(x, i) => {
             let a = eval(c, lib, x, env)?;
             let i = eval(c, lib, i, env)?;
-            let len = a.value.length(c)?;
-            let Tree::Seq { element, numbers, mut index } = a.value else { bail!("expected a sequence") };
             let at = i.value.word()?.clone();
-            let inside = cmp(c, &at, &len, false);
-            index.push(at);
-            let value = build(c, &element, &mut &numbers[1..], &index)?;
+            let inside = a.value.inside(c, &at)?;
+            let value = a.value.item(c, &at)?;
             let safe = conj(c, a.safe, i.safe);
             Outcome { value, safe: conj(c, safe, inside) }
         }
+        Kind::Fill(n, x) => {
+            let n = eval(c, lib, n, env)?;
+            let x = eval(c, lib, x, env)?;
+            Outcome { value: Tree::Fill(n.value.word()?.clone(), Box::new(x.value)), safe: conj(c, n.safe, x.safe) }
+        }
+        Kind::Put(s, i, x) => {
+            let s = eval(c, lib, s, env)?;
+            let i = eval(c, lib, i, env)?;
+            let x = eval(c, lib, x, env)?;
+            let at = i.value.word()?.clone();
+            let inside = s.value.inside(c, &at)?;
+            let safe = conj(c, s.safe, i.safe);
+            let safe = conj(c, safe, x.safe);
+            Outcome { value: Tree::Put(Box::new(s.value), at, Box::new(x.value)), safe: conj(c, safe, inside) }
+        }
+        Kind::Sized(s, n) => {
+            let s = eval(c, lib, s, env)?;
+            let n = eval(c, lib, n, env)?;
+            let safe = conj(c, s.safe, n.safe);
+            let mut base = s.value;
+            // An older length no longer counts.
+            while let Tree::Sized(older, _) = base {
+                base = *older;
+            }
+            Outcome { value: Tree::Sized(Box::new(base), n.value.word()?.clone()), safe }
+        }
+        Kind::List(_) => bail!("a list has no type"),
         Kind::Open(name, _) => bail!("variant {name} has no type"),
     };
-    ensure!(result.safe.text.len() + result.value.words().iter().map(|v| v.text.len()).sum::<usize>() < TOO_LONG, "the model is too large");
+    ensure!(result.safe.text.len() + result.value.size() < TOO_LONG, "the model is too large");
     Ok(result)
 }
 
@@ -534,8 +609,8 @@ enum Rest<'a> {
     Bind(usize, &'a Expr),
     /// This has to hold as well.
     Also(Value),
-    /// It is one side of a test. These say which words of the value, and whether its safety, are the same on both sides.
-    Side(Rc<[bool]>, bool),
+    /// It is one side of a test, the first or the second. These are both, as the whole term has them.
+    Side(Rc<(Outcome, Outcome)>, bool),
 }
 
 /// A constant that the whole term has only behind a test. No rule may fold it away, since the kernels compare the two terms.
@@ -578,13 +653,14 @@ impl Paths<'_> {
             match step {
                 Rest::Bind(slot, body) => return (Outcome { value, safe }, Some((slot, body))),
                 Rest::Also(first) => safe = conj(c, first, safe),
-                Rest::Side(same, both) => {
-                    let mut at = 0;
-                    value = value.change_words(&mut |v| {
-                        at += 1;
-                        if same.get(at - 1) == Some(&true) { v } else { held(Value::new(v.text, v.bits)) }
-                    });
-                    safe = if both { safe } else { held(safe) };
+                Rest::Side(whole, yes) => {
+                    let (a, b) = &*whole;
+                    value = match value {
+                        // A single word is never the same on both sides, even if it is.
+                        Tree::Word(v) => Tree::Word(held(Value::new(v.text, v.bits))),
+                        value => value.side(&a.value, &b.value, yes),
+                    };
+                    safe = if a.safe.text == "W.on" && b.safe.text == "W.on" { safe } else { held(safe) };
                 }
             }
         }
@@ -662,24 +738,24 @@ impl Paths<'_> {
                 let test = test.value.word()?.clone();
                 let a = eval(c, lib, left, env)?;
                 let b = eval(c, lib, right, env)?;
-                let plain = matches!(a.value, Tree::Word(_));
-                let same = a.value.words().iter().zip(b.value.words()).map(|(x, y)| !plain && x.is(y)).collect();
-                let side = Rest::Side(same, a.safe.text == "W.on" && b.safe.text == "W.on");
                 if test.wire() <= ON {
                     // The kernels compute the test too, so the other side is not there for them.
-                    rest.push(side);
-                    return self.prove(c, lib, if test.wire() == ON { left } else { right }, env, rest, path);
+                    let yes = test.wire() == ON;
+                    rest.push(Rest::Side(Rc::new((a, b)), yes));
+                    return self.prove(c, lib, if yes { left } else { right }, env, rest, path);
                 }
                 let choice = format!("choice{}", path.len());
                 let open = Value::bit(choice.clone(), test.wire());
                 let both = sides(c, &open, &a, &b)?;
                 let either = under(&self.complete(c, lib, both, env, &rest)?.text, path);
                 ensure!(either.len() < TOO_LONG, "the proof is too large");
-                rest.push(side);
+                let whole = Rc::new((a, b));
                 let mut proofs = vec![];
                 for (yes, side) in [(true, left), (false, right)] {
+                    let mut rest = rest.clone();
+                    rest.push(Rest::Side(whole.clone(), yes));
                     path.push((test.clone(), yes));
-                    let proof = self.prove(c, lib, side, env, rest.clone(), path);
+                    let proof = self.prove(c, lib, side, env, rest, path);
                     path.pop();
                     proofs.push(proof?);
                 }
@@ -795,7 +871,7 @@ fn inputs(ty: &Ty, name: String, within: &[(String, usize)], all: &mut Vec<Input
             all.push(Input { name: format!("{name}.len()"), width: 64, variants: vec![], depth, length: true, within: within.to_vec() });
             inputs(t, format!("{name}[]"), within, all);
         }
-        Ty::Variant | Ty::Opaque(_) => {}
+        Ty::Variant | Ty::List | Ty::Opaque(_) => {}
     }
 }
 
@@ -870,12 +946,55 @@ fn build(c: &mut Circuit, ty: &Ty, numbers: &mut &[Option<usize>], index: &[Valu
 
 impl Tree {
     fn length(&self, c: &mut Circuit) -> Result<Value> {
-        let Tree::Seq { numbers, index, .. } = self else { bail!("expected a sequence") };
+        let (numbers, index) = match self {
+            Tree::Seq { numbers, index, .. } => (numbers, index),
+            Tree::Fill(n, _) | Tree::Sized(_, n) => return Ok(n.clone()),
+            Tree::Put(s, ..) => return s.length(c),
+            Tree::Either(t, a, b) => {
+                let (a, b) = (a.length(c)?, b.length(c)?);
+                return Ok(if a.is(&b) { a } else { choose(c, t, &a, &b) });
+            }
+            _ => bail!("expected a sequence"),
+        };
         let raw = leaf(c, numbers[0], 64, false, index)?;
         if raw.text == UNREAD {
             return Ok(raw);
         }
         Ok(operation(c, "&", &raw, &Value::lit(64, LONGEST))?.value)
+    }
+
+    fn inside(&self, c: &mut Circuit, at: &Value) -> Result<Value> {
+        let len = self.length(c)?;
+        let known = matches!((*at.origin, *len.origin), (Some(at), Some(len)) if at < len);
+        Ok(if known { Value::yes() } else { cmp(c, at, &len, false) })
+    }
+
+    fn item(&self, c: &mut Circuit, at: &Value) -> Result<Tree> {
+        Ok(match self {
+            Tree::Seq { element, numbers, index } => {
+                let mut index = index.clone();
+                index.push(at.clone());
+                build(c, element, &mut &numbers[1..], &index)?
+            }
+            Tree::Fill(_, x) => (**x).clone(),
+            Tree::Sized(s, _) => s.item(c, at)?,
+            Tree::Put(s, i, x) => {
+                if at.is(i) {
+                    return Ok((**x).clone());
+                }
+                let other = s.item(c, at)?;
+                if at.origin.is_some() && i.origin.is_some() {
+                    return Ok(other);
+                }
+                let here = operation(c, "==", at, i)?.value;
+                Tree::choose(c, &here, x, &other)?
+            }
+            Tree::Either(t, a, b) => {
+                let (a, b) = (a.item(c, at)?, b.item(c, at)?);
+                Tree::choose(c, t, &a, &b)?
+            }
+            _ => bail!("expected a sequence"),
+        })
     }
 }
 
@@ -1483,9 +1602,7 @@ fn sequences() {
     );
     assert_eq!(check("(s:Store,i:u64,j:u64)->u32 { if i < s.lists.len() && j < s.lists[i].len() { s.lists[i][j] } else { 0 } }"), ["ok"]);
     assert_eq!(check("(s:Store,i:u64)->bool { s.names.len() > i }"), ["ok"]);
-    for bad in
-        ["(v:Vec<u8>)->u64 { v[1..].len() }", "(v:Vec<u8>,w:Vec<u8>,b:bool)->u64 { let x = if b { v } else { w }\n x.len() }", "(v:Vec<u8>)->u8 { v.pop() }"]
-    {
+    for bad in ["(v:Vec<u8>)->u64 { v[1..].len() }", "(v:Vec<u8>)->u8 { v.pop() }"] {
         assert!(model(bad).is_err(), "{bad}");
     }
 }
@@ -1822,4 +1939,114 @@ fn traps_before_leaving() {
     }
     // What stands after it never runs.
     assert!(check("(x: Option<u8>, n: u8) -> Option<u8> requires x is .None { .Some(x? & (n + 1)) }"));
+}
+
+#[test]
+fn writes() {
+    let known = [
+        ("P", "struct P { a: u8, v: Vec<u8> }"),
+        ("add", "fn add(mut v: Vec<u8>, x: u8) -> u8 { v.push(x)\n 7 }"),
+        ("bump", "fn bump(mut n: u8) requires n < 255 { n += 1 }"),
+        ("cut", "fn cut(mut v: Vec<u8>) -> u8 { v.clear()\n 7 }"),
+        ("next", "fn next(mut i: u64) -> u8 { i = 1\n 7 }"),
+        ("two", "fn two(a: u8, b: u8) -> Vec<u8> { [a, b] }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let read = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::settle("f", &format!("fn f{s}"), &known) {
+                Err(e) if e.is::<crate::blood::Needs>() => {
+                    let name = e.downcast::<crate::blood::Needs>().unwrap().0;
+                    let why = if name == "Vec.filled" { "Blood takes it for std.Vec.filled" } else { "missing" };
+                    known.insert(name, Err(why.into()));
+                }
+                other => return other,
+            }
+        }
+    };
+    let check = |s: &str| {
+        let f = read(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        lower(&f)
+            .unwrap_or_else(|e| panic!("{s}: {e:#}"))
+            .claims
+            .iter()
+            .map(|c| c.cert.as_ref().unwrap_or_else(|e| panic!("{s}: {e:#}")).answer.is_ok())
+            .collect::<Vec<_>>()
+    };
+    let good = [true, true];
+    for yes in [
+        "let v: Vec<u8> = []\n v.len() == 0 && v.is_empty()",
+        "let v = [n, 2]\n v.len() == 2 && v[0] == n && v[1] == 2",
+        "let v: Vec<u8> = [1, 2]\n v[1] = n\n v[0] == 1 && v[1] == n",
+        "let v: Vec<u8> = [1, 2]\n v.push(n)\n v[2] == n && v[0] == 1 && v.len() == 3",
+        "let v: Vec<u8> = [1, 2, 3]\n v.truncate(7)\n let a = v.len()\n v.truncate(1)\n let b = v.len()\n v.clear()\n a == 3 && b == 1 && v.is_empty()",
+        // An element beyond a shorter length doesn't come back.
+        "let v: Vec<u8> = [1, 2, 3]\n v.truncate(1)\n v.push(n)\n v[1] == n && v.len() == 2",
+        "let v: Vec<u8> = [1]\n v[0] = add(mut v, n)\n v.len() == 2 && v[0] == 7 && v[1] == n",
+        "let v: Vec<u8> = [1]\n v.push(add(mut v, n))\n v.len() == 3 && v[1] == n && v[2] == 7",
+        "let v: Vec<u8> = [1, 2]\n let i: u64 = 0\n v[i] = next(mut i)\n v[0] == 7 && v[1] == 2 && i == 1",
+        "let v: Vec<u8> = [1, 2]\n bump(mut v[1])\n v[0] == 1 && v[1] == 3",
+        "let v: Vec<P> = [P { a: n, v: [] }]\n v[0].a = 5\n v[0].v.push(n)\n v[0].v[0] |= 0\n v[0].a == 5 && v[0].v.len() == 1 && v[0].v[0] == n",
+        "let v: Vec<Vec<u8>> = [[1], [2]]\n v[1] = [n, 8]\n v[0].push(3)\n v[1][0] == n && v[0].len() == 2 && v[0][0] == 1",
+        "let v = Vec.filled(3, n)\n let w: Vec<u8> = Vec.filled(2, 0)\n v[2] == n && v.len() == 3 && w[1] == 0",
+        "let v: Vec<u8> = [1]\n let old = v.clone()\n v[0] = n\n old[0] == 1",
+        "let v: Vec<u8> = []\n if n > 4 { v.push(n) } else { v.push(9)\n v.push(8) }\n v[0] > 4 && (v.len() == 1) == (n > 4)",
+        "let v = [n]\n let w = [1, n]\n let x = if n < 9 { v } else { w }\n x[x.len() - 1] == n",
+        "let v = two(n, 4)\n v.len() == 2 && v[0] == n",
+        "let o: Option<Vec<u8>> = if n == 0 { .None } else { .Some([n]) }\n if o is .Some(v) { v[0] == n } else { n == 0 }",
+    ] {
+        assert_eq!(check(&format!("(n: u8) -> bool ensures {{ r => r }} {{ {yes} }}")), good, "{yes}");
+    }
+    // Parameters, with any other element left as it is.
+    assert_eq!(
+        check(
+            "(mut v:Vec<u8>, i:u64, k:u64)->u8 requires i < v.len() && k < v.len() && i != k ensures { r => v[k] == r && v[i] == 9 } { let old = v[k]\n v[i] = 9\n old }"
+        ),
+        good
+    );
+    assert_eq!(check("(mut v:Vec<u8>, x:u8) ensures { _ => v.len() > 0 && v[v.len() - 1] == x } { v.push(x) }"), good);
+    assert_eq!(
+        check("(v:Vec<u8>, i:u64)->Vec<u8> requires i < v.len() ensures { r => r.len() == v.len() && r[i] == 0 } { let w = v.clone()\n w[i] = 0\n w }"),
+        good
+    );
+    for no in [
+        "let v: Vec<u8> = []\n v[0]",
+        "let v: Vec<u8> = [1]\n v[1] = 2\n 1",
+        "let v: Vec<u8> = [1]\n v[n.to_u64()] += 2\n 1",
+        "let v: Vec<u8> = [1]\n v[0] = cut(mut v)\n 1",
+        "let v: Vec<u8> = [1, 2]\n v.truncate(1)\n v[1]",
+        "let v: Vec<Vec<u8>> = [[1]]\n v[1].push(2)\n 1",
+        "let v: Vec<u8> = [255]\n v[0] += 1\n 1",
+        "let v = Vec.filled(n.to_u64(), 1u8)\n v[0]",
+        "let v = [n + 1]\n 1",
+    ] {
+        assert_eq!(check(&format!("(n: u8) -> u8 {{ {no} }}")), [false], "{no}");
+    }
+    // Before a `?` leaves: the index and the elements have run, but nobody has asked yet whether the index is inside.
+    for (body, safe) in [
+        ("v[9] = x?", true),
+        ("w[9][0] = x?", true),
+        ("v[n.to_u64() - 1] = x?", false),
+        ("w[9].push(x?)", false),
+        ("v.push(x?)", true),
+        ("let l = [n - 1, x?]", false),
+        ("let l = Vec.filled(n.to_u64() - 1, x?)", false),
+    ] {
+        let s = format!(
+            "(x: Option<u8>, n: u8) -> Option<u8> requires x is .None && n == 0 {{ let v: Vec<u8> = [1]\n let w: Vec<Vec<u8>> = [[1]]\n {body}\n return .None }}"
+        );
+        assert_eq!(check(&s), [safe], "{body}");
+    }
+    // Loops that fill a sequence.
+    for yes in [
+        "(mut v:Vec<u8>) ensures { _ => true } { let i: u64 = 0\n while i < v.len() { v[i] = 0\n i += 1 } }",
+        "(n:u64)->Vec<u8> ensures { r => r.len() == n } { let v: Vec<u8> = []\n for i in 0..n { v.push(1) }\n v }",
+        "(mut v:Vec<u8>) ensures { _ => v.is_empty() } { while !v.is_empty() { v.truncate(v.len() - 1) } }",
+    ] {
+        assert_eq!(check(yes), good, "{yes}");
+    }
+    for bad in ["(v:Vec<u8>)->u8 { let w = []\n 1 }", "()->Vec<u8> { [1, 300] }", "()->u8 { [1, true]\n 1 }", "(v:Vec<u8>)->bool { v == [1] }"] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
 }

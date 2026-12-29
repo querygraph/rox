@@ -2,7 +2,7 @@
 //! comes first. A name that isn't local stands for a constant, a type or a
 //! free function of the package, read from its own definition and put in its
 //! place. Never guess the meaning of a type, method, attribute or effect.
-use crate::expr::{BOOL, Enum, Expr, Field, IS, Kind, PREFIX, Struct, TAG, Ty, prec, run};
+use crate::expr::{At, BOOL, Enum, Expr, Field, IS, Kind, PREFIX, Struct, TAG, Ty, prec, run};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -31,6 +31,8 @@ pub struct Function {
     pub edges: BTreeSet<(String, String)>,
     /// Whether a called function has a contract of its own.
     pub obliged: bool,
+    /// It makes a sequence whose length no parameter bounds.
+    pub filled: bool,
     /// The slots of the parameters.
     pub slots: Vec<usize>,
     /// What each loop is taken for. With one, the body gives the truth of the clause on every path,
@@ -208,6 +210,7 @@ struct Shared<'a> {
     used: BTreeMap<String, String>,
     edges: BTreeSet<(String, String)>,
     obliged: bool,
+    filled: bool,
     depth: usize,
     slots: usize,
     /// Code after a branch is read once for each arm, so bound the total.
@@ -286,7 +289,7 @@ enum Step {
 }
 
 /// A local by its place in the names, and the way to a part of it.
-type Spot = (usize, Vec<usize>);
+type Spot = (usize, Vec<At>);
 
 const OUTCOME: &str = "Result<";
 
@@ -691,7 +694,7 @@ impl<'a, 's> Reader<'a, 's> {
             if e.ty.open() {
                 match &mut e.kind {
                     Kind::Open(_, given) => open.extend(given.iter_mut().rev().map(|(_, e)| e)),
-                    Kind::Tuple(items) => open.extend(items.iter_mut().rev()),
+                    Kind::Tuple(items) | Kind::List(items) => open.extend(items.iter_mut().rev()),
                     _ => bail!("a value before ? needs a type"),
                 }
                 continue;
@@ -801,13 +804,30 @@ impl<'a, 's> Reader<'a, 's> {
         let index = self.names.iter().rposition(|n| n.text == name).with_context(|| format!("unsupported mut argument {name}"))?;
         let mut value = self.names[index].value.clone();
         let mut path = vec![];
-        while self.eat(".") {
-            value = value.field(self.take()?)?;
-            if let Kind::Field(_, i) = value.kind {
-                path.push(i);
+        loop {
+            if !self.first[self.pos] && self.eat("[") {
+                let index = self.whole()?.resolve(&Ty::Word(64))?;
+                self.need("]")?;
+                value = value.at(index.clone())?;
+                path.push(At::Item(index));
+                continue;
+            }
+            if !self.eat(".") {
+                break;
+            }
+            {
+                value = value.field(self.take()?)?;
+                if let Kind::Field(_, i) = value.kind {
+                    path.push(At::Part(i));
+                }
             }
         }
         Ok((value, (index, path)))
+    }
+
+    /// What a place holds now.
+    fn present(&self, (index, path): &Spot) -> Result<Expr> {
+        self.names[*index].value.clone().along(path)
     }
 
     /// Give a local, or a part of it, another value from here on.
@@ -858,8 +878,11 @@ impl<'a, 's> Reader<'a, 's> {
                 ensure!(self.peek() != ".", "unsupported slice");
                 self.need("]")?;
                 self.keep(mark, [&mut a])?;
+                let index = index.resolve(&Ty::Word(64))?;
+                if let Some((_, path)) = &mut spot {
+                    path.push(At::Item(index.clone()));
+                }
                 a = a.at(index)?;
-                spot = None;
             } else {
                 break;
             }
@@ -975,7 +998,7 @@ impl<'a, 's> Reader<'a, 's> {
         if self.peek() != "(" || self.first[self.pos] {
             let part = a.field(method)?;
             if let (Some((_, path)), Kind::Field(_, i)) = (spot, &part.kind) {
-                path.push(*i);
+                path.push(At::Part(*i));
             }
             return Ok(part);
         }
@@ -987,7 +1010,10 @@ impl<'a, 's> Reader<'a, 's> {
             return self.call(&name, text, Some((a, spot)));
         }
         self.need("(")?;
-        if let Ty::Seq(_) = &a.ty {
+        if let Ty::Seq(ty) = &a.ty {
+            if matches!(method, "push" | "truncate" | "clear") {
+                return self.resized(method, ty.clone(), a, spot);
+            }
             self.need(")")?;
             return match method {
                 "len" => Ok(a.len()),
@@ -1023,6 +1049,39 @@ impl<'a, 's> Reader<'a, 's> {
         Ok(value)
     }
 
+    /// A method that changes how many elements there are.
+    fn resized(&mut self, method: &str, ty: Rc<Ty>, a: Expr, spot: Option<Spot>) -> Result<Expr> {
+        let spot = spot.context("unsupported receiver that changes")?;
+        let mut a = a;
+        let mark = self.steps.len();
+        let given = if method == "clear" {
+            None
+        } else {
+            self.eat("move");
+            let want = if method == "push" { (*ty).clone() } else { Ty::Word(64) };
+            let given = self.whole()?.resolve(&want)?;
+            self.eat(",");
+            Some(given)
+        };
+        self.need(")")?;
+        self.keep(mark, [&mut a])?;
+        // The argument can change the sequence too.
+        let now = self.present(&spot)?;
+        let value = match given {
+            Some(x) if method == "push" => now.push(x)?,
+            Some(n) => {
+                let slot = self.slot();
+                self.steps.push(Step::Let(slot, n));
+                let n = Expr::var(slot, Ty::Word(64));
+                let len = now.clone().len();
+                now.sized(Expr::choose(n.clone().binary("<", len.clone())?, n, len)?)
+            }
+            None => now.sized(Expr::number(0).resolve(&Ty::Word(64))?),
+        };
+        self.change(&spot, value)?;
+        Ok(unit())
+    }
+
     fn atom(&mut self) -> Result<Expr> {
         let t = self.take()?;
         Ok(match t {
@@ -1047,6 +1106,21 @@ impl<'a, 's> Reader<'a, 's> {
                 self.need(")")?;
                 ensure!(items.len() > 1, "unsupported tuple of one part");
                 Expr::tuple(items)
+            }
+            "[" => {
+                let mut items = vec![];
+                while !self.eat("]") {
+                    let mark = self.steps.len();
+                    self.eat("move");
+                    let item = self.whole()?;
+                    self.keep(mark, &mut items)?;
+                    items.push(item);
+                    if !self.eat(",") {
+                        self.need("]")?;
+                        break;
+                    }
+                }
+                Expr::list(items)?
             }
             "{" => {
                 self.pos -= 1;
@@ -1205,6 +1279,9 @@ impl<'a, 's> Reader<'a, 's> {
             let path = self.path()?;
             ensure!(self.peek() == "(", "unsupported expression {path}");
             (name, found) = self.reference(&path)?;
+            if path == "Vec.filled" && matches!(&found, Err(why) if why == "Blood takes it for std.Vec.filled") {
+                return Ok(Outside::Value(self.filled()?));
+            }
             if found.is_err() && matches!(path.as_str(), "std.num.max" | "std.num.min") {
                 return Ok(Outside::Value(self.extreme(path == "std.num.max")?));
             }
@@ -1264,6 +1341,22 @@ impl<'a, 's> Reader<'a, 's> {
         let [x, y] = slots.map(|slot| Expr::var(slot, ty.clone()));
         let c = y.clone().binary(if larger { ">" } else { "<" }, x.clone())?;
         Ok(Expr::bind(slots[0], a, Expr::bind(slots[1], b, Expr::choose(c, y, x)?)))
+    }
+
+    /// `Vec.filled(n, x)`.
+    fn filled(&mut self) -> Result<Expr> {
+        self.need("(")?;
+        let mut n = self.whole()?.resolve(&Ty::Word(64))?;
+        self.need(",")?;
+        self.eat("move");
+        let mark = self.steps.len();
+        let x = self.whole()?;
+        self.keep(mark, [&mut n])?;
+        self.eat(",");
+        self.need(")")?;
+        self.shared.filled = true;
+        let ty = if x.ty.open() { Ty::List } else { Ty::Seq(Rc::new(x.ty.clone())) };
+        Ok(Expr { ty, kind: Kind::Fill(Box::new(n), Box::new(x)) })
     }
 
     /// Put a function in the place of its call. A receiver is the first argument.
@@ -1613,10 +1706,13 @@ impl<'a, 's> Reader<'a, 's> {
             }
             name if self.assigns() => {
                 ensure!(self.names.iter().any(|n| n.text == name), "unsupported assignment to {name}");
-                let (old, spot) = self.target()?;
+                let (old, mut spot) = self.target()?;
                 let op = self.take()?;
                 let before = self.steps.len();
+                self.eat("move");
                 let mut value = self.whole()?;
+                // The indexes come first. Whether they are inside is only asked at the end.
+                self.keep(before, spot.1.iter_mut().filter_map(|at| if let At::Item(i) = at { Some(i) } else { None }))?;
                 if op != "=" {
                     ensure!(self.steps.len() == before, "unsupported effect in {op}");
                     value = old.binary(&op[..op.len() - 1], value)?;
@@ -1650,8 +1746,26 @@ impl<'a, 's> Reader<'a, 's> {
 
     fn assigns(&self) -> bool {
         let mut n = 1;
-        while self.ahead(n) == "." && self.ahead(n + 1).starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
-            n += 2;
+        loop {
+            if self.ahead(n) == "[" && !self.first[self.pos + n] {
+                let mut level = 0;
+                loop {
+                    match self.ahead(n) {
+                        "[" => level += 1,
+                        "]" => level -= 1,
+                        "" => return false,
+                        _ => {}
+                    }
+                    n += 1;
+                    if level == 0 {
+                        break;
+                    }
+                }
+            } else if self.ahead(n) == "." && self.ahead(n + 1).starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                n += 2;
+            } else {
+                break;
+            }
         }
         let op = self.ahead(n);
         is_name(self.peek()) && (op == "=" || (op.len() > 1 && op.ends_with('=') && prec(&op[..op.len() - 1]) >= 6))
@@ -1848,9 +1962,13 @@ struct Head {
 enum Guess {
     /// A part of a head against the same part before the loop.
     Since(usize, Vec<usize>, &'static str),
+    /// The same for the length of a sequence.
+    Length(usize, Vec<usize>, &'static str),
     /// The first is at most the second.
     Bound(Expr, Expr),
     Against(usize, &'static str, usize),
+    /// A sequence has as many elements as the count of turns says.
+    Pace(usize, Vec<usize>, usize),
 }
 
 /// This function calls one with a loop, so it needs the same form.
@@ -1891,7 +2009,7 @@ impl std::error::Error for Changed {}
 
 fn words(ty: &Ty, path: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
     match ty {
-        Ty::Word(_) => all.push(path.clone()),
+        Ty::Word(_) | Ty::Seq(_) => all.push(path.clone()),
         Ty::Tuple(_) | Ty::Struct(_) => {
             for (i, t) in ty.parts().iter().enumerate() {
                 path.push(i);
@@ -1908,8 +2026,10 @@ impl Turn {
         let part = |e: &Expr, path: &[usize]| path.iter().try_fold(e.clone(), |e, &i| e.part(i));
         match guess {
             Guess::Since(k, path, op) => part(&state[*k], path)?.binary(op, part(&self.heads[*k].first, path)?),
+            Guess::Length(k, path, op) => part(&state[*k], path)?.len().binary(op, part(&self.heads[*k].first, path)?.len()),
             Guess::Bound(a, b) => self.now(a, state).context("a guess")?.binary("<=", self.now(b, state).context("a guess")?),
             Guess::Against(k, op, other) => state[*k].clone().binary(op, state[*other].clone()),
+            Guess::Pace(k, path, other) => part(&state[*k], path)?.len().binary("==", state[*other].clone()),
         }
     }
 
@@ -2179,6 +2299,13 @@ impl<'a> Reader<'a, '_> {
             for path in paths {
                 let one = path.iter().try_fold(h.first.clone(), |e, &i| e.part(i));
                 let Ok(one) = one else { continue };
+                if let Ty::Seq(_) = one.ty {
+                    all.extend(["==", ">=", "<="].map(|op| Guess::Length(k, path.clone(), op)));
+                    if let (Some(count), Ty::Word(64)) = (turn.counter, turn.counter.map_or(BOOL, |c| turn.heads[c].first.ty.clone())) {
+                        all.push(Guess::Pace(k, path.clone(), count));
+                    }
+                    continue;
+                }
                 all.push(Guess::Since(k, path.clone(), "=="));
                 if one.ty != BOOL {
                     all.push(Guess::Since(k, path.clone(), ">="));
@@ -2241,13 +2368,18 @@ impl<'a> Reader<'a, '_> {
             if let Ty::Struct(s) = ty { s.fields[i].name.clone() } else { i.to_string() }
         }
         match guess {
-            Guess::Since(k, path, op) => {
+            Guess::Since(k, path, _) | Guess::Length(k, path, _) | Guess::Pace(k, path, _) => {
                 let (mut text, mut ty) = (turn.heads[*k].text.clone(), turn.heads[*k].first.ty.clone());
                 for &i in path {
                     text = format!("{text}.{}", part(&ty, i));
                     ty = ty.parts()[i].clone();
                 }
-                format!("{text} {op} its value before the loop")
+                match guess {
+                    Guess::Length(_, _, op) => format!("{text}.len() {op} its length before the loop"),
+                    Guess::Pace(_, _, j) => format!("{text}.len() == {}", turn.heads[*j].text),
+                    Guess::Since(_, _, op) => format!("{text} {op} its value before the loop"),
+                    _ => "?".into(),
+                }
             }
             Guess::Bound(a, b) => format!("{} <= {}", show(self, turn, a), show(self, turn, b)),
             Guess::Against(k, op, j) => format!("{} {op} {}", turn.heads[*k].text, turn.heads[*j].text),
@@ -2441,6 +2573,7 @@ fn with(
         used: BTreeMap::new(),
         edges: BTreeSet::new(),
         obliged: false,
+        filled: false,
         depth: 0,
         slots: 0,
         steps: 0,
@@ -2456,7 +2589,7 @@ fn with(
         definition(&mut shared, name, text)?;
     let mut args = params.iter().filter_map(|(name, ty)| if let Ty::Word(w) = ty { Some((name.clone(), *w)) } else { None }).collect::<Vec<_>>();
     let mut ret = if let Ty::Word(w) = way.full { w } else { 0 };
-    let Shared { edges, obliged, fresh, loops, slots: next, .. } = shared;
+    let Shared { edges, obliged, filled, fresh, loops, slots: next, .. } = shared;
     let guesses = loops.values().flat_map(|(_, g)| g.keys().copied()).collect();
     let loops = loops
         .into_iter()
@@ -2478,7 +2611,7 @@ fn with(
             slots.push(slot);
         }
     }
-    let f = Function { name: short, signature, params, out, args, ret, requires, ensures, pre, post, body, meaning, edges, obliged, slots, loops };
+    let f = Function { name: short, signature, params, out, args, ret, requires, ensures, pre, post, body, meaning, edges, obliged, filled, slots, loops };
     Ok((f, guesses))
 }
 

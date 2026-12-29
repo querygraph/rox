@@ -330,7 +330,12 @@ fn tables_agree_with_the_vm() {
     for name in ["package.blood", "tables.blood"] {
         fs::copy(Path::new("examples/tables").join(name), package.join(name)).unwrap();
     }
-    let report = build(&package, &tmp.path().join("good"), &["tables.Store.node", "tables.Store.first", "tables.Store.size", "tables.Store.last"], 0);
+    let report = build(
+        &package,
+        &tmp.path().join("good"),
+        &["tables.Store.node", "tables.Store.first", "tables.Store.size", "tables.Store.last", "tables.Store.add", "tables.Store.resize", "tables.zeros"],
+        0,
+    );
     for row in report["verdicts"]["functions"].as_array().unwrap() {
         let given = row["given"].as_array().unwrap();
         assert!(given.iter().any(|g| g == "a slice or Vec has fewer than 2^48 elements"), "{row}");
@@ -349,7 +354,10 @@ fn tables_agree_with_the_vm() {
         "let s = Store { rows: [Row { node: .Leaf(7), size: 1 }, Row { node: .Join(5, 6), size: 2 }], lists: [[], [3, 4]] }
         assert s.first(0) == 0 && s.first(1) == 5
         assert s.size(1) == 2 && s.size(2) == 0
-        assert s.last(0) == .None && s.last(1) == .Some(4) && s.last(2) == .None",
+        assert s.last(0) == .None && s.last(1) == .Some(4) && s.last(2) == .None
+        assert s.add(.Leaf(9)) == 2 && s.rows.len() == 3 && s.rows[2] == Row { node: .Leaf(9), size: 1 }
+        assert s.resize(0, 1, 8) == 2 && s.size(0) == 8 && s.size(1) == 2
+        assert zeros(3).len() == 3 && zeros(0).is_empty()",
         0,
     );
 

@@ -288,7 +288,7 @@ only if safety is proved too.
 - A constant or a free function of the same package is read from its own
   definition and put in its place. Box takes the name in the function's
   namespace, and Blood's list of callers has to confirm each reference.
-  Recursion is refused. If a called function has a contract, the caller
+  If a called function has a contract, the caller
   must meet its `requires`, and its `ensures` must hold, since Blood traps
   on both. Definitions that a contract mentions are listed with the
   assumptions of the claim, so a changed constant comes back for review.
@@ -301,7 +301,7 @@ only if safety is proved too.
   `is`, `let` with a pattern and `let .. else`. A field of any other type
   can be there as long as nothing reads it. `std.num.max` and `min` follow
   the rule that Blood 0.0.25 documents. Generic types,
-  writes to a slice and anything that reads a string are refused. A string is
+  slices of a slice and anything that reads a string are refused. A string is
   a value without parts. The code in its `${..}` still runs, so it can trap or
   change a local. A new name hides an older one until its block ends. A
   theorem mentions only the parts of structured parameters that the function
@@ -320,6 +320,11 @@ only if safety is proved too.
   the claim. Two reads are related only if Box computes their indexes the
   same way. If a claim needs more than that, it stays `open`. Box reports a
   counterexample only after it has found actual elements that produce it.
+- Box reads `v[i] = x`, `push`, `truncate`, `clear`, `[a, b]` and
+  `Vec.filled`, also through a `mut` element or a field, and a returned
+  `Vec`. As in Blood, the index runs before the new value, and a write
+  outside of the length traps after it. Box doesn't ask whether there is
+  enough memory.
 - Box reads `while`, `loop` without a value, and `for` over a range, a slice
   or a `Vec`. It takes a loop as one turn from any state that an invariant
   admits. Blood has no syntax for invariants, so Box guesses them: a changed
