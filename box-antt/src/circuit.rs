@@ -46,13 +46,20 @@ const READS: usize = 1 << 12;
 enum Gate {
     Input(Input),
     Select([Id; 3]),
+    /// A bit that an earlier theorem proves to be on, by its place in `facts`.
+    Known(u16),
 }
+
+/// The most bindings of a proof. A proof of one path is the last thing to try, so it can have more.
+const PROOF: usize = 12_000;
+const PATH: usize = 30_000;
 
 #[derive(Clone, Default)]
 pub struct Circuit {
     gates: Vec<Gate>,
     interned: HashMap<Gate, Id>,
     pub reads: Vec<Read>,
+    facts: Vec<String>,
     /// The local names around the present expression, with their types and values.
     pub locals: Vec<(String, u8, String)>,
 }
@@ -63,6 +70,12 @@ impl Circuit {
             self.gates.push(gate);
             self.gates.len() + 1
         })
+    }
+
+    /// A bit that is on for every input, by the theorem that this term proves it with. The kernels check that use.
+    pub fn known(&mut self, proof: String) -> Id {
+        self.facts.push(proof);
+        self.add(Gate::Known((self.facts.len() - 1) as u16))
     }
 
     pub fn input(&mut self, arg: u16, width: u8) -> Vec<Id> {
@@ -119,6 +132,7 @@ impl Circuit {
             // The gates of an index come before those of the element.
             for (i, gate) in self.gates.iter().enumerate() {
                 values[i + 2] = match gate {
+                    Gate::Known(_) => true,
                     Gate::Select([b, l, h]) => values[if values[*b] { *h } else { *l }],
                     Gate::Input(x) => {
                         let word = if let Some(at) = usize::from(x.arg).checked_sub(READS) {
@@ -185,7 +199,15 @@ impl Circuit {
 
     /// Produce a proof term of `Same goal on`, or exhibit a falsifying input.
     pub fn certify(&self, root: Id, nargs: usize) -> Result<Certificate> {
-        let found = self.certify_free(root, nargs);
+        self.certify_within(root, nargs, PROOF)
+    }
+
+    pub fn certify_path(&self, root: Id, nargs: usize) -> Result<Certificate> {
+        self.certify_within(root, nargs, PROOF).or_else(|_| self.certify_within(root, nargs, PATH))
+    }
+
+    fn certify_within(&self, root: Id, nargs: usize, budget: usize) -> Result<Certificate> {
+        let found = self.certify_free(root, nargs, budget);
         let Err(why) = found else { return found };
         // Look again for a counterexample alone, among inputs where equal indexes have equal elements.
         let mut related = self.clone();
@@ -220,12 +242,12 @@ impl Circuit {
         self.gates.iter().position(|g| matches!(g, Gate::Input(x) if x.arg == arg && x.bit == bit)).map(|i| i + 2)
     }
 
-    fn certify_free(&self, root: Id, nargs: usize) -> Result<Certificate> {
-        let high = self.certify_order(root, nargs, true);
+    fn certify_free(&self, root: Id, nargs: usize, budget: usize) -> Result<Certificate> {
+        let high = self.certify_order(root, nargs, true, budget);
         if high.as_ref().is_ok_and(|h| h.steps <= 250 || h.answer.is_err()) {
             return high;
         }
-        let low = self.certify_order(root, nargs, false);
+        let low = self.certify_order(root, nargs, false, budget);
         match (high, low) {
             (Ok(a), Ok(b)) if b.steps < a.steps => Ok(b),
             (Ok(a), _) => Ok(a),
@@ -233,8 +255,8 @@ impl Circuit {
         }
     }
 
-    fn certify_order(&self, root: Id, nargs: usize, high: bool) -> Result<Certificate> {
-        self.search(root, nargs, high, 12_000)
+    fn certify_order(&self, root: Id, nargs: usize, high: bool, budget: usize) -> Result<Certificate> {
+        self.search(root, nargs, high, budget)
     }
 
     fn search(&self, root: Id, nargs: usize, high: bool, budget: usize) -> Result<Certificate> {
@@ -258,6 +280,7 @@ impl Circuit {
                 continue;
             }
             let (id, proof) = match *gate {
+                Gate::Known(fact) => (ON, self.facts[usize::from(fact)].clone()),
                 Gate::Input(input) => (out.node(input, [OFF, ON]), format!("ident {}", self.name(input))),
                 Gate::Select(args) => {
                     let [p, q, s] = args.map(gate_proof);
@@ -437,7 +460,7 @@ fn diagrams_match_exhaustive_four_bit_tables() {
         }
         for &(id, table) in entries.iter().rev().take(4) {
             for high in [true, false] {
-                let answer = c.certify_order(id, 4, high).unwrap().answer;
+                let answer = c.certify_order(id, 4, high, PROOF).unwrap().answer;
                 match answer {
                     Ok(_) => assert_eq!(table, u16::MAX),
                     Err(vs) => {

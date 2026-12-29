@@ -126,7 +126,8 @@ pub enum Kind {
     Unary(String, Box<Expr>),
     Binary(String, Box<Expr>, Box<Expr>),
     If(Box<Expr>, Box<Expr>, Box<Expr>),
-    Let(Box<Expr>, Box<Expr>),
+    /// A value for a slot. No two locals share one.
+    Let(usize, Box<Expr>, Box<Expr>),
     /// Trap unless the first holds. The value is the second.
     Assert(Box<Expr>, Box<Expr>),
     /// Every part of a tuple, struct or enum.
@@ -209,8 +210,8 @@ impl Expr {
         Expr { ty: BOOL, kind: Kind::Lit(b.into()) }
     }
 
-    pub fn bind(init: Self, body: Self) -> Self {
-        Expr { ty: body.ty.clone(), kind: Kind::Let(Box::new(init), Box::new(body)) }
+    pub fn bind(slot: usize, init: Self, body: Self) -> Self {
+        Expr { ty: body.ty.clone(), kind: Kind::Let(slot, Box::new(init), Box::new(body)) }
     }
 
     pub fn assert(condition: Self, body: Self) -> Self {
@@ -239,26 +240,6 @@ impl Expr {
     /// The width of a word, zero if it is still open.
     pub fn word(&self) -> Result<u8> {
         if let Ty::Word(w) = self.ty { Ok(w) } else { bail!("expected a word, found {}", self.ty) }
-    }
-
-    /// The same value for a reader that has `by` more slots since this was read at `from`.
-    pub fn shift(self, from: usize, by: usize) -> Self {
-        let one = |e: Box<Self>| Box::new(e.shift(from, by));
-        let kind = match self.kind {
-            Kind::Var(i) => Kind::Var(if i >= from { i + by } else { i }),
-            Kind::Lit(n) => Kind::Lit(n),
-            Kind::Unary(op, a) => Kind::Unary(op, one(a)),
-            Kind::Binary(op, a, b) => Kind::Binary(op, one(a), one(b)),
-            Kind::If(a, b, c) => Kind::If(one(a), one(b), one(c)),
-            Kind::Let(a, b) => Kind::Let(one(a), one(b)),
-            Kind::Assert(a, b) => Kind::Assert(one(a), one(b)),
-            Kind::Tuple(items) => Kind::Tuple(items.into_iter().map(|e| e.shift(from, by)).collect()),
-            Kind::Field(a, i) => Kind::Field(one(a), i),
-            Kind::Index(a, b) => Kind::Index(one(a), one(b)),
-            Kind::Len(a) => Kind::Len(one(a)),
-            Kind::Open(name, given) => Kind::Open(name, given.into_iter().map(|(n, e)| (n, e.shift(from, by))).collect()),
-        };
-        Expr { ty: self.ty, kind }
     }
 
     /// A place inside of this slot, as the same part of `whole`.
@@ -326,7 +307,7 @@ impl Expr {
         let sub = |e: Box<Expr>| e.resolve(want).map(Box::new);
         let kind = match (self.kind, want) {
             (Kind::If(c, a, b), _) => Kind::If(c, sub(a)?, sub(b)?),
-            (Kind::Let(v, b), _) => Kind::Let(v, sub(b)?),
+            (Kind::Let(slot, v, b), _) => Kind::Let(slot, v, sub(b)?),
             (Kind::Assert(c, b), _) => Kind::Assert(c, sub(b)?),
             (Kind::Lit(x), Ty::Word(w)) if *w > 1 => {
                 ensure!(x <= u64::MAX >> (64 - w), "literal is outside u{w}");
@@ -400,12 +381,12 @@ impl Expr {
 }
 
 /// The value of an expression, or nothing if it traps. Box evaluates constants with it.
-pub fn run(e: &Expr, env: &mut Vec<u64>) -> Option<u64> {
+pub fn run(e: &Expr, env: &mut Vec<(usize, u64)>) -> Option<u64> {
     let Ty::Word(width @ 1..) = e.ty else { return None };
     let mask = u64::MAX >> (64 - width);
     Some(match &e.kind {
         Kind::Lit(x) => *x,
-        Kind::Var(i) => env[*i],
+        Kind::Var(i) => env.iter().rev().find(|(slot, _)| slot == i)?.1,
         Kind::Unary(op, x) => {
             let x = run(x, env)?;
             (if op == "cast" { x } else { !x }) & mask
@@ -417,9 +398,9 @@ pub fn run(e: &Expr, env: &mut Vec<u64>) -> Option<u64> {
                 run(b, env)?
             }
         }
-        Kind::Let(init, body) => {
+        Kind::Let(slot, init, body) => {
             let init = run(init, env)?;
-            env.push(init);
+            env.push((*slot, init));
             let value = run(body, env);
             env.pop();
             value?

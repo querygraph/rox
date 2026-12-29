@@ -375,3 +375,55 @@ fn tables_agree_with_the_vm() {
     let detail = vm(&format!("assert Store {{ rows: [Row {{ node: .Leaf({leaf}), size: 0 }}] }}.first(0) == {leaf}"), 1);
     assert!(detail.to_lowercase().contains("ensures"), "{detail}");
 }
+
+/// `mut` parameters and failures, against the VM on both sides of each limit.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn effects_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("effects");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "effects.blood"] {
+        fs::copy(Path::new("examples/effects").join(name), package.join(name)).unwrap();
+    }
+    let names = ["effects.Meter.take", "effects.Meter.reset", "effects.Meter.pair", "effects.Meter.always", "effects.Tank.fill"];
+    build(&package, &tmp.path().join("good"), &names, 0);
+    let vm = |test: &str, status: i32| {
+        fs::write(package.join("test.blood"), format!("namespace effects\ntest \"Box effects\" {{\n{test}\n}}\n")).unwrap();
+        let mut cmd = blood();
+        let store = tempfile::tempdir().unwrap();
+        cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "Box effects"]);
+        let result: Value = serde_json::from_slice(&execute(&mut cmd, status).stdout).unwrap();
+        fs::remove_file(package.join("test.blood")).unwrap();
+        assert_eq!(result["choices"][0]["observation"]["ran"], 1);
+        result["choices"][0]["observation"]["detail"].to_string()
+    };
+    vm(
+        "let m = Meter { used: 60 }
+        assert (m.take(41) ?? 7) == 7 && m.used == 60 && m.calls == 1
+        assert (m.take(40) ?? 7) == 60 && m.used == 100 && m.calls == 2
+        assert m.always(30) == 0 && m.used == 30 && m.calls == 4
+        let r = m.pair(50, 21) ?? (7, 7)
+        assert r.0 == 7 && m.used == 80 && m.calls == 6
+        m.reset()
+        assert m == Meter { calls: 6 }
+        let t = Tank { level: 999999 }
+        assert (t.fill(2) ?? 7) == 7 && t.level == 999999
+        assert (t.fill(1) ?? 7) == 999999 && t.level == 1000000",
+        0,
+    );
+
+    // Count the room before the check. Then a failure changes the meter, and the result can pass the limit.
+    let file = package.join("effects.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    let check = "    if size > m.limit - m.used { fail .Full }\n";
+    assert!(source.contains(check));
+    fs::write(&file, source.replace(check, "")).unwrap();
+    let report = build(&package, &tmp.path().join("bad"), &["effects.Meter.take"], 1);
+    let claims = report["definitions"]["effects.Meter.take"]["claims"].as_array().unwrap();
+    let witness = claims.iter().find(|c| c["verdict"] == "refuted").map(|c| &c["counterexample"]).unwrap();
+    let at = |name: &str| witness[name].as_str().unwrap_or("0").to_owned();
+    let meter = format!("Meter {{ used: {}, limit: {}, calls: {} }}", at("m.used"), at("m.limit"), at("m.calls"));
+    let detail = vm(&format!("let m = {meter}\nlet r = m.take({}) ?? 7\nassert r == r", at("size")), 1).to_lowercase();
+    assert!(detail.contains("ensures") || detail.contains("overflow"), "{detail}");
+}

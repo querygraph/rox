@@ -129,6 +129,18 @@ with `s.rows.len() = 0`, and Blood's VM stops at the same read. A wrong
 part in `Store.first` gives a counterexample with the element itself, such
 as `s.rows[0].node = .Leaf`.
 
+## Change a parameter, or fail
+
+In the [effects example](examples/effects/effects.blood) a meter gives out room
+and can fail. The change that it makes before a failure stays.
+
+```sh
+"$bx" check examples/effects --only Meter.take --only Meter.pair --only Tank.fill
+```
+
+In a copy, delete the check that fails with `.Full`. Box refutes the claim with
+the values of the meter and the size, and Blood's VM stops at the same input.
+
 ## See what Box can read
 
 ```sh
@@ -274,9 +286,17 @@ only if safety is proved too.
   literals with defaults and `..old`, field assignment, methods, `match`,
   `is`, `let` with a pattern and `let .. else`. A field of any other type
   can be there as long as nothing reads it. `std.num.max` and `min` follow
-  the rule that Blood 0.0.25 documents. `mut` parameters, generic types,
-  strings, loops and writes to a slice are refused. A theorem mentions only the parts
-  of structured parameters that the function or its contract reads.
+  the rule that Blood 0.0.25 documents. Generic types,
+  loops, writes to a slice and anything that reads a string are refused. A
+  theorem mentions only the parts of structured parameters that the function
+  or its contract reads.
+- A function with `mut` parameters or `fails` gives its result, or one of its
+  errors, together with the last value of each `mut` parameter. In `ensures`
+  such a parameter means that last value, as in Blood, and the clause
+  promises nothing if the function fails. A caller keeps the changes in both
+  cases. Box reads `fail`, `?` and `??`. It refuses an effect in a part that
+  may not run, such as the right side of `&&` or an `if` inside an
+  expression, and a `??` beside another operator.
 - A slice or a `Vec` in a parameter is a length and a function from indexes
   to elements, also inside structs and other slices. A theorem holds for all
   such functions. Every read has to be below the length. Box assumes that a
@@ -284,9 +304,10 @@ only if safety is proved too.
   the claim. Two reads are related only if Box computes their indexes the
   same way. If a claim needs more than that, it stays `open`. Box reports a
   counterexample only after it has found actual elements that produce it.
-- If one diagram of a postcondition is too large, Box proves it on each
-  path through the branches. The kernels check that the paths together
-  give the whole claim.
+- If one diagram of a claim is too large, Box proves it on each path through
+  the branches, also those of a called function. The postcondition then
+  cites the theorem about safety, if that one is proved. The kernels check
+  that the paths together give the whole claim.
 - Entry predicates must be safe to evaluate. An unsatisfiable precondition
   earns no green verdict. For an admitted input, Box checks the selected
   branches and the safety of operations in the body and postcondition.

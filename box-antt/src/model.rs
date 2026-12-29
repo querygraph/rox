@@ -7,22 +7,31 @@ use crate::{
     expr::{Expr, Kind, Ty},
     word::{self, Library},
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{fmt::Write, rc::Rc};
 
 #[derive(Clone)]
 struct Value {
     text: String,
     bits: Vec<Id>,
+    /// Which value this is. Copies share it, and so do equal literals.
+    /// A test between a value and itself disappears. The texts can't decide that, since they depend on the path to a term.
+    origin: Rc<Option<u64>>,
 }
 
 impl Value {
+    fn new(text: String, bits: Vec<Id>) -> Self {
+        Self { text, bits, origin: Rc::new(None) }
+    }
+    fn is(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.origin, &other.origin) || (self.origin.is_some() && self.origin == other.origin)
+    }
     fn bit(text: String, id: Id) -> Self {
-        Self { text, bits: vec![id] }
+        Self::new(text, vec![id])
     }
     fn lit(w: u8, v: u64) -> Self {
         let bits = (0..w).map(|i| ((v >> i) & 1) as Id).collect();
-        Self { text: format!("({})", qualify(&word::literal(w, v))), bits }
+        Self { text: format!("({})", qualify(&word::literal(w, v))), bits, origin: Rc::new(Some(v)) }
     }
     fn wire(&self) -> Id {
         debug_assert_eq!(self.bits.len(), 1);
@@ -35,7 +44,7 @@ impl Value {
         Self::bit("W.on".into(), ON)
     }
     fn bind(self, name: &str, width: u8, v: &str) -> Self {
-        Self { text: format!("(let {name} : W.{} = {v} in {})", word::ty(width), self.text), bits: self.bits }
+        Self { text: format!("(let {name} : W.{} = {v} in {})", word::ty(width), self.text), ..self }
     }
 }
 
@@ -66,7 +75,7 @@ fn conj(c: &mut Circuit, x: Value, y: Value) -> Value {
 
 fn choose(c: &mut Circuit, t: &Value, x: &Value, y: &Value) -> Value {
     let bits = x.bits.iter().zip(&y.bits).map(|(&a, &b)| c.sel(t.wire(), b, a)).collect();
-    Value { text: format!("(W.choose{} {} {} {})", x.width(), t.text, x.text, y.text), bits }
+    Value::new(format!("(W.choose{} {} {} {})", x.width(), t.text, x.text, y.text), bits)
 }
 
 fn implies(c: &mut Circuit, condition: &Value, then: Value) -> Value {
@@ -116,7 +125,7 @@ fn arithmetic(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Eval {
     } else {
         Value::bit(format!("(W.{name}Ok{w} {} {})", a.text, b.text), if sub { carry } else { c.inv(carry) })
     };
-    Eval { value: Value { text, bits }, safe }
+    Eval { value: Value::new(text, bits), safe }
 }
 
 fn fixed_shift(lib: &mut Library, x: &Value, count: u8, left: bool) -> Value {
@@ -129,7 +138,7 @@ fn fixed_shift(lib: &mut Library, x: &Value, count: u8, left: bool) -> Value {
             x.bits.get(usize::from(src)).copied().unwrap_or(OFF)
         })
         .collect();
-    Value { text: format!("(W.{name} {})", x.text), bits }
+    Value::new(format!("(W.{name} {})", x.text), bits)
 }
 
 fn shift(c: &mut Circuit, lib: &mut Library, x: &Value, count: &Value, left: bool, kind: &Kind) -> Eval {
@@ -144,15 +153,15 @@ fn shift(c: &mut Circuit, lib: &mut Library, x: &Value, count: &Value, left: boo
     // A barrel shifter needs only log2(w) stages. Bind each stage once
     // so the AnTT term stays small even when the input is another shift.
     let mut text = format!("(let stage0 : W.W{w} = {} in let amount : W.W{} = {} in ", x.text, count.width(), count.text);
-    let amount = Value { text: "amount".into(), bits: count.bits.clone() };
-    let mut stage = Value { text: "stage0".into(), bits: x.bits.clone() };
+    let amount = Value::new("amount".into(), count.bits.clone());
+    let mut stage = Value::new("stage0".into(), x.bits.clone());
     for i in 0..w.ilog2() {
         let selector = Value::bit(word::path("amount".into(), count.width(), i as u8, 1), count.bits[i as usize]);
         let moved = fixed_shift(lib, &stage, 1 << i, left);
         let next = choose(c, &selector, &moved, &stage);
         let name = format!("stage{}", i + 1);
         write!(text, "let {name} = {} in ", next.text).unwrap();
-        stage = Value { text: name, bits: next.bits };
+        stage = Value::new(name, next.bits);
     }
     // Keep high count bits in the bound. The value on a trapping path
     // is zero in the model and cannot discharge the safety question.
@@ -169,7 +178,7 @@ fn multiply(c: &mut Circuit, lib: &mut Library, a: &Value, b: &Value, literal: O
     let w = a.width();
     let t = word::ty(w);
     let mut text = format!("(let factor : W.{t} = {} in let times : W.{t} = {} in ", a.text, b.text);
-    let factor = Value { text: "factor".into(), bits: a.bits.clone() };
+    let factor = Value::new("factor".into(), a.bits.clone());
     let zero = Value::lit(w, 0);
     let mut sum = zero.clone();
     let mut safe = Value::yes();
@@ -183,7 +192,7 @@ fn multiply(c: &mut Circuit, lib: &mut Library, a: &Value, b: &Value, literal: O
         let moved = if i == 0 { factor.clone() } else { fixed_shift(lib, &factor, i, true) };
         let part = if literal.is_some() { moved } else { choose(c, &bit, &moved, &zero) };
         write!(text, "let part{i} : W.{t} = {} in ", part.text).unwrap();
-        let part = Value { text: format!("part{i}"), bits: part.bits };
+        let part = Value::new(format!("part{i}"), part.bits);
         if stepwise && i > 0 {
             let lost = fixed_shift(lib, &factor, w - i, false);
             let none = Value::bit(format!("(W.eq{w} {} {})", lost.text, zero.text), eq(c, &lost.bits, &zero.bits));
@@ -199,13 +208,10 @@ fn multiply(c: &mut Circuit, lib: &mut Library, a: &Value, b: &Value, literal: O
             safe = conj(c, safe, next.safe);
         }
         write!(text, "let sum{i} : W.{t} = {} in ", next.value.text).unwrap();
-        sum = Value { text: format!("sum{i}"), bits: next.value.bits };
+        sum = Value::new(format!("sum{i}"), next.value.bits);
     }
     if let Some(n) = bound {
-        return Eval {
-            value: Value { text: format!("{text}{})", sum.text), bits: sum.bits },
-            safe: cmp(c, a, &Value::lit(w, (u64::MAX >> (64 - w)) / n), true),
-        };
+        return Eval { value: Value::new(format!("{text}{})", sum.text), sum.bits), safe: cmp(c, a, &Value::lit(w, (u64::MAX >> (64 - w)) / n), true) };
     }
     if safe.text != "W.on" {
         safe.text = format!("{text}{})", safe.text);
@@ -237,7 +243,7 @@ fn operation(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Result<Eval> {
             };
             let text = format!("(W.{func}{w} {} {})", a.text, b.text);
             let bits = a.bits.iter().zip(&b.bits).map(|(&x, &y)| f(c, x, y)).collect();
-            Value { text, bits }
+            Value::new(text, bits)
         }
         "+" | "-" | "wrapping_add" | "wrapping_sub" => return Ok(arithmetic(c, op, a, b)),
         _ => bail!("unsupported operator {op}"),
@@ -280,9 +286,18 @@ impl Tree {
         }
     }
 
+    /// Like `change`, but a sequence stays the one that the parameter holds.
+    fn change_words(self, f: &mut impl FnMut(Value) -> Value) -> Self {
+        match self {
+            Tree::Word(v) => Tree::Word(f(v)),
+            Tree::Parts(ts) => Tree::Parts(ts.into_iter().map(|t| t.change_words(f)).collect()),
+            seq => seq,
+        }
+    }
+
     fn choose(c: &mut Circuit, t: &Value, x: &Self, y: &Self) -> Result<Self> {
         Ok(match (x, y) {
-            (Tree::Word(x), Tree::Word(y)) => Tree::Word(if x.text == y.text { x.clone() } else { choose(c, t, x, y) }),
+            (Tree::Word(x), Tree::Word(y)) => Tree::Word(if x.is(y) { x.clone() } else { choose(c, t, x, y) }),
             (Tree::Parts(x), Tree::Parts(y)) if x.len() == y.len() => {
                 Tree::Parts(x.iter().zip(y).map(|(x, y)| Self::choose(c, t, x, y)).collect::<Result<_>>()?)
             }
@@ -320,6 +335,9 @@ struct Outcome {
     safe: Value,
 }
 
+/// The values of the slots, innermost last.
+type Env = Vec<(usize, Tree)>;
+
 /// Whether a name of the model stands in a term.
 fn names(text: &str, name: &str) -> bool {
     let part = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
@@ -332,11 +350,14 @@ fn names(text: &str, name: &str) -> bool {
 
 const TOO_LONG: usize = 1 << 20;
 
-fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Tree>) -> Result<Outcome> {
+fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<Outcome> {
     let word = |Eval { value, safe }: Eval| Outcome { value: Tree::Word(value), safe };
     let result = match &e.kind {
         Kind::Lit(x) => word(Eval::pure(Value::lit(e.word()?, *x))),
-        Kind::Var(i) => Outcome { value: env[*i].clone(), safe: Value::yes() },
+        Kind::Var(i) => {
+            let (_, value) = env.iter().rev().find(|(slot, _)| slot == i).context("a local without a value")?;
+            Outcome { value: value.clone(), safe: Value::yes() }
+        }
         Kind::Unary(op, x) => {
             let Outcome { value, safe } = eval(c, lib, x, env)?;
             let (a, w) = (value.word()?.clone(), e.word()?);
@@ -344,11 +365,11 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Tree>) -> Re
                 let name = lib.projection(a.width(), 0, w);
                 let mut bits = a.bits;
                 bits.resize(w as usize, OFF);
-                Value { text: format!("(W.{name} {})", a.text), bits }
+                Value::new(format!("(W.{name} {})", a.text), bits)
             } else {
                 let text = format!("(W.inv{w} {})", a.text);
                 let bits = a.bits.into_iter().map(|id| c.inv(id)).collect();
-                Value { text, bits }
+                Value::new(text, bits)
             };
             word(Eval { value, safe })
         }
@@ -385,15 +406,10 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Tree>) -> Re
             let test = eval(c, lib, t, env)?;
             let a = eval(c, lib, x, env)?;
             let b = eval(c, lib, y, env)?;
-            let on = test.value.word()?;
-            let value = match (&a.value, &b.value) {
-                (Tree::Word(x), Tree::Word(y)) => Tree::Word(choose(c, on, x, y)),
-                (x, y) => Tree::choose(c, on, x, y)?,
-            };
-            let safe = if a.safe.text == "W.on" && b.safe.text == "W.on" { Value::yes() } else { choose(c, on, &a.safe, &b.safe) };
-            Outcome { value, safe: conj(c, test.safe, safe) }
+            let both = sides(c, test.value.word()?, &a, &b)?;
+            Outcome { value: both.value, safe: conj(c, test.safe, both.safe) }
         }
-        Kind::Let(init, body) => {
+        Kind::Let(slot, init, body) => {
             let a = eval(c, lib, init, env)?;
             let name = format!("v{}", env.len());
             // Each word of a larger value has a name of its own.
@@ -406,10 +422,10 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Tree>) -> Re
                 if !single && !v.text.contains(' ') {
                     return v;
                 }
-                bound.push((name.clone(), v.width(), v.text));
-                Value { text: name, bits: v.bits }
+                bound.push((name.clone(), v.width(), v.text.clone()));
+                Value { text: name, ..v }
             });
-            env.push(inner);
+            env.push((*slot, inner));
             let locals = c.locals.len();
             c.locals.extend(bound.iter().map(|(name, w, text)| (name.clone(), *w, text.clone())));
             let b = eval(c, lib, body, env)?;
@@ -488,60 +504,190 @@ pub struct Claim {
     pub results: Option<(u64, u64)>,
 }
 
-/// A proof of the postcondition on each path through the body, for when one diagram of all paths is too large.
+/// The precondition is defined, and with it the body and the clause are too.
+fn whole(c: &mut Circuit, pre: &Eval, body: Value, post: Value) -> Value {
+    let safe = conj(c, body, post);
+    let guarded = implies(c, &pre.value, safe);
+    conj(c, pre.safe.clone(), guarded)
+}
+
+/// A proof of a claim on each path through the body, for when one diagram of all paths is too large.
 struct Paths<'a> {
     post: &'a Expr,
-    pre: &'a Value,
-    total: Id,
-    /// The whole goal, over the names in `results`.
-    goal: String,
-    results: Vec<String>,
+    pre: &'a Eval,
+    /// The bit for the earlier claim about safety, for the claim that the clause holds. Nothing for the claim about safety itself.
+    safe: Option<Value>,
     inputs: usize,
     leaves: usize,
+    /// The slot of the result in the clause.
+    out: usize,
     /// How many parameters there are.
     slots: usize,
+    /// Whether to follow the paths inside a value too, such as those of a call.
+    deep: bool,
+}
+
+/// What is left to do with the value of an expression, innermost last.
+#[derive(Clone)]
+enum Rest<'a> {
+    /// It goes in a slot for this body.
+    Bind(usize, &'a Expr),
+    /// This has to hold as well.
+    Also(Value),
+    /// It is one side of a test. These say which words of the value, and whether its safety, are the same on both sides.
+    Side(Rc<[bool]>, bool),
+}
+
+/// A constant that the whole term has only behind a test. No rule may fold it away, since the kernels compare the two terms.
+fn held(v: Value) -> Value {
+    if v.text == "W.on" { Value { text: "(W.on)".into(), ..v } } else { v }
+}
+
+/// The two sides of a test, with the test itself evaluated elsewhere.
+fn sides(c: &mut Circuit, on: &Value, a: &Outcome, b: &Outcome) -> Result<Outcome> {
+    let value = match (&a.value, &b.value) {
+        (Tree::Word(x), Tree::Word(y)) => Tree::Word(choose(c, on, x, y)),
+        (x, y) => Tree::choose(c, on, x, y)?,
+    };
+    let safe = if a.safe.text == "W.on" && b.safe.text == "W.on" { Value::yes() } else { choose(c, on, &a.safe, &b.safe) };
+    Ok(Outcome { value, safe })
 }
 
 const MAX_PATHS: usize = 48;
 
 impl Paths<'_> {
-    /// The goal for this result, under the conditions that lead here.
-    fn goal(&self, value: &Tree, path: &[(Value, bool)]) -> String {
-        let goal = self.results.iter().zip(value.words()).fold(self.goal.clone(), |goal, (name, v)| goal.replace(name, &v.text));
-        path.iter().fold(goal, |goal, (test, yes)| if *yes { format!("(sel {} on {goal})", test.text) } else { format!("(sel {} {goal} on)", test.text) })
+    /// The claim about the function, if this is what its body gives.
+    fn claim(&self, c: &mut Circuit, lib: &mut Library, all: Outcome, env: &Env) -> Result<Value> {
+        // The clause sees the parameters and then the result.
+        let result = all.value.change_words(&mut held);
+        let mut scope = env[..self.slots].to_vec();
+        scope.push((self.out, result));
+        let post = eval(c, lib, self.post, &mut scope)?;
+        Ok(if let Some(safe) = &self.safe {
+            let holds = implies(c, &self.pre.value, post.value.word()?.clone());
+            conj(c, safe.clone(), holds)
+        } else {
+            whole(c, self.pre, all.safe, post.safe)
+        })
     }
 
-    fn prove(&mut self, c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Tree>, path: &mut Vec<(Value, bool)>) -> Result<Certificate> {
-        match &e.kind {
-            Kind::Let(init, body) => {
-                // Without a name of its own, the value stays the same term for the kernels.
-                let init = eval(c, lib, init, env)?.value;
-                env.push(init);
-                let proof = self.prove(c, lib, body, env, path);
-                env.pop();
-                proof
+    /// Do what is left up to the next body, and give that body.
+    fn next<'e>(c: &mut Circuit, now: Outcome, rest: &mut Vec<Rest<'e>>) -> (Outcome, Option<(usize, &'e Expr)>) {
+        let Outcome { mut value, mut safe } = now;
+        while let Some(step) = rest.pop() {
+            match step {
+                Rest::Bind(slot, body) => return (Outcome { value, safe }, Some((slot, body))),
+                Rest::Also(first) => safe = conj(c, first, safe),
+                Rest::Side(same, both) => {
+                    let mut at = 0;
+                    value = value.change_words(&mut |v| {
+                        at += 1;
+                        if same.get(at - 1) == Some(&true) { v } else { held(Value::new(v.text, v.bits)) }
+                    });
+                    safe = if both { safe } else { held(safe) };
+                }
             }
-            Kind::Assert(_, body) => self.prove(c, lib, body, env, path),
+        }
+        (Outcome { value, safe }, None)
+    }
+
+    /// The claim if the present expression has this value.
+    fn complete<'e>(&self, c: &mut Circuit, lib: &mut Library, now: Outcome, env: &mut Env, rest: &[Rest<'e>]) -> Result<Value> {
+        let (depth, mut rest) = (env.len(), rest.to_vec());
+        let mut now = now;
+        loop {
+            let (value, next) = Self::next(c, now, &mut rest);
+            let Some((slot, body)) = next else {
+                env.truncate(depth);
+                return self.claim(c, lib, value, env);
+            };
+            env.push((slot, value.value));
+            rest.push(Rest::Also(value.safe));
+            now = eval(c, lib, body, env)?;
+        }
+    }
+
+    fn prove<'e>(
+        &mut self,
+        c: &mut Circuit,
+        lib: &mut Library,
+        e: &'e Expr,
+        env: &mut Env,
+        rest: Vec<Rest<'e>>,
+        path: &mut Vec<(Value, bool)>,
+    ) -> Result<Certificate> {
+        let depth = env.len();
+        let proof = self.step(c, lib, e, env, rest, path);
+        env.truncate(depth);
+        proof
+    }
+
+    fn step<'e>(
+        &mut self,
+        c: &mut Circuit,
+        lib: &mut Library,
+        e: &'e Expr,
+        env: &mut Env,
+        mut rest: Vec<Rest<'e>>,
+        path: &mut Vec<(Value, bool)>,
+    ) -> Result<Certificate> {
+        // The goal under the conditions that lead here.
+        let under = |goal: &str, path: &[(Value, bool)]| {
+            path.iter().fold(
+                goal.to_owned(),
+                |goal, (test, yes)| if *yes { format!("(sel {} on {goal})", test.text) } else { format!("(sel {} {goal} on)", test.text) },
+            )
+        };
+        match &e.kind {
+            Kind::Let(slot, init, body) if self.deep => {
+                rest.push(Rest::Bind(*slot, body));
+                self.prove(c, lib, init, env, rest, path)
+            }
+            Kind::Let(slot, init, body) => {
+                // Without a name of its own, the value stays the same term for the kernels.
+                let init = eval(c, lib, init, env)?;
+                env.push((*slot, init.value));
+                rest.push(Rest::Also(init.safe));
+                self.prove(c, lib, body, env, rest, path)
+            }
+            Kind::Assert(condition, body) => {
+                let a = eval(c, lib, condition, env)?;
+                let holds = conj(c, a.safe, a.value.word()?.clone());
+                rest.push(Rest::Also(holds));
+                self.prove(c, lib, body, env, rest, path)
+            }
             Kind::If(test, left, right) => {
-                let test = eval(c, lib, test, env)?.value.word()?.clone();
-                let a = eval(c, lib, left, env)?.value;
-                let b = eval(c, lib, right, env)?.value;
+                let test = eval(c, lib, test, env)?;
+                rest.push(Rest::Also(test.safe));
+                let test = test.value.word()?.clone();
+                let a = eval(c, lib, left, env)?;
+                let b = eval(c, lib, right, env)?;
+                let plain = matches!(a.value, Tree::Word(_));
+                let same = a.value.words().iter().zip(b.value.words()).map(|(x, y)| !plain && x.is(y)).collect();
+                let side = Rest::Side(same, a.safe.text == "W.on" && b.safe.text == "W.on");
+                if test.wire() <= ON {
+                    // The kernels compute the test too, so the other side is not there for them.
+                    rest.push(side);
+                    return self.prove(c, lib, if test.wire() == ON { left } else { right }, env, rest, path);
+                }
                 let choice = format!("choice{}", path.len());
                 let open = Value::bit(choice.clone(), test.wire());
-                let either = self.goal(&Tree::choose(c, &open, &a, &b)?, path);
+                let both = sides(c, &open, &a, &b)?;
+                let either = under(&self.complete(c, lib, both, env, &rest)?.text, path);
                 ensure!(either.len() < TOO_LONG, "the proof is too large");
-                let mut sides = vec![];
+                rest.push(side);
+                let mut proofs = vec![];
                 for (yes, side) in [(true, left), (false, right)] {
                     path.push((test.clone(), yes));
-                    let proof = self.prove(c, lib, side, env, path);
+                    let proof = self.prove(c, lib, side, env, rest.clone(), path);
                     path.pop();
-                    sides.push(proof?);
+                    proofs.push(proof?);
                 }
-                let (Some(q), Some(p)) = (sides.pop(), sides.pop()) else { bail!("missing branch") };
+                let (Some(q), Some(p)) = (proofs.pop(), proofs.pop()) else { bail!("missing branch") };
                 let (answer, tables) = match (p.answer, q.answer) {
                     (Ok(t), Ok(e)) => {
                         let text = format!("  Word.byTest {} (λ {choice}. {either})\n    (\n{t})\n    (\n{e})", test.text);
-                        ensure!(text.len() < 4 * TOO_LONG, "the proof is too large");
+                        ensure!(text.len() < 8 * TOO_LONG, "the proof is too large");
                         (Ok(text), Tables::new())
                     }
                     (Err(v), _) => (Err(v), p.tables),
@@ -550,20 +696,32 @@ impl Paths<'_> {
                 Ok(Certificate { nodes: p.nodes + q.nodes, steps: p.steps + q.steps, answer, tables })
             }
             _ => {
+                let value = eval(c, lib, e, env)?;
+                let (value, next) = Self::next(c, value, &mut rest);
+                if let Some((slot, body)) = next {
+                    env.push((slot, value.value));
+                    rest.push(Rest::Also(value.safe));
+                    return self.prove(c, lib, body, env, rest, path);
+                }
                 self.leaves += 1;
                 ensure!(self.leaves <= MAX_PATHS, "the function has too many paths for a proof of each");
-                let value = eval(c, lib, e, env)?.value;
-                // The clause sees the parameters and then the result.
-                let mut scope = env[..self.slots].to_vec();
-                scope.push(value);
-                let post = eval(c, lib, self.post, &mut scope);
-                let post = post?.value.word()?.clone();
-                let holds = implies(c, self.pre, post);
-                let formula = c.and(self.total, holds.wire());
+                let formula = self.claim(c, lib, value, env)?.wire();
                 let goal = path.iter().fold(formula, |f, (test, yes)| if *yes { c.sel(test.wire(), ON, f) } else { c.sel(test.wire(), f, ON) });
-                c.certify(goal, self.inputs)
+                c.certify_path(goal, self.inputs)
             }
         }
+    }
+
+    /// Try whole values first, and then the paths inside them.
+    fn run(mut self, c: &mut Circuit, lib: &mut Library, body: &Expr, env: &Env) -> Result<Certificate> {
+        let mut env = env[..self.slots].to_vec();
+        let mut found = self.prove(c, lib, body, &mut env, vec![], &mut vec![]);
+        if found.is_err() {
+            (self.deep, self.leaves) = (true, 0);
+            found = self.prove(c, lib, body, &mut env, vec![], &mut vec![]);
+        }
+        let proof = found?;
+        Ok(Certificate { answer: proof.answer.map(|text| text.replace("W.", "Word.")), ..proof })
     }
 }
 
@@ -657,10 +815,10 @@ fn count(ty: &Ty) -> usize {
 
 /// One word of a parameter, or of an element at these indexes.
 fn leaf(c: &mut Circuit, number: Option<usize>, w: u8, tag: bool, index: &[Value]) -> Result<Value> {
-    let Some(i) = number else { return Ok(Value { text: UNREAD.into(), bits: vec![OFF; w.into()] }) };
+    let Some(i) = number else { return Ok(Value::new(UNREAD.into(), vec![OFF; w.into()])) };
     if index.is_empty() {
         let bits = if tag { c.tag(i as u16, w) } else { c.input(i as u16, w) };
-        return Ok(Value { text: format!("x{i}"), bits });
+        return Ok(Value::new(format!("x{i}"), bits));
     }
     let text = format!("(x{i} {})", index.iter().map(|v| v.text.as_str()).collect::<Vec<_>>().join(" "));
     let closed = |c: &Circuit| {
@@ -674,7 +832,7 @@ fn leaf(c: &mut Circuit, number: Option<usize>, w: u8, tag: bool, index: &[Value
         closed.replace("W.", "Word.").replace("(value", "(Code.value")
     };
     let bits = c.read(i, index.iter().map(|v| v.bits.clone()).collect(), closed, w, tag)?;
-    Ok(Value { text, bits })
+    Ok(Value::new(text, bits))
 }
 
 /// The value of a parameter or an element, over the words that the theorem has.
@@ -722,9 +880,9 @@ impl Tree {
 }
 
 /// The parameters of a function, over the words with these numbers.
-fn parameters(c: &mut Circuit, f: &Function, numbers: &[Option<usize>]) -> Result<Vec<Tree>> {
+fn parameters(c: &mut Circuit, f: &Function, numbers: &[Option<usize>]) -> Result<Env> {
     let mut rest = numbers;
-    f.params.iter().map(|(_, ty)| build(c, ty, &mut rest, &[])).collect()
+    f.params.iter().enumerate().map(|(slot, (_, ty))| Ok((slot, build(c, ty, &mut rest, &[])?))).collect()
 }
 
 /// Which words of the parameters the function or its contract reads. A theorem holds for any value of the others.
@@ -743,7 +901,7 @@ fn reads(f: &Function, all: &[Input]) -> Result<Vec<bool>> {
     let result = eval(&mut c, &mut lib, &f.body, &mut env)?;
     note(&result);
     if let Some(post) = &f.post {
-        env.push(result.value.change(&mut |v| Value { text: "result".into(), bits: v.bits }));
+        env.push((f.out, result.value.change_words(&mut |v| Value { text: "result".into(), ..v })));
         note(&eval(&mut c, &mut lib, post, &mut env)?);
     }
     Ok((0..all.len()).map(|i| texts.iter().any(|t| names(t, &format!("x{i}")))).collect())
@@ -790,21 +948,18 @@ pub fn lower(f: &Function) -> Result<Model> {
     };
     let single = matches!(result.value, Tree::Word(_));
     let mut at = 0;
-    let returned = result.value.change(&mut |v| {
+    let returned = result.value.change_words(&mut |v| {
         let key = if single { "value".to_owned() } else { format!("value{at}") };
         at += 1;
         output(&key, v.width(), &v.text);
-        Value { text: format!("({key}_{name}{params})"), bits: v.bits }
+        Value { text: format!("({key}_{name}{params})"), ..v }
     });
-    let returned_names = returned.words().iter().map(|v| v.text.clone()).collect::<Vec<_>>();
     if f.pre.is_some() {
         output("admitted", 1, &pre.value.text);
     }
-    env.push(returned);
+    env.push((f.out, returned));
     let post = if let Some(p) = &f.post { bit(eval(&mut c, &mut lib, p, &mut env)?)? } else { Eval::pure(Value::yes()) };
-    let safe = conj(&mut c, result.safe, post.safe);
-    let guarded = implies(&mut c, &pre.value, safe);
-    let total = conj(&mut c, pre.safe, guarded);
+    let total = whole(&mut c, &pre, result.safe.clone(), post.safe);
     let mut claims = vec![];
     let mut goals = String::from("use boxproof.Word as W\nuse boxproof.Code\n");
     let mut claim = |key: &str, text: String, v: &Value, cert: Result<Certificate>| {
@@ -817,6 +972,13 @@ pub fn lower(f: &Function) -> Result<Model> {
         }
         claims.push(Claim { id, text, cert, results: None });
     };
+    let safe = c.certify(total.wire(), n).or_else(|why| {
+        // Without a clause nothing depends on the result, so a path would be no smaller.
+        let Some(post) = &f.post else { return Err(why) };
+        let paths = Paths { post, pre: &pre, safe: None, inputs: n, leaves: 0, slots, out: f.out, deep: false };
+        paths.run(&mut c, &mut lib, &f.body, &env).map_err(|_| why)
+    });
+    let shown = safe.as_ref().is_ok_and(|s| s.answer.is_ok());
     claim(
         "safe",
         format!(
@@ -824,7 +986,7 @@ pub fn lower(f: &Function) -> Result<Model> {
             if f.obliged { ", and meet the contract of each called function" } else { "" }
         ),
         &total,
-        c.certify(total.wire(), n),
+        safe,
     );
     if f.post.is_some() {
         let holds = implies(&mut c, &pre.value, post.value);
@@ -834,9 +996,9 @@ pub fn lower(f: &Function) -> Result<Model> {
             let condition = bit(eval(&mut c, &mut lib, test, &mut env)?)?.value;
             let a = bit(eval(&mut c, &mut lib, left, &mut env)?)?.value;
             let b = bit(eval(&mut c, &mut lib, right, &mut env)?)?.value;
-            env.push(Tree::Word(Value::yes()));
+            env.push((f.out, Tree::Word(Value::yes())));
             let mut on_path = |branch: &Value, yes: bool| -> Result<Certificate> {
-                env[slots] = Tree::Word(branch.clone());
+                env[slots].1 = Tree::Word(branch.clone());
                 let asserted = bit(eval(&mut c, &mut lib, f.post.as_ref().unwrap(), &mut env)?)?.value;
                 let holds = implies(&mut c, &pre.value, asserted);
                 let formula = c.and(total.wire(), holds.wire());
@@ -868,13 +1030,10 @@ pub fn lower(f: &Function) -> Result<Model> {
             c.certify(ok.wire(), n)
         };
         let cert = cert.or_else(|whole| {
-            env.truncate(slots);
-            let results = returned_names.clone();
-            let goal = ok.text.replace(&format!("(safe_{name}{params})"), &format!("(Code.safe_{name}{params})"));
-            let mut paths = Paths { post: f.post.as_ref().unwrap(), pre: &pre.value, total: total.wire(), goal, results, inputs: n, leaves: 0, slots };
-            let proof = paths.prove(&mut c, &mut lib, &f.body, &mut env, &mut vec![]).map_err(|_| whole)?;
-            let answer = proof.answer.map(|text| text.replace("W.", "Word."));
-            Ok(Certificate { answer, ..proof })
+            let wire = if shown { c.known(format!("checked_safe_{name}{params}")) } else { total.wire() };
+            let safe = Some(Value::bit(format!("(Code.safe_{name}{params})"), wire));
+            let paths = Paths { post: f.post.as_ref().unwrap(), pre: &pre, safe, inputs: n, leaves: 0, slots, out: f.out, deep: false };
+            paths.run(&mut c, &mut lib, &f.body, &env).map_err(|_| whole)
         });
         claim("post", format!("returns and satisfies {}", f.ensures), &ok, cert);
     }
@@ -1201,10 +1360,8 @@ fn structs_tuples_and_enums() {
     for bad in [
         "(a:Bare,b:Bare)->bool { a == b }",
         "(h:Heap,g:Heap)->bool { h == g }",
-        "(h:Heap)->Heap { h }",
         "(h:Heap)->u32 { h.wide[0].to_u32() }",
         "(h:Heap)->u64 { h.name.len() }",
-        "(mut r:Row)->u32 { r.first }",
         "(l:Loop)->u8 { l.x }",
         "(r:Row)->u32 { r.missing }",
         "(r:Row)->u32 { r.first.parts(1) }",
@@ -1292,12 +1449,114 @@ fn sequences() {
     );
     assert_eq!(check("(s:Store,i:u64,j:u64)->u32 { if i < s.lists.len() && j < s.lists[i].len() { s.lists[i][j] } else { 0 } }"), ["ok"]);
     assert_eq!(check("(s:Store,i:u64)->bool { s.names.len() > i }"), ["ok"]);
+    for bad in
+        ["(v:Vec<u8>)->u64 { v[1..].len() }", "(v:Vec<u8>,w:Vec<u8>,b:bool)->u64 { let x = if b { v } else { w }\n x.len() }", "(v:Vec<u8>)->u8 { v.pop() }"]
+    {
+        assert!(model(bad).is_err(), "{bad}");
+    }
+}
+#[test]
+fn effects() {
+    let known = [
+        ("P", "@derive(Copy, Eq)\npub struct P { x: u32 = 0, y: u32 = 0 }"),
+        ("Q", "pub struct Q { p: P, name: str = \"q\", cells: Vec<u32>, n: u32 = 0 }"),
+        ("Bad", "@derive(Copy, Eq)\npub struct Bad { at: u32 }"),
+        ("Odd", "pub enum Odd { Much, Text(str) }"),
+        ("P.up", "fn P.up(mut p: P, by: u32) -> u32 { p.x = p.x.wrapping_add(by)\n p.x }"),
+        ("P.clear", "fn P.clear(mut p: P) ensures { _ => p.x == 0 } { p.x = 0 }"),
+        ("safe", "fn safe(mut p: P, n: u32) -> u32 fails { Bad } ensures { r => r <= 9 } { p.x = n\n if n > 9 { fail Bad { at: n } }\n p.y = n\n n }"),
+        (
+            "both",
+            "fn both(n: u32) -> u32 fails { Bad, Odd } { if n == 1 { fail .Much }\n if n == 2 { fail .Text(\"no\") }\n if n == 3 { fail Bad { at: 3 } }\n n }",
+        ),
+    ];
+    let known: std::cell::RefCell<crate::blood::Known> = std::cell::RefCell::new(known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect());
+    let model = |s: &str| loop {
+        let read = crate::blood::read("f", &format!("fn f{s}"), &known.borrow());
+        match read {
+            Ok(f) => return lower(&f),
+            Err(e) => match e.downcast::<crate::blood::Needs>() {
+                Ok(needs) => drop(known.borrow_mut().insert(needs.0, Err("missing".into()))),
+                Err(e) => return Err(e),
+            },
+        }
+    };
+    let check = |s: &str| {
+        let m = model(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        let show = |c: &Certificate| match &c.answer {
+            Ok(_) => "ok".to_owned(),
+            Err(v) => m.describe(v, &c.tables).into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "),
+        };
+        m.claims.iter().map(|c| c.cert.as_ref().map_or("open".into(), show)).collect::<Vec<_>>()
+    };
+    let ok = ["ok", "ok"];
+    // In a contract a `mut` parameter has its last value, except in `requires`.
+    assert_eq!(check("(mut p:P)->u32 ensures { r => p.x == 7 && r == 1 } { p.x = 7\n 1 }"), ok);
+    assert_eq!(check("(mut p:P) requires p.x == 1 ensures { _ => p.x == 2 && p.y == 5 } { p.x += 1\n p.y = 5 }"), ok);
+    assert_eq!(check("(mut p:P,c:bool)->u32 ensures { r => p.x == 1 && r == 0 || p.x == 2 && r == 1 } { if c { p.x = 1\n return 0 }\n p.x = 2\n 1 }"), ok);
+    // Calls change the caller's value in order. What was read before keeps its value.
+    assert_eq!(check("(p:P)->bool ensures { b => b } { let q = P { x: 1 }\n let a = q.x + q.up(2) + q.x\n a == 7 && q.x == 3 }"), ok);
+    assert_eq!(check("(q:Q)->bool requires q.n < 9 ensures { b => b } { let r = q\n let a = r.p.up(1)\n r.p.x == a && r.n == q.n && r.p.y == q.p.y }"), ok);
+    assert_eq!(check("(mut p:P)->u32 ensures { r => p.x == 0 && r == 3 } { p.clear()\n 3 }"), ok);
+    assert_eq!(check("(mut p:P) ensures { _ => p.x == 0 } { P.clear(mut p) }"), ok);
+    // A condition changes the value for both arms.
+    assert_eq!(check("(p:P)->bool ensures { b => b } { let q = P { x: 1 }\n if q.up(1) == 5 { return false }\n q.x == 2 }"), ok);
+    // A failure keeps the changes before it, and promises nothing about the result.
+    assert_eq!(
+        check(
+            "(n:u32)->bool ensures { b => b } { let p = P {}\n let r = safe(mut p, n) ?? 77\n if n > 9 { r == 77 && p.x == n && p.y == 0 } else { r == n && p.y == n } }"
+        ),
+        ok
+    );
+    assert_eq!(check("(mut p:P,n:u32)->u32 fails { Bad } ensures { r => r <= 10 && p.y == n } { let a = safe(mut p, n)?\n a + 1 }"), ok);
+    assert_eq!(check("(mut p:P,n:u32)->u32 fails { Bad } ensures { r => r <= 9 } { let a = safe(mut p, n)?\n a + 1 }"), ["ok", "p.y=0 n=9"]);
+    assert_eq!(check("(n:u32)->u32 fails { Odd, Bad } ensures { r => r == 0 || r > 3 } { both(n)? }"), ok);
+    assert_eq!(check("(n:u32)->u32 fails { Odd, Bad } ensures { r => r != 4 } { match n { 0 => fail .Much, 1 => both(n)?, _ => both(n)? } }"), ["ok", "n=4"]);
+    assert_eq!(check("(o:Option<u32>)->Option<u32> ensures { r => (r is .None) == (o is .None) } { let v = o?\n return .Some(v & 1) }"), ok);
+    // Statements in a match, and a match that ends the function.
+    assert_eq!(
+        check(
+            "(mut p:P,n:u8) ensures { _ => p.x == 0 || n > 0 && p.x == n.to_u32() } { p.x = n.to_u32()\n match n { 0 => p.clear(), 1 => { p.x = 1 }, _ => {} }\n p.y = 1 }"
+        ),
+        ok
+    );
+    // What a struct holds without a model is handed on.
+    assert_eq!(check("(mut q:Q,i:u64) requires i < q.cells.len() ensures { _ => q.n == q.cells[i] } { q.n = q.cells[i] }"), ok);
+    assert_eq!(check("()->str { \"text\" }"), ["ok"]);
     for bad in [
-        "(v:Vec<u8>)->Vec<u8> { v }",
-        "(v:Vec<u8>)->u64 { v[1..].len() }",
-        "(v:Vec<u8>,w:Vec<u8>,b:bool)->u64 { let x = if b { v } else { w }\n x.len() }",
-        "(v:Vec<u8>)->u8 { v.pop() }",
+        "(c:bool)->bool { let p = P {}\n c && p.up(1) == 1 }",
+        "(c:bool)->u32 { let p = P {}\n let x = if c { p.up(1) } else { 0 }\n x }",
+        "(n:u32)->u32 fails { Bad } { let p = P {}\n let x = if n > 1 { safe(mut p, n)? } else { 0 }\n x }",
+        "(n:u32)->u32 { let p = P {}\n safe(mut p, n)? }",
+        "(n:u32)->u32 { let p = P {}\n safe(mut p, n) }",
+        "(n:u32)->u32 { let p = P {}\n 1 + safe(mut p, n) ?? 3 }",
+        "(n:u32)->u32 { let p = P {}\n p.x += p.up(1)\n p.x }",
+        "(n:u32)->u32 { let p = P {}\n safe(p, n) ?? 3 }",
+        "(n:u32)->u32 { n + 1\n n }",
+        "(n:u32) { n }",
+        "(n:u32)->u32 { fail Bad { at: 1 } }",
+        "(q:Q)->bool { q.name == \"q\" }",
     ] {
         assert!(model(bad).is_err(), "{bad}");
     }
+}
+
+/// One diagram of all paths is too large here. The clause then rests on the theorem about safety.
+#[test]
+fn paths_rest_on_safety() {
+    let known = |body: &str| {
+        let types = [("T", "pub struct T { level: u32, size: u32 }"), ("Full", "pub struct Full { by: u32 }")];
+        let known = types.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+        let text = format!(
+            "fn f(mut t: T, by: u32) -> u32 fails {{ Full }} requires t.level <= t.size ensures {{ r => r + by == t.level && t.level <= t.size }} {{ {body}\n let r = t.level\n t.level += by\n r }}"
+        );
+        lower(&crate::blood::read("f", &text, &known).unwrap()).unwrap()
+    };
+    let proved = known("if by > t.size - t.level { fail Full { by } }");
+    let texts = proved.claims.iter().map(|c| c.cert.as_ref().unwrap().answer.as_ref().unwrap()).collect::<Vec<_>>();
+    assert!(texts[1].contains("checked_safe_f x0 x1 x2"));
+    // A safety claim that is refuted supports nothing.
+    let refuted = known("if by > t.size { fail Full { by } }");
+    assert!(refuted.claims[0].cert.as_ref().unwrap().answer.is_err());
+    assert!(!refuted.lib().contains("(checked_safe_f") && refuted.claims[1].cert.as_ref().is_ok_and(|c| c.answer.is_err()));
 }

@@ -14,6 +14,8 @@ pub struct Function {
     pub name: String,
     pub signature: String,
     pub params: Vec<(String, Ty)>,
+    /// The slot of the result in `ensures`. The parameters have the first ones.
+    pub out: usize,
     /// The parameters, if each is one word. A companion specification needs that.
     pub args: Vec<(String, u8)>,
     /// The width of the result. Zero if it is more than one word.
@@ -119,10 +121,17 @@ fn tokens(mut source: &str) -> Result<(Vec<&str>, Vec<bool>)> {
             ensure!(source.as_bytes().get(1 + inside) == Some(&b'\'') && source.is_char_boundary(1 + inside), "unsupported character");
             2 + inside
         } else if b == b'"' {
-            // Only the default of a field that has no model can be a string.
-            let len = source[1..].find('"').context("unclosed string")? + 2;
-            ensure!(!source[..len].contains(['\\', '$', '\n']) && !source.starts_with("\"\"\""), "unsupported string");
-            len
+            ensure!(!source.starts_with("\"\"\""), "unsupported string");
+            let mut len = 1;
+            loop {
+                match source.as_bytes().get(len).context("unclosed string")? {
+                    b'"' => break,
+                    b'\\' => len += 2,
+                    b'$' | b'\n' => bail!("unsupported string"),
+                    _ => len += 1,
+                }
+            }
+            len + 1
         } else if let Some(t) = LONG.iter().find(|t| source.starts_with(**t)) {
             t.len()
         } else {
@@ -162,6 +171,7 @@ struct Shared<'a> {
     edges: BTreeSet<(String, String)>,
     obliged: bool,
     depth: usize,
+    slots: usize,
     /// Code after a branch is read once for each arm, so bound the total.
     steps: usize,
 }
@@ -178,8 +188,6 @@ struct Name<'a> {
     text: &'a str,
     /// The present value. An assignment takes a new slot.
     value: Expr,
-    /// How many slots there were at that point.
-    base: usize,
 }
 
 struct Reader<'a, 's> {
@@ -191,20 +199,49 @@ struct Reader<'a, 's> {
     /// Whether the first half of a `>>` is read.
     half: bool,
     names: Vec<Name<'a>>,
-    slots: usize,
     frames: Vec<Frame>,
     /// Names before this one can't be assigned here, since the change would be lost.
     fence: usize,
-    /// The type of the function, where a return can stand.
-    ret: Option<Ty>,
+    /// What the function gives, where a return can stand.
+    ret: Option<Rc<Way>>,
+    /// The effects of the present statement, which come before its value.
+    steps: Vec<Step>,
 }
 
-/// One definition, with its parameters in the slots from `base` on.
+/// How a function ends.
+#[derive(Clone)]
+struct Way {
+    ret: Ty,
+    /// `Ok` with the result, or one of the errors.
+    outcome: Option<Rc<Enum>>,
+    /// The `mut` parameters. Their last values belong to what the function gives, also if it fails.
+    muts: Vec<usize>,
+    full: Ty,
+}
+
+enum Step {
+    Let(usize, Expr),
+    /// End the function with the second if the first holds.
+    Leave(Expr, Expr),
+}
+
+/// A local by its place in the names, and the way to a part of it.
+type Spot = (usize, Vec<usize>);
+
+const OUTCOME: &str = "Result<";
+
+fn unit() -> Expr {
+    Expr::tuple(vec![])
+}
+
+/// One definition, with the slots of its parameters and of the result in `ensures`.
 struct Read {
     short: String,
     signature: String,
     params: Vec<(String, Ty)>,
-    ret: Ty,
+    slots: Vec<usize>,
+    out: usize,
+    way: Rc<Way>,
     requires: String,
     ensures: String,
     pre: Option<Expr>,
@@ -231,9 +268,9 @@ fn both(a: Option<Expr>, b: Option<Expr>) -> Result<Option<Expr>> {
 }
 
 impl<'a, 's> Reader<'a, 's> {
-    fn open(shared: &'s mut Shared<'a>, name: &str, text: &'a str, slots: usize) -> Result<Self> {
+    fn open(shared: &'s mut Shared<'a>, name: &str, text: &'a str) -> Result<Self> {
         let (ts, first) = tokens(text)?;
-        let mut r = Reader { shared, space: String::new(), ts, first, pos: 0, half: false, names: vec![], slots, frames: vec![], fence: 0, ret: None };
+        let mut r = Reader { shared, space: String::new(), ts, first, pos: 0, half: false, names: vec![], frames: vec![], fence: 0, ret: None, steps: vec![] };
         if r.eat("namespace") {
             r.space = r.path()?;
             r.need(";")?;
@@ -283,20 +320,18 @@ impl<'a, 's> Reader<'a, 's> {
         Ok(path)
     }
     fn slot(&mut self) -> usize {
-        self.slots += 1;
-        self.slots - 1
+        self.shared.slots += 1;
+        self.shared.slots - 1
     }
     fn name(&mut self, text: &'a str, value: Expr) -> Result<()> {
         ensure!(!self.names.iter().any(|n| n.text == text), "shadowed binding {text}");
-        self.names.push(Name { text, value, base: self.slots });
+        self.names.push(Name { text, value });
         Ok(())
     }
-    fn local_value(&self, n: &Name) -> Expr {
-        n.value.clone().shift(n.base, self.slots - n.base)
-    }
-    fn bind(&mut self, s: &'a str, ty: Ty) -> Result<()> {
+    fn bind(&mut self, s: &'a str, ty: Ty) -> Result<usize> {
         let slot = self.slot();
-        self.name(s, Expr::var(slot, ty))
+        self.name(s, Expr::var(slot, ty))?;
+        Ok(slot)
     }
     fn deeper(&mut self) -> Result<()> {
         self.shared.depth += 1;
@@ -349,7 +384,7 @@ impl<'a, 's> Reader<'a, 's> {
                         break;
                     }
                 }
-                ensure!(items.len() > 1, "unsupported type {}", spelling(&self.ts[start..self.pos]));
+                ensure!(items.len() != 1, "unsupported type {}", spelling(&self.ts[start..self.pos]));
                 Ok(Ty::Tuple(items))
             }
             "[" => {
@@ -373,6 +408,10 @@ impl<'a, 's> Reader<'a, 's> {
                     return Ok(Ty::Word(w));
                 }
                 ensure!(is_name(t) && t != "fn", "unsupported Blood type {t:?}");
+                if t == "str" {
+                    self.pos += 1;
+                    return Ok(Ty::Opaque("str".into()));
+                }
                 if t == "Option" && self.ahead(1) == "<" && matches!(self.reference(t)?, (_, Err(_))) {
                     self.pos += 2;
                     let ty = self.ty()?;
@@ -434,7 +473,7 @@ impl<'a, 's> Reader<'a, 's> {
         ensure!(!self.shared.open.iter().any(|n| n == name), "{name} contains itself");
         ensure!(self.shared.open.len() < 16, "definitions are nested too deeply");
         self.shared.open.push(name.to_owned());
-        let read = Reader::open(self.shared, name, text, 0).and_then(|mut r| r.declaration(name));
+        let read = Reader::open(self.shared, name, text).and_then(|mut r| r.declaration(name));
         self.shared.open.pop();
         let (ty, spelled) = match read {
             Ok(Some(found)) => found,
@@ -516,7 +555,11 @@ impl<'a, 's> Reader<'a, 's> {
                 if ty.modelled() {
                     default = Some(self.expr(1)?.resolve(&ty)?);
                 } else {
-                    // The value can't matter, so only find its end.
+                    // A plain literal can't trap, so a value without parts stands for it.
+                    if matches!(ty, Ty::Opaque(_)) && self.peek().starts_with('"') && matches!(self.ahead(1), "," | "}") {
+                        default = Some(Expr { ty: ty.clone(), kind: Kind::Tuple(vec![]) });
+                    }
+                    // Without a default here, a literal that leaves the field out is refused.
                     while !matches!(self.peek(), "," | "}") {
                         if matches!(self.peek(), "(" | "[" | "{") {
                             self.group()?;
@@ -530,6 +573,136 @@ impl<'a, 's> Reader<'a, 's> {
             self.eat(",");
         }
         Ok(fields)
+    }
+
+    /// Read something that may not run. An effect in it would count even if it doesn't.
+    fn sometimes(&mut self, read: impl FnOnce(&mut Self) -> Result<Expr>) -> Result<Expr> {
+        let steps = self.steps.len();
+        let value = read(self)?;
+        ensure!(self.steps.len() == steps, "unsupported effect in a part that may not run");
+        Ok(value)
+    }
+
+    /// Put the effects since `mark` before this value.
+    fn flush(&mut self, mark: usize, value: Expr) -> Result<Expr> {
+        let mut value = value;
+        for step in self.steps.split_off(mark).into_iter().rev() {
+            value = match step {
+                Step::Let(slot, init) => Expr::bind(slot, init, value),
+                Step::Leave(test, with) => Expr::choose(test, with, value)?,
+            };
+        }
+        Ok(value)
+    }
+
+    /// What the function gives here: its result, and the present values of its `mut` parameters.
+    fn leave(&self, way: &Way, outcome: Expr) -> Expr {
+        if way.muts.is_empty() {
+            return outcome;
+        }
+        let last = way.muts.iter().map(|&i| self.names[i].value.clone());
+        Expr { ty: way.full.clone(), kind: Kind::Tuple(std::iter::once(outcome).chain(last).collect()) }
+    }
+
+    fn finish(&self, way: &Way, value: Expr) -> Result<Expr> {
+        let value = value.resolve(&way.ret)?;
+        let outcome = if let Some(all) = &way.outcome { all.build("Ok", vec![(None, value)])? } else { value };
+        Ok(self.leave(way, outcome))
+    }
+
+    /// The value at the end of a block. At the end of the function it is the result.
+    fn ending(&self, value: Expr) -> Result<Expr> {
+        if let Some(way) = &self.ret { self.finish(way, value) } else { Ok(value) }
+    }
+
+    fn failure(&self, way: &Way, error: Expr) -> Result<Expr> {
+        let all = way.outcome.as_ref().context("a failure in a function that has none")?;
+        let fits = |ty: &Ty| match (&error.kind, ty) {
+            (Kind::Open(name, _), Ty::Enum(e)) => e.index(name).is_ok(),
+            _ => error.ty == *ty,
+        };
+        let mut kinds = all.variants[1..].iter().filter(|(_, fields)| fits(&fields[0].ty));
+        let (Some((name, _)), None) = (kinds.next(), kinds.next()) else { bail!("unsupported failure {}", error.ty) };
+        let outcome = all.build(name, vec![(None, error)])?;
+        Ok(self.leave(way, outcome))
+    }
+
+    /// The value of a call that can fail, or of an `Option`, and whether it is there.
+    fn success(&mut self, a: &Expr) -> Result<(Expr, Expr)> {
+        let Ty::Enum(e) = &a.ty else { bail!("unsupported ? on {}", a.ty) };
+        let index = if e.name.starts_with(OUTCOME) {
+            0
+        } else {
+            ensure!(e.name.starts_with("Option<"), "unsupported ? on {}", a.ty);
+            1
+        };
+        let tag = Expr { ty: TAG, kind: Kind::Lit(index as u64) };
+        Ok((a.clone().part(0)?.binary("==", tag)?, a.clone().part(index + 1)?.part(0)?))
+    }
+
+    /// `a?` leaves the function without the value.
+    fn propagate(&mut self, a: Expr) -> Result<Expr> {
+        let way = self.ret.clone().context("unsupported ? inside an expression")?;
+        let slot = self.slot();
+        let place = Expr::var(slot, a.ty.clone());
+        self.steps.push(Step::Let(slot, a));
+        let (there, value) = self.success(&place)?;
+        let Ty::Enum(e) = &place.ty else { bail!("unsupported ?") };
+        let with = if e.name.starts_with(OUTCOME) {
+            let mut all: Option<Expr> = None;
+            for i in (1..e.variants.len()).rev() {
+                let one = self.failure(&way, place.clone().part(i + 1)?.part(0)?)?;
+                all = Some(if let Some(rest) = all {
+                    let tag = Expr { ty: TAG, kind: Kind::Lit(i as u64) };
+                    Expr::choose(place.clone().part(0)?.binary("==", tag)?, one, rest)?
+                } else {
+                    one
+                });
+            }
+            all.context("a failure without a type")?
+        } else {
+            ensure!(matches!(&way.ret, Ty::Enum(e) if e.name.starts_with("Option<")), "unsupported ? on an Option");
+            self.finish(&way, Expr { ty: Ty::Variant, kind: Kind::Open("None".into(), vec![]) })?
+        };
+        let absent = Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(there)) };
+        self.steps.push(Step::Leave(absent, with));
+        Ok(value)
+    }
+
+    /// `a ?? b`, alone. Blood gives it the loosest place, so an operator beside it would need care.
+    fn default(&mut self, a: Expr) -> Result<Expr> {
+        self.pos += 2;
+        let slot = self.slot();
+        let place = Expr::var(slot, a.ty.clone());
+        let (there, value) = self.success(&place)?;
+        let other = self.sometimes(|r| r.expr(PREFIX))?;
+        ensure!(prec(self.peek()) == 0 && !matches!(self.peek(), "is" | "?"), "unsupported operator beside ??");
+        Ok(Expr::bind(slot, a, Expr::choose(there, value, other)?))
+    }
+
+    /// A local, or a part of one, that a call can change.
+    fn target(&mut self) -> Result<(Expr, Spot)> {
+        let name = self.ident()?;
+        let index = self.names.iter().position(|n| n.text == name).with_context(|| format!("unsupported mut argument {name}"))?;
+        let mut value = self.names[index].value.clone();
+        let mut path = vec![];
+        while self.eat(".") {
+            value = value.field(self.take()?)?;
+            if let Kind::Field(_, i) = value.kind {
+                path.push(i);
+            }
+        }
+        Ok((value, (index, path)))
+    }
+
+    /// Give a local, or a part of it, another value from here on.
+    fn change(&mut self, (index, path): &Spot, value: Expr) -> Result<()> {
+        ensure!(*index >= self.fence, "unsupported assignment to {} inside an expression", self.names[*index].text);
+        let value = self.names[*index].value.clone().with(path, value)?;
+        let slot = self.slot();
+        self.names[*index].value = Expr::var(slot, value.ty.clone());
+        self.steps.push(Step::Let(slot, value));
+        Ok(())
     }
 
     /// An expression whose patterns bind names only inside it.
@@ -549,18 +722,24 @@ impl<'a, 's> Reader<'a, 's> {
         let mut denied = negated(self);
         // The next arm of a match can begin with a dot, so nothing follows a block.
         let block = matches!(self.peek(), "if" | "match" | "{");
+        let mut spot = self.names.iter().position(|n| n.text == self.peek()).map(|index| (index, vec![]));
         let mut a = self.atom()?;
         loop {
             if block {
                 break;
             }
             if self.eat(".") {
-                a = self.member(a)?;
+                a = self.member(a, &mut spot)?;
+            } else if self.peek() == "?" && self.ahead(1) != "?" {
+                self.pos += 1;
+                a = self.propagate(a)?;
+                spot = None;
             } else if matches!(a.ty, Ty::Seq(_)) && !self.first.get(self.pos).is_none_or(|f| *f) && self.eat("[") {
                 let index = self.whole()?;
                 ensure!(self.peek() != ".", "unsupported slice");
                 self.need("]")?;
                 a = a.at(index)?;
+                spot = None;
             } else {
                 break;
             }
@@ -572,6 +751,8 @@ impl<'a, 's> Reader<'a, 's> {
                 self.names.truncate(names);
                 a = self.is(a)?;
                 denied = false;
+            } else if op == "?" && min <= 1 {
+                a = self.default(a)?;
             } else if prec(op) >= min {
                 self.pos += 1;
                 if !(op == "&&" && !denied || op == "||" && denied) {
@@ -579,7 +760,8 @@ impl<'a, 's> Reader<'a, 's> {
                 }
                 let held = self.names.len();
                 let also = negated(self);
-                let b = self.expr(prec(op) + 1)?;
+                let next = prec(op) + 1;
+                let b = if matches!(op, "&&" | "||") { self.sometimes(|r| r.expr(next))? } else { self.expr(next)? };
                 match op {
                     "&&" => denied = false,
                     "||" if denied && also => {}
@@ -604,16 +786,21 @@ impl<'a, 's> Reader<'a, 's> {
         Ok(a)
     }
 
-    fn member(&mut self, a: Expr) -> Result<Expr> {
+    fn member(&mut self, a: Expr, spot: &mut Option<Spot>) -> Result<Expr> {
         let method = self.take()?;
         if self.peek() != "(" || self.first[self.pos] {
-            return a.field(method);
+            let part = a.field(method)?;
+            if let (Some((_, path)), Kind::Field(_, i)) = (spot, &part.kind) {
+                path.push(*i);
+            }
+            return Ok(part);
         }
+        let spot = spot.take();
         if let Ty::Struct(_) | Ty::Enum(_) = &a.ty {
             let name = format!("{}.{method}", a.ty);
             let (name, text) = self.absolute(&name)?;
             let text = text.map_err(|why| anyhow::anyhow!("unsupported method {name}: {why}"))?;
-            return self.call(&name, text, Some(a));
+            return self.call(&name, text, Some((a, spot)));
         }
         self.need("(")?;
         if let Ty::Seq(_) = &a.ty {
@@ -685,7 +872,7 @@ impl<'a, 's> Reader<'a, 's> {
                 self.names.truncate(names);
                 self.need("else")?;
                 self.deeper()?;
-                let b = if self.peek() == "if" { self.atom()? } else { self.inner()? };
+                let b = if self.peek() == "if" { self.sometimes(Self::atom)? } else { self.inner()? };
                 self.shared.depth -= 1;
                 Expr::choose(c, a, b)?
             }
@@ -693,11 +880,10 @@ impl<'a, 's> Reader<'a, 's> {
                 self.pos -= 1;
                 let ret = self.ret.take();
                 let fence = std::mem::replace(&mut self.fence, self.names.len());
-                let (frames, slots) = (std::mem::take(&mut self.frames), self.slots);
+                let frames = std::mem::take(&mut self.frames);
                 let value = self.matching(None)?;
                 self.fence = fence;
                 self.frames = frames;
-                self.slots = slots;
                 self.ret = ret;
                 value
             }
@@ -707,8 +893,10 @@ impl<'a, 's> Reader<'a, 's> {
             }
             _ if t.as_bytes()[0].is_ascii_digit() => numeral(t)?,
             _ if t.starts_with('\'') => character(t)?,
+            // Nothing reads a string, so it has no parts.
+            _ if t.starts_with('"') => Expr { ty: Ty::Opaque("str".into()), kind: Kind::Tuple(vec![]) },
             _ => match self.names.iter().find(|n| n.text == t) {
-                Some(n) => self.local_value(n),
+                Some(n) => n.value.clone(),
                 None => {
                     ensure!(is_name(t), "unsupported expression at {t:?}");
                     self.pos -= 1;
@@ -768,7 +956,7 @@ impl<'a, 's> Reader<'a, 's> {
             self.whole()?
         } else {
             let local = self.names.iter().find(|n| n.text == name).with_context(|| format!("unsupported field {name}"))?;
-            self.local_value(local)
+            local.value.clone()
         };
         Ok((Some(name.to_owned()), value))
     }
@@ -830,8 +1018,7 @@ impl<'a, 's> Reader<'a, 's> {
         ensure!(!self.shared.open.contains(&name), "{name} needs itself");
         ensure!(self.shared.open.len() < 16, "definitions are nested too deeply");
         self.shared.open.push(name.clone());
-        // A constant sees no names from here, so its own slots start at zero.
-        let mut r = Reader::open(self.shared, &name, text, 0)?;
+        let mut r = Reader::open(self.shared, &name, text)?;
         let head = r.pos;
         if !r.eat("pub") {
             r.eat("priv");
@@ -855,65 +1042,80 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// The larger or the smaller of two words, by the documented rule of Blood 0.0.25.
     fn extreme(&mut self, larger: bool) -> Result<Expr> {
-        let base = self.slots;
+        let slots = [self.slot(), self.slot()];
         self.need("(")?;
         let mut given = vec![];
         while !self.eat(")") {
             self.eat("move");
             given.push(self.whole()?);
-            self.slot();
             if !self.eat(",") {
                 self.need(")")?;
                 break;
             }
         }
-        self.slots = base;
         let (Some(b), Some(a), true) = (given.pop(), given.pop(), given.is_empty()) else { bail!("expected two arguments") };
         let ty = Ty::Word(a.word()?.max(b.word()?));
         ensure!(ty != BOOL, "unsupported comparison of bool");
         let (a, b) = (a.resolve(&ty)?, b.resolve(&ty)?);
-        let [x, y] = [base, base + 1].map(|slot| Expr::var(slot, ty.clone()));
+        let [x, y] = slots.map(|slot| Expr::var(slot, ty.clone()));
         let c = y.clone().binary(if larger { ">" } else { "<" }, x.clone())?;
-        Ok(Expr::bind(a, Expr::bind(b, Expr::choose(c, y, x)?)))
+        Ok(Expr::bind(slots[0], a, Expr::bind(slots[1], b, Expr::choose(c, y, x)?)))
     }
 
     /// Put a function in the place of its call. A receiver is the first argument.
-    fn call(&mut self, name: &str, text: &'a str, receiver: Option<Expr>) -> Result<Expr> {
+    fn call(&mut self, name: &str, text: &'a str, receiver: Option<(Expr, Option<Spot>)>) -> Result<Expr> {
         ensure!(!self.shared.open.iter().any(|n| n == name), "{name} calls itself");
         ensure!(self.shared.open.len() < 16, "calls are nested too deeply");
         self.shared.open.push(name.to_owned());
-        let base = self.slots;
-        let read = definition(self.shared, name, text, base)?;
+        let read = definition(self.shared, name, text)?;
         // The arguments still belong to the caller.
         self.shared.open.pop();
         self.need("(")?;
-        let mut given = vec![];
+        let (mut given, mut changed) = (vec![], vec![]);
         let mut receiver = receiver;
-        for (_, ty) in &read.params {
-            if let Some(first) = receiver.take() {
+        for (i, (_, ty)) in read.params.iter().enumerate() {
+            let mutable = read.way.muts.contains(&i);
+            if let Some((first, spot)) = receiver.take() {
                 given.push(first.resolve(ty)?);
+                if mutable {
+                    changed.push(spot.context("unsupported receiver that changes")?);
+                }
             } else {
                 if !given.is_empty() && self.ts[self.pos - 1] != "(" {
                     self.need(",")?;
                 }
+                if mutable {
+                    self.need("mut")?;
+                    let (value, spot) = self.target()?;
+                    given.push(value.resolve(ty)?);
+                    changed.push(spot);
+                    continue;
+                }
                 self.eat("move");
                 given.push(self.whole()?.resolve(ty)?);
             }
-            self.slot();
         }
         self.eat(",");
         self.need(")")?;
-        self.slots = base;
         self.shared.obliged |= read.pre.is_some() || read.post.is_some();
-        // The result has the slot after the parameters.
         let mut value = read.body;
         if let Some(post) = read.post {
-            value = Expr::bind(value, Expr::assert(post, Expr::var(base + read.params.len(), read.ret)));
+            value = Expr::bind(read.out, value, Expr::assert(post, Expr::var(read.out, read.way.full.clone())));
         }
         if let Some(pre) = read.pre {
             value = Expr::assert(pre, value);
         }
-        Ok(given.into_iter().rev().fold(value, |body, init| Expr::bind(init, body)))
+        let value = given.into_iter().zip(read.slots).rev().fold(value, |body, (init, slot)| Expr::bind(slot, init, body));
+        if changed.is_empty() {
+            return Ok(value);
+        }
+        let slot = self.slot();
+        let all = Expr::var(slot, value.ty.clone());
+        self.steps.push(Step::Let(slot, value));
+        for (i, spot) in changed.iter().enumerate() {
+            self.change(spot, all.clone().part(i + 1)?)?;
+        }
+        all.part(0)
     }
 
     /// `value is pattern`. Its names hold in the rest of the condition and in the first arm.
@@ -926,13 +1128,11 @@ impl<'a, 's> Reader<'a, 's> {
         let place = Expr::var(slot, a.ty.clone());
         ensure!(!a.ty.open(), "a pattern needs a value of known type");
         let test = self.pattern(&place)?.unwrap_or(Expr::truth(true));
-        self.slots = slot;
         // Nothing here has an effect, so a name can stand for a part of the value read again.
         for n in &mut self.names[names..] {
             n.value = n.value.clone().within(slot, &a);
-            n.base = slot;
         }
-        Ok(Expr::bind(a, test))
+        Ok(Expr::bind(slot, a, test))
     }
 
     /// Names for the parts of a value, and what has to hold for the pattern to fit. Nothing if it always fits.
@@ -1084,12 +1284,11 @@ impl<'a, 's> Reader<'a, 's> {
 
     fn region(&mut self) -> Result<Expr> {
         let end = self.close(self.pos)?;
-        let (names, slots) = (self.names.clone(), self.slots);
+        let names = self.names.clone();
         let frames = std::mem::take(&mut self.frames);
         let value = self.arm(None, names.len())?;
         self.frames = frames;
         self.names = names;
-        self.slots = slots;
         self.pos = end + 1;
         Ok(value)
     }
@@ -1102,26 +1301,38 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     fn returned(&mut self) -> Result<Expr> {
-        self.need("return")?;
-        let ret = self.ret.clone().context("unsupported return inside an expression")?;
-        self.whole()?.resolve(&ret)
+        let word = self.take()?;
+        let way = self.ret.clone().with_context(|| format!("unsupported {word} inside an expression"))?;
+        if word == "fail" {
+            let error = self.whole()?;
+            return self.failure(&way, error);
+        }
+        ensure!(word == "return", "expected return, found {word}");
+        let empty = way.ret == unit().ty && matches!(self.peek(), "}" | ";" | ",");
+        let value = if empty { unit() } else { self.whole()? };
+        self.finish(&way, value)
     }
 
     /// Everything from here to the end of the region, as one expression.
     fn run(&mut self) -> Result<Expr> {
         self.deeper()?;
+        let mark = self.steps.len();
         let value = match self.peek() {
             "}" => {
                 let frame = self.frames.pop().context("unexpected end of a block")?;
-                self.pos = frame.resume.context("a block without a value")?;
-                self.names.truncate(frame.names);
-                self.run()?
+                if let Some(resume) = frame.resume {
+                    self.pos = resume;
+                    self.names.truncate(frame.names);
+                    self.run()?
+                } else {
+                    self.ending(unit()).context("a block without a value")?
+                }
             }
             "let" => self.local()?,
-            "return" => {
+            "return" | "fail" => {
                 let value = self.returned()?;
                 self.eat(";");
-                ensure!(self.peek() == "}", "code after a return");
+                ensure!(self.peek() == "}", "code after the end");
                 value
             }
             "if" => {
@@ -1133,38 +1344,34 @@ impl<'a, 's> Reader<'a, 's> {
                 self.matching(self.goes_on(after))?
             }
             name if self.assigns() => {
-                let index = self.names.iter().position(|n| n.text == name).with_context(|| format!("unsupported assignment to {name}"))?;
-                ensure!(index >= self.fence, "unsupported assignment to {name} inside an expression");
-                self.pos += 1;
-                let old = self.local_value(&self.names[index]);
-                let mut target = old.clone();
-                let mut path = vec![];
-                while self.eat(".") {
-                    target = target.field(self.take()?)?;
-                    if let Kind::Field(_, i) = target.kind {
-                        path.push(i);
-                    }
-                }
+                ensure!(self.names.iter().any(|n| n.text == name), "unsupported assignment to {name}");
+                let (old, spot) = self.target()?;
                 let op = self.take()?;
+                let before = self.steps.len();
                 let mut value = self.whole()?;
                 if op != "=" {
-                    value = target.clone().binary(&op[..op.len() - 1], value)?;
+                    ensure!(self.steps.len() == before, "unsupported effect in {op}");
+                    value = old.binary(&op[..op.len() - 1], value)?;
                 }
-                let value = old.with(&path, value)?;
-                self.names[index].value = Expr::var(self.slot(), value.ty.clone());
-                self.names[index].base = self.slots;
+                self.change(&spot, value)?;
                 self.eat(";");
-                Expr::bind(value, self.run()?)
+                self.run()?
             }
             _ => {
                 let value = self.whole()?;
-                ensure!(self.peek() == "}", "expected the end of a block, found {:?}", self.peek());
-                ensure!(self.frames.last().is_some_and(|f| f.resume.is_none()), "unsupported value of a statement");
-                value
+                if self.peek() == "}" && self.frames.last().is_some_and(|f| f.resume.is_none()) {
+                    self.ending(value)?
+                } else {
+                    // A statement has no value, but it can stop the program.
+                    ensure!(value.ty == unit().ty, "expected the end of a block, found {:?}", self.peek());
+                    self.eat(";");
+                    let slot = self.slot();
+                    Expr::bind(slot, value, self.run()?)
+                }
             }
         };
         self.shared.depth -= 1;
-        Ok(value)
+        self.flush(mark, value)
     }
 
     /// Where the code goes on after a statement that ends before `after`. Nothing if it is the value of the block.
@@ -1192,9 +1399,9 @@ impl<'a, 's> Reader<'a, 's> {
             let init = self.whole()?;
             let ty = annotation.unwrap_or_else(|| init.ty.clone());
             let init = init.resolve(&ty)?;
-            self.bind(name, ty)?;
+            let slot = self.bind(name, ty)?;
             self.eat(";");
-            return Ok(Expr::bind(init, self.run()?));
+            return Ok(Expr::bind(slot, init, self.run()?));
         }
         // The pattern needs the type of the value, which comes after it.
         let start = self.pos;
@@ -1208,28 +1415,28 @@ impl<'a, 's> Reader<'a, 's> {
         let init = init.resolve(&ty)?;
         let after = self.pos;
         let names = self.names.clone();
-        let place = Expr::var(self.slot(), ty);
+        let slot = self.slot();
+        let place = Expr::var(slot, ty);
         self.pos = start;
         let test = self.pattern(&place)?;
         ensure!(self.pos == end, "unsupported pattern");
         self.pos = after;
         let Some(test) = test else {
             self.eat(";");
-            return Ok(Expr::bind(init, self.run()?));
+            return Ok(Expr::bind(slot, init, self.run()?));
         };
         self.need("else")?;
         let open = self.pos;
-        let (frames, slots) = (self.frames.clone(), self.slots);
+        let frames = self.frames.clone();
         self.pos = self.close(open)? + 1;
         let fits = self.run()?;
         self.names = names;
         self.frames = frames;
-        self.slots = slots;
         self.pos = open;
         // Blood lets this block only leave the function, so it goes on nowhere.
         let count = self.names.len();
         let other = self.arm(Some(self.ts.len()), count)?;
-        Ok(Expr::bind(init, Expr::choose(test, fits, other)?))
+        Ok(Expr::bind(slot, init, Expr::choose(test, fits, other)?))
     }
 
     /// The position after a whole if with all its arms.
@@ -1250,11 +1457,12 @@ impl<'a, 's> Reader<'a, 's> {
     /// The position after the block that follows the condition or value at `at`.
     /// A pattern can have braces too, so read the expression itself.
     fn after(&mut self, at: usize) -> Result<usize> {
-        let (pos, slots, names) = (self.pos, self.slots, self.names.clone());
+        let (pos, names, steps) = (self.pos, self.names.clone(), self.steps.len());
         self.pos = at;
         self.expr(1)?;
         let end = self.close(self.pos)? + 1;
-        (self.pos, self.slots, self.names) = (pos, slots, names);
+        (self.pos, self.names) = (pos, names);
+        self.steps.truncate(steps);
         Ok(end)
     }
 
@@ -1262,25 +1470,21 @@ impl<'a, 's> Reader<'a, 's> {
     fn branch(&mut self, resume: Option<usize>) -> Result<Expr> {
         self.deeper()?;
         self.need("if")?;
-        let (names, frames, slots) = (self.names.clone(), self.frames.clone(), self.slots);
+        let (count, mark) = (self.names.len(), self.steps.len());
         let c = self.expr(1)?.resolve(&BOOL)?;
+        // The condition can change a local for both arms. Its patterns name parts for the first alone.
+        let (names, frames) = (self.names[..count].to_vec(), self.frames.clone());
         let end = self.close(self.pos)?;
         let a = self.arm(resume, names.len())?;
         self.names = names.clone();
         self.frames = frames.clone();
-        self.slots = slots;
         self.pos = end + 1;
-        let b = if self.eat("else") {
-            if self.peek() == "if" { self.branch(resume)? } else { self.arm(resume, names.len())? }
-        } else {
-            ensure!(resume.is_some(), "an if without else has no value");
-            self.run()?
-        };
+        let b = if self.eat("else") { if self.peek() == "if" { self.branch(resume)? } else { self.arm(resume, names.len())? } } else { self.run()? };
         self.names = names;
         self.frames = frames;
-        self.slots = slots;
         self.shared.depth -= 1;
-        Expr::choose(c, a, b)
+        let value = Expr::choose(c, a, b)?;
+        self.flush(mark, value)
     }
 
     /// The first arm that fits. Blood has checked that one does, so the last needs no test.
@@ -1289,8 +1493,9 @@ impl<'a, 's> Reader<'a, 's> {
         self.need("match")?;
         let value = self.whole()?;
         ensure!(!value.ty.open(), "a match needs a value of known type");
-        let place = if value.place() { value.clone() } else { Expr::var(self.slot(), value.ty.clone()) };
-        let (names, frames, slots) = (self.names.clone(), self.frames.clone(), self.slots);
+        let slot = self.slot();
+        let place = if value.place() { value.clone() } else { Expr::var(slot, value.ty.clone()) };
+        let (names, frames) = (self.names.clone(), self.frames.clone());
         self.need("{")?;
         let mut arms = vec![];
         let mut guarded = false;
@@ -1298,9 +1503,11 @@ impl<'a, 's> Reader<'a, 's> {
             let mut test = self.pattern(&place)?;
             guarded = self.eat("if");
             if guarded {
-                test = both(test, Some(self.expr(1)?.resolve(&BOOL)?))?;
+                let guard = self.sometimes(|r| r.expr(1))?.resolve(&BOOL)?;
+                test = both(test, Some(guard))?;
             }
             self.need("=>")?;
+            let mark = self.steps.len();
             let body = match self.peek() {
                 "{" => {
                     let end = self.close(self.pos)?;
@@ -1308,15 +1515,25 @@ impl<'a, 's> Reader<'a, 's> {
                     self.pos = end + 1;
                     body
                 }
-                "return" => self.returned()?,
+                "return" | "fail" => self.returned()?,
                 _ => {
-                    ensure!(resume.is_none(), "unsupported statement in a match");
-                    self.whole()?
+                    let value = self.whole()?;
+                    if let Some(resume) = resume {
+                        ensure!(value.ty == unit().ty, "unsupported value of a statement");
+                        let slot = self.slot();
+                        self.names.truncate(names.len());
+                        let end = std::mem::replace(&mut self.pos, resume);
+                        let rest = self.run()?;
+                        self.pos = end;
+                        Expr::bind(slot, value, rest)
+                    } else {
+                        self.ending(value)?
+                    }
                 }
             };
+            let body = self.flush(mark, body)?;
             self.names = names.clone();
             self.frames = frames.clone();
-            self.slots = slots;
             if !self.eat(",") {
                 self.eat(";");
             }
@@ -1328,13 +1545,16 @@ impl<'a, 's> Reader<'a, 's> {
             all = if let Some(test) = test { Expr::choose(test, body, all)? } else { body };
         }
         self.shared.depth -= 1;
-        Ok(if value.place() { all } else { Expr::bind(value, all) })
+        Ok(if value.place() { all } else { Expr::bind(slot, value, all) })
     }
 }
 
-fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str, base: usize) -> Result<Read> {
-    let mut r = Reader::open(shared, name, text, base)?;
+fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<Read> {
+    let mut r = Reader::open(shared, name, text)?;
     while r.eat("@") {
+        if r.eat("cold") {
+            continue;
+        }
         r.need("inline")?;
         if r.eat("(") {
             ensure!(matches!(r.take()?, "always" | "never"), "unsupported attribute");
@@ -1349,14 +1569,16 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str, base: usiz
     let short = r.path()?;
     ensure!(r.full(&short) == name, "unexpected binding for {name}");
     r.need("(")?;
-    let mut params = vec![];
+    let (mut params, mut slots, mut muts) = (vec![], vec![], vec![]);
     while !r.eat(")") {
         r.eat("move");
-        ensure!(r.peek() != "mut", "unsupported mut parameter");
+        if r.eat("mut") {
+            muts.push(params.len());
+        }
         let nm = r.ident()?;
         r.need(":")?;
         let ty = r.ty()?;
-        r.bind(nm, ty.clone())?;
+        slots.push(r.bind(nm, ty.clone())?);
         params.push((nm.to_owned(), ty));
         if !r.eat(",") {
             r.need(")")?;
@@ -1364,37 +1586,63 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str, base: usiz
         }
     }
     ensure!(params.len() <= 12, "too many parameters");
-    ensure!(r.eat("->"), "a function without a result");
-    let ret = r.ty()?;
-    ensure!(ret.modelled(), "unsupported result {ret}");
+    let ret = if r.eat("->") { r.ty()? } else { unit().ty };
+    ensure!(r.peek() != "needs", "unsupported needs");
+    let mut outcome = None;
+    if r.eat("fails") {
+        r.need("{")?;
+        let one = |name: String, ty: &Ty| (name.clone(), vec![Field { name: "0".into(), ty: ty.clone(), default: None }]);
+        let mut variants = vec![one("Ok".into(), &ret)];
+        while !r.eat("}") {
+            let ty = r.ty()?;
+            variants.push(one(ty.to_string(), &ty));
+            r.eat(",");
+        }
+        ensure!(variants.len() > 1, "a function that fails without an error");
+        let errors = variants[1..].iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ");
+        outcome = Some(Rc::new(Enum { name: format!("{OUTCOME}{ret}, {errors}>"), variants, eq: false }));
+    }
+    let first = outcome.clone().map_or(ret.clone(), Ty::Enum);
+    let full = if muts.is_empty() { first } else { Ty::Tuple(std::iter::once(first).chain(muts.iter().map(|&i: &usize| params[i].1.clone())).collect()) };
+    let way = Rc::new(Way { ret, outcome, muts, full });
     let signature = spelling(&r.ts[head..r.pos]);
     let start = r.pos;
-    let pre = if r.eat("requires") { Some(r.whole()?.resolve(&BOOL)?) } else { None };
+    let pre = if r.eat("requires") { Some(r.sometimes(Reader::whole)?.resolve(&BOOL)?) } else { None };
     let requires = spelling(&r.ts[start..r.pos]);
     let start = r.pos;
+    let out = r.slot();
     let post = if r.eat("ensures") {
         r.need("{")?;
-        let (names, slots) = (r.names.len(), r.slots);
-        let result = r.ident()?;
-        r.bind(result, ret.clone())?;
+        let names = r.names.clone();
+        let all = Expr::var(out, way.full.clone());
+        // Here a `mut` parameter has its last value.
+        for (i, &at) in way.muts.iter().enumerate() {
+            r.names[at].value = all.clone().part(i + 1)?;
+        }
+        let first = if way.muts.is_empty() { all } else { all.part(0)? };
+        let (returned, value) = if way.outcome.is_some() { r.success(&first).map(|(a, b)| (Some(a), b))? } else { (None, first) };
+        if !r.eat("_") {
+            let result = r.ident()?;
+            r.name(result, value)?;
+        }
         r.need("=>")?;
-        let e = r.whole()?.resolve(&BOOL)?;
+        let e = r.sometimes(Reader::whole)?.resolve(&BOOL)?;
         r.need("}")?;
-        r.names.truncate(names);
-        r.slots = slots;
-        Some(e)
+        r.names = names;
+        // A failure promises nothing.
+        Some(if let Some(returned) = returned { Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(returned)) }.binary("||", e)? } else { e })
     } else {
         None
     };
     let ensures = spelling(&r.ts[start..r.pos]);
     let meaning = r.shared.used.values().cloned().collect();
-    r.ret = Some(ret.clone());
-    let body = r.region()?.resolve(&ret)?;
+    r.ret = Some(way.clone());
+    let body = r.region()?.resolve(&way.full)?;
     ensure!(r.pos == r.ts.len(), "trailing tokens after {name}");
     let whole = format!("{name}: {}", spelling(&r.ts[head..]));
     r.shared.used.insert(name.to_owned(), whole);
     let short = short.rsplit('.').next().unwrap_or(&short).to_owned();
-    Ok(Read { short, signature, params, ret, requires, ensures, pre, post, body, meaning })
+    Ok(Read { short, signature, params, slots, out, way, requires, ensures, pre, post, body, meaning })
 }
 
 /// Read a function, with every definition of the package that it refers to.
@@ -1408,13 +1656,14 @@ pub fn read(name: &str, text: &str, known: &Known) -> Result<Function> {
         edges: BTreeSet::new(),
         obliged: false,
         depth: 0,
+        slots: 0,
         steps: 0,
     };
-    let Read { short, signature, params, ret: result, requires, ensures, pre, post, body, meaning } = definition(&mut shared, name, text, 0)?;
+    let Read { short, signature, params, out, way, requires, ensures, pre, post, body, meaning, .. } = definition(&mut shared, name, text)?;
     let args = params.iter().filter_map(|(name, ty)| if let Ty::Word(w) = ty { Some((name.clone(), *w)) } else { None }).collect();
-    let ret = if let Ty::Word(w) = result { w } else { 0 };
+    let ret = if let Ty::Word(w) = way.full { w } else { 0 };
     let Shared { edges, obliged, .. } = shared;
-    Ok(Function { name: short, signature, params, args, ret, requires, ensures, pre, post, body, meaning, edges, obliged })
+    Ok(Function { name: short, signature, params, out, args, ret, requires, ensures, pre, post, body, meaning, edges, obliged })
 }
 
 #[cfg(test)]
@@ -1431,7 +1680,7 @@ mod tests {
     }
 
     fn value(f: &Function, args: &[u64]) -> Option<u64> {
-        run(&f.body, &mut args.to_vec())
+        run(&f.body, &mut args.iter().copied().enumerate().collect())
     }
 
     #[test]

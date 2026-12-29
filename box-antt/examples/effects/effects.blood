@@ -1,0 +1,70 @@
+namespace effects
+
+pub enum Problem {
+    Full,
+    Large { size: u8, note: str },
+}
+
+@derive(Copy, Eq)
+pub struct Meter {
+    used: u8 = 0,
+    limit: u8 = 100,
+    calls: u8 = 0,
+}
+
+/// Take some room. A failure leaves `used` alone, but the call still counts.
+pub fn Meter.take(mut m: Meter, size: u8) -> u8 fails { Problem }
+    requires m.used <= m.limit && m.calls < 250
+    ensures { start => start + size == m.used && m.used <= m.limit }
+{
+    m.calls += 1
+    if size > m.limit { fail .Large { size, note: "larger than the whole meter" } }
+    if size > m.limit - m.used { fail .Full }
+    let start = m.used
+    m.used += size
+    start
+}
+
+pub fn Meter.reset(mut m: Meter)
+    ensures { _ => m.used == 0 }
+{
+    m.used = 0
+}
+
+/// Take twice. The second call sees what the first one left.
+pub fn Meter.pair(mut m: Meter, a: u8, b: u8) -> (u8, u8) fails { Problem }
+    requires m.used <= m.limit && m.calls < 240
+    ensures { p => p.0 + a == p.1 && m.used == p.1 + b }
+{
+    let first = m.take(a)?
+    let second = m.take(b)?
+    (first, second)
+}
+
+/// Start again if there is no room.
+pub fn Meter.always(mut m: Meter, size: u8) -> u8
+    requires m.used <= m.limit && m.limit < 255 && m.calls < 240 && size <= m.limit
+    ensures { _ => m.used >= size && m.used <= m.limit }
+{
+    let start = m.take(size) ?? 255
+    if start != 255 { return start }
+    m.reset()
+    m.take(size) ?? 0
+}
+
+@derive(Copy, Eq)
+pub struct Tank {
+    level: u32 = 0,
+    size: u32 = 1000000,
+}
+
+/// Fill a tank, or leave it alone.
+pub fn Tank.fill(mut t: Tank, by: u32) -> u32 fails { Problem }
+    requires t.level <= t.size
+    ensures { before => before + by == t.level && t.level <= t.size }
+{
+    if by > t.size - t.level { fail .Full }
+    let before = t.level
+    t.level += by
+    before
+}

@@ -230,7 +230,11 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64) -> Result<Package> {
         };
         let mut entries: Vec<Definition> = serde_json::from_value(j["items"].take())?;
         let (Some(d), true) = (entries.pop(), entries.is_empty()) else { bail!("incomplete response to blood show") };
-        ensure!(d.name == name && is_hash(&d.hash), "unexpected Blood binding");
+        ensure!(is_hash(&d.hash), "unexpected Blood binding");
+        if d.name != name {
+            // Blood also finds a name of its library without `std`.
+            return Ok(Err(format!("Blood takes it for {}", d.name)));
+        }
         if !files.contains_key(&d.file) {
             return Ok(Err("it belongs to another package".into()));
         }
