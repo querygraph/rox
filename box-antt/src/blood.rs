@@ -2848,6 +2848,8 @@ impl<'a, 's> Reader<'a, 's> {
             if self.eat(":") {
                 test = both(test, self.pattern(&part)?)?;
             } else {
+                // Blood 0.0.25 compares with a constant or variant of this name, and 0.0.26 binds a new name (#7118).
+                ensure!(name.starts_with(|c: char| c.is_ascii_lowercase()), "unsupported {name} alone in a pattern: write {name}: and what it stands for");
                 self.name(name, part)?;
             }
             if !self.eat(",") {

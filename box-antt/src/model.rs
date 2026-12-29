@@ -2937,3 +2937,22 @@ fn more_guesses_about_loops() {
         assert_eq!(found, want, "{s} {loops:?}");
     }
 }
+
+/// Blood 0.0.25 and 0.0.26 read the first of these differently, so Box takes only the second.
+#[test]
+fn a_constant_alone_in_a_pattern() {
+    let mut known =
+        crate::blood::Known::from([("P".to_owned(), Ok("struct P { N: u32, x: u32 }".to_owned())), ("N".to_owned(), Ok("const N: u32 = 7".to_owned()))]);
+    let mut read = |s: &str| {
+        loop {
+            match crate::blood::settle("f", s, &known) {
+                Err(e) if e.is::<crate::blood::Needs>() => drop(known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()))),
+                other => return other,
+            }
+        }
+    };
+    let why = read("fn f(p: P) -> u32 { match p { P { N, x } => x, _ => 0 } }").err().unwrap();
+    assert!(format!("{why:#}").contains("N alone in a pattern"), "{why:#}");
+    let f = read("fn f(p: P) -> u32 ensures { r => r == 0 || p.N == 7 } { match p { P { N: N, x } => x, _ => 0 } }").unwrap();
+    assert!(lower(&f).unwrap().claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())));
+}
