@@ -2844,3 +2844,51 @@ fn effects_of_an_arm() {
         assert_eq!(safe(s), want, "{s}");
     }
 }
+
+/// A proof that is too large with the code of each call in it can hold with the code checked once for any arguments.
+#[test]
+fn calls_apart() {
+    let known = [
+        // Too much for a decision diagram, and safe for all arguments.
+        ("mix", "fn mix(a: u64, b: u64) -> u64 { let x = a.wrapping_mul(b)\n x ^ (x >> 29) }"),
+        ("part", "fn part(a: u64, b: u64) -> u64 ensures { r => r < 8 } { mix(a, b) & 7 }"),
+        ("bad", "fn bad(a: u64, b: u64) -> u64 { mix(a, b) + 1 }"),
+        ("need", "fn need(a: u64, b: u64) -> u64 requires b < 8 { (mix(a, b) & 7) + b }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let answers = |s: &str| {
+        let mut known = known.clone();
+        let f = loop {
+            match crate::blood::settle("f", &format!("fn f{s}"), &known) {
+                Ok(f) => break f,
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => panic!("{s}: {e:#}"),
+                },
+            }
+        };
+        let m = lower(&f).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        let one = |c: &Claim| match &c.cert {
+            Ok(c) if c.answer.is_ok() => "proved",
+            Ok(_) => "refuted",
+            Err(_) => "open",
+        };
+        (m.claims.iter().map(one).collect::<Vec<_>>(), f.loops)
+    };
+    let (found, notes) = answers("(v:Vec<u8>,a:u64)->u8 requires v.len() == 8 { v[part(mix(a, a), a)] }");
+    assert_eq!(found, ["proved"]);
+    assert!(notes.iter().any(|n| n.starts_with("part: Box takes the call by its contract")), "{notes:?}");
+    for (s, want) in [
+        ("(v:Vec<u8>,a:u64)->u8 requires v.len() == 7 { v[part(mix(a, a), a)] }", "open"),
+        ("(a:u64)->u64 { need(mix(a, a), mix(a, 3) & 7) }", "proved"),
+        ("(a:u64)->u64 { need(mix(a, a), mix(a, 3) & 15) }", "open"),
+        ("(a:u64)->u64 { bad(mix(a, a), a) }", "open"),
+        // Nobody calls it with these arguments, but nothing says so.
+        ("(a:u64)->u64 { if a == 3 && a == 4 { bad(mix(a, a), a) } else { mix(a, a) } }", "proved"),
+    ] {
+        assert_eq!(answers(s).0, [want], "{s}");
+    }
+    // A plain counterexample stays one.
+    let (found, notes) = answers("(a:u64)->u64 { (mix(a, 1) & 7) + a + 1 }");
+    assert!(found == ["refuted"] && notes.is_empty(), "{found:?} {notes:?}");
+}

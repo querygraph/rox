@@ -130,7 +130,7 @@ fn follow(
             return Ok(Err(format!("Blood doesn't confirm that {user} refers to {name}")));
         }
     }
-    if prove && !f.loops.is_empty() {
+    if prove {
         return Ok(blood::settle(&d.name, &d.text, known).map_err(|e| format!("{e:#}")));
     }
     Ok(Ok(f))

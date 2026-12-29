@@ -337,6 +337,8 @@ struct Shared<'a> {
     around: BTreeSet<String>,
     /// Functions other than the first that lead back to themselves. Each is proved for all of its arguments.
     again: BTreeSet<String>,
+    /// Take each call by the contract of the called function, whose code is checked for any arguments.
+    apart: bool,
     /// Read only what the next function promises.
     promise: bool,
     /// The guesses in use.
@@ -2573,6 +2575,11 @@ impl<'a, 's> Reader<'a, 's> {
         }
         ensure!(self.shared.open.len() < 24, "calls are nested too deeply");
         self.shared.promise = inner.is_some();
+        // A clause has to know the value, so a call in one is read whole.
+        if self.shared.apart && inner.is_none() && self.check.is_some() {
+            self.shared.around.insert(name.to_owned());
+            self.shared.again.insert(name.to_owned());
+        }
         let mut said = vec![];
         let first = self.receiver.take();
         let mark = self.shared.wants.len();
@@ -2684,6 +2691,10 @@ impl<'a, 's> Reader<'a, 's> {
                 "{name} calls itself, directly or not: Box takes the inner call by its contract. That this is sound at every depth is a rule of Box. It doesn't claim that the calls end or fit the stack"
             );
             self.shared.loops.insert((name.to_owned(), usize::MAX), (note, BTreeMap::new()));
+        }
+        if self.shared.apart && !inner {
+            let note = format!("{name}: Box takes the call by its contract, and checks the code of {name} here for any arguments that the contract admits");
+            self.shared.loops.entry((name.to_owned(), usize::MAX)).or_insert((note, BTreeMap::new()));
         }
         for (slot, value) in read.slots.iter().zip(given) {
             self.steps.push(Step::Let(*slot, value));
@@ -4106,7 +4117,25 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
 /// Read a function, with every definition of the package that it refers to.
 /// The error is `Needs` as long as `known` lacks one of them.
 pub fn read(name: &str, text: &str, known: &Known) -> Result<Function> {
-    Ok(attempt(name, text, known, &BTreeSet::new(), None)?.0)
+    let plain = attempt(name, text, known, &BTreeSet::new(), None);
+    if plain.as_ref().is_err_and(|e| !e.is::<Needs>()) {
+        match apart(name, text, known) {
+            Ok(f) => return Ok(f),
+            Err(e) if e.is::<Needs>() => return Err(e),
+            // The reason of the first attempt says more.
+            Err(_) => {}
+        }
+    }
+    Ok(plain?.0)
+}
+
+/// Read a function without the code of those that it calls at the calls. Their code is checked for any arguments instead,
+/// so the proof stays small. But it fails if the code is safe only for these arguments, and no clause says so.
+fn apart(name: &str, text: &str, known: &Known) -> Result<Function> {
+    let around = BTreeSet::from([name.to_owned()]);
+    let f = with(name, text, known, &BTreeSet::new(), None, (&around, &BTreeSet::new()), true)?.0;
+    ensure!(!f.loops.is_empty(), "nothing to take apart");
+    Ok(f)
 }
 
 /// How many proofs the search for the invariants of one function may try. A count gives the same answer on every machine.
@@ -4114,6 +4143,20 @@ const TRIES: usize = 160;
 
 /// Read a function, and find out what holds before each turn of its loops.
 pub fn settle(name: &str, text: &str, known: &Known) -> Result<Function> {
+    let whole = search(name, text, known);
+    let sure = |f: &Function| crate::model::lower(f).is_ok_and(|m| crate::model::sure(&m) == Some(true));
+    match whole {
+        Err(e) if e.is::<Needs>() => Err(e),
+        Ok(f) if sure(&f) => Ok(f),
+        whole => match apart(name, text, known) {
+            Ok(f) if whole.is_err() || sure(&f) => Ok(f),
+            Err(e) if e.is::<Needs>() => Err(e),
+            _ => whole,
+        },
+    }
+}
+
+fn search(name: &str, text: &str, known: &Known) -> Result<Function> {
     let (plain, mut active) = attempt(name, text, known, &BTreeSet::new(), None)?;
     // Guesses only add to a model. So a function that has none yet gets none by them.
     if plain.loops.is_empty() || crate::model::lower(&plain).map_or(true, |m| crate::model::sure(&m) == Some(true)) {
@@ -4150,7 +4193,7 @@ pub fn settle(name: &str, text: &str, known: &Known) -> Result<Function> {
 fn attempt(name: &str, text: &str, known: &Known, active: &BTreeSet<usize>, only: Option<usize>) -> Result<(Function, BTreeSet<usize>)> {
     let (mut around, mut again) = (BTreeSet::new(), BTreeSet::new());
     loop {
-        match with(name, text, known, active, only, &around, &again) {
+        match with(name, text, known, active, only, (&around, &again), false) {
             Err(e) if e.is::<Again>() => {
                 let Again(name) = e.downcast()?;
                 around.insert(name.clone());
@@ -4171,8 +4214,8 @@ fn with(
     known: &Known,
     active: &BTreeSet<usize>,
     only: Option<usize>,
-    around: &BTreeSet<String>,
-    again: &BTreeSet<String>,
+    (around, again): (&BTreeSet<String>, &BTreeSet<String>),
+    apart: bool,
 ) -> Result<(Function, BTreeSet<usize>)> {
     let mut shared = Shared {
         known,
@@ -4194,6 +4237,7 @@ fn with(
         around: around.clone(),
         again: again.clone(),
         promise: false,
+        apart,
     };
     let Read { short, signature, mut params, mut slots, mut out, way, requires, ensures, pre, mut post, body, meaning, .. } =
         definition(&mut shared, name, text)?;
