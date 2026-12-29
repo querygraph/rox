@@ -1,0 +1,8 @@
+namespace words
+
+/// Adding one traps at the largest u32. This clause describes normal returns.
+pub fn after(n: u32) -> u32
+    ensures { r => r > n }
+{
+    n + 1
+}

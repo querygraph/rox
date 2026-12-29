@@ -21,6 +21,59 @@ fn digest(contract: &Value) -> String {
     sha256(&serde_json::to_vec(&canonical).expect("JSON value"))
 }
 
+#[test]
+fn approval_binds_the_specification_and_reported_definitions_but_leaves_the_proof_to_rat() {
+    let project = Project::read(include_str!("../../../box-antt/examples/rox.toml")).unwrap();
+    let claim = project.claim.iter().find(|c| c.name == "pair_is_under").unwrap();
+    let record = |spec, proof, definition| {
+        json!({"inputs":[
+            {"path":"bridge/Spec.antt","sha256":sha256(spec)},
+            {"path":"bridge/Proof.antt","sha256":sha256(proof)},
+            {"path":"words/types.blood","sha256":sha256(definition)}
+        ]})
+    };
+    let row = json!({"verdict":"proved","statement":"pair agrees with under","given":["pair(a: Key, b: Key)"]});
+    let identity = |clause: &Value, inputs: Value| statement(&project, claim, clause, &inputs).digest.unwrap();
+    let original = identity(&row, record(b"spec", b"proof", b"Key = u32"));
+    assert_eq!(identity(&row, record(b"spec", b"new proof", b"Key = u32")), original);
+    assert_ne!(identity(&row, record(b"new spec", b"proof", b"Key = u32")), original);
+
+    // A file in the snapshot alone cannot tell the client which claims
+    // use the definition. This is a limitation of today's record. When
+    // an engine supplies the dependency, it must affect review.
+    let changed = record(b"spec", b"proof", b"Key = u16");
+    assert_eq!(identity(&row, changed.clone()), original);
+    let with_definition = |text: &str| {
+        let mut clause = row.clone();
+        clause["given"].as_array_mut().unwrap().push(json!(text));
+        clause
+    };
+    assert_ne!(identity(&with_definition("Key = u16"), changed), identity(&with_definition("Key = u32"), record(b"spec", b"proof", b"Key = u32")));
+}
+
+#[test]
+fn approval_depends_on_the_claim_kind_invariant_and_loop_rule() {
+    let manifest = include_str!("../../tests/unirox/conditional/rox.toml");
+    let project = Project::read(manifest).unwrap();
+    let clause = json!({
+        "statement":"words.after: if the function returns normally, the result satisfies ensures { r => r > n }",
+        "given":["i <= n", "Preservation on every turn relies on the rule of Box."],
+        "verdict":"proved"
+    });
+    let identity = |p: &Project, row: &Value| statement(p, &p.claim[0], row, &json!({})).digest.unwrap();
+    let approved = identity(&project, &clause);
+    let total = Project::read(&manifest.replace("postcondition-if-returns", "postcondition")).unwrap();
+    assert_ne!(identity(&total, &clause), approved);
+    for (index, change) in [(0, "i < n"), (1, "A different trusted rule.")] {
+        let mut amended = clause.clone();
+        amended["given"][index] = json!(change);
+        assert_ne!(identity(&project, &amended), approved);
+    }
+    let mut new_proof = clause;
+    new_proof["theorem"] = json!("a_new_proof");
+    assert_eq!(identity(&project, &new_proof), approved);
+}
+
 pub(super) fn statement(project: &Project, claim: &Claim, row: &Value, evidence: &Value) -> Statement {
     let subjects: Vec<_> = claim.units.iter().map(|n| project.unit(n)).collect();
     let input =

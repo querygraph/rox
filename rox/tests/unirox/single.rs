@@ -1,4 +1,4 @@
-//! Controlled native answers for the client tests. Only joint.rs uses Rat.
+//! Controlled answers for the client tests. Live runs use a separate harness.
 use super::{Path, Value, env, fs, json, sha256};
 
 fn half(bad: bool) -> (Value, Value) {
@@ -53,11 +53,13 @@ fn postage(bad: bool) -> (Value, Value) {
 }
 
 pub(super) fn answer(operation: &str, project: &Path, overlay: Option<&Path>, out: &Path) -> u8 {
-    let rust = project.join("src/lib.rs").is_file();
-    let (files, edit, target) = if rust {
-        (["rox.toml", "src/lib.rs", "Cargo.toml"], "n / n", "x86_64-linux")
+    type Response = fn(bool) -> (Value, Value);
+    let (files, edit, target, make): (_, _, _, Response) = if project.join("src/lib.rs").is_file() {
+        (["rox.toml", "src/lib.rs", "Cargo.toml"], "n / n", "x86_64-linux", half)
+    } else if project.join("postage/rate.ml").is_file() {
+        (["rox.toml", "postage/rate.ml", "postage/rate.mli"], "< 5001", "x86_64-macos", postage)
     } else {
-        (["rox.toml", "postage/rate.ml", "postage/rate.mli"], "< 5001", "x86_64-macos")
+        (["rox.toml", "words/words.blood", "words/package.blood"], "r != 10", "x86_64-macos", super::conditional::answer)
     };
     let input = |path: &str| {
         let file = overlay.map(|root| root.join(path)).filter(|p| p.exists()).unwrap_or_else(|| project.join(path));
@@ -66,7 +68,7 @@ pub(super) fn answer(operation: &str, project: &Path, overlay: Option<&Path>, ou
     let bad = String::from_utf8(input(files[1])).unwrap().contains(edit);
     let exit = u8::from(bad);
     let inputs = files.map(|path| json!({"path":path,"sha256":sha256(&input(path))}));
-    let (mut row, tools) = if rust { half(bad) } else { postage(bad) };
+    let (mut row, tools) = make(bad);
     let engine = row["owner"].as_str().unwrap().to_string();
     let name = row["name"].clone();
     let path = format!("{engine}/result.json");

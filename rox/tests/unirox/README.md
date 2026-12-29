@@ -24,7 +24,7 @@ test binary stays outside the extension. The adapter sends unsaved text
 through a temporary overlay and compares the result with the CLI.
 
 With a local combined build and VS Code available, set `ROX_TEST_VSIX` to
-the absolute path of the VSIX for the same Cargo command. The test installs
+the absolute path of a VSIX built from the same client revision. The test installs
 it in fresh temporary profiles and runs two editor sessions per project.
 It supplies the same simulated Rat from outside the VSIX, approves the
 equality, exports that decision and compares CLI replay on the original and
@@ -78,7 +78,7 @@ FTLC = "/path/to/ftlc-project"
 program = "/path/to/vox"
 ```
 
-At Rat `7595b3d` the engines inherit `PATH`, `HOME`, `TMPDIR`, `USER` and
+At Rat `929d1dc` the engines inherit `PATH`, `HOME`, `TMPDIR`, `USER` and
 `LANG`. Put other variables such as the Vox checker paths under
 `[vox.env]`. Use the same configuration for the editor and CLI.
 The `target` of a unit in `rox.toml` takes precedence over Rat's setting.
@@ -130,13 +130,15 @@ the unchanged claims.
 
 | Case | What it checks |
 | --- | --- |
-| `mixed_project` | Direct Rat check, CLI replay, unchanged reuse, selection, stale Blood, specification, companion and C++ edits, the two-kernel witness, work, comparison, repair and a withheld artifact |
+| `mixed_project` | Direct Rat check and replay, CLI replay, unchanged reuse, selection, stale Blood, specification, companion and C++ edits, the two-kernel witness, work, comparison, repair and a withheld artifact |
+| `translation::packing_models` | Read both emitted packing expressions. Try all 64 one-bit inputs and inject the same bad shift into both models in memory. This tests the named operations under their intended meanings. It cannot certify a translator. |
 | `header_only` | A change to a quoted local header invalidates replay even with identical C++ source |
 | `nearer_header` | A new header shadows a project include even when the two files contain the same bytes |
 | `rust` | The safety and panic answers, the open division at zero and repair |
 | `unsupported_rust` | One proved function and one unknown generic function together, including replay and exit 2 |
 | `requests::superseded` | A newer check on the same project cancels the outstanding proof and retains the current evidence |
 | `requests::replaced_engine` | A change to the executable invalidates replay and forces a fresh check even when all sources are unchanged |
+| `requests::proposed_repair` | A proof over a suggested edit to the Rust body can succeed while the original failure remains replayable |
 | `ox_caml` | The failing fee at 5000, checked by the Vox model, and repair |
 
 The [live suite](../joint.rs) makes disposable copies and reports the time
@@ -144,3 +146,54 @@ and exit of each command, including a failure. It rejects example and
 simulated evidence. The normal test suite compiles these cases and skips
 their execution. Record their real outcomes separately from client tests.
 See also the [installed editor check](../../../editors/continuous/README.md#unirox-project-commands).
+
+## Conditional Blood claims
+
+The [conditional suite](../conditional.rs) uses a second configuration.
+Keep the first joint tools for the preceding tests. Use Rat `46e67c4`,
+Box [`9be2792`](https://github.com/querygraph/rox/commit/9be279297d711836a3627c464e037343a2402611)
+and Blood 0.0.25 with both AnTT kernels. Choose the candidate Box under
+`[box]` and its Blood executable under `[box.env]`. Use a Rox CLI with
+the same reader as these tests. From `rox/` run
+
+```sh
+RAT_ENGINES=/path/to/conditional.toml ROX_RAT=/path/to/rat \
+  cargo test --locked --test conditional -- --ignored --test-threads=1 --nocapture
+```
+
+The [example](conditional/rox.toml) asks only about calls that return.
+`weaker_proved_clause_still_fails_review` approves `r > n`, then proposes
+`r >= n` in an overlay. Both statements are provable. The test requires
+a failed review and exit 1 even though Rat returns 0 on the proposal.
+The original review and evidence are kept outside the proposed project.
+
+`returned_value` edits the postcondition without saving, checks and
+replays the counterexample, compares the two reports, then repairs and
+replays. `traps_loops_and_recursion` also asks for a stronger promise,
+a loop and a recursive call. An unanswered stronger claim must remain
+visible beside a proved conditional one. The trusted rules for loops
+and recursive calls must appear in the reviewed assumptions.
+
+### Blood queries on Intel macOS
+
+The original [Linux Blood launcher](../../../box/README.md#using-linux-blood-from-an-intel-mac)
+does not support the new inventory and caller queries. After preparing
+it, copy the two launcher files into a separate directory. From `rox/`
+build the [Rust launcher](../../examples/blood-project.rs) for that image.
+
+```sh
+dir="$HOME/.local/box/conditional"
+mkdir -p "$dir"
+cp "$HOME/.local/box/0.0.25/box-blood" "$HOME/.local/box/0.0.25/box-blood.image" "$dir/"
+ROX_BLOOD_IMAGE="$(cat "$dir/box-blood.image")" cargo build --locked --example blood-project
+cp target/debug/examples/blood-project "$dir/"
+cp "$dir/box-blood.image" "$dir/blood-project.image"
+"$dir/blood-project" --version
+```
+
+Set `BOX_BLOOD` in the second configuration to the absolute path of
+`blood-project`. Box reads the image digest beside that program. The
+program checks both copies of the digest and the original launcher
+against the build. For the two new queries it copies visible
+Blood sources into a temporary local container and populates its own
+store. It delegates existing operations to the prepared launcher.

@@ -1,6 +1,6 @@
 //! One set of interpretation rules for the CLI, editor and saved work lists.
 use super::evidence::{Answer, Evidence, Witness};
-use super::project::Project;
+use super::project::{IF_RETURNS, Project};
 use grotto_verdicts::{Asked, Function, Verdict, Verdicts, Why};
 use serde_json::{Value, json};
 
@@ -20,6 +20,21 @@ impl Witness {
         let inputs = self.inputs.iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join(", ");
         if self.inputs.iter().any(|(k, v)| k.is_empty() || v.is_empty()) {
             return Err("Missing counterexample value.".into());
+        }
+        if row.kind == IF_RETURNS {
+            if row.owner != "box" || !kernels(&self.checked_by) || !kernels(&row.checkers) || self.traps.is_some() || self.results.is_some() {
+                return Err("A conditional postcondition needs a normal return and a failed clause checked by both kernels.".into());
+            }
+            let valid = |s: &str| !s.trim().is_empty() && !s.contains(char::is_control);
+            let values =
+                self.returned.as_ref().filter(|v| !v.is_empty() && v.iter().all(|(k, v)| valid(k) && valid(v))).ok_or("Box omitted the returned value.")?;
+            // The theorem proves that a call returned and broke the clause.
+            // The concrete return value comes from Box's evaluation.
+            let shown = values.iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join(", ");
+            return Ok(format!("Both kernels confirmed a normal return and a failed postcondition at ({inputs}). Box computed {shown}."));
+        }
+        if self.returned.is_some() {
+            return Err("Only a conditional postcondition can report a returned value.".into());
         }
         if row.kind == "equality" {
             if !kernels(&self.checked_by) || !kernels(&row.checkers) {
@@ -55,6 +70,12 @@ impl Answer {
         use Verdict::*;
         if self.verdict == Unknown && !self.checkers.is_empty() {
             return Err("No checker can certify an unknown claim.".into());
+        }
+        if self.verdict != Unknown && matches!(self.kind.as_str(), IF_RETURNS | "postcondition") {
+            let conditional = self.statement.contains("if the function returns normally");
+            if conditional != (self.kind == IF_RETURNS) {
+                return Err("The statement and the claim disagree about whether normal return is required.".into());
+            }
         }
         if self.owner == "rox" && self.kind == "safety" && (self.verdict != Unknown || !self.asked.is_empty()) {
             let [safe, panic] = self.asked.as_slice() else {

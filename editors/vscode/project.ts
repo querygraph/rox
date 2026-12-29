@@ -7,7 +7,7 @@ import type * as VSCode from 'vscode'
 import {run} from './core/process.ts'
 import type {Tool, Ended} from './core/process.ts'
 import {hash} from './core/text.ts'
-import {projectReviews} from './project-review.ts'
+import {checkerLine, projectReviews} from './project-review.ts'
 import type {Current, Statement} from './project-review.ts'
 import type {Options, Tools, Verdict} from './core/types.ts'
 import type {Judged} from './report.ts'
@@ -15,13 +15,19 @@ import type {Judged} from './report.ts'
 type ProjectOp = 'check' | 'prove' | 'replay'
 type BufferText = {fileName: string, text: string}
 type Declared = {name: string, kind: string, owner: string, units: string[]}
-type Claims = {format: 'rox-claim-list-1', declared: number, claims: Declared[], manifest_sha256: string}
+type Claims = {
+  format: 'rox-claim-list-1', declared: number, manifest_sha256: string,
+  units: {source: string}[], claims: (Declared & {spec?: string, proof?: string})[]
+}
 type UnitCoverage = {declared: number, selected: number, names: string[], without_claim: string[]}
 type Answer = Declared & {
   source: {file: string, line: number | null}, verdict: Verdict, statement: string, given: string[],
   asked?: {text: string, verdict: Verdict}[],
   counts?: {proved: number, remaining: number},
-  checkers: string[], witness?: {checked_by: string[], inputs: Record<string, string>, results?: Record<string, string>, traps?: boolean}
+  checkers: string[], witness?: {
+    checked_by: string[], inputs: Record<string, string>,
+    results?: Record<string, string>, returned?: Record<string, string>, traps?: boolean
+  }
 }
 export type Report = {
   format: 'rox-claims-1', exit: number, sources: Record<string, string>,
@@ -141,8 +147,8 @@ export function details(report: Report, decision?: (statement: Statement) => str
     if (row.given.length) lines.push('Given ' + row.given.join(', '))
     if (row.counts) lines.push(`Blood checks · ${row.counts.proved} proved · ${row.counts.remaining} remaining`)
     for (const question of row.asked ?? []) lines.push(question.text + ' · ' + question.verdict)
-    const checked = row.witness?.checked_by || row.checkers
-    if (checked.length) lines.push('Checked by ' + checked.join(', '))
+    const checked = checkerLine(row)
+    if (checked) lines.push(checked)
     if (decision) lines.push('Statement review · ' + decision(report.statements[index]))
     lines.push(...notes)
     return {file, line, verdict: row.verdict, name: row.name, description}
@@ -170,8 +176,24 @@ export class ProjectSession {
 export class ProjectInputs {
   private additions = new Set<string>()
   private checked?: Record<string, string>
+  private existing = new Map<string, string>()
   private readonly root: string
   constructor(root: string) { this.root = root }
+
+  // Rat reports only the selected inputs. A delayed create event can
+  // also name a file from the *other* declarations. Record its identity
+  // before launching Rox. Never accept an extra file just by name.
+  async remember(paths: Iterable<string>) {
+    for (const name of paths) {
+      if (!validSource(name) || relative(this.root, path.resolve(this.root, name)) !== name) continue
+      const id = await this.identity(name)
+      if (id) this.existing.set(name, id)
+    }
+  }
+
+  private async unchanged(name: string) {
+    return this.existing.has(name) && this.existing.get(name) === await this.identity(name)
+  }
 
   async created(file: string) {
     const name = relative(this.root, file)
@@ -180,33 +202,39 @@ export class ProjectInputs {
       this.additions.add(name)
       return true
     }
-    if (!Object.hasOwn(this.checked, name)) return false
+    if (!Object.hasOwn(this.checked, name)) return this.unchanged(name)
     try {
-      return await this.regular(name) && hash(await fs.readFile(file)) === this.checked[name]
+      return !!await this.identity(name) && hash(await fs.readFile(file)) === this.checked[name]
     } catch { return false }
   }
 
-  private async regular(name: string) {
-    let dir = this.root
-    for (const part of name.split('/').slice(0, -1)) {
-      dir = path.join(dir, part)
-      if (!(await fs.lstat(dir)).isDirectory()) return false
-    }
-    return (await fs.lstat(path.join(this.root, name))).isFile()
+  private async identity(name: string) {
+    try {
+      let dir = this.root
+      const parts = []
+      for (const part of name.split('/').slice(0, -1)) {
+        dir = path.join(dir, part)
+        const info = await fs.lstat(dir, {bigint: true})
+        if (!info.isDirectory()) return
+        parts.push(info.dev, info.ino)
+      }
+      const info = await fs.lstat(path.join(this.root, name), {bigint: true})
+      if (info.isFile()) return [...parts, info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size].join('/')
+    } catch { return }
   }
 
   async verify(sources: Record<string, string>, unsaved: (file: string) => string | undefined) {
     // Invalidate on any new event during the final reads.
     this.checked = {}
     for (const name of this.additions) {
-      if (!Object.hasOwn(sources, name) || !await this.regular(name))
-        throw Error('The project changed. Run the project check again.')
+      if (Object.hasOwn(sources, name) ? !await this.identity(name) : !await this.unchanged(name))
+        throw Error(`The project changed. A new input appeared at ${name}. Run the project check again.`)
     }
     for (const [name, expected] of Object.entries(sources)) {
       const file = path.resolve(this.root, name)
       if (relative(this.root, file) !== name) throw Error('The report names a file outside the project.')
       if (hash(unsaved(file) ?? await fs.readFile(file)) !== expected)
-        throw Error('The source changed. Run the project check again.')
+        throw Error(`The source changed. Check ${name} and run the project check again.`)
     }
     this.checked = sources
   }
@@ -219,7 +247,7 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
   let markers: VSCode.DiagnosticCollection | undefined
   let channel: VSCode.OutputChannel | undefined
   let current: Current | undefined
-  const selections = new Map<string, string[]>()
+  const selections = new Map<string, {names: string[], files: Set<string>}>()
   const reviews = projectReviews(tools, () => current, display)
 
   function display() {
@@ -240,19 +268,26 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     watch = undefined
   }
 
-  function follow(v: typeof VSCode, root: string, buffers: BufferText[], job: AbortSignal, inputs?: ProjectInputs) {
+  function follow(v: typeof VSCode, root: string, buffers: BufferText[], job: AbortSignal, op: ProjectOp | 'list-claims', inputs?: ProjectInputs) {
     if (!markers) {
       markers = v.languages.createDiagnosticCollection('rox-project')
       channel = window.createOutputChannel('Rox Project Claims')
       tools.context.subscriptions.push(markers, channel, {dispose: clear})
     }
     const watcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(root, '**/*'))
-    const onChange = (doc: VSCode.TextDocument) => {
-      if (doc.uri.scheme === 'file' && relative(root, doc.fileName)) clear()
+    const changed = (reason: string, uri: VSCode.Uri) => {
+      // An old watcher may finish its asynchronous lookup during a new job.
+      if (job.aborted) return
+      const running = !current
+      clear()
+      if (running) channel?.appendLine(`Rox · ${op} · Canceled. ${relative(root, uri.fsPath) ?? 'Project'} ${reason}.`)
     }
-    watch = v.Disposable.from(watcher, watcher.onDidChange(clear), watcher.onDidCreate(async uri => {
-      if (!await inputs?.created(uri.fsPath) && !job.aborted) clear()
-    }), watcher.onDidDelete(clear),
+    const onChange = (doc: VSCode.TextDocument) => {
+      if (doc.uri.scheme === 'file' && relative(root, doc.fileName)) changed('changed in the editor', doc.uri)
+    }
+    watch = v.Disposable.from(watcher, watcher.onDidChange(uri => changed('changed on disk', uri)), watcher.onDidCreate(async uri => {
+      if (!await inputs?.created(uri.fsPath)) changed('appeared on disk', uri)
+    }), watcher.onDidDelete(uri => changed('was deleted', uri)),
       v.workspace.onDidChangeTextDocument(e => { if (e.contentChanges.length) onChange(e.document) }),
       v.workspace.onDidSaveTextDocument(onChange), v.workspace.onDidCloseTextDocument(doc => {
         if (buffers.some(buffer => buffer.fileName === doc.fileName)) onChange(doc)
@@ -277,13 +312,16 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     const buffers = v.workspace.textDocuments.filter(d => d.uri.scheme === 'file' && d.isDirty && relative(root, d.fileName))
       .map(doc => ({fileName: doc.fileName, text: doc.getText()}))
     const inputs = new ProjectInputs(root)
-    follow(v, root, buffers, job, op === 'list-claims' ? undefined : inputs)
+    follow(v, root, buffers, job, op, op === 'list-claims' ? undefined : inputs)
     const manifest = path.join(root, 'rox.toml')
     const digest = hash(buffers.find(b => b.fileName === manifest)?.text ?? await fs.readFile(manifest))
     if (job.aborted) return
     // Keep an explicit selection when the manifest is edited. Rox checks the
     // names against the new manifest and refuses an unknown or missing claim.
-    const selection = selections.get(root)
+    const selected = selections.get(root)
+    const selection = selected?.names
+    if (op !== 'list-claims' && selected) await inputs.remember(selected.files)
+    if (job.aborted) return
     const opts = tools.options()
     const program = {...tool(opts, []), cwd: root}
     const executable = op === 'list-claims' ? '' : await rat(opts)
@@ -305,11 +343,16 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
       const list: Claims = response(done)
       if (done.status !== 0 || list.format !== 'rox-claim-list-1' || list.manifest_sha256 !== digest || !list.claims?.length)
         throw Error('The project changed. Choose the claims again.')
+      const files = new Set(list.units.map(u => u.source))
+      for (const claim of list.claims) {
+        if (claim.spec) files.add(claim.spec)
+        if (claim.proof) files.add(claim.proof)
+      }
       if (requested === 'current-file') {
         const chosen = list.claims.map(c => c.name)
         if (!Number.isSafeInteger(list.declared) || list.declared < chosen.length || new Set(chosen).size !== chosen.length)
           throw Error('Rox could not identify the claims for this file.')
-        selections.set(root, chosen)
+        selections.set(root, {names: chosen, files})
         void window.showInformationMessage(`Selected ${chosen.length} of ${list.declared} project claims for ${file}. Check, prove or replay this selection.`)
         return [...chosen]
       }
@@ -321,7 +364,7 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
       const chosen = list.claims.filter(c => picked.includes(c.name)).map(c => c.name)
       if (chosen.length !== picked.length) throw Error('Choose each declared claim at most once.')
       if (chosen.length === list.claims.length) selections.delete(root)
-      else selections.set(root, chosen)
+      else selections.set(root, {names: chosen, files})
       return [...chosen]
     }
     const report = readProject(done, request, names)
@@ -354,7 +397,13 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     ['selectClaims', 'list-claims'], ['selectFileClaims', 'list-claims']] as const) {
     register(command, async (names?: unknown) => {
       try { return await perform(op, command === 'selectFileClaims' ? 'current-file' : op === 'list-claims' && Array.isArray(names) ? names : undefined) }
-      catch (e) { void window.showErrorMessage(String(e).slice(0, 1400)) }
+      catch (e) {
+        // A transient notice can disappear before a long replay is inspected.
+        // The next command clears this channel together with its old verdicts.
+        const message = String(e).slice(0, 1400)
+        channel?.appendLine(`Rox · ${op} · ${message}`)
+        void window.showErrorMessage(message)
+      }
     })
   }
 }

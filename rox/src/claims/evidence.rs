@@ -94,6 +94,7 @@ pub(super) struct Source {
 pub(super) struct Witness {
     pub inputs: BTreeMap<String, String>,
     pub results: Option<BTreeMap<String, String>>,
+    pub returned: Option<BTreeMap<String, String>>,
     pub traps: Option<bool>,
     pub checked_by: Vec<String>,
 }

@@ -30,7 +30,7 @@ The [language test](host.ts) uses the real compilers and both AnTT kernels.
 | `0.3.0-unirox.1` | `ee08895` | Two editor sessions per project on controlled records, live Blood review, standalone Vox coexistence and the live language test |
 | `0.3.0-unirox.2` | `63a4f97` | The same cases with file selection, a retained approval and CLI replay of unsaved buffers |
 | `0.3.0-unirox.3` | `c1eeeb9` | All ten sessions passed again, including live Blood and C++ actions. The packaged CLI listed claims offline and refused the older Rat with setup guidance. |
-| `0.3.0-unirox.4` | Adapter from `f280ed0`, CLI from `c1eeeb9` | Reconciles delayed file creation events with the checked inputs. Both live mixed sessions passed with Rat `7595b3d`. |
+| `0.3.0-unirox.4` | Adapter from `f280ed0`, CLI from `c1eeeb9` | Both live mixed sessions passed with Rat `7595b3d`. Rust and OxCaml passed with Rat `929d1dc`. OxCaml required a rerun after the first editor replay returned no report. |
 
 Reassembling builds 2, 3 and 4 from the saved adapter sources and native
 programs reproduced their exact bytes. The SHA-256 of the fourth package is
@@ -65,11 +65,20 @@ edits C++ without saving, checks the counterexample and repairs it. The
 CLI reads the export and replays both snapshots. A second editor session
 checks replay, the saved decision and its removal.
 
-The client test runs two more projects in separate profiles. To test them
+The client test runs three more projects in separate profiles. To test Rust and OxCaml
 live, repeat the Node command with `ROX_TEST_PROJECT` set first to
 `$PWD/rox/tests/unirox/rust` and then to `$PWD/rox/tests/unirox/vox`.
 The editor must distinguish a possible panic from a safety failure and
 identify the Vox model as the source of the postage counterexample.
+
+For the conditional Blood example use a matching CLI and adapter plus
+the [separate engine configuration](../../rox/tests/unirox/README.md#conditional-blood-claims).
+Set `ROX_TEST_PROJECT="$PWD/rox/tests/unirox/conditional"`. An edit to
+the clause changes its review status. At `n = 9` the diagnostic must
+attribute the computed result to Box. The second session replays the
+repair and removes the restored approval. To reproduce the original
+three-project test with the older private builds, use the driver and
+client tests at `c3e9032`.
 
 ## Native tools
 

@@ -97,6 +97,16 @@ function locations(project: Current, index: number) {
   return [...new Set(candidates.filter((name): name is string => !!name && Object.hasOwn(project.report.sources, name)))]
 }
 
+// The CLI explains the counterexample and identifies who computed the
+// returned value. Keep the checkers' contribution explicit in both views.
+export function checkerLine(row: Report['evidence']['claims'][number]) {
+  const checkers = row.witness?.checked_by ?? row.checkers
+  if (!checkers.length) return
+  const label = row.kind === 'postcondition-if-returns' && row.verdict === 'refuted'
+    ? 'Normal return and failed clause checked by ' : 'Checked by '
+  return label + checkers.join(', ')
+}
+
 export function statementText(store: core.Approvals, {root, report}: Current, index: number) {
   const row = report.evidence.claims[index]
   const rule = report.statements[index]
@@ -121,9 +131,9 @@ export function statementText(store: core.Approvals, {root, report}: Current, in
   for (const question of row.asked ?? []) lines.push(question.text + ' · ' + question.verdict)
   const reasons = report.verdicts.functions.flatMap(f => f.why).filter(reason => reason.message.startsWith(row.name + ' · '))
   lines.push(...reasons.map(reason => reason.message))
-  const checkers = row.witness?.checked_by ?? row.checkers
-  if (checkers.length) lines.push('Checked by ' + checkers.join(', '))
-  if (!checkers.length && !reasons.length && !row.asked?.length && !row.counts) lines.push('No checker result.')
+  const checked = checkerLine(row)
+  if (checked) lines.push(checked)
+  else if (!reasons.length && !row.asked?.length && !row.counts) lines.push('No checker result.')
   if (status === 'changed') {
     const old = store.get(manifest(root), rule.name)
     lines.push('', 'Previously approved statement', JSON.stringify(old?.contract ?? old?.digest, null, 2))

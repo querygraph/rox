@@ -169,7 +169,9 @@ pub(crate) fn describe(report: &Value) -> String {
                 text(&row["statement"])
             ));
             if let Some(checkers) = row["witness"]["checked_by"].as_array().or_else(|| row["checkers"].as_array()).filter(|v| !v.is_empty()) {
-                lines.push(format!("  Checked by {}", checkers.iter().map(text).collect::<Vec<_>>().join(", ")));
+                let label =
+                    if row["kind"] == project::IF_RETURNS && row["verdict"] == "refuted" { "Normal return and failed clause checked by" } else { "Checked by" };
+                lines.push(format!("  {label} {}", checkers.iter().map(text).collect::<Vec<_>>().join(", ")));
             }
             if let Some(given) = row["given"].as_array().filter(|v| !v.is_empty()) {
                 lines.push(format!("  Given {}", given.iter().map(text).collect::<Vec<_>>().join(", ")));

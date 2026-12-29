@@ -2,7 +2,7 @@
 // Use the VS Code CLI to install into a disposable profile, then start one real editor at a time.
 // Set BOX_LIVE_BLOOD to an absolute path for the live Blood 0.0.25 check.
 // Set ROX_TEST_JOINT=1 for a dedicated live Lox and Box proof run in the installed extension.
-// Set ROX_TEST_PROJECT to the mixed, Rust or OxCaml project for two editor sessions.
+// Set ROX_TEST_PROJECT to the mixed, Rust, OxCaml or conditional Blood example.
 // Use ROX_LIVE_RAT for an external Rat with claims, ROX_TEST_RAT only for the test double.
 // The optional compiled host lets a release tester run the same checks without installing TypeScript.
 import assert from 'node:assert/strict'
@@ -53,7 +53,8 @@ try {
     fs.writeFileSync(path.join(driver, 'driver.js'), 'exports.activate = () => {}')
     if (fixture) {
       const items = fs.existsSync(path.join(fixture, 'bridge')) ? ['bridge', 'words'] :
-        fs.existsSync(path.join(fixture, 'postage')) ? ['postage'] : ['Cargo.toml', 'src']
+        fs.existsSync(path.join(fixture, 'postage')) ? ['postage'] :
+          fs.existsSync(path.join(fixture, 'words')) ? ['words'] : ['Cargo.toml', 'src']
       for (const item of [...items, 'rox.toml'])
         fs.cpSync(path.join(fixture, item), path.join(project, item), {recursive: true})
       console.log('Project inputs', items)

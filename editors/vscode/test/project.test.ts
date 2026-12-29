@@ -106,6 +106,71 @@ test('a new input or a link invalidates the pending project report', async t => 
   await assert.rejects(linked.verify(sources, () => undefined), /project changed/)
 })
 
+test('delayed events for unselected declarations must still match the original files', async t => {
+  const root = await fresh()
+  t.after(() => fs.rm(root, {recursive: true, force: true}))
+  const input = new ProjectInputs(root)
+  const cpp = path.join(root, 'bridge/under.cpp')
+  const proof = path.join(root, 'bridge/Proof.antt')
+  await fs.mkdir(path.dirname(cpp))
+  await fs.writeFile(cpp, '<< 32')
+  await fs.writeFile(proof, 'proof')
+  await fs.writeFile(path.join(root, 'rox.toml'), 'manifest')
+  await input.remember(['bridge/under.cpp', 'bridge/Proof.antt', 'bridge/new.h', '../outside'])
+  assert(await input.created(cpp))
+  assert(await input.created(proof))
+  const sources = {'rox.toml': hash('manifest')}
+  await input.verify(sources, () => undefined)
+  assert(await input.created(cpp))
+  const changed = new ProjectInputs(root)
+  await changed.remember(['bridge/under.cpp'])
+  assert(await changed.created(cpp))
+  await fs.writeFile(cpp, '<< 31')
+  await assert.rejects(changed.verify(sources, () => undefined), /bridge\/under.cpp/)
+  assert.equal(await input.created(cpp), false)
+  await fs.rename(proof, proof + '.old')
+  await fs.writeFile(proof, 'proof')
+  assert.equal(await input.created(proof), false)
+  const added = path.join(root, 'bridge/new.h')
+  await fs.writeFile(added, 'declaration')
+  assert.equal(await input.created(added), false)
+})
+
+test('a conditional claim shows what the kernels checked and what Box computed',
+  {skip: !process.env.ROX_PROGRAM || !process.env.ROX_TEST_RAT}, async t => {
+    const tmp = await fresh()
+    t.after(() => fs.rm(tmp, {recursive: true, force: true}))
+    const root = path.join(tmp, 'conditional')
+    await fs.cp(path.join(repo, 'rox/tests/unirox/conditional'), root, {recursive: true})
+    const program = {command: process.env.ROX_PROGRAM!, args: [], cwd: root,
+      env: {...process.env, XDG_CACHE_HOME: path.join(tmp, 'cache'), ROX_TEST_CASE: 'editor'}}
+    const fileName = path.join(root, 'words/words.blood')
+    const original = await fs.readFile(fileName, 'utf8')
+    const jobs = new ProjectSession()
+    const run = async (op: 'check' | 'replay', text = original) =>
+      readProject(await requestProject(program, process.env.ROX_TEST_RAT!, op, [], [{fileName, text}], jobs.begin()), op, [])
+    const checked = await run('check')
+    const store = new Approvals(reviewStore(tmp, {get: () => undefined}), 'unirox')
+    const rule = checked.statements[0]
+    assert(rule.digest)
+    await store.approve(path.join(root, 'rox.toml'), rule.name, {digest: rule.digest, contract: rule.contract}, {files: {}})
+    assert.match(statementText(store, {root, report: checked}, 0), /Statement review · approved[\s\S]*if the function returns normally/)
+    const edited = original.replace('r > n', 'r != 10')
+    const report = await run('check', edited)
+    assert.equal(report.exit, 1)
+    assert.equal(decision(store, root, report.statements[0]), 'changed')
+    const view = details(report)
+    assert.equal(view.rows[0].verdict, 'refuted')
+    assert.match(view.rows[0].description, /normal return.*failed postcondition at \(n = 9\)\. Box computed result = 10\./)
+    for (const text of [view.lines.join('\n'), statementText(store, {root, report}, 0)]) {
+      assert.match(text, /Normal return and failed clause checked by antt-new, antt-proved/)
+      assert.match(text, /Box computed result = 10/)
+    }
+    assert.deepEqual((await run('replay', edited)).verdicts, report.verdicts)
+    assert.equal(decision(store, root, (await run('check')).statements[0]), 'approved')
+    assert.equal(await fs.readFile(fileName, 'utf8'), original)
+  })
+
 test('CLI and editor agree on selection, stale replay, unsaved refutation, replay and repair',
   {skip: !process.env.ROX_PROGRAM || !process.env.ROX_TEST_RAT}, async t => {
     const tmp = await fresh()

@@ -7,6 +7,7 @@ use std::{
     process::Command,
 };
 
+mod conditional;
 mod review;
 mod single;
 
@@ -38,7 +39,8 @@ fn stand_in(args: &[String]) -> u8 {
     assert_eq!(args.last().unwrap(), "--json");
     let option = |key| args.windows(2).find(|p| p[0] == key).map(|p| Path::new(&p[1]));
     let out = option("--out").unwrap();
-    if project.join("postage/rate.ml").is_file() || project.join("src/lib.rs").is_file() {
+    let conditional = project.join("words/words.blood").is_file() && !project.join("bridge").is_dir();
+    if conditional || project.join("postage/rate.ml").is_file() || project.join("src/lib.rs").is_file() {
         return single::answer(operation, project, option("--overlay"), out);
     }
     let picks: Vec<_> = args.windows(2).filter(|p| p[0] == "--claim").map(|p| p[1].clone()).collect();
@@ -111,6 +113,7 @@ fn stand_in(args: &[String]) -> u8 {
             rows[3]["witness"]["traps"] = json!(true);
         }
         "ambiguous" => rows[3]["witness"]["traps"] = json!(true),
+        "spurious-return" => rows[3]["witness"]["returned"] = json!({"result":"10"}),
         "weaker" => rows[3]["statement"] = json!("result fits in 64 bits"),
         "assumption" => rows[3]["given"] = json!(["a = 0"]),
         "target" => evidence["calls"][0]["target"] = json!("aarch64-macos"),
@@ -257,8 +260,9 @@ fn main() {
     let summary = output(&["check", "."], "", 0);
     assert!(summary.contains("Blood checks  2 proved  0 remaining") && summary.contains("4 of 4 requested claims proved"));
     review::exercise(&project, &good, &invoke);
+    conditional::exercise(&tmp, &invoke, &output);
     if let Some(vsix) = env::var_os("ROX_TEST_VSIX") {
-        for example in [project.clone(), Path::new(DATA).join("rust"), Path::new(DATA).join("vox")] {
+        for example in [project.clone(), Path::new(DATA).join("rust"), Path::new(DATA).join("vox"), Path::new(DATA).join("conditional")] {
             let status = Command::new("node")
                 .current_dir(env!("CARGO_MANIFEST_DIR"))
                 .args(["--no-warnings", "../editors/vscode/test/installed/try.ts"])
@@ -353,7 +357,7 @@ fn main() {
     ] {
         assert_eq!(invoke(&check, case, 2)["format"], "rox-claims-error-1", "{case}");
     }
-    for case in ["no-witness", "equal", "ambiguous", "noncanonical"] {
+    for case in ["no-witness", "equal", "ambiguous", "noncanonical", "spurious-return"] {
         invoke(&overlay, case, 2);
     }
     assert_eq!(invoke(&overlay, "trap", 1)["evidence"]["claims"][3]["witness"]["traps"], true);

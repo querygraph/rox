@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+pub(super) const IF_RETURNS: &str = "postcondition-if-returns";
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Project {
@@ -65,9 +67,9 @@ impl Project {
             let owner = c.units.first().and_then(|n| project.unit.iter().find(|u| &u.name == n));
             let fields = match (c.owner.as_str(), c.kind.as_str()) {
                 ("box", "equality") => c.units.len() == 2 && c.spec.as_deref().is_some_and(relative) && c.proof.as_deref().is_some_and(relative),
-                ("box", "checks" | "safety" | "postcondition") | ("vox", "contract" | "property" | "safety") | ("rox", "contract" | "safety" | "property") => {
-                    c.units.len() == 1 && c.spec.is_none() && c.proof.is_none()
-                }
+                ("box", "checks" | "safety" | "postcondition" | IF_RETURNS)
+                | ("vox", "contract" | "property" | "safety")
+                | ("rox", "contract" | "safety" | "property") => c.units.len() == 1 && c.spec.is_none() && c.proof.is_none(),
                 _ => false,
             };
             if !named(&c.name) || !names.insert(&c.name) || !valid || !fields || owner.is_none_or(|u| u.engine != c.owner) {
@@ -151,6 +153,19 @@ mod tests {
         for file in ["", "extra.blood", "missing.cpp", "/bridge/under.cpp", "../under.cpp", "bridge/./under.cpp"] {
             assert!(project.select_file(file).is_err());
         }
+    }
+
+    #[test]
+    fn a_conditional_postcondition_names_one_blood_unit() {
+        let manifest = include_str!("../../tests/unirox/conditional/rox.toml");
+        let p = Project::read(manifest).unwrap();
+        assert_eq!(p.select_file("words/words.blood").unwrap()[0].kind, IF_RETURNS);
+        for other in ["rox", "vox", "lox"] {
+            assert!(Project::read(&manifest.replace("\"box\"", &format!("{other:?}"))).is_err());
+        }
+        assert!(Project::read(&format!("{manifest}\nspec = \"a.antt\"")).is_err());
+        assert!(Project::read(&format!("{manifest}\nproof = \"proof.antt\"")).is_err());
+        assert!(Project::read(&EXAMPLE.replace("equality", IF_RETURNS)).is_err());
     }
 
     #[test]

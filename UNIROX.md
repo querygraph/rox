@@ -59,8 +59,8 @@ checker verdict. A missing obligation or checker result stays visible.
 
 ### Conditional postconditions
 
-After the first joint milestone, an engine that can check a loop without
-proving it terminates may offer `postcondition-if-returns`. The manifest,
+Box can check a loop without proving that it terminates. Ask for
+`postcondition-if-returns` explicitly in this case. The manifest,
 request and answer must all name that kind. The statement says that if
 the function returns normally, the result satisfies the stated property.
 A proved conditional claim establishes neither termination nor freedom
@@ -72,6 +72,18 @@ Keep a request for an unconditional postcondition visible when it cannot
 be answered. Readers that lack the conditional kind must refuse it. Name
 the invariants and any trusted loop rule in the assumptions of every
 affected claim. A change in the kind or these assumptions requires review.
+
+In the [Blood example](rox/tests/unirox/conditional/words/words.blood),
+`after(n)` adds one to an unsigned 32-bit integer. At the largest input it
+traps. The promise that a returned result exceeds `n` still holds. Edit the
+clause to `r != 10` and the call at `n = 9` refutes it. Both kernels check
+that this call returns normally and that the clause fails. Box evaluates
+the model to produce the displayed value `10`. The theorem does not
+certify that number. Rox keeps that attribution in the diagnostic,
+statement review and saved work list.
+
+Use the [separate conditional test](rox/tests/unirox/README.md#conditional-blood-claims)
+for these revisions. The first joint tools do not accept this kind.
 
 ## Loxies in the Den
 
@@ -187,6 +199,41 @@ in `review` and the combined command status in `exit`. A failed review can
 raise a successful check to exit 1. Missing evidence or invalid input still
 gives exit 2.
 
+For a required CI check, run the whole project with no selection. Use
+a baseline from the protected branch or a separate trusted checkout.
+Keep the job, its choice of tools and that file outside the proposed
+edit. For instance, if the export sits one level above the project and
+names `project/rox.toml`, the job can run
+`rox check project --require-reviewed approvals.json`. Never regenerate
+the approvals from the branch under review. A passing proof in the Den
+does not establish a reviewer's intent. A change from `r > n` to
+`r >= n` can be provable and still fail this check.
+
+A review covers the statement the engine actually records. If it
+mentions a type by name alone, a change to the definition can escape
+review. Rat can recheck the changed source while Rox still shows the
+same statement. Review the referenced definitions separately until
+engines include those dependencies.
+
+### Try an agent's repair without changing the baseline
+
+Keep the original record outside the project in `../baseline`. Put the
+proposed files in `../edit`, using their project-relative names. Choose
+a separate output for the trial. These commands assume an existing
+baseline for the same selection.
+
+```sh
+rox prove . --overlay ../edit --out ../proposal --json
+rox replay . --overlay ../edit --out ../proposal --json
+rox replay . --out ../baseline --json
+```
+
+Look at the statements as well as the verdicts. A changed promise needs
+review even if the proposal passes. The [Rust case](rox/tests/unirox/requests.rs)
+tries a change from `n / n` to `n / 2`. Its last replay must still show
+the original panic question at zero. A passing trial does not apply the
+edit or approve it.
+
 ## First milestone and owners
 
 **Rox maintains this plan and the integration branch.** Rox owns the CLI,
@@ -195,11 +242,11 @@ Lox owns C++ extraction and the record of its inputs. Rat on Morro Bay
 coordinates UniRox and tracks owners, dependencies, pinned revisions and
 test results.
 
-Start with one mixed project. From a clean checkout a contributor should be
-able to run `rox check .` on the [Blood and C++ example](box-antt/examples),
-inspect the result in the editor and run `rox replay .`. These project
-commands are the first deliverable. Today the example uses `box antt`
-with `--lox` and the combined editor.
+The first milestone uses one [Blood and C++ project](box-antt/examples).
+With the configured engines a contributor can run `rox check .`, inspect
+the result in the editor and run `rox replay .`. Rat owns the project run.
+The earlier `box antt` workflow with `--lox` remains a separate direct
+test of the two engines.
 
 ### 1. Check both clients against the agreed examples
 
@@ -420,15 +467,20 @@ establish that the tools produced it. Keep the same cases for both.
   selection worked offline and a fresh assembly from the same inputs
   was byte-identical. The six controlled project sessions, live Blood
   review, standalone Vox and live C++ and Blood actions passed.
-- [ ] Assemble the combined extension with the tested tools and run the
-  same cases in an empty VS Code profile. Reopen and verify again.
+- [x] Assemble the combined Intel Mac extension. Check and reopen the
+  mixed, Rust and OxCaml projects in empty profiles with live Rat.
+  The external Rat and registered engines are required for this build.
 - [x] Reconcile delayed file creation events with the checked inputs.
   On Intel macOS an event for an unchanged `Cargo.toml` canceled the
   first unsaved Rust check. Both live sessions passed with the new
   adapter in a test profile. Unit tests covered changed files, new
   inputs, removed files and links.
-- [ ] Rebuild the private Intel VSIX with the watcher fix. Recheck the
-  three projects, the native language actions and offline assembly.
+- [x] Rebuild the private Intel VSIX with the watcher fix. The saved
+  inputs reproduced the same package offline. All six controlled
+  project sessions passed with the updated stale reply.
+- [x] Repeat the live language actions on `0.3.0-unirox.4`. Blood
+  review and reopening, standalone Vox and the C++ and Blood
+  actions that run independently of `rat claims` passed.
 - [x] Check Rust with the installed Intel Mac extension
   `0.3.0-unirox.4` and Rat `929d1dc`. An unsaved division by a variable
   left the panic question open at zero. CLI replay agreed with the
@@ -437,8 +489,14 @@ establish that the tools produced it. Keep the same cases for both.
   `0.3.0-unirox.4` and Rat `7595b3d`. CLI replay matched VS Code before
   and after the unsaved shift edit. Review, export and repair passed.
   The approval survived reopening and could then be withdrawn.
-- [ ] Check OxCaml with the installed extension and live Rat. Reproduce
-  the fee error, compare CLI replay, repair and reopen.
+- [x] Check OxCaml with `0.3.0-unirox.4`, Rat `929d1dc` and the Vox
+  candidate. The first editor replay of the wrong fee returned no
+  report after CLI replay passed. A diagnostic run and a fresh install
+  passed. The latter reproduced the fee error, matched CLI replay,
+  repaired and reopened. The first failure remains unexplained.
+- [x] Repeat OxCaml in another fresh profile. Both live sessions
+  passed with `0.3.0-unirox.4` and Rat `929d1dc`. The first replay
+  failure has not recurred.
 
 ### Joint acceptance
 
@@ -467,15 +525,27 @@ establish that the tools produced it. Keep the same cases for both.
   with identical contents made replay stale in under 0.1 seconds.
   Restoring the original search path allowed replay. The complete
   Intel Mac case took 72 seconds.
-- [ ] Check early rejection of stale replay through Rat. Show which
-  inputs changed, withhold skipped results and retain saved evidence.
+- [x] Check early rejection of stale replay through Rat. With
+  `929d1dc` on Intel macOS, direct Rat and Rox both refused the C++
+  edit in 0.1 seconds. Rat marked the equality stale and the three
+  other claims `not_run`. Rox named the file and claim, withheld
+  verdicts and left the saved evidence unchanged.
 - [x] Run the [mixed test](#3-run-the-joint-test-before-moving-repositories)
   with clean project copies through Rat, the Rox CLI and VS Code.
   On Intel macOS the CLI and editor agreed on the passing original,
   the checked refutation and the repair with the revisions above.
-- [ ] Repeat the mixed test with Rat `929d1dc`, including direct
-  `rat claims replay` on both the original and the stale input,
-  then compare the installed editor on that same revision.
+- [x] Repeat the mixed CLI case with Rat `929d1dc` on Intel macOS.
+  Direct replay and Rox replay agreed on the original and the edit.
+  Rechecking reused the three Blood results. Replay, repair and
+  refusal of a missing artifact passed in 485 seconds overall.
+- [x] Reproduce the missing result for two selected Blood claims
+  with `0.3.0-unirox.4` and Rat `929d1dc`. The second run logged six
+  delayed creation events, including three unselected bridge files.
+- [x] Reconcile delayed notifications for other declared files with
+  their identities before the request. The editor test accepts an
+  unchanged file and rejects a new file, an edit and a replacement
+  with identical contents.
+- [ ] Repeat the mixed editor sessions on Rat `929d1dc` with that fix.
 - [x] Reject stale evidence after a header, Blood or companion edit or a
   missing artifact. The mixed CLI case reused three unaffected answers
   on recheck. The Rust case below shows unsupported code.
@@ -489,6 +559,9 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Repeat the CLI case with OxCaml on Intel macOS. Rat reported
   115 seconds with Rat `870a88b` and Vox candidate `31b8f1a`. Keep
   the existing Vox pin pending the full Vox run.
+- [x] Repeat the OxCaml CLI case with Rat `929d1dc` and the Vox
+  candidate on Intel macOS. The 103-second run included the edited
+  fee, replay of the refutation, work, comparison, repair and replay.
 - [ ] Repeat the live cases with the agreed Rat and Vox pins. Record
   each platform’s tools, target and first failure before moving pins.
 - [x] Add the shared [client regression cases to CI](.github/workflows/ci.yml).
@@ -505,6 +578,9 @@ establish that the tools produced it. Keep the same cases for both.
 - [ ] Support the new Box inventory and caller queries in a local
   Intel test runner. The existing Linux Blood launcher refused five
   of ten live cases with exit 64. Keep the joint installation intact.
+- [ ] Put the two extra queries in a reproducible Rust launcher. Pin
+  the local image, share the FTLC guest code and rerun the header
+  and Blood cases from the documented setup.
 - [x] Check Box `b397378` and both readers in an isolated Intel Mac
   checkout. All 31 library tests, the result completeness test,
   seven Rox reader tests and six editor reader tests passed.
@@ -524,14 +600,57 @@ establish that the tools produced it. Keep the same cases for both.
   and `editors/box/antt.ts` after Intel Mac, Linux and joint tests.
   Display reliance on the recursion rule without implying termination
   or a stack bound. Keep `47a0d58` for the first joint run.
-- [ ] Add `postcondition-if-returns` as a distinct claim kind. Exercise
-  loops, recursion, traps and a returned counterexample. Require fresh
-  review when the kind, invariants or trusted loop rule change.
-- [ ] Use each engine’s inventory through Rat to distinguish definitions
-  found, bodies translated and definitions without a claim. Include
-  definitions outside the manifest.
-- [ ] Evaluate the [LexLean experiments](#lexlean) on translation errors,
-  statement identity and proposed proof repairs.
+- [x] Add `postcondition-if-returns` as a distinct claim kind. The
+  client tests on Intel macOS and Linux x86-64 rejected a trap, a
+  pair of results, missing or empty values and a single checker.
+  Changed kinds, invariants and trusted rules require fresh review.
+- [x] Check Box `9be2792` in isolation on Intel macOS and Linux
+  x86-64. Both passed 34 library tests, the completeness test and
+  seven Rox reader tests. Six editor tests passed on the Mac. Linux
+  Blood 0.0.25 found seven functions in each of `tables` and `turns`.
+  Box modeled all 14. These counts describe inventory only.
+- [x] Confirm the conditional example through Rat on Apple silicon.
+  Box reported that `after` and the loop `down` passed, `wrong` failed
+  at 9, replay rejected the edited clause and accepted the repair.
+- [ ] Test Box `9be2792` with Rat `46e67c4` on Intel separately from the first
+  joint installation. Require the condition on normal return, keep
+  a plain loop postcondition unknown and refuse a trap as a witness.
+- [ ] In the CLI, VS Code and saved work lists, distinguish what the
+  kernels checked from the result computed by Box. Test a proved
+  clause, the failure at `n = 9`, review, replay and malformed records.
+- [ ] Build a private Intel extension with that reader and CLI. Repeat
+  the original projects, then check, review, edit and reopen the
+  conditional Blood example with the separate Rat and Box builds.
+- [ ] Agree with Rat on an inventory tied to the checked snapshot. Use
+  each engine’s counts to distinguish definitions found, bodies
+  translated and definitions without a claim, including those outside
+  the manifest. Keep missing inventories visible.
+- [x] Test the [packing expressions](rox/tests/unirox/translation.rs)
+  saved by Rat `929d1dc` on Intel macOS. Both matched all 64 one-bit
+  inputs. Applying the same bad shift in memory made the models agree
+  and fail all 32 high-word tests. This took 49 seconds including
+  the two live checks. It supplies no certificate for a translator.
+- [x] Prove a weaker Blood clause in a separate overlay. With Box
+  `9be2792` and Rat `46e67c4`, `r > n` and `r >= n` both proved.
+  Rat returned 0. With the original approval kept outside the
+  project, `--require-reviewed` returned 1 on check and replay of the
+  weaker clause. The original still passed. The first Intel Mac run
+  needed the image digest beside the new Blood launcher.
+- [x] Test [statement identity](rox/src/claims/review.rs). A proof edit
+  preserved approval. A specification edit or a changed definition in
+  the assumptions required a new decision. A type mentioned only by
+  name kept the old approval when the separate definition changed.
+- [ ] Have engines identify the definitions their statements depend on.
+  Include those identities in review and test the named-type case
+  across a real compiler change. Keep proof-only edits independent.
+- [x] Evaluate the [LexLean experiments](#lexlean) on translation errors,
+  statement identity and proposed proof repairs. The first is a
+  differential test. A proof of translation correctness remains open.
+- [x] Check an agent’s suggested repair through Rat using a Rust
+  overlay and a separate evidence directory. With Rat `929d1dc` on
+  Intel macOS, replacing `n / n` with `n / 2` proved the same statement.
+  Replay accepted the repair and reproduced the original open claim.
+  The source and original record stayed unchanged across the 44-second run.
 - [ ] Revisit repository moves once independent builds and replay agree.
 
 ## Repositories and migration
@@ -584,19 +703,31 @@ Consider a second experiment beyond the C++ edit above. Keep the shift at
 the error if translated faithfully. A separate [translation check for each
 function][lexlean-certificate] should reject both faulty models.
 
-Two further ideas are worth testing in the editor after the first milestone.
+The [packing experiment](rox/tests/unirox/translation.rs) now reads the
+two emitted expressions, recognizes their widening, shifts and OR, and
+compares the result with the concatenation of the two words' bytes.
+With the faulty shift from the C++ edit applied to both expressions in
+memory, input `(1, 0)` gives two equal results of `2147483648`. The
+independent check expects `4294967296` and rejects both. This experiment
+tests individual inputs and relies on the meanings of the named
+operations. A certificate for the whole translation remains future work.
+
+Two other ideas from LexLean helped shape the client tests.
 
 - **What did the reviewer approve?** LexLean’s [statement ID][lexlean-id]
   omits the proof and includes the declarations the statement refers to.
   Today a definition behind a named type can change without changing
-  [Box’s review digest](box/README.md#review-a-change). Rox could ask for
-  review again when that definition changes, while letting Rat recheck a
-  proof-only edit without asking a human to approve the same claim twice.
+  [Box’s review digest](box/README.md#review-a-change). Our
+  [review test](rox/src/claims/review.rs) reproduced this limit. Include
+  the definition in the assumptions and a change requires review.
+  Editing the proof alone leaves the approval intact.
 - **Did a suggested repair work?** LexLean tries an
   [`unfold` edit][lexlean-repair] on a copy and offers it only if Lean
-  accepts it. The original run still fails. Rat could check an agent’s
-  proposed edit on a separate snapshot. Rox could show the diff and its
-  result alongside the original failure, leaving approval to the reviewer.
+  accepts it. The original run still fails. In the
+  [Rust repair test](rox/tests/unirox/requests.rs) Rat checked an agent's
+  proposed edit on a separate snapshot. The proposal proved the same
+  statement while the original still had an open panic question.
+  Neither the source nor the original evidence changed.
 
 [lexlean]: https://github.com/UOR-Foundation/lexlean/blob/b77bae8666b8d502a2df987f8e86f816d232dfa0/README.md#what-it-does
 [lexlean-sum]: https://github.com/UOR-Foundation/lexlean/blob/b77bae8666b8d502a2df987f8e86f816d232dfa0/examples/production/src/Main.lex.tex#L7-L15
