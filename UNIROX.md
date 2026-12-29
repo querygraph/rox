@@ -339,6 +339,9 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Show the declared units mentioned by selected claims and list
   units without a claim. One equality mentions two units. The tests
   count it once and expose a third unit without a claim.
+- [x] Diagnose a missing Rat and a Rat without `claims` in both clients.
+  The bundled Rat produced exit 2 with setup guidance and no verdict.
+  Manifest inspection still worked.
 
 ### VS Code
 
@@ -383,6 +386,14 @@ establish that the tools produced it. Keep the same cases for both.
   on real C++ and Blood in that build. The C++ edit, agreement across
   languages, out-of-range shift at 8 and repaired replays passed with
   both AnTT kernels. This path calls Lox and Box directly.
+- [x] Install the build from `63a4f97` with file selection. All six
+  project sessions with controlled records passed, as did live Blood
+  review, standalone Vox coexistence and live C++ and Blood actions.
+  Reassembling from the saved adapters and native programs produced
+  the identical VSIX.
+- [ ] Include setup guidance in the private Intel build. Confirm that
+  the packaged CLI diagnoses its bundled Rat and recheck the installed
+  project commands.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
 
@@ -404,8 +415,13 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### After the joint milestone
 
+- [ ] Qualify [Box `6e9c566`](https://github.com/querygraph/rox/commit/6e9c5667934ff52487ba4b42cf5b2d0fe26a483e)
+  separately. Move the engine with both readers in `rox/src/companion.rs`
+  and `editors/box/antt.ts` after Intel Mac, Linux and joint tests.
+  Display reliance on the recursion rule without implying termination
+  or a stack bound. Keep `47a0d58` for the first joint run.
 - [ ] Add `postcondition-if-returns` as a distinct claim kind. Exercise
-  nontermination, traps and a returned counterexample. Require fresh
+  loops, recursion, traps and a returned counterexample. Require fresh
   review when the kind, invariants or trusted loop rule change.
 - [ ] Use each engine’s inventory through Rat to distinguish definitions
   found, bodies translated and definitions without a claim. Include

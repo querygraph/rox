@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub(crate) const FORMAT: &str = "rox-claims-1";
+const RAT_SETUP: &str =
+    "Choose a Rat with `claims` using ROX_RAT in the terminal or rox.ratExecutable in VS Code. You can still inspect the manifest with `rox list-claims`.";
 
 #[derive(Default)]
 pub(crate) struct Options {
@@ -123,11 +125,20 @@ pub(crate) fn run(path: &Path, operation: &str, opts: &Options, approvals: Optio
     if let Some(dir) = &overlay {
         command.arg("--overlay").arg(dir);
     }
-    let output =
-        command.arg("--out").arg(&out).arg("--json").stdin(Stdio::null()).output().map_err(|e| format!("Could not start {program:?} for rat claims: {e}"))?;
+    let output = command.arg("--out").arg(&out).arg("--json").stdin(Stdio::null()).output().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            format!("Could not find Rat at {program:?}. {RAT_SETUP}")
+        } else {
+            format!("Could not start {program:?} for rat claims: {e}")
+        }
+    })?;
     let exit = output.status.code().and_then(|n| u8::try_from(n).ok()).ok_or("Rat was interrupted.")?;
     let run: Value = serde_json::from_slice(&output.stdout).map_err(|e| {
         let detail = String::from_utf8_lossy(&output.stderr);
+        // Older Rat versions suggest the unrelated command `clean`.
+        if exit == 2 && detail.contains("unrecognized subcommand 'claims'") {
+            return format!("Rat at {program:?} has no `claims` command. {RAT_SETUP}");
+        }
         format!("Expected rat-claims-1 from {program:?} ({e}). {}", detail.trim())
     })?;
     let info: Run = serde_json::from_value(run.clone()).map_err(|e| format!("Invalid Rat response: {e}"))?;

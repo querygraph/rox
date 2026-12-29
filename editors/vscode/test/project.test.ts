@@ -80,6 +80,14 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     assert.notEqual(edited, original)
     const buffers = [{fileName, text: edited}, {fileName: path.join(tmp, 'outside'), text: 'skip me'}]
     const list = await requestProject(program, rat, 'list-claims', [], [], jobs.begin())
+    for (const unavailable of [path.join(tmp, 'absent-rat'), rat]) {
+      const client = {...program, env: {...program.env, ROX_TEST_CASE: 'old-rat'}}
+      const failure = await requestProject(client, unavailable, 'check', [], [], jobs.begin())
+      assert.equal(failure.status, 2)
+      assert.throws(() => readProject(failure, 'check', []), /ROX_RAT.*rox\.ratExecutable.*list-claims/)
+      assert.doesNotMatch(failure.out, /'clean'/)
+      assert.equal((await requestProject(client, unavailable, 'list-claims', [], [], jobs.begin())).out, list.out)
+    }
     const all = ['pair_checks', 'pair_safe', 'pair_post', 'pair_is_under']
     assert.deepEqual(JSON.parse(list.out).claims.map((c: {name: string}) => c.name), all)
     for (const path of ['bridge/under.cpp', 'bridge/Spec.antt', 'bridge/Proof.antt']) {

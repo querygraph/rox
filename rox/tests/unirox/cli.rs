@@ -29,6 +29,10 @@ fn copy_files(from: &Path, to: &Path) {
 
 fn stand_in(args: &[String]) -> u8 {
     assert_eq!(args[0], "claims");
+    if env::var("ROX_TEST_CASE").as_deref() == Ok("old-rat") {
+        eprintln!("error: unrecognized subcommand 'claims'\n\n  tip: a similar subcommand exists: 'clean'");
+        return 2;
+    }
     let operation = args[1].as_str();
     let project = Path::new(&args[2]);
     assert_eq!(args.last().unwrap(), "--json");
@@ -181,10 +185,11 @@ fn main() {
     fs::create_dir_all(tmp.join("edited/bridge")).unwrap();
     fs::write(tmp.join("edited/bridge/under.cpp"), original.replace("<< 32", "<< 31")).unwrap();
     let output = |args: &[&str], case: &str, exit: i32| {
+        let rat = if case == "no-rat" { tmp.join("absent-rat") } else { env::current_exe().unwrap() };
         let output = Command::new(env!("CARGO_BIN_EXE_rox"))
             .current_dir(&project)
             .args(args)
-            .env("ROX_RAT", env::current_exe().unwrap())
+            .env("ROX_RAT", rat)
             .env("ROX_TEST_CASE", case)
             .env("XDG_CACHE_HOME", tmp.join("cache"))
             .output()
@@ -198,6 +203,15 @@ fn main() {
     };
     let check = ["check", ".", "--json"];
     let listed = invoke(&["list-claims", ".", "--json"], "", 0);
+    for case in ["no-rat", "old-rat"] {
+        let error = invoke(&check, case, 2);
+        assert_eq!(error["format"], "rox-claims-error-1");
+        assert!(error.get("verdicts").is_none());
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("ROX_RAT") && message.contains("rox.ratExecutable") && message.contains("list-claims"));
+        assert!(!message.contains("clean"));
+        assert_eq!(invoke(&["list-claims", ".", "--json"], case, 0), listed);
+    }
     assert_eq!(listed["claims"][3]["name"], "pair_is_under");
     assert_eq!(listed["units"][1]["symbol"], "FK::under");
     let equality = json!(["pair_is_under"]);
