@@ -1962,25 +1962,7 @@ impl<'a, 's> Reader<'a, 's> {
                 ensure!(if t == "!" { w == 1 } else { w > 1 }, "unsupported unary operand");
                 Expr { ty: a.ty.clone(), kind: Kind::Unary(t.into(), Box::new(a)) }
             }
-            "if" => {
-                let names = self.names.len();
-                let from = self.pos;
-                let c = self.expr(1)?.resolve(&BOOL)?;
-                let (test, before) = (self.say(from, self.pos), self.tests.len());
-                self.tests.extend(test.clone().map(|t| (t, true)));
-                let a = self.inner();
-                self.tests.truncate(before);
-                let a = a?;
-                self.names.truncate(names);
-                self.need("else")?;
-                self.deeper()?;
-                self.tests.extend(test.map(|t| (t, false)));
-                let b = if self.peek() == "if" { self.sometimes(Self::atom) } else { self.inner() };
-                self.tests.truncate(before);
-                let b = b?;
-                self.shared.depth -= 1;
-                Expr::choose(c, a, b)?
-            }
+            "if" => self.chosen()?,
             "match" => {
                 self.pos -= 1;
                 let ret = self.ret.take();
@@ -3060,6 +3042,82 @@ impl<'a, 's> Reader<'a, 's> {
         }
         let op = self.ahead(n);
         is_name(self.peek()) && (op == "=" || (op.len() > 1 && op.ends_with('=') && prec(&op[..op.len() - 1]) >= 6))
+    }
+
+    /// `if` inside an expression, after the word.
+    fn chosen(&mut self) -> Result<Expr> {
+        let (pos, names, frames, steps, tests) = (self.pos, self.names.clone(), self.frames.clone(), self.steps.len(), self.tests.clone());
+        let (ret, fence, open, depth) = (self.ret.clone(), self.fence, self.shared.open.len(), self.shared.depth);
+        match self.choice() {
+            Err(e) if ret.is_some() && !(e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>()) => {
+                (self.pos, self.names, self.frames, self.tests) = (pos, names, frames, tests);
+                (self.ret, self.fence, self.shared.depth) = (ret, fence, depth);
+                self.steps.truncate(steps);
+                self.shared.open.truncate(open);
+                // The first reason says more, if this fails too.
+                self.guarded()
+                    .map_err(|other| if other.is::<Needs>() || other.is::<Changed>() || other.is::<Around>() || other.is::<Again>() { other } else { e })
+            }
+            other => other,
+        }
+    }
+
+    /// `if` with one expression in each arm, which can change something or leave the function. Its effects happen only if the arm runs.
+    fn guarded(&mut self) -> Result<Expr> {
+        self.deeper()?;
+        let names = self.names.len();
+        let from = self.pos;
+        let c = self.expr(1)?.resolve(&BOOL)?;
+        let (test, before) = (self.say(from, self.pos), self.tests.len());
+        let slot = self.slot();
+        self.steps.push(Step::Let(slot, c));
+        let c = Expr::var(slot, BOOL);
+        self.tests.extend(test.clone().map(|t| (t, true)));
+        let a = self.lone(c.clone())?;
+        self.tests.truncate(before);
+        self.names.truncate(names);
+        self.need("else")?;
+        self.tests.extend(test.map(|t| (t, false)));
+        let other = Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(c.clone())) };
+        let b = self.lone(other)?;
+        self.tests.truncate(before);
+        self.shared.depth -= 1;
+        Expr::choose(c, a, b)
+    }
+
+    /// A block of one expression, which runs only if `runs` is true.
+    fn lone(&mut self, runs: Expr) -> Result<Expr> {
+        let end = self.close(self.pos)?;
+        self.need("{")?;
+        let (mark, before) = (self.steps.len(), self.names.clone());
+        let value = self.whole()?;
+        ensure!(self.pos == end, "unsupported block with an effect inside an expression");
+        self.pos += 1;
+        let steps = self.steps.split_off(mark);
+        if !steps.is_empty() {
+            self.only(steps, before, runs)?;
+        }
+        Ok(value)
+    }
+
+    fn choice(&mut self) -> Result<Expr> {
+        let names = self.names.len();
+        let from = self.pos;
+        let c = self.expr(1)?.resolve(&BOOL)?;
+        let (test, before) = (self.say(from, self.pos), self.tests.len());
+        self.tests.extend(test.clone().map(|t| (t, true)));
+        let a = self.inner();
+        self.tests.truncate(before);
+        let a = a?;
+        self.names.truncate(names);
+        self.need("else")?;
+        self.deeper()?;
+        self.tests.extend(test.map(|t| (t, false)));
+        let b = if self.peek() == "if" { self.sometimes(Self::atom) } else { self.inner() };
+        self.tests.truncate(before);
+        let b = b?;
+        self.shared.depth -= 1;
+        Expr::choose(c, a, b)
     }
 
     /// The value of a statement as an expression of its own. Nothing if its arms have to go on with the code after it,

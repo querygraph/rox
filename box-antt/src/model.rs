@@ -2801,3 +2801,46 @@ fn deferred_blocks() {
         assert!(model(bad).is_err(), "{bad}");
     }
 }
+
+/// An arm inside an expression can change something and fail. Each case agrees with a test that passed in the VM.
+#[test]
+fn effects_of_an_arm() {
+    let known = [
+        ("P", "pub struct P { at: u32 }"),
+        ("K", "pub struct K { n: u32 }"),
+        ("step", "fn step(mut k: K, a: u32) -> u32 fails { P } requires k.n < 100 && a < 100 { k.n += 1\n if a == 9 { fail P { at: k.n } }\n a * 2 }"),
+        ("f", "fn f(mut k: K, a: u32) -> (u32, u32, u32) fails { P } requires k.n < 100 && a < 100 { (k.n, if a == 0 { 7 } else { step(mut k, a)? }, k.n) }"),
+        ("turns", "fn turns(mut k: K, a: u32) -> u32 { for i in 0..a { k.n = i }\n a }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let safe = |s: &str| {
+        let mut known = known.clone();
+        let m = loop {
+            match crate::blood::read("g", &format!("fn g{s}"), &known) {
+                Ok(f) => break lower(&f).unwrap_or_else(|e| panic!("{s}: {e:#}")),
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => panic!("{s}: {e:#}"),
+                },
+            }
+        };
+        m.claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>()
+    };
+    for (s, want) in [
+        // Without the effect if the other arm runs, and with it otherwise.
+        (
+            "(mut k:K,a:u32)->u32 fails { P } requires k.n == 1 && a < 9 ensures { r => k.n == if a == 0 { 1 } else { 2 } && r == if a == 0 { 7 } else { a * 2 } } { let v = f(mut k, a)?\n v.1 }",
+            vec![true, true],
+        ),
+        (
+            "(mut k:K,a:u32)->u32 fails { P } requires k.n == 1 && a < 9 ensures { r => r == if a == 0 { 0x101 } else { 0x201 } } { let v = f(mut k, a)?\n v.0 | (v.2 << 8) }",
+            vec![true, true],
+        ),
+        ("(mut k:K,a:u32)->u32 fails { P } { 1 + if a == 0 { 7 } else { step(mut k, a)? } }", vec![false]),
+        // What the clause of the call asks, it asks only where the call runs.
+        ("(mut k:K,a:u32)->u32 fails { P } { 1 + if a >= 100 || k.n >= 100 { 7 } else { step(mut k, a)? } }", vec![true]),
+        ("(mut k:K,a:u32)->u32 { 1 + if a > 5 { 7 } else { turns(mut k, a) & 1 } }", vec![true]),
+    ] {
+        assert_eq!(safe(s), want, "{s}");
+    }
+}
