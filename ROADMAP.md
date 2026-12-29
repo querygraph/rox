@@ -131,6 +131,17 @@ establish that the tools produced it. Keep the same cases for both.
   that two proved clauses can differ, show a refuted clause, expire
   both panes on edit and replay the repair in a new session.
   All passed with controlled records in `0.3.0-unirox.6`.
+- [ ] Keep a local copy of the checked sources, specification and
+  hand-written proof when a person approves a project statement.
+  Keep those files out of the exported approval. This and the
+  diff editor follow [Prakalp Choubey's question](https://x.com/ChoubeyPrakalp)
+  about comparing clauses without reading a JSON diff.
+- [ ] Compare the open file to the text at approval, including an
+  unsaved edit to `requires`, `ensures` or a theorem. Let a reviewer
+  see a work in progress before it can pass a proof check.
+- [ ] Link changed source files from the statement view even when
+  only the proof changed. Show the result and review separately.
+  Exercise the comparisons after closing and reopening VS Code.
 - [x] [Compare the editor with the CLI](editors/vscode/test/project.test.ts)
   using controlled records. Selection, exit codes, diagnostics, stale
   replay, the unsaved shift change and repair agree.
@@ -270,9 +281,11 @@ establish that the tools produced it. Keep the same cases for both.
   Lox `9555ea1` can miss thread-local state and function attributes,
   including in callees. Limit the joint result to the reviewed
   `FK::under` example. Withhold general C++ conclusions.
-- [ ] Refuse other positive C++ project results in the Rox CLI,
+- [x] Refuse other positive C++ project results in the Rox CLI,
   including replay and saved reports, and in the editor using it.
   Check the source and header identities as well as the symbol.
+  The installed controlled test also changed only the contents of
+  the named file. The client withheld the unsupported answer.
 - [ ] Qualify Lox's next named revision with the next Box. Check
   the model handoff, signedness, instances, declared domain and
   `C++: …` assumptions in `given`. Make domain changes require
@@ -283,12 +296,14 @@ establish that the tools produced it. Keep the same cases for both.
   Rox `53ce526`, Lox `9555ea1`, FTLC 0.4.24 and Box `47a0d58`. An
   edited header and a nearer copy both gave exit 2 on replay. Both
   originals replayed with exit 0. The tests took 122 and 52 seconds.
-- [ ] Run the mixed CLI case on the same Linux system with Blood
-  0.0.25 and both kernels. Check the original, refusal of stale
-  evidence, the refutation, repair and missing artifacts.
-- [ ] Run the Rust edit and replay case on Linux x86-64 with the same
-  Rat and Rattle builds. Confirm the open panic question survives
-  replay and the repair restores both answers.
+- [x] Run the mixed CLI case on the same Linux system with Blood
+  0.0.25 and both kernels. Rat's first check took 62.2 seconds.
+  Rox replayed all four claims, then reused three on the shift edit.
+  Refusal of stale evidence, refutation, repair and refusal of a
+  missing artifact passed in 468 seconds overall.
+- [x] Run the Rust edit and replay case on Linux x86-64 with Rat
+  `929d1dc` and Rattle `3237c1496`. The open panic question survived
+  replay and the repair restored both answers in the 91-second test.
 - [x] Add the shared [client regression cases to CI](.github/workflows/ci.yml).
   The same command passed locally with `ROX_TEST_EDITOR=1`. Keep the
   [public release checks](ROADMAP.md#3-ship-one-vs-code-extension) separate.
@@ -346,9 +361,12 @@ establish that the tools produced it. Keep the same cases for both.
 - [ ] Repeat the mixed CLI project with these later Rat and Box builds
   on Intel macOS. Check the unchanged equality, refutation, repair
   and reuse before considering any change to the first joint pins.
-- [ ] Run the three conditional CLI cases on Linux x86-64 with
+- [x] Run the three conditional CLI cases on Linux x86-64 with
   Box `9be2792` and Rat `46e67c4`, separate from the first joint tools.
-  Include the review of the weaker clause.
+  The weaker clause proved and failed review on check and replay
+  (78 seconds). Refutation, replay and repair took 94 seconds.
+  The trap, loop and recursion case took 157 seconds. The open
+  question of termination kept the unconditional claim unknown.
 - [x] Attribute a computed value to Box in the CLI, VS Code and saved
   work lists. The live Intel Mac CLI run took 75 seconds. Both
   kernels checked a normal return and the failed clause at `n = 9`.
@@ -374,10 +392,14 @@ establish that the tools produced it. Keep the same cases for both.
   project comparisons. Reassemble offline and install in clean
   profiles for the four projects with controlled records. All eight
   sessions passed using editor `e317f83` and CLI `53ce526`.
-- [ ] Rebuild the private extension with the C++ limit. Check
-  both comparisons with live Rat and Box. Repeat the mixed, Rust
-  and OxCaml sessions and the separate Blood actions. Hold standalone
-  C++ checks until the replacement engines are ready.
+- [x] Rebuild the private extension with the C++ limit. All eight
+  controlled sessions passed in `0.3.0-unirox.7` with Rox `c2b9605`.
+  The offline rebuild matched. The private adapters also withhold
+  standalone Lox checks and limit Box's bridge to the packing fixture.
+- [ ] Assemble `0.3.0-unirox.8` with the source comparisons. Check
+  the open and checked files with live Rat and Box. Repeat the
+  mixed, Rust and OxCaml sessions and separate Blood actions.
+  Verify that the private build withholds standalone Lox checks.
 - [ ] Agree with Rat on an inventory tied to the checked snapshot. Use
   each engine’s counts to distinguish definitions found, bodies
   translated and definitions without a claim, including those outside
