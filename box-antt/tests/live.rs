@@ -319,3 +319,59 @@ fn shapes_agree_with_the_vm() {
     let detail = vm(&format!("assert largest(.App({a}, {b})) == 0"), 1);
     assert!(detail.to_lowercase().contains("ensures"), "{detail}");
 }
+
+/// Reads with bounds, and what a counterexample says about the elements.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn tables_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("tables");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "tables.blood"] {
+        fs::copy(Path::new("examples/tables").join(name), package.join(name)).unwrap();
+    }
+    let report = build(&package, &tmp.path().join("good"), &["tables.Store.node", "tables.Store.first", "tables.Store.size", "tables.Store.last"], 0);
+    for row in report["verdicts"]["functions"].as_array().unwrap() {
+        let given = row["given"].as_array().unwrap();
+        assert!(given.iter().any(|g| g == "a slice or Vec has fewer than 2^48 elements"), "{row}");
+    }
+    let vm = |test: &str, status: i32| {
+        fs::write(package.join("test.blood"), format!("namespace tables\ntest \"Box tables\" {{\n{test}\n}}\n")).unwrap();
+        let mut cmd = blood();
+        let store = tempfile::tempdir().unwrap();
+        cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "Box tables"]);
+        let result: Value = serde_json::from_slice(&execute(&mut cmd, status).stdout).unwrap();
+        fs::remove_file(package.join("test.blood")).unwrap();
+        assert_eq!(result["choices"][0]["observation"]["ran"], 1);
+        result["choices"][0]["observation"]["detail"].to_string()
+    };
+    vm(
+        "let s = Store { rows: [Row { node: .Leaf(7), size: 1 }, Row { node: .Join(5, 6), size: 2 }], lists: [[], [3, 4]] }
+        assert s.first(0) == 0 && s.first(1) == 5
+        assert s.size(1) == 2 && s.size(2) == 0
+        assert s.last(0) == .None && s.last(1) == .Some(4) && s.last(2) == .None",
+        0,
+    );
+
+    let file = package.join("tables.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    // Forget the bound, and then return the wrong part.
+    fs::write(&file, source.replace("{ return 0 }\n", "{ }\n").replace("    if t.to_u64() >= s.rows.len() { }\n", "")).unwrap();
+    let report = build(&package, &tmp.path().join("bound"), &["tables.Store.size"], 1);
+    let claim = &report["definitions"]["tables.Store.size"]["claims"][0];
+    assert_eq!((claim["verdict"].as_str(), claim["counterexample"]["s.rows.len()"].as_str()), (Some("refuted"), Some("0")));
+    let detail = vm("assert Store {}.size(0) == 0", 1);
+    assert!(detail.contains("bounds"), "{detail}");
+
+    fs::write(&file, source.replace(".Join(a, _) { a } else { t }", ".Leaf(a) { a } else { t }")).unwrap();
+    let report = build(&package, &tmp.path().join("bad"), &["tables.Store.first"], 1);
+    let claims = &report["definitions"]["tables.Store.first"]["claims"];
+    assert_eq!((claims[0]["verdict"].as_str(), claims[1]["verdict"].as_str()), (Some("proved"), Some("refuted")));
+    let witness = &claims[1]["counterexample"];
+    let t = witness["t"].as_str().unwrap();
+    assert_eq!(witness[format!("s.rows[{t}].node")], ".Leaf");
+    let leaf = witness[format!("s.rows[{t}].node.Leaf.0")].as_str().unwrap();
+    assert_eq!(t, "0", "the test builds one row");
+    let detail = vm(&format!("assert Store {{ rows: [Row {{ node: .Leaf({leaf}), size: 0 }}] }}.first(0) == {leaf}"), 1);
+    assert!(detail.to_lowercase().contains("ensures"), "{detail}");
+}

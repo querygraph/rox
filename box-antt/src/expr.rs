@@ -10,6 +10,8 @@ pub enum Ty {
     Tuple(Vec<Ty>),
     Struct(Rc<Struct>),
     Enum(Rc<Enum>),
+    /// A slice or a `Vec`: a length, and an element for each index. Only for reading.
+    Seq(Rc<Ty>),
     /// `.Name(..)` before the enum is known.
     Variant,
     /// Box has no model of it. It can be handed on, never looked at.
@@ -48,6 +50,7 @@ impl PartialEq for Ty {
             (Ty::Tuple(a), Ty::Tuple(b)) => a == b,
             (Ty::Struct(a), Ty::Struct(b)) => a.name == b.name,
             (Ty::Enum(a), Ty::Enum(b)) => a.name == b.name,
+            (Ty::Seq(a), Ty::Seq(b)) => a == b,
             (Ty::Opaque(a), Ty::Opaque(b)) => a == b,
             _ => false,
         }
@@ -63,6 +66,7 @@ impl std::fmt::Display for Ty {
             Ty::Tuple(ts) => write!(f, "({})", ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ")),
             Ty::Struct(s) => write!(f, "{}", s.name),
             Ty::Enum(e) => write!(f, "{}", e.name),
+            Ty::Seq(t) => write!(f, "[{t}]"),
             Ty::Variant => write!(f, "a variant without a type"),
             Ty::Opaque(s) => write!(f, "{s}"),
         }
@@ -90,14 +94,14 @@ impl Ty {
     }
 
     pub fn modelled(&self) -> bool {
-        !matches!(self, Ty::Opaque(_)) && self.parts().iter().all(Ty::modelled)
+        !matches!(self, Ty::Opaque(_) | Ty::Seq(_)) && self.parts().iter().all(Ty::modelled)
     }
 
     fn comparable(&self) -> bool {
         let own = match self {
             Ty::Struct(s) => s.eq,
             Ty::Enum(e) => e.eq,
-            Ty::Opaque(_) => false,
+            Ty::Opaque(_) | Ty::Seq(_) => false,
             _ => true,
         };
         own && self.parts().iter().all(Ty::comparable)
@@ -129,6 +133,9 @@ pub enum Kind {
     Tuple(Vec<Expr>),
     /// One part. The others still count for traps.
     Field(Box<Expr>, usize),
+    /// An element of a sequence. Traps outside of its length.
+    Index(Box<Expr>, Box<Expr>),
+    Len(Box<Expr>),
     /// A variant before its enum is known, with its fields as written.
     Open(String, Vec<(Option<String>, Expr)>),
 }
@@ -232,6 +239,45 @@ impl Expr {
     /// The width of a word, zero if it is still open.
     pub fn word(&self) -> Result<u8> {
         if let Ty::Word(w) = self.ty { Ok(w) } else { bail!("expected a word, found {}", self.ty) }
+    }
+
+    /// The same value for a reader that has `by` more slots since this was read at `from`.
+    pub fn shift(self, from: usize, by: usize) -> Self {
+        let one = |e: Box<Self>| Box::new(e.shift(from, by));
+        let kind = match self.kind {
+            Kind::Var(i) => Kind::Var(if i >= from { i + by } else { i }),
+            Kind::Lit(n) => Kind::Lit(n),
+            Kind::Unary(op, a) => Kind::Unary(op, one(a)),
+            Kind::Binary(op, a, b) => Kind::Binary(op, one(a), one(b)),
+            Kind::If(a, b, c) => Kind::If(one(a), one(b), one(c)),
+            Kind::Let(a, b) => Kind::Let(one(a), one(b)),
+            Kind::Assert(a, b) => Kind::Assert(one(a), one(b)),
+            Kind::Tuple(items) => Kind::Tuple(items.into_iter().map(|e| e.shift(from, by)).collect()),
+            Kind::Field(a, i) => Kind::Field(one(a), i),
+            Kind::Index(a, b) => Kind::Index(one(a), one(b)),
+            Kind::Len(a) => Kind::Len(one(a)),
+            Kind::Open(name, given) => Kind::Open(name, given.into_iter().map(|(n, e)| (n, e.shift(from, by))).collect()),
+        };
+        Expr { ty: self.ty, kind }
+    }
+
+    /// A place inside of this slot, as the same part of `whole`.
+    pub fn within(self, slot: usize, whole: &Self) -> Self {
+        match self.kind {
+            Kind::Var(i) if i == slot => whole.clone(),
+            Kind::Field(e, i) => Expr { ty: self.ty, kind: Kind::Field(Box::new(e.within(slot, whole)), i) },
+            kind => Expr { ty: self.ty, kind },
+        }
+    }
+
+    pub fn at(self, index: Self) -> Result<Self> {
+        let Ty::Seq(ty) = &self.ty else { bail!("unsupported index into {}", self.ty) };
+        let ty = (**ty).clone();
+        Ok(Expr { ty, kind: Kind::Index(Box::new(self), Box::new(index.resolve(&Ty::Word(64))?)) })
+    }
+
+    pub fn len(self) -> Self {
+        Expr { ty: Ty::Word(64), kind: Kind::Len(Box::new(self)) }
     }
 
     /// Whether this only names a value that is there already.

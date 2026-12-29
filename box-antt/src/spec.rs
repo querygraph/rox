@@ -64,7 +64,12 @@ impl Companion {
         m.proof = self.proof.clone();
         m.foreign = self.foreign.clone();
         let term = if self.proof.is_some() { format!("  Proof.proof_{name}{params}{more}") } else { "  same".to_owned() };
-        m.claims.push(Claim { id, text: self.question(f), cert: Ok(Certificate { answer: Ok(term), nodes: 0, steps: 0 }), results: None });
+        m.claims.push(Claim {
+            id,
+            text: self.question(f),
+            cert: Ok(Certificate { answer: Ok(term), tables: Default::default(), nodes: 0, steps: 0 }),
+            results: None,
+        });
         m.extra = more;
     }
 
@@ -88,7 +93,7 @@ impl Companion {
         m.claims.push(Claim {
             id,
             text: self.question(f),
-            cert: Ok(Certificate { answer: Err(w.inputs.clone()), nodes: 0, steps: 0 }),
+            cert: Ok(Certificate { answer: Err(w.inputs.clone()), tables: Default::default(), nodes: 0, steps: 0 }),
             results: Some((w.blood, w.specification)),
         });
     }

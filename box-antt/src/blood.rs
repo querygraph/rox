@@ -93,15 +93,20 @@ fn character(token: &str) -> Result<Expr> {
 
 const LONG: [&str; 20] = ["<<=", ">>=", "->", "=>", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "|=", "&=", "^="];
 
-fn tokens(mut source: &str) -> Result<Vec<&str>> {
-    let mut out: Vec<&str> = Vec::new();
+/// The tokens, and whether each is the first on its line.
+fn tokens(mut source: &str) -> Result<(Vec<&str>, Vec<bool>)> {
+    let (mut out, mut first) = (Vec::new(), Vec::new());
+    let mut fresh = true;
     while !source.is_empty() {
-        source = source.trim_start_matches([' ', '\t', '\r', '\n']);
+        let rest = source.trim_start_matches([' ', '\t', '\r', '\n']);
+        fresh |= source[..source.len() - rest.len()].contains('\n');
+        source = rest;
         if source.is_empty() {
             break;
         }
         if source.starts_with("//") {
             source = source.split_once('\n').map(|t| t.1).unwrap_or("");
+            fresh = true;
             continue;
         }
         let b = source.as_bytes()[0];
@@ -125,10 +130,11 @@ fn tokens(mut source: &str) -> Result<Vec<&str>> {
             1
         };
         out.push(&source[..len]);
+        first.push(std::mem::take(&mut fresh));
         ensure!(out.len() <= 2048, "definition over 2048 tokens");
         source = &source[len..];
     }
-    Ok(out)
+    Ok((out, first))
 }
 
 // Keep the portable claim stable across formatting and comment edits.
@@ -172,13 +178,18 @@ struct Name<'a> {
     text: &'a str,
     /// The present value. An assignment takes a new slot.
     value: Expr,
+    /// How many slots there were at that point.
+    base: usize,
 }
 
 struct Reader<'a, 's> {
     shared: &'s mut Shared<'a>,
     space: String,
     ts: Vec<&'a str>,
+    first: Vec<bool>,
     pos: usize,
+    /// Whether the first half of a `>>` is read.
+    half: bool,
     names: Vec<Name<'a>>,
     slots: usize,
     frames: Vec<Frame>,
@@ -221,7 +232,8 @@ fn both(a: Option<Expr>, b: Option<Expr>) -> Result<Option<Expr>> {
 
 impl<'a, 's> Reader<'a, 's> {
     fn open(shared: &'s mut Shared<'a>, name: &str, text: &'a str, slots: usize) -> Result<Self> {
-        let mut r = Reader { shared, space: String::new(), ts: tokens(text)?, pos: 0, names: vec![], slots, frames: vec![], fence: 0, ret: None };
+        let (ts, first) = tokens(text)?;
+        let mut r = Reader { shared, space: String::new(), ts, first, pos: 0, half: false, names: vec![], slots, frames: vec![], fence: 0, ret: None };
         if r.eat("namespace") {
             r.space = r.path()?;
             r.need(";")?;
@@ -276,8 +288,11 @@ impl<'a, 's> Reader<'a, 's> {
     }
     fn name(&mut self, text: &'a str, value: Expr) -> Result<()> {
         ensure!(!self.names.iter().any(|n| n.text == text), "shadowed binding {text}");
-        self.names.push(Name { text, value });
+        self.names.push(Name { text, value, base: self.slots });
         Ok(())
+    }
+    fn local_value(&self, n: &Name) -> Expr {
+        n.value.clone().shift(n.base, self.slots - n.base)
     }
     fn bind(&mut self, s: &'a str, ty: Ty) -> Result<()> {
         let slot = self.slot();
@@ -309,6 +324,16 @@ impl<'a, 's> Reader<'a, 's> {
         }
     }
 
+    /// The end of type arguments. Two of them can share one token.
+    fn closing(&mut self) -> Result<()> {
+        if self.peek() == ">>" {
+            self.half = !self.half;
+            self.pos += usize::from(!self.half);
+            return Ok(());
+        }
+        self.need(">")
+    }
+
     /// A type. What Box can't read is opaque, under the name that it has in the source.
     fn ty(&mut self) -> Result<Ty> {
         let start = self.pos;
@@ -328,13 +353,19 @@ impl<'a, 's> Reader<'a, 's> {
                 Ok(Ty::Tuple(items))
             }
             "[" => {
+                self.pos += 1;
+                let ty = self.ty()?;
+                if self.eat("]") {
+                    return Ok(Ty::Seq(Rc::new(ty)));
+                }
+                self.pos = start;
                 self.group()?;
                 opaque(self)
             }
             "view" => {
                 self.pos += 1;
-                self.ty()?;
-                opaque(self)
+                // Reading through a view is reading the value.
+                self.ty()
             }
             t => {
                 if let Some(w) = width(t) {
@@ -345,10 +376,16 @@ impl<'a, 's> Reader<'a, 's> {
                 if t == "Option" && self.ahead(1) == "<" && matches!(self.reference(t)?, (_, Err(_))) {
                     self.pos += 2;
                     let ty = self.ty()?;
-                    self.need(">")?;
+                    self.closing()?;
                     let value = Field { name: "value".into(), ty: ty.clone(), default: None };
                     let variants = vec![("None".into(), vec![]), ("Some".into(), vec![value])];
                     return Ok(Ty::Enum(Rc::new(Enum { name: format!("Option<{ty}>"), variants, eq: true })));
+                }
+                if t == "Vec" && self.ahead(1) == "<" && matches!(self.reference(t)?, (_, Err(_))) {
+                    self.pos += 2;
+                    let ty = self.ty()?;
+                    self.closing()?;
+                    return Ok(Ty::Seq(Rc::new(ty)));
                 }
                 let path = self.path()?;
                 if self.peek() == "<" {
@@ -513,8 +550,20 @@ impl<'a, 's> Reader<'a, 's> {
         // The next arm of a match can begin with a dot, so nothing follows a block.
         let block = matches!(self.peek(), "if" | "match" | "{");
         let mut a = self.atom()?;
-        while !block && self.eat(".") {
-            a = self.member(a)?;
+        loop {
+            if block {
+                break;
+            }
+            if self.eat(".") {
+                a = self.member(a)?;
+            } else if matches!(a.ty, Ty::Seq(_)) && !self.first.get(self.pos).is_none_or(|f| *f) && self.eat("[") {
+                let index = self.whole()?;
+                ensure!(self.peek() != ".", "unsupported slice");
+                self.need("]")?;
+                a = a.at(index)?;
+            } else {
+                break;
+            }
         }
         loop {
             let op = self.peek();
@@ -557,7 +606,7 @@ impl<'a, 's> Reader<'a, 's> {
 
     fn member(&mut self, a: Expr) -> Result<Expr> {
         let method = self.take()?;
-        if self.peek() != "(" {
+        if self.peek() != "(" || self.first[self.pos] {
             return a.field(method);
         }
         if let Ty::Struct(_) | Ty::Enum(_) = &a.ty {
@@ -567,6 +616,16 @@ impl<'a, 's> Reader<'a, 's> {
             return self.call(&name, text, Some(a));
         }
         self.need("(")?;
+        if let Ty::Seq(_) = &a.ty {
+            self.need(")")?;
+            return match method {
+                "len" => Ok(a.len()),
+                "is_empty" => a.len().binary("==", Expr::number(0)),
+                "clone" | "view_of" => Ok(a),
+                _ => bail!("unsupported method {method} of {}", a.ty),
+            };
+        }
+        ensure!(matches!(a.ty, Ty::Word(_)), "unsupported method {method} of {}", a.ty);
         let w = a.word()?;
         let value = if let Some(dest) = method.strip_prefix("to_") {
             let to = width(dest).with_context(|| format!("unsupported method {method}"))?;
@@ -649,7 +708,7 @@ impl<'a, 's> Reader<'a, 's> {
             _ if t.as_bytes()[0].is_ascii_digit() => numeral(t)?,
             _ if t.starts_with('\'') => character(t)?,
             _ => match self.names.iter().find(|n| n.text == t) {
-                Some(n) => n.value.clone(),
+                Some(n) => self.local_value(n),
                 None => {
                     ensure!(is_name(t), "unsupported expression at {t:?}");
                     self.pos -= 1;
@@ -709,7 +768,7 @@ impl<'a, 's> Reader<'a, 's> {
             self.whole()?
         } else {
             let local = self.names.iter().find(|n| n.text == name).with_context(|| format!("unsupported field {name}"))?;
-            local.value.clone()
+            self.local_value(local)
         };
         Ok((Some(name.to_owned()), value))
     }
@@ -868,7 +927,11 @@ impl<'a, 's> Reader<'a, 's> {
         ensure!(!a.ty.open(), "a pattern needs a value of known type");
         let test = self.pattern(&place)?.unwrap_or(Expr::truth(true));
         self.slots = slot;
-        ensure!(self.names.len() == names, "unsupported name in a pattern on a computed value");
+        // Nothing here has an effect, so a name can stand for a part of the value read again.
+        for n in &mut self.names[names..] {
+            n.value = n.value.clone().within(slot, &a);
+            n.base = slot;
+        }
         Ok(Expr::bind(a, test))
     }
 
@@ -1073,7 +1136,7 @@ impl<'a, 's> Reader<'a, 's> {
                 let index = self.names.iter().position(|n| n.text == name).with_context(|| format!("unsupported assignment to {name}"))?;
                 ensure!(index >= self.fence, "unsupported assignment to {name} inside an expression");
                 self.pos += 1;
-                let old = self.names[index].value.clone();
+                let old = self.local_value(&self.names[index]);
                 let mut target = old.clone();
                 let mut path = vec![];
                 while self.eat(".") {
@@ -1089,6 +1152,7 @@ impl<'a, 's> Reader<'a, 's> {
                 }
                 let value = old.with(&path, value)?;
                 self.names[index].value = Expr::var(self.slot(), value.ty.clone());
+                self.names[index].base = self.slots;
                 self.eat(";");
                 Expr::bind(value, self.run()?)
             }

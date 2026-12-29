@@ -75,6 +75,9 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     }
     // A constant or function in a clause is part of what the clause says.
     row.given.extend(f.meaning.iter().cloned());
+    if m.inputs.iter().any(|i| i.length) {
+        row.given.push(model::LENGTHS.into());
+    }
     let mut results = vec![];
     let mut ids = vec![];
     for claim in &m.claims {
@@ -93,15 +96,9 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
                     Err(vs) => {
                         id = format!("counter_{id}");
                         let mut call = vec![];
-                        let chosen = m.inputs.iter().zip(vs).filter(|(i, _)| !i.variants.is_empty()).map(|(i, v)| (&i.name, i.variant(*v))).collect::<Vec<_>>();
-                        for (input, value) in m.inputs.iter().zip(vs) {
-                            // Leave out the fields of variants that this input doesn't have.
-                            if input.within.iter().any(|(tag, i)| chosen.iter().any(|(name, v)| *name == tag && v != i)) {
-                                continue;
-                            }
-                            let literal = input.show(*value);
-                            witness.insert(input.name.clone(), literal.clone());
-                            call.push(format!("{} = {literal}", input.name));
+                        for (name, value) in m.describe(vs, &c.tables) {
+                            call.push(format!("{name} = {value}"));
+                            witness.insert(name, value);
                         }
                         let call = format!("{}({})", d.name, call.join(", "));
                         let message = match claim.results {

@@ -3,12 +3,12 @@
 //! from the equations, whether or not the two encodings agree.
 use crate::{
     blood::Function,
-    circuit::{Certificate, Circuit, Id, OFF, ON},
+    circuit::{Certificate, Circuit, Id, OFF, ON, Tables},
     expr::{Expr, Kind, Ty},
     word::{self, Library},
 };
 use anyhow::{Result, bail, ensure};
-use std::fmt::Write;
+use std::{fmt::Write, rc::Rc};
 
 #[derive(Clone)]
 struct Value {
@@ -250,6 +250,12 @@ fn operation(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Result<Eval> {
 enum Tree {
     Word(Value),
     Parts(Vec<Tree>),
+    /// A sequence that a parameter holds, at these indexes.
+    Seq {
+        element: Rc<Ty>,
+        numbers: Vec<Option<usize>>,
+        index: Vec<Value>,
+    },
 }
 
 impl Tree {
@@ -261,6 +267,7 @@ impl Tree {
         match self {
             Tree::Word(v) => vec![v],
             Tree::Parts(ts) => ts.iter().flat_map(Tree::words).collect(),
+            Tree::Seq { .. } => vec![],
         }
     }
 
@@ -268,6 +275,8 @@ impl Tree {
         match self {
             Tree::Word(v) => Tree::Word(f(v)),
             Tree::Parts(ts) => Tree::Parts(ts.into_iter().map(|t| t.change(f)).collect()),
+            // An index can use a local name.
+            Tree::Seq { element, numbers, index } => Tree::Seq { element, numbers, index: index.into_iter().map(f).collect() },
         }
     }
 
@@ -276,6 +285,11 @@ impl Tree {
             (Tree::Word(x), Tree::Word(y)) => Tree::Word(if x.text == y.text { x.clone() } else { choose(c, t, x, y) }),
             (Tree::Parts(x), Tree::Parts(y)) if x.len() == y.len() => {
                 Tree::Parts(x.iter().zip(y).map(|(x, y)| Self::choose(c, t, x, y)).collect::<Result<_>>()?)
+            }
+            (Tree::Seq { numbers: a, index: i, .. }, Tree::Seq { numbers: b, index: j, .. }) => {
+                let same = a == b && i.len() == j.len() && i.iter().zip(j).all(|(i, j)| i.bits == j.bits);
+                ensure!(same, "unsupported choice between two sequences");
+                x.clone()
             }
             _ => bail!("the branches differ in shape"),
         })
@@ -396,7 +410,10 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Tree>) -> Re
                 Value { text: name, bits: v.bits }
             });
             env.push(inner);
+            let locals = c.locals.len();
+            c.locals.extend(bound.iter().map(|(name, w, text)| (name.clone(), *w, text.clone())));
             let b = eval(c, lib, body, env)?;
+            c.locals.truncate(locals);
             env.pop();
             let wrap =
                 |v: Value| bound.iter().rev().filter(|(name, ..)| single || names(&v.text, name)).fold(v.clone(), |v, (name, w, text)| v.bind(name, *w, text));
@@ -426,6 +443,22 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Vec<Tree>) -> Re
             let Tree::Parts(mut parts) = value else { bail!("a word has no parts") };
             ensure!(*i < parts.len(), "missing part");
             Outcome { value: parts.swap_remove(*i), safe }
+        }
+        Kind::Len(x) => {
+            let a = eval(c, lib, x, env)?;
+            Outcome { value: Tree::Word(a.value.length(c)?), safe: a.safe }
+        }
+        Kind::Index(x, i) => {
+            let a = eval(c, lib, x, env)?;
+            let i = eval(c, lib, i, env)?;
+            let len = a.value.length(c)?;
+            let Tree::Seq { element, numbers, mut index } = a.value else { bail!("expected a sequence") };
+            let at = i.value.word()?.clone();
+            let inside = cmp(c, &at, &len, false);
+            index.push(at);
+            let value = build(c, &element, &mut &numbers[1..], &index)?;
+            let safe = conj(c, a.safe, i.safe);
+            Outcome { value, safe: conj(c, safe, inside) }
         }
         Kind::Open(name, _) => bail!("variant {name} has no type"),
     };
@@ -505,15 +538,16 @@ impl Paths<'_> {
                     sides.push(proof?);
                 }
                 let (Some(q), Some(p)) = (sides.pop(), sides.pop()) else { bail!("missing branch") };
-                let answer = match (p.answer, q.answer) {
+                let (answer, tables) = match (p.answer, q.answer) {
                     (Ok(t), Ok(e)) => {
                         let text = format!("  Word.byTest {} (λ {choice}. {either})\n    (\n{t})\n    (\n{e})", test.text);
                         ensure!(text.len() < 4 * TOO_LONG, "the proof is too large");
-                        Ok(text)
+                        (Ok(text), Tables::new())
                     }
-                    (Err(v), _) | (_, Err(v)) => Err(v),
+                    (Err(v), _) => (Err(v), p.tables),
+                    (_, Err(v)) => (Err(v), q.tables),
                 };
-                Ok(Certificate { nodes: p.nodes + q.nodes, steps: p.steps + q.steps, answer })
+                Ok(Certificate { nodes: p.nodes + q.nodes, steps: p.steps + q.steps, answer, tables })
             }
             _ => {
                 self.leaves += 1;
@@ -540,6 +574,9 @@ pub struct Input {
     pub width: u8,
     /// The names of the variants, if this is the tag of an enum.
     pub variants: Vec<String>,
+    /// How many indexes it takes. The name has `[]` for each.
+    pub depth: usize,
+    pub length: bool,
     /// The tags around this word, with the variant that it belongs to.
     pub within: Vec<(String, usize)>,
 }
@@ -550,7 +587,26 @@ impl Input {
         (value as usize).min(self.variants.len().saturating_sub(1))
     }
 
+    /// The argument that a counterexample gives for this word: a value, or a function that is zero elsewhere.
+    fn witness(&self, number: usize, value: u64, tables: &Tables) -> String {
+        if self.depth == 0 {
+            return word::literal(self.width, value);
+        }
+        let known = tables.range((number, vec![])..(number + 1, vec![])).filter(|(_, v)| **v != 0);
+        let body = known.fold(word::literal(self.width, 0), |rest, ((_, index), v)| {
+            let same = index.iter().enumerate().map(|(k, at)| format!("(W.eq64 i{k} ({}))", word::literal(64, *at)));
+            let same = same.reduce(|a, b| format!("(W.and1 {a} {b})")).unwrap_or_default();
+            format!("W.choose{} {same} ({}) ({rest})", self.width, word::literal(self.width, *v))
+        });
+        format!("λ{}. {body}", (0..self.depth).map(|k| format!(" i{k}")).collect::<String>())
+    }
+
+    fn at(name: &str, index: &[u64]) -> String {
+        index.iter().fold(name.to_owned(), |name, i| name.replacen("[]", &format!("[{i}]"), 1))
+    }
+
     pub fn show(&self, value: u64) -> String {
+        let value = if self.length { value & LONGEST } else { value };
         if !self.variants.is_empty() {
             format!(".{}", self.variants[self.variant(value)])
         } else if self.width == 1 {
@@ -563,7 +619,8 @@ impl Input {
 
 /// The words of a parameter, each with the name that a person can read.
 fn inputs(ty: &Ty, name: String, within: &[(String, usize)], all: &mut Vec<Input>) {
-    let mut push = |width, name: &str, variants| all.push(Input { name: name.to_owned(), width, variants, within: within.to_vec() });
+    let depth = name.matches("[]").count();
+    let mut push = |width, name: &str, variants| all.push(Input { name: name.to_owned(), width, variants, depth, length: false, within: within.to_vec() });
     match ty {
         Ty::Word(w) => push(*w, &name, vec![]),
         Ty::Tuple(parts) => parts.iter().enumerate().for_each(|(i, t)| inputs(t, format!("{name}.{i}"), within, all)),
@@ -576,19 +633,61 @@ fn inputs(ty: &Ty, name: String, within: &[(String, usize)], all: &mut Vec<Input
                 fields.iter().for_each(|f| inputs(&f.ty, format!("{name}.{variant}.{}", f.name), &within, all));
             }
         }
+        Ty::Seq(t) => {
+            all.push(Input { name: format!("{name}.len()"), width: 64, variants: vec![], depth, length: true, within: within.to_vec() });
+            inputs(t, format!("{name}[]"), within, all);
+        }
         Ty::Variant | Ty::Opaque(_) => {}
     }
 }
 
 const UNREAD: &str = "(unread)";
+/// No allocation reaches this many bytes on the supported targets, and each element has one at least.
+const LONGEST: u64 = (1 << 48) - 1;
+pub const LENGTHS: &str = "a slice or Vec has fewer than 2^48 elements";
 
-/// The value of a parameter over the words that the theorem has.
-fn parameter(c: &mut Circuit, ty: &Ty, words: &mut std::vec::IntoIter<Value>) -> Tree {
-    let next = |words: &mut std::vec::IntoIter<Value>| words.next().unwrap_or_else(|| Value { text: UNREAD.into(), bits: vec![OFF; 64] });
+/// How many words stand for a value. A sequence has its length, and then a function for each word of an element.
+fn count(ty: &Ty) -> usize {
     match ty {
-        Ty::Word(_) => Tree::Word(next(words)),
+        Ty::Word(_) => 1,
+        Ty::Seq(t) => 1 + count(t),
+        _ => ty.parts().iter().map(count).sum(),
+    }
+}
+
+/// One word of a parameter, or of an element at these indexes.
+fn leaf(c: &mut Circuit, number: Option<usize>, w: u8, tag: bool, index: &[Value]) -> Result<Value> {
+    let Some(i) = number else { return Ok(Value { text: UNREAD.into(), bits: vec![OFF; w.into()] }) };
+    if index.is_empty() {
+        let bits = if tag { c.tag(i as u16, w) } else { c.input(i as u16, w) };
+        return Ok(Value { text: format!("x{i}"), bits });
+    }
+    let text = format!("(x{i} {})", index.iter().map(|v| v.text.as_str()).collect::<Vec<_>>().join(" "));
+    let closed = |c: &Circuit| {
+        let inner = text[1..text.len() - 1].to_owned();
+        let closed = c.locals.iter().rev().fold(
+            inner,
+            |all, (name, w, init)| {
+                if names(&all, name) { format!("let {name} : W.{} = {init} in {all}", word::ty(*w)) } else { all }
+            },
+        );
+        closed.replace("W.", "Word.").replace("(value", "(Code.value")
+    };
+    let bits = c.read(i, index.iter().map(|v| v.bits.clone()).collect(), closed, w, tag)?;
+    Ok(Value { text, bits })
+}
+
+/// The value of a parameter or an element, over the words that the theorem has.
+fn build(c: &mut Circuit, ty: &Ty, numbers: &mut &[Option<usize>], index: &[Value]) -> Result<Tree> {
+    let mut next = || {
+        let (first, rest) = numbers.split_first()?;
+        *numbers = rest;
+        *first
+    };
+    Ok(match ty {
+        Ty::Word(w) => Tree::Word(leaf(c, next(), *w, false, index)?),
         Ty::Enum(e) => {
-            let raw = next(words);
+            let raw = leaf(c, next(), 8, true, index)?;
             let last = Value::lit(8, e.variants.len() as u64 - 1);
             let tag = if raw.text == UNREAD || e.variants.len() == 256 {
                 raw
@@ -596,20 +695,43 @@ fn parameter(c: &mut Circuit, ty: &Ty, words: &mut std::vec::IntoIter<Value>) ->
                 let fits = cmp(c, &raw, &last, false);
                 choose(c, &fits, &raw, &last)
             };
-            let fields = ty.parts().into_iter().skip(1).map(|t| parameter(c, &t, words)).collect::<Vec<_>>();
-            Tree::Parts(std::iter::once(Tree::Word(tag)).chain(fields).collect())
+            let mut parts = vec![Tree::Word(tag)];
+            for t in ty.parts().iter().skip(1) {
+                parts.push(build(c, t, numbers, index)?);
+            }
+            Tree::Parts(parts)
         }
-        _ => Tree::Parts(ty.parts().iter().map(|t| parameter(c, t, words)).collect()),
+        Ty::Seq(t) => {
+            let (own, rest) = numbers.split_at(1 + count(t));
+            *numbers = rest;
+            Tree::Seq { element: t.clone(), numbers: own.to_vec(), index: index.to_vec() }
+        }
+        _ => Tree::Parts(ty.parts().iter().map(|t| build(c, t, numbers, index)).collect::<Result<_>>()?),
+    })
+}
+
+impl Tree {
+    fn length(&self, c: &mut Circuit) -> Result<Value> {
+        let Tree::Seq { numbers, index, .. } = self else { bail!("expected a sequence") };
+        let raw = leaf(c, numbers[0], 64, false, index)?;
+        if raw.text == UNREAD {
+            return Ok(raw);
+        }
+        Ok(operation(c, "&", &raw, &Value::lit(64, LONGEST))?.value)
     }
+}
+
+/// The parameters of a function, over the words with these numbers.
+fn parameters(c: &mut Circuit, f: &Function, numbers: &[Option<usize>]) -> Result<Vec<Tree>> {
+    let mut rest = numbers;
+    f.params.iter().map(|(_, ty)| build(c, ty, &mut rest, &[])).collect()
 }
 
 /// Which words of the parameters the function or its contract reads. A theorem holds for any value of the others.
 fn reads(f: &Function, all: &[Input]) -> Result<Vec<bool>> {
     let mut c = Circuit::default();
     let mut lib = Library::default();
-    let mut words =
-        all.iter().enumerate().map(|(i, input)| Value { text: format!("x{i}"), bits: vec![OFF; input.width.into()] }).collect::<Vec<_>>().into_iter();
-    let mut env = f.params.iter().map(|(_, ty)| parameter(&mut c, ty, &mut words)).collect::<Vec<_>>();
+    let mut env = parameters(&mut c, f, &(0..all.len()).map(Some).collect::<Vec<_>>())?;
     let mut texts = vec![];
     let mut note = |r: &Outcome| {
         texts.push(r.safe.text.clone());
@@ -632,27 +754,21 @@ pub fn lower(f: &Function) -> Result<Model> {
     for (name, ty) in &f.params {
         inputs(ty, name.clone(), &[], &mut all);
     }
-    ensure!(all.len() <= 512, "too many words in the parameters");
+    ensure!(all.len() < 1 << 12, "too many words in the parameters");
     // Plain parameters all stay, so that a specification in AnTT can name them.
     let kept = if f.args.len() == f.params.len() { vec![true; all.len()] } else { reads(f, &all)? };
     let mut c = Circuit::default();
     let mut lib = Library::default();
     let mut live = vec![];
-    let mut words = vec![];
+    let mut numbers = vec![];
     for (input, kept) in all.into_iter().zip(kept) {
-        let i = live.len();
+        numbers.push(kept.then_some(live.len()));
         if kept {
-            ensure!(i < 32, "the function reads too many words of its parameters");
-            let bits = if input.variants.is_empty() { c.input(i as u8, input.width) } else { c.tag(i as u8, input.width) };
-            words.push(Value { text: format!("x{i}"), bits });
+            ensure!(live.len() < 32, "the function reads too many words of its parameters");
             live.push(input);
-        } else {
-            words.push(Value { text: UNREAD.into(), bits: vec![OFF; input.width.into()] });
         }
     }
-    ensure!(live.iter().map(|i| usize::from(i.width)).sum::<usize>() <= 512, "too many input bits");
-    let mut words = words.into_iter();
-    let mut env = f.params.iter().map(|(_, ty)| parameter(&mut c, ty, &mut words)).collect::<Vec<_>>();
+    let mut env = parameters(&mut c, f, &numbers)?;
     let (slots, n) = (env.len(), live.len());
     let bit = |r: Outcome| -> Result<Eval> { Ok(Eval { value: r.value.word()?.clone(), safe: r.safe }) };
     let pre = if let Some(p) = &f.pre { bit(eval(&mut c, &mut lib, p, &mut env)?)? } else { Eval::pure(Value::yes()) };
@@ -665,7 +781,8 @@ pub fn lower(f: &Function) -> Result<Model> {
     let result = eval(&mut c, &mut lib, &f.body, &mut env)?;
     let name = &f.name;
     let params = (0..n).map(|i| format!(" x{i}")).collect::<String>();
-    let typed = live.iter().enumerate().map(|(i, input)| format!(" (x{i} : W.{})", word::ty(input.width))).collect::<String>();
+    let typed =
+        live.iter().enumerate().map(|(i, input)| format!(" (x{i} : {}W.{})", "W.W64 → ".repeat(input.depth), word::ty(input.width))).collect::<String>();
     let quant = if n == 0 { String::new() } else { format!("{} → ", typed.trim()) };
     let mut code = String::from("use boxproof.Word as W\n");
     let mut output = |key: &str, w: u8, expr: &str| {
@@ -694,8 +811,8 @@ pub fn lower(f: &Function) -> Result<Model> {
         let id = format!("{key}_{name}");
         output(key, 1, &v.text);
         writeln!(goals, "\nabbrev pub Goal_{id} : Type 0\nGoal_{id} = {quant}W.Same (Code.{id}{params}) W.on").unwrap();
-        if let Ok(Certificate { answer: Err(values), .. }) = &cert {
-            let witnesses = live.iter().zip(values).map(|(i, v)| format!(" ({})", qualify(&word::literal(i.width, *v)))).collect::<String>();
+        if let Ok(Certificate { answer: Err(values), tables, .. }) = &cert {
+            let witnesses = live.iter().enumerate().map(|(i, input)| format!(" ({})", qualify(&input.witness(i, values[i], tables)))).collect::<String>();
             writeln!(goals, "\nabbrev pub Goal_counter_{id} : Type 0\nGoal_counter_{id} = W.Same (Code.{id}{witnesses}) W.off").unwrap();
         }
         claims.push(Claim { id, text, cert, results: None });
@@ -730,7 +847,7 @@ pub fn lower(f: &Function) -> Result<Model> {
             let when_false = on_path(&b, false);
             match (when_true, when_false) {
                 (Ok(p), Ok(q)) => {
-                    let answer = match (p.answer, q.answer) {
+                    let (answer, tables) = match (p.answer, q.answer) {
                         (Ok(t), Ok(e)) => {
                             let selected = format!("(W.choose{} choice {} {})", f.ret, a.text, b.text);
                             let pred = ok
@@ -738,11 +855,12 @@ pub fn lower(f: &Function) -> Result<Model> {
                                 .replace(&format!("(value_{name}{params})"), &selected)
                                 .replace(&format!("(safe_{name}{params})"), &format!("(Code.safe_{name}{params})"));
                             let body = format!("  Word.byTest {} (λ choice. {pred})\n    (\n{t})\n    (\n{e})", condition.text);
-                            Ok(body.replace("W.", "Word."))
+                            (Ok(body.replace("W.", "Word.")), Tables::new())
                         }
-                        (Err(v), _) | (_, Err(v)) => Err(v),
+                        (Err(v), _) => (Err(v), p.tables),
+                        (_, Err(v)) => (Err(v), q.tables),
                     };
-                    Ok(Certificate { nodes: p.nodes + q.nodes, steps: p.steps + q.steps, answer })
+                    Ok(Certificate { nodes: p.nodes + q.nodes, steps: p.steps + q.steps, answer, tables })
                 }
                 _ => c.certify(ok.wire(), n),
             }
@@ -765,6 +883,32 @@ pub fn lower(f: &Function) -> Result<Model> {
 }
 
 impl Model {
+    /// The parts of an input that a counterexample needs, by the names that a person can read.
+    pub fn describe(&self, values: &[u64], tables: &Tables) -> Vec<(String, String)> {
+        let mut all: Vec<(&Input, &[u64], u64)> = vec![];
+        for (i, input) in self.inputs.iter().enumerate() {
+            if input.depth == 0 {
+                all.push((input, &[], values[i]));
+            }
+            all.extend(tables.range((i, vec![])..(i + 1, vec![])).map(|((_, index), v)| (input, index.as_slice(), *v)));
+        }
+        let tags = all.iter().filter(|(i, ..)| !i.variants.is_empty());
+        let chosen = tags.map(|(i, index, v)| (Input::at(&i.name, index), i.variant(*v))).collect::<Vec<_>>();
+        // Leave out the fields of variants that this input doesn't have.
+        let shown =
+            all.iter().filter(|(input, index, _)| !input.within.iter().any(|(tag, i)| chosen.iter().any(|(name, v)| *name == Input::at(tag, index) && v != i)));
+        let named = shown.map(|(input, index, v)| (Input::at(&input.name, index), input.show(*v))).collect::<Vec<_>>();
+        // An element beyond the length is only there for the theorem.
+        let beyond = |name: &str| {
+            name.match_indices('[').any(|(at, _)| {
+                let index = name[at + 1..].split(']').next().and_then(|i| i.parse::<u64>().ok());
+                let length = format!("{}.len()", &name[..at]);
+                named.iter().any(|(n, v)| *n == length && v.parse::<u64>().ok() <= index)
+            })
+        };
+        named.iter().filter(|(name, _)| !beyond(name)).cloned().collect()
+    }
+
     pub fn lib(&self) -> String {
         let mut s = String::from("pub mod Word\npub mod Code\n");
         if self.foreign.is_some() {
@@ -1058,7 +1202,7 @@ fn structs_tuples_and_enums() {
         "(a:Bare,b:Bare)->bool { a == b }",
         "(h:Heap,g:Heap)->bool { h == g }",
         "(h:Heap)->Heap { h }",
-        "(h:Heap)->u32 { h.cells[0] }",
+        "(h:Heap)->u32 { h.wide[0].to_u32() }",
         "(h:Heap)->u64 { h.name.len() }",
         "(mut r:Row)->u32 { r.first }",
         "(l:Loop)->u8 { l.x }",
@@ -1079,4 +1223,81 @@ fn structs_tuples_and_enums() {
     let m = model("(r:Row, h:Heap)->u8 requires h.top > 1 { h.top - 1 }").unwrap();
     assert_eq!(m.inputs.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["h.top"]);
     assert!(m.goals.contains("(x0 : W.W8) →") && !m.goals.contains("x1"));
+}
+#[test]
+fn sequences() {
+    let known = [
+        ("Node", "@derive(Copy, Eq)\npub enum Node { Var(u32), App(u32, u32), Unit }"),
+        ("Row", "@derive(Copy, Eq)\npub struct Row { node: Node, loose: u32 }"),
+        ("Store", "pub struct Store { rows: Vec<Row> = [], lists: Vec<Vec<u32>> = [], names: Vec<str> = [], base: u32 = 0 }"),
+        ("Store.at", "pub fn Store.at(s: Store, t: u32) -> Node { s.rows[t.to_u64()].node }"),
+    ];
+    let known: std::cell::RefCell<crate::blood::Known> = std::cell::RefCell::new(known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect());
+    let model = |s: &str| loop {
+        let read = crate::blood::read("f", &format!("fn f{s}"), &known.borrow());
+        match read {
+            Ok(f) => return lower(&f),
+            Err(e) => match e.downcast::<crate::blood::Needs>() {
+                Ok(needs) => drop(known.borrow_mut().insert(needs.0, Err("missing".into()))),
+                Err(e) => return Err(e),
+            },
+        }
+    };
+    let check = |s: &str| {
+        let m = model(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        let show = |c: &Certificate| match &c.answer {
+            Ok(_) => "ok".to_owned(),
+            Err(v) => m.describe(v, &c.tables).into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" "),
+        };
+        m.claims.iter().map(|c| c.cert.as_ref().map_or("open".into(), show)).collect::<Vec<_>>()
+    };
+    let ok = ["ok", "ok"];
+    // Each read needs a bound, and an empty sequence has no last element.
+    assert_eq!(check("(v:Vec<u32>,i:u64)->u32 { v[i] }"), ["v.len()=0 i=0"]);
+    assert_eq!(check("(v:Vec<u32>,i:u64)->u32 requires i < v.len() { v[i] }"), ["ok"]);
+    assert_eq!(check("(v:[u32],i:u64)->u32 { if i < v.len() { v[i] } else { 0 } }"), ["ok"]);
+    assert_eq!(check("(v:Vec<u8>)->u8 { if v.is_empty() { return 0 }\n v[v.len() - 1] }"), ["ok"]);
+    assert!(check("(v:Vec<u8>)->u8 { v[v.len() - 1] }")[0].starts_with("v.len()=0"));
+    // A length is far from the largest word.
+    assert_eq!(check("(v:Vec<u8>)->u64 ensures { n => n > 0 } { v.len() + 1 }"), ok);
+    // Equal indexes give equal elements, also when an index is a local name.
+    assert_eq!(check("(v:Vec<u32>,i:u64)->bool requires i < v.len() ensures { b => b } { let j = i\n v[i] == v[j] }"), ok);
+    // A read at another index can differ. What Box can't relate stays open.
+    assert!(check("(v:Vec<u8>,i:u64,j:u64)->bool requires i < v.len() && j < v.len() ensures { b => b } { v[i] == v[j] }")[1].contains("v["));
+    assert_eq!(
+        check(
+            "(v:Vec<u8>,i:u8,j:u8)->bool requires i.to_u64() < v.len() && j.to_u64() < v.len() ensures { b => i != j || b } { v[i.to_u64()] == v[j.to_u64()] }"
+        )[1],
+        "open"
+    );
+    // A parenthesis on a new line starts another expression.
+    assert_eq!(check("(s:Store)->u32 ensures { r => r == s.base } { let x = s.base\n (x) }"), ok);
+    // An index that comes from an element.
+    assert_eq!(check("(v:Vec<u32>,i:u64)->u32 { if i < v.len() && v[i].to_u64() < v.len() { v[v[i].to_u64()] } else { 0 } }"), ["ok"]);
+    // Structured elements, sequences inside sequences, and names for a part of a value that is computed.
+    assert_eq!(
+        check("(s:Store,t:u32)->u32 requires t.to_u64() < s.rows.len() ensures { r => r == s.rows[t.to_u64()].loose } { s.rows[t.to_u64()].loose }"),
+        ok
+    );
+    let head = "{ if s.at(t) is .App(f, _) { f } else { t } }";
+    assert_eq!(
+        check(&format!("(s:Store,t:u32)->u32 requires t.to_u64() < s.rows.len() ensures {{ r => s.rows[t.to_u64()].node is .App(_, _) || r == t }} {head}")),
+        ok
+    );
+    assert_eq!(check(&format!("(s:Store,t:u32)->u32 requires t.to_u64() < s.rows.len() ensures {{ r => !(s.at(t) is .App(f, _)) || r == f }} {head}")), ok);
+    assert!(check(&format!("(s:Store,t:u32)->u32 {head}"))[0].starts_with("s.rows.len()=0"));
+    assert!(
+        check("(s:Store,t:u32)->bool requires t.to_u64() < s.rows.len() ensures { b => b } { !(s.at(t) is .App(3, _)) }")[1]
+            .contains("s.rows[0].node=.App s.rows[0].node.App.0=3")
+    );
+    assert_eq!(check("(s:Store,i:u64,j:u64)->u32 { if i < s.lists.len() && j < s.lists[i].len() { s.lists[i][j] } else { 0 } }"), ["ok"]);
+    assert_eq!(check("(s:Store,i:u64)->bool { s.names.len() > i }"), ["ok"]);
+    for bad in [
+        "(v:Vec<u8>)->Vec<u8> { v }",
+        "(v:Vec<u8>)->u64 { v[1..].len() }",
+        "(v:Vec<u8>,w:Vec<u8>,b:bool)->u64 { let x = if b { v } else { w }\n x.len() }",
+        "(v:Vec<u8>)->u8 { v.pop() }",
+    ] {
+        assert!(model(bad).is_err(), "{bad}");
+    }
 }

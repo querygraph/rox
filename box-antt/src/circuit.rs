@@ -4,7 +4,7 @@
 //! *none* of this module's decisions (including variable order, merging equal
 //! subgraphs, or deciding that a goal is true) need to be trusted by the kernels.
 use anyhow::{Result, ensure};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 pub type Id = usize;
@@ -14,16 +14,33 @@ pub const ON: Id = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Input {
     bit: u8, // Interleave operands. Comparisons usually want the high end first.
-    arg: u8,
+    arg: u16,
     width: u8,
     tag: bool, // Which variant an enum has comes before any of its data.
 }
 
-impl Input {
-    fn name(self) -> String {
-        crate::word::path(format!("x{}", self.arg), self.width, self.bit, 1)
+/// One element of an input that is a function from indexes to words.
+#[derive(Clone, Debug)]
+pub struct Read {
+    /// The input, by its number.
+    pub of: usize,
+    pub index: Vec<Vec<Id>>,
+    /// The element as a closed term of AnTT.
+    pub text: String,
+}
+
+#[derive(Debug)]
+struct Unrelated;
+
+impl std::fmt::Display for Unrelated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Box can't relate two elements that may have the same index")
     }
 }
+impl std::error::Error for Unrelated {}
+
+/// Reads have the numbers after those of the plain inputs.
+const READS: usize = 1 << 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Gate {
@@ -31,10 +48,13 @@ enum Gate {
     Select([Id; 3]),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Circuit {
     gates: Vec<Gate>,
     interned: HashMap<Gate, Id>,
+    pub reads: Vec<Read>,
+    /// The local names around the present expression, with their types and values.
+    pub locals: Vec<(String, u8, String)>,
 }
 
 impl Circuit {
@@ -45,16 +65,96 @@ impl Circuit {
         })
     }
 
-    pub fn input(&mut self, arg: u8, width: u8) -> Vec<Id> {
+    pub fn input(&mut self, arg: u16, width: u8) -> Vec<Id> {
         self.bits(arg, width, false)
     }
 
-    pub fn tag(&mut self, arg: u8, width: u8) -> Vec<Id> {
+    pub fn tag(&mut self, arg: u16, width: u8) -> Vec<Id> {
         self.bits(arg, width, true)
     }
 
-    fn bits(&mut self, arg: u8, width: u8, tag: bool) -> Vec<Id> {
+    fn bits(&mut self, arg: u16, width: u8, tag: bool) -> Vec<Id> {
         (0..width).map(|bit| self.add(Gate::Input(Input { arg, width, bit, tag }))).collect()
+    }
+
+    /// The same index gives the same element. The index can use local names, so the text closes it.
+    pub fn read(&mut self, of: usize, index: Vec<Vec<Id>>, text: impl FnOnce(&Self) -> String, width: u8, tag: bool) -> Result<Vec<Id>> {
+        let at = if let Some(at) = self.reads.iter().position(|r| r.of == of && r.index == index) {
+            at
+        } else {
+            ensure!(self.reads.len() < READS, "the function reads too many elements");
+            let text = text(self);
+            self.reads.push(Read { of, index, text });
+            self.reads.len() - 1
+        };
+        Ok(self.bits((READS + at) as u16, width, tag))
+    }
+
+    fn name(&self, x: Input) -> String {
+        let whole = match usize::from(x.arg).checked_sub(READS) {
+            Some(at) => format!("({})", self.reads[at].text),
+            None => format!("x{}", x.arg),
+        };
+        crate::word::path(whole, x.width, x.bit, 1)
+    }
+
+    /// An input that makes the goal false, with equal elements at equal indexes.
+    /// The search treats two reads as independent, so its own answer can be impossible.
+    fn settle(&self, root: Id, chosen: &HashMap<(u16, u8), bool>, nargs: usize) -> Option<(Vec<u64>, Tables)> {
+        let mut scalars = vec![0u64; nargs];
+        let mut wanted = vec![None::<u64>; self.reads.len()];
+        for (&(arg, bit), &on) in chosen {
+            let arg = usize::from(arg);
+            match arg.checked_sub(READS) {
+                Some(at) => *wanted[at].get_or_insert(0) |= u64::from(on) << bit,
+                None => scalars[arg] |= u64::from(on) << bit,
+            }
+        }
+        // An index can depend on an element, so the tables take a few rounds. Only exact tables decide.
+        let mut tables = Tables::new();
+        for _ in 0..8 {
+            let mut seen = Tables::new();
+            let mut values = vec![false; self.gates.len() + 2];
+            values[ON] = true;
+            // The gates of an index come before those of the element.
+            for (i, gate) in self.gates.iter().enumerate() {
+                values[i + 2] = match gate {
+                    Gate::Select([b, l, h]) => values[if values[*b] { *h } else { *l }],
+                    Gate::Input(x) => {
+                        let word = if let Some(at) = usize::from(x.arg).checked_sub(READS) {
+                            let r = &self.reads[at];
+                            let number = |w: &Vec<Id>| w.iter().enumerate().fold(0, |n, (i, id)| n | (u64::from(values[*id]) << i));
+                            let key = (r.of, r.index.iter().map(number).collect());
+                            let now = tables.get(&key).copied().unwrap_or(0);
+                            let entry = seen.entry(key).or_insert(0);
+                            if *entry == 0 {
+                                *entry = wanted[at].unwrap_or(0);
+                            }
+                            now
+                        } else {
+                            scalars[usize::from(x.arg)]
+                        };
+                        (word >> x.bit) & 1 == 1
+                    }
+                };
+            }
+            if !values[root] {
+                for (key, _) in seen {
+                    tables.entry(key).or_insert(0);
+                }
+                return Some((scalars, tables));
+            }
+            let before = tables.len();
+            for (key, value) in seen {
+                if value != 0 {
+                    tables.entry(key).or_insert(value);
+                }
+            }
+            if tables.len() == before {
+                return None;
+            }
+        }
+        None
     }
 
     pub fn sel(&mut self, b: Id, l: Id, h: Id) -> Id {
@@ -85,6 +185,42 @@ impl Circuit {
 
     /// Produce a proof term of `Same goal on`, or exhibit a falsifying input.
     pub fn certify(&self, root: Id, nargs: usize) -> Result<Certificate> {
+        let found = self.certify_free(root, nargs);
+        let Err(why) = found else { return found };
+        // Look again for a counterexample alone, among inputs where equal indexes have equal elements.
+        let mut related = self.clone();
+        let mut goal = root;
+        let pairs = (0..self.reads.len()).flat_map(|j| (0..j).map(move |i| (i, j)));
+        for (i, j) in pairs.filter(|(i, j)| self.reads[*i].of == self.reads[*j].of).take(256) {
+            let words = |r: usize| (0..64).map_while(|bit| related.word(r, bit)).collect::<Vec<_>>();
+            let (x, y) = (words(i), words(j));
+            let indexes = self.reads[i].index.iter().flatten().zip(self.reads[j].index.iter().flatten());
+            let together = indexes.fold(ON, |all, (a, b)| {
+                let same = related.eq(*a, *b);
+                related.and(all, same)
+            });
+            let equal = x.into_iter().zip(y).fold(ON, |all, (a, b)| {
+                let same = related.eq(a, b);
+                related.and(all, same)
+            });
+            let differs = related.inv(equal);
+            let conflict = related.and(together, differs);
+            goal = related.or(goal, conflict);
+        }
+        match [true, false].into_iter().find_map(|high| related.search(goal, nargs, high, 400_000).ok()) {
+            Some(found) if found.answer.is_err() => Ok(found),
+            // A proof of this goal says nothing about the one that was asked.
+            _ => Err(why),
+        }
+    }
+
+    /// One bit of an element that was read.
+    fn word(&self, read: usize, bit: u8) -> Option<Id> {
+        let arg = (READS + read) as u16;
+        self.gates.iter().position(|g| matches!(g, Gate::Input(x) if x.arg == arg && x.bit == bit)).map(|i| i + 2)
+    }
+
+    fn certify_free(&self, root: Id, nargs: usize) -> Result<Certificate> {
         let high = self.certify_order(root, nargs, true);
         if high.as_ref().is_ok_and(|h| h.steps <= 250 || h.answer.is_err()) {
             return high;
@@ -98,6 +234,10 @@ impl Circuit {
     }
 
     fn certify_order(&self, root: Id, nargs: usize, high: bool) -> Result<Certificate> {
+        self.search(root, nargs, high, 12_000)
+    }
+
+    fn search(&self, root: Id, nargs: usize, high: bool, budget: usize) -> Result<Certificate> {
         let mut used = vec![false; self.gates.len() + 2];
         used[root] = true;
         for (i, g) in self.gates.iter().enumerate().rev() {
@@ -109,7 +249,7 @@ impl Circuit {
                 }
             }
         }
-        let mut out = Diagram { high, ..Diagram::default() };
+        let mut out = Diagram { circuit: self, nodes: vec![], shared: HashMap::new(), steps: HashMap::new(), script: String::new(), bindings: 0, budget, high };
         let mut ids = vec![OFF; self.gates.len() + 2];
         ids[ON] = ON;
         for (i, gate) in self.gates.iter().enumerate() {
@@ -118,7 +258,7 @@ impl Circuit {
                 continue;
             }
             let (id, proof) = match *gate {
-                Gate::Input(input) => (out.node(input, [OFF, ON]), format!("ident {}", input.name())),
+                Gate::Input(input) => (out.node(input, [OFF, ON]), format!("ident {}", self.name(input))),
                 Gate::Select(args) => {
                     let [p, q, s] = args.map(gate_proof);
                     let (result, step) = out.reduce(args.map(|j| ids[j]))?;
@@ -129,30 +269,33 @@ impl Circuit {
             out.bind(&format!("p{n}"), &proof)?;
         }
         let result = ids[root];
+        let mut tables = Tables::new();
         let answer = if result == ON {
             out.script.push_str("  ");
             out.script.push_str(&gate_proof(root));
             Ok(out.script)
         } else {
-            let mut values = vec![0u64; nargs];
+            let mut chosen = HashMap::new();
             let mut pos = result;
             while pos != OFF {
                 let (input, [l, h]) = out.nodes[pos - 2];
-                if l != ON {
-                    pos = l;
-                } else {
-                    values[input.arg as usize] |= 1u64 << input.bit;
-                    pos = h;
-                }
+                chosen.insert((input.arg, input.bit), l == ON);
+                pos = if l == ON { h } else { l };
             }
+            let (values, found) = self.settle(root, &chosen, nargs).ok_or(Unrelated)?;
+            tables = found;
             Err(values)
         };
-        Ok(Certificate { nodes: out.nodes.len(), steps: out.steps.len(), answer })
+        Ok(Certificate { nodes: out.nodes.len(), steps: out.steps.len(), answer, tables })
     }
 }
 
+/// The elements that a counterexample needs, by input and indexes. Every other element is zero.
+pub type Tables = BTreeMap<(usize, Vec<u64>), u64>;
+
 #[derive(Debug)]
 pub struct Certificate {
+    pub tables: Tables,
     pub nodes: usize,
     pub steps: usize,
     pub answer: Result<String, Vec<u64>>,
@@ -174,20 +317,21 @@ fn term(i: Id) -> String {
     }
 }
 
-#[derive(Default)]
-struct Diagram {
+struct Diagram<'a> {
+    circuit: &'a Circuit,
     nodes: Vec<(Input, [Id; 2])>,
     shared: HashMap<(Input, [Id; 2]), Id>,
     steps: HashMap<[Id; 3], (Id, usize)>,
     script: String,
     bindings: usize,
+    budget: usize,
     high: bool,
 }
 
-impl Diagram {
+impl Diagram<'_> {
     fn bind(&mut self, name: &str, rhs: &str) -> Result<()> {
         self.bindings += 1;
-        ensure!(self.bindings <= 12_000, "the decision diagram exceeded the proof budget");
+        ensure!(self.bindings <= self.budget, "the decision diagram exceeded the proof budget");
         writeln!(&mut self.script, "  let {name} = {rhs} in")?;
         Ok(())
     }
@@ -200,7 +344,7 @@ impl Diagram {
             self.nodes.push((x, pair));
             let i = self.nodes.len() + 1;
             let [l, h] = pair.map(term);
-            writeln!(&mut self.script, "  let d{i} = sel {} {l} {h} in", x.name()).unwrap();
+            writeln!(&mut self.script, "  let d{i} = sel {} {l} {h} in", self.circuit.name(x)).unwrap();
             i
         })
     }
@@ -243,9 +387,9 @@ impl Diagram {
         let [f, g, h] = expanded.map(|(_, fun)| fun);
         let id = self.node(x, [a, b]);
         let proof = if a == b {
-            format!("agree {f} {g} {h} {} {p} {q} {}", term(a), x.name())
+            format!("agree {f} {g} {h} {} {p} {q} {}", term(a), self.circuit.name(x))
         } else {
-            format!("split {f} {g} {h} {} {} {p} {q} {}", term(a), term(b), x.name())
+            format!("split {f} {g} {h} {} {} {p} {q} {}", term(a), term(b), self.circuit.name(x))
         };
         let index = self.steps.len();
         let name = format!("s{index}");
@@ -279,7 +423,7 @@ fn diagrams_match_exhaustive_four_bit_tables() {
         let mut c = Circuit::default();
         let mut entries = vec![(OFF, 0u16), (ON, u16::MAX)];
         for (index, table) in [0xaaaa, 0xcccc, 0xf0f0, 0xff00].into_iter().enumerate() {
-            entries.push((c.input(index as u8, 1)[0], table));
+            entries.push((c.input(index as u16, 1)[0], table));
         }
         for _ in 0..28 {
             let mut pick = || {

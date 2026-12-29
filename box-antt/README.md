@@ -115,6 +115,20 @@ refutes the contract with a value of the enum, such as `n = .App` with
 `Table` has a field that Box can't read. `Table.room` never reads it
 either, so the theorem doesn't mention it.
 
+## Read from a slice or a `Vec`
+
+In the [tables example](examples/tables/tables.blood) rows name each other by
+number, so each read needs a bound.
+
+```sh
+"$bx" check examples/tables --only Store.first --only Store.size --only Store.last
+```
+
+Delete the early return of `Store.size` in a copy. Box refutes its safety
+with `s.rows.len() = 0`, and Blood's VM stops at the same read. A wrong
+part in `Store.first` gives a counterexample with the element itself, such
+as `s.rows[0].node = .Leaf`.
+
 ## See what Box can read
 
 ```sh
@@ -256,8 +270,15 @@ The search is a help and no part of the trusted base.
   `is`, `let` with a pattern and `let .. else`. A field of any other type
   can be there as long as nothing reads it. `std.num.max` and `min` follow
   the rule that Blood 0.0.25 documents. `mut` parameters, generic types,
-  slices, strings and loops are refused. A theorem mentions only the parts
+  strings, loops and writes to a slice are refused. A theorem mentions only the parts
   of structured parameters that the function or its contract reads.
+- A slice or a `Vec` in a parameter is a length and a function from indexes
+  to elements, also inside structs and other slices. A theorem holds for all
+  such functions. Every read has to be below the length. Box assumes that a
+  slice has fewer than 2^48 elements, and lists this with the assumptions of
+  the claim. Two reads are related only if Box computes their indexes the
+  same way. If a claim needs more than that, it stays `open`. Box reports a
+  counterexample only after it has found actual elements that produce it.
 - If one diagram of a postcondition is too large, Box proves it on each
   path through the branches. The kernels check that the paths together
   give the whole claim.
