@@ -31,12 +31,17 @@ pub struct Function {
     pub edges: BTreeSet<(String, String)>,
     /// Whether a called function has a contract of its own.
     pub obliged: bool,
+    /// The slots of the parameters.
+    pub slots: Vec<usize>,
+    /// What each loop is taken for. With one, the body gives the truth of the clause on every path,
+    /// and the parameters include any state between two turns.
+    pub loops: Vec<String>,
 }
 
 impl Function {
     /// Whether a specification in AnTT can stand beside it, with a word for each parameter.
     pub fn plain(&self) -> bool {
-        self.ret > 0 && self.args.len() == self.params.len()
+        self.loops.is_empty() && self.ret > 0 && self.args.len() == self.params.len()
     }
 }
 
@@ -174,6 +179,14 @@ struct Shared<'a> {
     slots: usize,
     /// Code after a branch is read once for each arm, so bound the total.
     steps: usize,
+    /// Values that a loop leaves open. The theorem holds for all of them.
+    fresh: Vec<(String, usize, Ty)>,
+    /// Each loop by its place, with the guesses about it.
+    loops: BTreeMap<usize, (String, BTreeMap<usize, String>)>,
+    /// The guesses in use.
+    active: BTreeSet<usize>,
+    /// Ask only for this guess, to see whether it holds.
+    only: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -181,6 +194,8 @@ struct Frame {
     names: usize,
     /// Where the code goes on. Without it the block gives the value.
     resume: Option<usize>,
+    /// The loop, if this is the block of one.
+    turn: Option<Rc<Turn>>,
 }
 
 #[derive(Clone)]
@@ -206,6 +221,10 @@ struct Reader<'a, 's> {
     ret: Option<Rc<Way>>,
     /// The effects of the present statement, which come before its value.
     steps: Vec<Step>,
+    /// In a function with a loop each path ends in the truth of the clause, over the result in this slot.
+    check: Option<Rc<(usize, Option<Expr>)>>,
+    /// Which names each loop changes, with their types.
+    changed: BTreeMap<usize, BTreeMap<usize, Ty>>,
 }
 
 /// How a function ends.
@@ -270,7 +289,21 @@ fn both(a: Option<Expr>, b: Option<Expr>) -> Result<Option<Expr>> {
 impl<'a, 's> Reader<'a, 's> {
     fn open(shared: &'s mut Shared<'a>, name: &str, text: &'a str) -> Result<Self> {
         let (ts, first) = tokens(text)?;
-        let mut r = Reader { shared, space: String::new(), ts, first, pos: 0, half: false, names: vec![], frames: vec![], fence: 0, ret: None, steps: vec![] };
+        let mut r = Reader {
+            shared,
+            space: String::new(),
+            ts,
+            first,
+            pos: 0,
+            half: false,
+            names: vec![],
+            frames: vec![],
+            fence: 0,
+            ret: None,
+            steps: vec![],
+            check: None,
+            changed: BTreeMap::new(),
+        };
         if r.eat("namespace") {
             r.space = r.path()?;
             r.need(";")?;
@@ -597,6 +630,12 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// What the function gives here: its result, and the present values of its `mut` parameters.
     fn leave(&self, way: &Way, outcome: Expr) -> Expr {
+        let all = self.whole_result(way, outcome);
+        let Some(check) = &self.check else { return all };
+        Expr::bind(check.0, all, check.1.clone().unwrap_or(Expr::truth(true)))
+    }
+
+    fn whole_result(&self, way: &Way, outcome: Expr) -> Expr {
         if way.muts.is_empty() {
             return outcome;
         }
@@ -726,6 +765,9 @@ impl<'a, 's> Reader<'a, 's> {
         let mut a = self.atom()?;
         loop {
             if block {
+                break;
+            }
+            if self.peek() == "." && self.ahead(1) == "." {
                 break;
             }
             if self.eat(".") {
@@ -1296,7 +1338,7 @@ impl<'a, 's> Reader<'a, 's> {
     /// Read a block, and go on where it says. Names after the first `names` end with it.
     fn arm(&mut self, resume: Option<usize>, names: usize) -> Result<Expr> {
         self.need("{")?;
-        self.frames.push(Frame { names, resume });
+        self.frames.push(Frame { names, resume, turn: None });
         self.run()
     }
 
@@ -1320,6 +1362,11 @@ impl<'a, 's> Reader<'a, 's> {
         let value = match self.peek() {
             "}" => {
                 let frame = self.frames.pop().context("unexpected end of a block")?;
+                if let Some(turn) = frame.turn {
+                    let value = self.turned(&turn)?;
+                    self.shared.depth -= 1;
+                    return self.flush(mark, value);
+                }
                 if let Some(resume) = frame.resume {
                     self.pos = resume;
                     self.names.truncate(frame.names);
@@ -1329,6 +1376,8 @@ impl<'a, 's> Reader<'a, 's> {
                 }
             }
             "let" => self.local()?,
+            "while" | "for" | "loop" => self.looping()?,
+            "break" | "continue" => self.jump()?,
             "return" | "fail" => {
                 let value = self.returned()?;
                 self.eat(";");
@@ -1515,6 +1564,12 @@ impl<'a, 's> Reader<'a, 's> {
                     self.pos = end + 1;
                     body
                 }
+                "break" | "continue" => {
+                    let end = self.pos + 1;
+                    let body = self.jump()?;
+                    self.pos = end;
+                    body
+                }
                 "return" | "fail" => self.returned()?,
                 _ => {
                     let value = self.whole()?;
@@ -1546,6 +1601,407 @@ impl<'a, 's> Reader<'a, 's> {
         }
         self.shared.depth -= 1;
         Ok(if value.place() { all } else { Expr::bind(slot, value, all) })
+    }
+}
+
+/// A loop, as one turn from any state that its invariant admits. The code after it starts from such a state too.
+struct Turn {
+    /// The place of the loop in the text.
+    at: usize,
+    /// How many names there are outside of the body, and their values at the start of the turn.
+    names: Vec<Expr>,
+    after: usize,
+    heads: Vec<Head>,
+    guesses: Vec<(usize, Guess)>,
+    /// The number of the head that counts the turns.
+    counter: Option<usize>,
+}
+
+/// A value that turns change: before the loop, and at the start of any turn.
+struct Head {
+    name: Option<usize>,
+    text: String,
+    first: Expr,
+    slot: usize,
+}
+
+/// What may hold before every turn. Only what a proof confirms at the start and after each turn is used.
+enum Guess {
+    /// A part of a head against the same part before the loop.
+    Since(usize, Vec<usize>, &'static str),
+    /// The first is at most the second.
+    Bound(Expr, Expr),
+    Against(usize, &'static str, usize),
+}
+
+/// A name turned out to change in the loop at this place.
+#[derive(Debug)]
+struct Changed(usize);
+
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "unsupported change in a loop")
+    }
+}
+
+impl std::error::Error for Changed {}
+
+fn words(ty: &Ty, path: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
+    match ty {
+        Ty::Word(_) => all.push(path.clone()),
+        Ty::Tuple(_) | Ty::Struct(_) => {
+            for (i, t) in ty.parts().iter().enumerate() {
+                path.push(i);
+                words(t, path, all);
+                path.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
+impl Turn {
+    fn holds(&self, guess: &Guess, state: &[Expr]) -> Result<Expr> {
+        let part = |e: &Expr, path: &[usize]| path.iter().try_fold(e.clone(), |e, &i| e.part(i));
+        match guess {
+            Guess::Since(k, path, op) => part(&state[*k], path)?.binary(op, part(&self.heads[*k].first, path)?),
+            Guess::Bound(a, b) => self.now(a, state).context("a guess")?.binary("<=", self.now(b, state).context("a guess")?),
+            Guess::Against(k, op, other) => state[*k].clone().binary(op, state[*other].clone()),
+        }
+    }
+
+    /// This expression in another state. Nothing if it needs a value from inside the turn.
+    fn now(&self, e: &Expr, state: &[Expr]) -> Option<Expr> {
+        let kind = match &e.kind {
+            Kind::Var(slot) => {
+                if let Some(k) = self.heads.iter().position(|h| h.slot == *slot) {
+                    return Some(state[k].clone());
+                }
+                let last = self.heads.iter().map(|h| h.slot).max();
+                if last.is_some_and(|last| *slot > last) {
+                    return None;
+                }
+                Kind::Var(*slot)
+            }
+            Kind::Lit(n) => Kind::Lit(*n),
+            Kind::Field(e, i) => Kind::Field(Box::new(self.now(e, state)?), *i),
+            Kind::Len(e) => Kind::Len(Box::new(self.now(e, state)?)),
+            Kind::Unary(op, e) => Kind::Unary(op.clone(), Box::new(self.now(e, state)?)),
+            _ => return None,
+        };
+        Some(Expr { ty: e.ty.clone(), kind })
+    }
+}
+
+impl<'a> Reader<'a, '_> {
+    /// Find by trying which names the turns change, and then read the loop with them.
+    fn looping(&mut self) -> Result<Expr> {
+        let at = self.pos;
+        ensure!(self.ret.is_some(), "unsupported {} inside an expression", self.peek());
+        ensure!(self.check.is_some(), "unsupported call of a function with a loop");
+        let (names, frames, steps) = (self.names.clone(), self.frames.clone(), self.steps.len());
+        let (fresh, depth) = (self.shared.fresh.len(), self.shared.depth);
+        loop {
+            match self.turns() {
+                Err(e) if e.downcast_ref::<Changed>().is_some_and(|c| c.0 == at) => {
+                    (self.pos, self.names, self.frames) = (at, names.clone(), frames.clone());
+                    self.steps.truncate(steps);
+                    self.shared.fresh.truncate(fresh);
+                    self.shared.depth = depth;
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn fresh(&mut self, text: String, ty: &Ty) -> usize {
+        let slot = self.slot();
+        self.shared.fresh.push((text, slot, ty.clone()));
+        slot
+    }
+
+    fn turns(&mut self) -> Result<Expr> {
+        self.deeper()?;
+        let at = self.pos;
+        let word = self.take()?;
+        // What a `for` walks is evaluated once, before the first turn.
+        let mut range = None;
+        let mut item = None;
+        if word == "for" {
+            let name = if self.eat("_") { None } else { Some(self.ident()?) };
+            ensure!(self.eat("in"), "unsupported pattern in a for");
+            ensure!(self.peek() != "mut", "unsupported for over mut");
+            self.eat("move");
+            let mut from = self.whole()?;
+            let (mut to, mut closed) = (None, false);
+            if self.eat(".") {
+                self.need(".")?;
+                closed = self.eat("=");
+                to = Some(self.whole()?);
+            }
+            let to = if let Some(to) = to {
+                item = name.map(|n| (n, None));
+                let w = from.word()?.max(to.word()?);
+                ensure!(w > 1 || name.is_none(), "the range of {} needs a type", name.unwrap_or("_"));
+                let ty = Ty::Word(w.max(64 * u8::from(w == 0)));
+                from = from.resolve(&ty)?;
+                to.resolve(&ty)?
+            } else {
+                ensure!(matches!(from.ty, Ty::Seq(_)), "unsupported for over {}", from.ty);
+                let slot = self.slot();
+                let whole = Expr::var(slot, from.ty.clone());
+                self.steps.push(Step::Let(slot, from));
+                item = name.map(|n| (n, Some(whole.clone())));
+                from = Expr { ty: Ty::Word(64), kind: Kind::Lit(0) };
+                whole.len()
+            };
+            let mut keep = |e: Expr| {
+                let (slot, ty) = (self.slot(), e.ty.clone());
+                self.steps.push(Step::Let(slot, e));
+                Expr::var(slot, ty)
+            };
+            range = Some((keep(from), keep(to), closed));
+        }
+        let count = self.names.len();
+        let after = if word == "while" { self.after(self.pos)? } else { self.close(self.pos)? + 1 };
+        ensure!(self.ts.get(after) != Some(&"else"), "unsupported else after a loop");
+        let number = self.ts[..at].iter().filter(|t| matches!(**t, "while" | "for" | "loop")).count() + 1;
+        let mut heads = vec![];
+        for (name, ty) in self.changed.get(&at).cloned().unwrap_or_default() {
+            let first = self.names[name].value.clone().resolve(&ty)?;
+            let text = self.names[name].text.to_owned();
+            let slot = self.fresh(format!("{text} in loop {number}"), &ty);
+            self.names[name].value = Expr::var(slot, ty);
+            heads.push(Head { name: Some(name), text, first, slot });
+        }
+        let mut counter = None;
+        let mut turn = None;
+        if let Some((from, _, closed)) = &range {
+            let text = item.as_ref().map_or("the count", |(n, _)| *n).to_owned();
+            let slot = self.fresh(format!("{text} in loop {number}"), &from.ty);
+            turn = Some(Expr::var(slot, from.ty.clone()));
+            // The last value of a closed range can have no next one, so that count stays out of the invariant.
+            if !closed {
+                counter = Some(heads.len());
+                heads.push(Head { name: None, text, first: from.clone(), slot });
+            }
+        }
+        let head = heads.iter().map(|h| Expr::var(h.slot, h.first.ty.clone())).collect::<Vec<_>>();
+        let first = heads.iter().map(|h| h.first.clone()).collect::<Vec<_>>();
+        let names = self.names.iter().map(|n| n.value.clone()).collect();
+        let mut this = Turn { at, names, after, heads, guesses: vec![], counter };
+
+        let mark = self.steps.len();
+        let test = match word {
+            "while" => Some(self.expr(1)?.resolve(&BOOL)?),
+            _ => None,
+        };
+        let outside = self.names[..count].to_vec();
+        let exit = self.exit();
+        self.guess(&mut this, [test.clone().map(|t| (t, true)), exit.map(|t| (t, false))], &range);
+        let header = spelling(&self.ts[at..self.pos]);
+        let note = this.guesses.iter().map(|(id, g)| (*id, self.tell(&this, g))).collect();
+        self.shared.loops.insert(at, (format!("loop {number}, `{header}`"), note));
+        let known = this.guesses.iter().filter(|(id, _)| self.shared.active.contains(id));
+        let known = known.map(|(id, g)| Ok((*id, this.holds(g, &first)?, this.holds(g, &head)?))).collect::<Result<Vec<_>>>()?;
+
+        let frames = self.frames.clone();
+        let this = Rc::new(this);
+        // The block of a turn never gives a value, so what stands last in it is a statement.
+        self.frames.push(Frame { names: count, resume: Some(usize::MAX), turn: Some(this) });
+        self.need("{")?;
+        let mut element = None;
+        if let (Some((name, whole)), Some(turn)) = (&item, &turn) {
+            let value = match whole {
+                Some(whole) => {
+                    let value = whole.clone().at(turn.clone())?;
+                    let slot = self.slot();
+                    let place = Expr::var(slot, value.ty.clone());
+                    element = Some((slot, value));
+                    place
+                }
+                None => turn.clone(),
+            };
+            self.name(name, value)?;
+        }
+        let mut body = self.run()?;
+        if let Some((slot, value)) = element {
+            body = Expr::bind(slot, value, body);
+        }
+        let test = if let (Some((from, to, closed)), Some(turn)) = (range, turn) {
+            if closed {
+                let inside = from.binary("<=", turn.clone())?.binary("&&", turn.binary("<=", to)?)?;
+                body = Expr::choose(inside, body, Expr::truth(true))?;
+                let more = self.fresh(format!("more in loop {number}"), &BOOL);
+                Some(Expr::var(more, BOOL))
+            } else {
+                Some(turn.binary("<", to)?)
+            }
+        } else {
+            test
+        };
+        let mut value = body;
+        if let Some(test) = test {
+            (self.names, self.frames, self.pos) = (outside, frames, after);
+            let rest = self.run()?;
+            value = Expr::choose(test, value, rest)?;
+        }
+        value = self.flush(mark, value)?;
+        for (_, _, holds) in known.iter().rev() {
+            value = Expr::choose(holds.clone(), value, Expr::truth(true))?;
+        }
+        for (id, start, _) in known.into_iter().rev() {
+            value = self.oblige(id, start, value);
+        }
+        self.shared.depth -= 1;
+        Ok(value)
+    }
+
+    /// The condition of an `if` that stands first in the block and only leaves the loop.
+    fn exit(&mut self) -> Option<Expr> {
+        let (pos, names, steps, depth) = (self.pos, self.names.clone(), self.steps.len(), self.shared.depth);
+        let mut found = None;
+        if self.eat("{") && self.eat("if") {
+            let test = self.expr(1);
+            if self.peek() == "{" && matches!(self.ahead(1), "break" | "return" | "fail") {
+                found = test.ok().filter(|e| e.ty == BOOL);
+            }
+        }
+        (self.pos, self.names) = (pos, names);
+        self.steps.truncate(steps);
+        self.shared.depth = depth;
+        found
+    }
+
+    fn oblige(&self, id: usize, holds: Expr, value: Expr) -> Expr {
+        if self.shared.only.is_none_or(|only| only == id) { Expr::assert(holds, value) } else { value }
+    }
+
+    /// The end of a turn. The next one starts from this state.
+    fn turned(&mut self, turn: &Turn) -> Result<Expr> {
+        for (i, (old, now)) in turn.names.iter().zip(&self.names).enumerate() {
+            let same = match (&old.kind, &now.value.kind) {
+                (Kind::Var(a), Kind::Var(b)) => a == b,
+                (Kind::Var(_), _) | (_, Kind::Var(_)) => false,
+                _ => true,
+            };
+            if !same && !turn.heads.iter().any(|h| h.name == Some(i)) {
+                let ty = now.value.ty.clone();
+                ensure!(!ty.open(), "the literal in {} needs a type", now.text);
+                self.changed.entry(turn.at).or_default().insert(i, ty);
+                bail!(Changed(turn.at));
+            }
+        }
+        let mut state = vec![];
+        for (k, h) in turn.heads.iter().enumerate() {
+            state.push(match h.name {
+                Some(name) => self.names[name].value.clone(),
+                None => {
+                    ensure!(turn.counter == Some(k), "a head without a name");
+                    Expr::var(h.slot, h.first.ty.clone()).binary("+", Expr::number(1))?
+                }
+            });
+        }
+        let mut value = Expr::truth(true);
+        for (id, guess) in turn.guesses.iter().rev().filter(|(id, _)| self.shared.active.contains(id)) {
+            value = self.oblige(*id, turn.holds(guess, &state)?, value);
+        }
+        Ok(value)
+    }
+
+    /// `break` and `continue`.
+    fn jump(&mut self) -> Result<Expr> {
+        let word = self.take()?;
+        ensure!(matches!(self.peek(), "}" | ";" | ",") || self.first[self.pos], "unsupported value of a {word}");
+        let at = self.frames.iter().rposition(|f| f.turn.is_some()).with_context(|| format!("unsupported {word} inside an expression"))?;
+        let turn = self.frames[at].turn.clone().context("a turn")?;
+        self.frames.truncate(at);
+        if word == "continue" {
+            return self.turned(&turn);
+        }
+        self.names.truncate(turn.names.len());
+        self.pos = turn.after;
+        self.run()
+    }
+
+    fn guess(&self, turn: &mut Turn, tests: [Option<(Expr, bool)>; 2], range: &Option<(Expr, Expr, bool)>) {
+        let mut all = vec![];
+        for (k, h) in turn.heads.iter().enumerate() {
+            let mut paths = vec![];
+            words(&h.first.ty, &mut vec![], &mut paths);
+            for path in paths {
+                let one = path.iter().try_fold(h.first.clone(), |e, &i| e.part(i));
+                let Ok(one) = one else { continue };
+                all.push(Guess::Since(k, path.clone(), "=="));
+                if one.ty != BOOL {
+                    all.push(Guess::Since(k, path.clone(), ">="));
+                    all.push(Guess::Since(k, path, "<="));
+                }
+            }
+        }
+        let state = turn.heads.iter().map(|h| Expr::var(h.slot, h.first.ty.clone())).collect::<Vec<_>>();
+        if let (Some(k), Some((_, to, _))) = (turn.counter, range) {
+            all.push(Guess::Bound(state[k].clone(), to.clone()));
+            for (j, h) in turn.heads.iter().enumerate() {
+                if j != k && matches!(h.first.ty, Ty::Word(w) if w > 1) {
+                    all.push(Guess::Against(j, "==", k));
+                    all.push(Guess::Against(j, "<=", k));
+                }
+            }
+        }
+        let mut open = tests.iter().flatten().map(|(e, goes)| (e, *goes)).collect::<Vec<_>>();
+        while let Some((e, goes)) = open.pop() {
+            let Kind::Binary(op, a, b) = &e.kind else { continue };
+            let sides = match (op.as_str(), goes) {
+                ("&&", true) | ("||", false) => {
+                    open.extend([(&**a, goes), (&**b, goes)]);
+                    continue;
+                }
+                ("<", true) | (">=" | ">", false) => vec![(a, b)],
+                (">", true) | ("<=" | "<", false) => vec![(b, a)],
+                ("!=", true) | ("==", false) => vec![(a, b), (b, a)],
+                _ => continue,
+            };
+            for (a, b) in sides {
+                if matches!(a.ty, Ty::Word(w) if w > 1) && turn.now(a, &state).is_some() && turn.now(b, &state).is_some() {
+                    all.push(Guess::Bound((**a).clone(), (**b).clone()));
+                }
+            }
+        }
+        turn.guesses = all.into_iter().take(48).enumerate().map(|(i, g)| (turn.at * 64 + i, g)).collect();
+    }
+
+    /// A guess in words.
+    fn tell(&self, turn: &Turn, guess: &Guess) -> String {
+        fn show(r: &Reader, turn: &Turn, e: &Expr) -> String {
+            let named = r.names.iter().find(|n| matches!((&n.value.kind, &e.kind), (Kind::Var(a), Kind::Var(b)) if a == b));
+            match &e.kind {
+                Kind::Var(slot) => {
+                    let head = turn.heads.iter().find(|h| h.slot == *slot).map(|h| h.text.clone());
+                    head.or(named.map(|n| n.text.to_owned())).unwrap_or_else(|| "the end of the range".into())
+                }
+                Kind::Lit(n) => n.to_string(),
+                Kind::Field(x, i) => format!("{}.{}", show(r, turn, x), part(&x.ty, *i)),
+                Kind::Len(x) => format!("{}.len()", show(r, turn, x)),
+                Kind::Unary(_, x) => show(r, turn, x),
+                _ => "?".into(),
+            }
+        }
+        fn part(ty: &Ty, i: usize) -> String {
+            if let Ty::Struct(s) = ty { s.fields[i].name.clone() } else { i.to_string() }
+        }
+        match guess {
+            Guess::Since(k, path, op) => {
+                let (mut text, mut ty) = (turn.heads[*k].text.clone(), turn.heads[*k].first.ty.clone());
+                for &i in path {
+                    text = format!("{text}.{}", part(&ty, i));
+                    ty = ty.parts()[i].clone();
+                }
+                format!("{text} {op} its value before the loop")
+            }
+            Guess::Bound(a, b) => format!("{} <= {}", show(self, turn, a), show(self, turn, b)),
+            Guess::Against(k, op, j) => format!("{} {op} {}", turn.heads[*k].text, turn.heads[*j].text),
+        }
     }
 }
 
@@ -1637,7 +2093,13 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let ensures = spelling(&r.ts[start..r.pos]);
     let meaning = r.shared.used.values().cloned().collect();
     r.ret = Some(way.clone());
-    let body = r.region()?.resolve(&way.full)?;
+    let looped = r.ts[r.pos..].iter().any(|t| matches!(*t, "while" | "for" | "loop"));
+    let mut want = way.full.clone();
+    if looped && r.shared.open.len() == 1 {
+        r.check = Some(Rc::new((out, post.clone())));
+        want = BOOL;
+    }
+    let body = r.region()?.resolve(&want)?;
     ensure!(r.pos == r.ts.len(), "trailing tokens after {name}");
     let whole = format!("{name}: {}", spelling(&r.ts[head..]));
     r.shared.used.insert(name.to_owned(), whole);
@@ -1648,6 +2110,37 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
 /// Read a function, with every definition of the package that it refers to.
 /// The error is `Needs` as long as `known` lacks one of them.
 pub fn read(name: &str, text: &str, known: &Known) -> Result<Function> {
+    let plain = attempt(name, text, known, &BTreeSet::new(), None)?.0;
+    let holds = |f: &Function| crate::model::lower(f).is_ok_and(|m| m.claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())));
+    if plain.loops.is_empty() || holds(&plain) {
+        return Ok(plain);
+    }
+    // Drop each guess that fails, until all that are left support one another.
+    let mut active = attempt(name, text, known, &BTreeSet::new(), None)?.1;
+    loop {
+        let (mut kept, mut unsure) = (BTreeSet::new(), BTreeSet::new());
+        for &guess in &active {
+            let one = attempt(name, text, known, &active, Some(guess))?.0;
+            if holds(&one) {
+                kept.insert(guess);
+            } else if !crate::model::unreached(&one) {
+                unsure.insert(guess);
+            }
+        }
+        if kept.len() == active.len() {
+            break;
+        }
+        // A proof that was too large can get smaller without the wrong guesses.
+        if kept.len() + unsure.len() < active.len() {
+            kept.extend(unsure);
+        }
+        active = kept;
+    }
+    Ok(attempt(name, text, known, &active, None)?.0)
+}
+
+/// Read a function with these guesses about its loops. Also give every guess there is.
+fn attempt(name: &str, text: &str, known: &Known, active: &BTreeSet<usize>, only: Option<usize>) -> Result<(Function, BTreeSet<usize>)> {
     let mut shared = Shared {
         known,
         open: vec![name.to_owned()],
@@ -1658,12 +2151,35 @@ pub fn read(name: &str, text: &str, known: &Known) -> Result<Function> {
         depth: 0,
         slots: 0,
         steps: 0,
+        fresh: vec![],
+        loops: BTreeMap::new(),
+        active: active.clone(),
+        only,
     };
-    let Read { short, signature, params, out, way, requires, ensures, pre, post, body, meaning, .. } = definition(&mut shared, name, text)?;
-    let args = params.iter().filter_map(|(name, ty)| if let Ty::Word(w) = ty { Some((name.clone(), *w)) } else { None }).collect();
-    let ret = if let Ty::Word(w) = way.full { w } else { 0 };
-    let Shared { edges, obliged, .. } = shared;
-    Ok(Function { name: short, signature, params, out, args, ret, requires, ensures, pre, post, body, meaning, edges, obliged })
+    let Read { short, signature, mut params, mut slots, mut out, way, requires, ensures, pre, mut post, body, meaning } = definition(&mut shared, name, text)?;
+    let mut args = params.iter().filter_map(|(name, ty)| if let Ty::Word(w) = ty { Some((name.clone(), *w)) } else { None }).collect::<Vec<_>>();
+    let mut ret = if let Ty::Word(w) = way.full { w } else { 0 };
+    let Shared { edges, obliged, fresh, loops, slots: next, .. } = shared;
+    let guesses = loops.values().flat_map(|(_, g)| g.keys().copied()).collect();
+    let loops = loops
+        .into_values()
+        .map(|(header, guesses)| {
+            let held = guesses.into_iter().filter(|(id, _)| active.contains(id)).map(|(_, text)| text).collect::<Vec<_>>();
+            let held = if held.is_empty() { "nothing about its state".into() } else { held.join(", ") };
+            format!("{header}: before each turn it assumes {held}. Checked at the start and after a turn; that it then holds for every turn is a rule of Box")
+        })
+        .collect::<Vec<_>>();
+    if !loops.is_empty() {
+        (out, ret, args) = (next, 1, vec![]);
+        // While one guess is tried, the clause is no question.
+        post = post.filter(|_| only.is_none()).map(|_| Expr::var(out, BOOL));
+        for (name, slot, ty) in fresh {
+            params.push((name, ty));
+            slots.push(slot);
+        }
+    }
+    let f = Function { name: short, signature, params, out, args, ret, requires, ensures, pre, post, body, meaning, edges, obliged, slots, loops };
+    Ok((f, guesses))
 }
 
 #[cfg(test)]
@@ -1709,7 +2225,7 @@ mod tests {
             "{ let y = x let z = if x > 1 { y = 1 y } else { 2 } y + z }",
             "{ y = 1 x }",
             "{ let y = x y = 1u32 y }",
-            "{ while x > 1 { } x }",
+            "{ let y = 0 while x > 1 { y += 1 } x }",
             "{ let y = x if y is .Var { return 1 } y }",
         ] {
             assert!(parse("test.f", &format!("{base} {s}")).is_err(), "{s}");

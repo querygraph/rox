@@ -882,7 +882,7 @@ impl Tree {
 /// The parameters of a function, over the words with these numbers.
 fn parameters(c: &mut Circuit, f: &Function, numbers: &[Option<usize>]) -> Result<Env> {
     let mut rest = numbers;
-    f.params.iter().enumerate().map(|(slot, (_, ty))| Ok((slot, build(c, ty, &mut rest, &[])?))).collect()
+    f.params.iter().zip(&f.slots).map(|((_, ty), slot)| Ok((*slot, build(c, ty, &mut rest, &[])?))).collect()
 }
 
 /// Which words of the parameters the function or its contract reads. A theorem holds for any value of the others.
@@ -905,6 +905,29 @@ fn reads(f: &Function, all: &[Input]) -> Result<Vec<bool>> {
         note(&eval(&mut c, &mut lib, post, &mut env)?);
     }
     Ok((0..all.len()).map(|i| texts.iter().any(|t| names(t, &format!("x{i}")))).collect())
+}
+
+#[derive(Debug)]
+struct Weak;
+
+impl std::fmt::Display for Weak {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Box found no invariant of the loop that is strong enough")
+    }
+}
+
+impl std::error::Error for Weak {}
+
+/// Whether some state breaks a claim about this function with a loop.
+pub fn unreached(f: &Function) -> bool {
+    lower(f).map_or(true, |m| m.claims.iter().any(|c| c.cert.as_ref().is_err_and(|e| e.is::<Weak>())))
+}
+
+/// No input may lead to the state between two turns that a counterexample needs. So it refutes nothing.
+fn settled(f: &Function, cert: Result<Certificate>) -> Result<Certificate> {
+    let found = cert?;
+    ensure!(f.loops.is_empty() || found.answer.is_ok(), Weak);
+    Ok(found)
 }
 
 pub fn lower(f: &Function) -> Result<Model> {
@@ -978,11 +1001,13 @@ pub fn lower(f: &Function) -> Result<Model> {
         let paths = Paths { post, pre: &pre, safe: None, inputs: n, leaves: 0, slots, out: f.out, deep: false };
         paths.run(&mut c, &mut lib, &f.body, &env).map_err(|_| why)
     });
+    let safe = settled(f, safe);
     let shown = safe.as_ref().is_ok_and(|s| s.answer.is_ok());
     claim(
         "safe",
         format!(
-            "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate{}",
+            "entry is defined and admitted inputs cause no arithmetic or shift trap{}, including in the exit predicate{}",
+            if f.loops.is_empty() { "" } else { " in any turn of a loop" },
             if f.obliged { ", and meet the contract of each called function" } else { "" }
         ),
         &total,
@@ -1035,7 +1060,8 @@ pub fn lower(f: &Function) -> Result<Model> {
             let paths = Paths { post: f.post.as_ref().unwrap(), pre: &pre, safe, inputs: n, leaves: 0, slots, out: f.out, deep: false };
             paths.run(&mut c, &mut lib, &f.body, &env).map_err(|_| whole)
         });
-        claim("post", format!("returns and satisfies {}", f.ensures), &ok, cert);
+        let text = if f.loops.is_empty() { format!("returns and satisfies {}", f.ensures) } else { format!("satisfies {} whenever it returns", f.ensures) };
+        claim("post", text, &ok, settled(f, cert));
     }
     ensure!(!code.contains(UNREAD) && code.len() < 4 * TOO_LONG, "the model is incomplete or too large");
     Ok(Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", inputs: live })
@@ -1372,7 +1398,6 @@ fn structs_tuples_and_enums() {
         "(x:u8)->Row { Row { form: .Var, first: 1, first: 2 } }",
         "(x:u8)->u8 { let y = .Var\n x }",
         "(x:u8)->u8 { (x, x) }",
-        "(x:u8)->u8 { while x > 1 { x -= 1 }\n x }",
     ] {
         assert!(model(bad).is_err(), "{bad}");
     }
@@ -1559,4 +1584,70 @@ fn paths_rest_on_safety() {
     let refuted = known("if by > t.size { fail Full { by } }");
     assert!(refuted.claims[0].cert.as_ref().unwrap().answer.is_err());
     assert!(!refuted.lib().contains("(checked_safe_f") && refuted.claims[1].cert.as_ref().is_ok_and(|c| c.answer.is_err()));
+}
+
+#[test]
+fn loops() {
+    let known = [("P", "@derive(Copy, Eq)\npub struct P { x: u8 = 0, y: u8 = 0 }"), ("Bad", "pub struct Bad { at: u8 }")];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let read = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+                Err(e) if e.downcast_ref::<crate::blood::Needs>().is_some() => {
+                    known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()));
+                }
+                other => return other,
+            }
+        }
+    };
+    let check = |s: &str| {
+        let f = read(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        assert!(!f.loops.is_empty());
+        let claims = lower(&f).unwrap().claims;
+        claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>()
+    };
+    let good = [true, true];
+    // The count stays below the bound, so neither the sum nor the read can trap.
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == n } { let i: u8 = 0\n while i < n { i += 1 }\n i }"), good);
+    assert_eq!(check("(n:u8)->u8 ensures { r => r >= n } { let i: u8 = 0\n while i != n { i += 1 }\n i }"), good);
+    assert_eq!(check("(v:[u8],x:u8)->bool { let i: u64 = 0\n while i < v.len() && v[i] != x { i += 1 }\n i < v.len() }"), [true]);
+    assert_eq!(
+        check(
+            "(v:[u8],x:u8)->Option<u64> ensures { r => r is .None || r is .Some(i) && i < v.len() && v[i] == x } { for i in 0..v.len() { if v[i] == x { return .Some(i) } }\n return .None }"
+        ),
+        good
+    );
+    assert_eq!(check("(v:[u8],x:u8)->bool { for y in v { if y == x { return true } }\n false }"), [true]);
+    assert_eq!(check("(v:[u8],x:u8)->u64 ensures { r => r <= v.len() } { let n: u64 = 0\n for y in v { if y == x { n += 1 } }\n n }"), good);
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == n } { let c: u8 = 0\n for i in 0..n { c += 1\n i += 1 }\n c }"), good);
+    // Only the changed part of a struct is open after the loop.
+    assert_eq!(check("(mut p:P,n:u8) ensures { _ => p.y == 3 && p.x <= n } { p = P { x: 0, y: 3 }\n while p.x < n { p.x += 1 } }"), good);
+    // What `break`, `continue`, `return` and a failure skip.
+    assert_eq!(
+        check("(n:u8)->u8 ensures { r => r == 7 || r == n } { let i: u8 = 0\n loop { if i == n { break }\n i += 1\n if i < 7 { continue }\n return 7 }\n i }"),
+        [true, true]
+    );
+    assert_eq!(check("(n:u8)->u8 fails { Bad } ensures { r => r == 0 } { for i in 0..=n { if i > 3 { fail Bad { at: i } } }\n 0 }"), good);
+    assert_eq!(check("(n:u8) { for _ in 0..3 { for j in 0..=n { let k = j & 7\n if k == 9 { break } } } }"), [true]);
+    // Each of these is wrong for some number of turns.
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == n } { let c: u8 = 0\n for i in 0..n { if i == 9 { break }\n c += 1 }\n c }"), [true, false]);
+    assert_eq!(check("(n:u8)->u8 { let c: u8 = 250\n for i in 0..n { c += 1 }\n c }"), [false]);
+    assert_eq!(check("(v:[u8],n:u64)->u8 { let s: u8 = 0\n for i in 0..n { s = v[i] }\n s }"), [false]);
+    assert_eq!(check("(n:u8)->u8 ensures { r => r < n } { let i: u8 = 0\n while i < n { i += 1 }\n i }"), [true, false]);
+    assert_eq!(check("(n:u8)->u8 { let i: u8 = 0\n while i <= n { i += 1 }\n i }"), [false]);
+    // The bounds of a range stay what they were before the first turn, and a new name starts again in each turn.
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == n } { let m = n\n let c: u8 = 0\n for i in 0..m { m = 0\n c += 1 }\n c }"), good);
+    assert_eq!(check("(n:u8)->u8 ensures { r => r <= 1 } { let c: u8 = 0\n for i in 0..n { let q: u8 = 0\n q += 1\n c = q }\n c }"), [true, false]);
+    let f = read("(n:u8)->u8 { let i: u8 = 0\n while i < n { i += 1 }\n i }").unwrap();
+    assert!(!f.plain() && lower(&f).unwrap().claims[0].text.contains("in any turn of a loop"));
+    for bad in [
+        "(n:u8)->u8 { let i = 0\n while i < 3 { i += 1 }\n n }",
+        "(n:u8)->u8 { let x = loop { break n }\n x }",
+        "(n:u8)->u8 { let x = if n > 1 { while n > 3 { }\n 1 } else { 2 }\n x }",
+        "(n:u8)->u8 { for i in 0..n { } else { }\n n }",
+        "(n:u8)->u8 { break }",
+    ] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
 }

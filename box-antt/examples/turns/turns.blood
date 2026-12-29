@@ -1,0 +1,49 @@
+namespace turns
+
+/// Where `x` stands first.
+pub fn find(v: [u8], x: u8) -> Option<u64>
+    ensures { r => r is .None || r is .Some(i) && i < v.len() && v[i] == x }
+{
+    for i in 0..v.len() {
+        if v[i] == x { return .Some(i) }
+    }
+    return .None
+}
+
+/// How often `x` stands there. The sum can't overflow, since it stays at or below the number of turns.
+pub fn count(v: [u8], x: u8) -> u64
+    ensures { n => n <= v.len() }
+{
+    let n: u64 = 0
+    for y in v {
+        if y == x { n += 1 }
+    }
+    n
+}
+
+@derive(Copy, Eq)
+pub struct Cursor {
+    at: u64 = 0,
+    line: u32 = 1,
+}
+
+/// Go on to the next byte that isn't a space.
+pub fn Cursor.skip(mut c: Cursor, text: [u8])
+    requires c.at <= text.len()
+    ensures { _ => c.at <= text.len() && (c.at == text.len() || text[c.at] != ' ') }
+{
+    while c.at < text.len() && text[c.at] == ' ' { c.at += 1 }
+}
+
+/// The first multiple of `step` from `low` on, if there is one below 200.
+pub fn climb(low: u8, step: u8) -> u8
+    ensures { r => r >= low || r == 0 }
+{
+    let at: u8 = 0
+    loop {
+        if at >= low { break }
+        if step == 0 || at >= 200 - std.num.min(step, 100) { return 0 }
+        at += std.num.min(step, 100)
+    }
+    at
+}

@@ -8,6 +8,8 @@ const LAYER: &str = "sha256:3dd03629a8f8903a0cfb1ab12579dc3ad9ed61d02e6adc1a1669
 const SAFETY: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate";
 /// The same question about code that calls a function with a contract.
 const OBLIGED: &str = ", and meet the contract of each called function";
+/// The same question about code with a loop. It doesn't say that the loop ends.
+const TURNS: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap in any turn of a loop, including in the exit predicate";
 const SITES: &str = "the checks that Blood lists in it can't fail";
 const KERNELS: [&str; 2] =
     ["61008ed2c260628a2a73fdce1643d9cdcaeb02d94f9e0acd66c128da80c577f8", "388fc89b22a125f72d275cb5bb737d1a2d8ff206ea02c2fe69ac8119aa8a3be7"];
@@ -41,7 +43,9 @@ fn antt(detail: &Value, f: &Function) -> bool {
     }
     let claims = &detail["claims"];
     let answers = f.asked.iter().map(|q| q.verdict).collect::<Vec<_>>();
-    if !answers.is_empty() && (f.given.is_empty() || !matches!(f.asked[0].text.strip_prefix(SAFETY), Some("" | OBLIGED))) {
+    let about = |safety| f.asked.first().is_some_and(|q| matches!(q.text.strip_prefix(safety), Some("" | OBLIGED)));
+    let turns = about(TURNS);
+    if !answers.is_empty() && (f.given.is_empty() || !(about(SAFETY) || turns)) {
         return false;
     }
     let combined = if answers.contains(&Refuted) {
@@ -72,7 +76,9 @@ fn antt(detail: &Value, f: &Function) -> bool {
     rows.iter().zip(&f.asked).enumerate().all(|(index, (row, q))| {
         let kind = if index == 0 {
             "safe"
-        } else if index == 1 && q.text.starts_with("returns and satisfies ensures ") {
+        } else if index == 1 && !turns && q.text.starts_with("returns and satisfies ensures ")
+            || index == 1 && turns && q.text.starts_with("satisfies ensures ") && q.text.ends_with(" whenever it returns")
+        {
             "post"
         } else if !embedded && index + 1 == answers.len() && q.text.starts_with(&exact) {
             "exact"

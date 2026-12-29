@@ -52,6 +52,19 @@ test('a forged, stale or incomplete positive result never counts', () => {
   }
 })
 
+test('with a loop no claim says that the function returns', () => {
+  const turns = (text: string) => text.replace(' trap,', ' trap in any turn of a loop,')
+  const partial = (text: string) => text.replace('returns and ', '') + ' whenever it returns'
+  for (const [first, second, known] of [[true, true, true], [true, false, false], [false, true, false]]) {
+    const {ended, selected, full} = sample()
+    const asked = full.verdicts.functions[0].asked
+    if (first) asked[0].text = turns(asked[0].text)
+    if (second) asked[1].text = partial(asked[1].text)
+    if (known) assert.deepEqual(parseProof(ended(), selected).theorems, ['safe_pair', 'post_pair'])
+    else assert.throws(() => parseProof(ended(), selected))
+  }
+})
+
 test('a failed companion can only keep the separately checked claims', () => {
   const {ended, selected, full} = sample()
   const row = full.verdicts.functions[0]

@@ -73,6 +73,7 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     if !f.requires.is_empty() {
         row.given.push(f.requires.clone());
     }
+    row.given.extend(f.loops.iter().cloned());
     // A constant or function in a clause is part of what the clause says.
     row.given.extend(f.meaning.iter().cloned());
     if m.inputs.iter().any(|i| i.length) {

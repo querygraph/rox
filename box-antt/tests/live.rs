@@ -427,3 +427,53 @@ fn effects_agree_with_the_vm() {
     let detail = vm(&format!("let m = {meter}\nlet r = m.take({}) ?? 7\nassert r == r", at("size")), 1).to_lowercase();
     assert!(detail.contains("ensures") || detail.contains("overflow"), "{detail}");
 }
+
+/// Loops, with the kernels' checks at the start and after a turn, against runs in the VM.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn turns_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("turns");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "turns.blood"] {
+        fs::copy(Path::new("examples/turns").join(name), package.join(name)).unwrap();
+    }
+    let report = build(&package, &tmp.path().join("good"), &["turns.find", "turns.count", "turns.Cursor.skip", "turns.climb"], 0);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    let count = rows.iter().find(|r| r["function"] == "turns.count").unwrap().to_string();
+    assert!(count.contains("n <= y") && count.contains("whenever it returns") && !count.contains("returns and satisfies"), "{count}");
+    let vm = |test: &str, status: i32| {
+        fs::write(package.join("test.blood"), format!("namespace turns\ntest \"Box turns\" {{\n{test}\n}}\n")).unwrap();
+        let mut cmd = blood();
+        let store = tempfile::tempdir().unwrap();
+        cmd.current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "Box turns"]);
+        let result: Value = serde_json::from_slice(&execute(&mut cmd, status).stdout).unwrap();
+        fs::remove_file(package.join("test.blood")).unwrap();
+        assert_eq!(result["choices"][0]["observation"]["ran"], 1);
+        result["choices"][0]["observation"]["detail"].to_string()
+    };
+    vm(
+        "let v: Vec<u8> = [7, 8, 8]
+        assert (find(v, 8) ?? 9) == 1 && find(v, 9) is .None
+        assert count(v, 8) == 2 && count([], 8) == 0
+        let text: Vec<u8> = [' ', ' ', 'a']
+        let c = Cursor {}
+        c.skip(text)
+        assert c.at == 2
+        c.at = 3
+        c.skip(text)
+        assert c.at == 3
+        assert climb(10, 4) == 12 && climb(10, 0) == 0 && climb(0, 0) == 0",
+        0,
+    );
+
+    // Look one too far. The state that breaks this is no input, so the claims stay open.
+    let file = package.join("turns.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    assert!(source.contains("while c.at < text.len()"));
+    fs::write(&file, source.replace("while c.at < text.len()", "while c.at <= text.len()")).unwrap();
+    let report = build(&package, &tmp.path().join("bad"), &["turns.Cursor.skip"], 1);
+    let claims = report["verdicts"]["functions"].to_string();
+    assert!(!claims.contains("\"proved\"") && !claims.contains("\"refuted\"") && claims.contains("no invariant"), "{claims}");
+    vm("let text: Vec<u8> = [' ']\nlet c = Cursor {}\nc.skip(text)", 1);
+}

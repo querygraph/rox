@@ -141,6 +141,20 @@ and can fail. The change that it makes before a failure stays.
 In a copy, delete the check that fails with `.Full`. Box refutes the claim with
 the values of the meter and the size, and Blood's VM stops at the same input.
 
+## Prove a loop
+
+The [turns example](examples/turns/turns.blood) searches and counts in a slice,
+skips spaces and climbs in steps.
+
+```sh
+"$bx" check examples/turns --only find --only count --only Cursor.skip
+```
+
+`count` can't overflow because it stays at or below the number of turns. Box
+finds that by itself and prints it. In a copy, let `Cursor.skip` look at
+`c.at <= text.len()`. Its claims are then `open`, and Blood's VM stops at the
+read.
+
 ## See what Box can read
 
 ```sh
@@ -287,7 +301,7 @@ only if safety is proved too.
   `is`, `let` with a pattern and `let .. else`. A field of any other type
   can be there as long as nothing reads it. `std.num.max` and `min` follow
   the rule that Blood 0.0.25 documents. Generic types,
-  loops, writes to a slice and anything that reads a string are refused. A
+  writes to a slice and anything that reads a string are refused. A
   theorem mentions only the parts of structured parameters that the function
   or its contract reads.
 - A function with `mut` parameters or `fails` gives its result, or one of its
@@ -304,6 +318,18 @@ only if safety is proved too.
   the claim. Two reads are related only if Box computes their indexes the
   same way. If a claim needs more than that, it stays `open`. Box reports a
   counterexample only after it has found actual elements that produce it.
+- Box reads `while`, `loop` without a value, and `for` over a range, a slice
+  or a `Vec`. It takes a loop as one turn from any state that an invariant
+  admits. Blood has no syntax for invariants, so Box guesses them: a changed
+  value against its value before the loop, the bound in the condition, and a
+  count against the number of turns. The theorem checks each one at the
+  start and after a turn. That it then holds for any number of turns is a
+  rule of Box, outside of the kernels, and the report lists it with the
+  assumptions of the claim. Such claims never say that the function returns:
+  the contract holds "whenever it returns". A state that breaks a turn may
+  not be reachable, so it leaves the claim `open` and refutes nothing. A
+  function with a loop can't be compared with a companion yet, and a call of
+  one is refused.
 - If one diagram of a claim is too large, Box proves it on each path through
   the branches, also those of a called function. The postcondition then
   cites the theorem about safety, if that one is proved. The kernels check
