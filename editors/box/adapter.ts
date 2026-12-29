@@ -61,6 +61,8 @@ async function check({snapshot, options, signal, progress}: Question): Promise<R
   return parsed(await process_.run(tool(options, ['check', '--json', snapshot.directory]), '', signal), true)
 }
 
+// The one question that Blood's listed checks answer.
+const SITES = 'the checks that Blood lists in it can\'t fail'
 const ASKED: Record<Verdict, {icon: string, detail: string}> = {
   proved: {icon: 'pass', detail: 'Proved'},
   partial: {icon: 'warning', detail: 'Proved in part'},
@@ -102,7 +104,7 @@ function read(report: Report, snapshot: Pick<Snapshot, 'file' | 'files'>): Resul
   all.forEach((found, i) => {
     const key = JSON.stringify([found.file, found.function])
     if (seen.has(key) || !names.includes(found.file) || !found.function || !Number.isSafeInteger(found.line) || found.line < 1 ||
-        found.verdict === 'proved' || !Object.hasOwn(LISTED, found.verdict) || found.asked.some(q => !Object.hasOwn(ASKED, q.verdict))) {
+        found.verdict === 'proved' || !Object.hasOwn(LISTED, found.verdict) || found.asked.some(q => q.text !== SITES || !Object.hasOwn(ASKED, q.verdict))) {
       throw Error('Box can prove individual checks only. The report has an invalid function or verdict.')
     }
     seen.add(key)

@@ -925,11 +925,11 @@ impl Model {
         for claim in &self.claims {
             let id = &claim.id;
             if let Ok(Certificate { answer: Err(_), .. }) = &claim.cert {
-                // An equality states both results, their difference and any precondition.
+                // An equality states both results, their difference, that the function returns, and any precondition.
                 let term = match (claim.results.is_some(), self.extra.is_empty()) {
                     (false, _) => "same",
-                    (true, true) => "(same, same, same)",
-                    (true, false) => "(same, same, same, same)",
+                    (true, true) => "(same, same, same, same)",
+                    (true, false) => "(same, same, same, same, same)",
                 };
                 writeln!(s, "\nchecked_counter_{id} : Goals.Goal_counter_{id}\nchecked_counter_{id} = {term}").unwrap();
             } else if let Ok(Certificate { answer: Ok(term), .. }) = &claim.cert {

@@ -56,6 +56,11 @@ struct Answer {
 }
 
 fn claims(project: &Path, lox: &Path, out: &Path, saved: Option<&Path>) -> Answer {
+    selected(project, lox, out, saved, &[])
+}
+
+/// Only the claims with these names, or all without any.
+fn selected(project: &Path, lox: &Path, out: &Path, saved: Option<&Path>, only: &[&str]) -> Answer {
     let claim = |name: &str, kind: &str| json!({"name": name, "kind": kind, "units": ["pair"]});
     let mut request = json!({
         "format": "engine-request-1", "engine": "box", "operation": "check", "root": project,
@@ -70,6 +75,9 @@ fn claims(project: &Path, lox: &Path, out: &Path, saved: Option<&Path>) -> Answe
         ],
         "supplied": [{"unit": "under", "engine": "lox", "report": lox.join("report.json"), "files": [lox.join("src/Code.antt"), lox.join("src/Word.antt")]}],
     });
+    if !only.is_empty() {
+        request["claims"].as_array_mut().unwrap().retain(|claim| only.contains(&claim["name"].as_str().unwrap()));
+    }
     if let Some(saved) = saved {
         request["operation"] = json!("replay");
         request["saved"] = json!(saved);
@@ -148,11 +156,57 @@ fn a_change_in_one_language_breaks_only_the_shared_claim() {
     assert_eq!(bad.exit, Some(1));
     let witness = &bad.result["claims"][3]["witness"];
     assert_eq!(witness["inputs"], json!({"a": "1", "b": "0"}));
-    assert_eq!(witness["results"], json!({"pair": "4294967296", "under": "2147483648"}));
+    assert_eq!(witness["results"], json!({"pair": "4294967296", "specification": "2147483648"}));
     assert_eq!(witness["checked_by"], json!(["antt-new", "antt-proved"]));
     assert_eq!(claims(&project, &at("lox31"), &at("same"), Some(&at("bad"))).exit, Some(1), "a refutation replays too");
 
     edit(&project.join("bridge/under.cpp"), "<< 31", "<< 32");
     model(&project, &at("lox32"));
     assert_eq!(claims(&project, &at("lox32"), &at("repaired"), Some(&at("good"))).exit, Some(0));
+}
+
+/// Found by an outside review of da836e5: the kernels compare values of the model, and a developer reads what a function returns.
+#[test]
+#[ignore = "uses Blood, Lox, FTLC, Docker and the pinned AnTT image"]
+fn an_equality_needs_a_result_that_is_returned() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = |name: &str| tmp.path().join(name);
+    let project = project(tmp.path());
+    model(&project, &at("lox"));
+    let only = ["pair_is_under"];
+    let ask = |out: &str| selected(&project, &at("lox"), &at(out), None, &only);
+    let good = ask("good");
+    let claim = &good.result["claims"][0];
+    assert_eq!((good.exit, claim["verdict"].as_str()), (Some(0), Some("proved")), "{}", good.said);
+    assert_eq!((claim["theorem"].as_str(), claim["returns"].as_str()), (Some("boxproof.checked_exact_pair"), Some("boxproof.checked_safe_pair")));
+
+    // The value of the model stays equal, but Blood traps for a >= 32.
+    let blood = project.join("words/words.blood");
+    let line = "    (a.to_u64() << 32) | b.to_u64()";
+    edit(&blood, line, &format!("    let extra = 1u32 << a;\n{line}"));
+    let trap = ask("trap");
+    let claim = &trap.result["claims"][0];
+    assert_eq!((trap.exit, claim["verdict"].as_str()), (Some(1), Some("refuted")), "{claim}");
+    let a: u32 = claim["witness"]["inputs"]["a"].as_str().unwrap().parse().unwrap();
+    assert!(a >= 32 && claim["witness"]["results"].is_null() && claim["returns"].is_null(), "{claim}");
+    assert_eq!(claim["theorem"], "boxproof.checked_counter_safe_pair");
+    assert_eq!(claim["why"].as_array().unwrap().len(), 1, "only the reason of this claim: {claim}");
+    edit(&blood, &format!("    let extra = 1u32 << a;\n{line}"), line);
+    assert_eq!(selected(&project, &at("lox"), &at("back"), Some(&at("good")), &only).exit, Some(0));
+
+    // The specification calls the C++ function with its arguments exchanged. The other value is the specification's.
+    edit(
+        &project.join("bridge/Spec.antt"),
+        "pair row sub = back64 (Cpp.under (to32 row) (to32 sub))",
+        "pair row sub = back64 (Cpp.under (to32 sub) (to32 row))",
+    );
+    let swapped = ask("swapped");
+    let witness = &swapped.result["claims"][0]["witness"];
+    assert_eq!(witness["inputs"], json!({"a": "1", "b": "0"}));
+    assert_eq!(witness["results"], json!({"pair": "4294967296", "specification": "1"}));
+
+    // Blood alone proves the listed checks, so no kernel is named.
+    let checks = selected(&project, &at("lox"), &at("checks"), None, &["pair_checks"]);
+    let tools = checks.result["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!((checks.exit, tools), (Some(0), vec!["blood"]));
 }

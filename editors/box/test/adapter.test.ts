@@ -199,3 +199,10 @@ test('package.json is up to date', () => {
   const at = (name: string) => JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', name), 'utf8'))
   assert.deepEqual(at('package.json'), manifest(at('manifest.json')), 'run node build.ts --manifest')
 })
+
+test('proved sites cannot carry a stronger question', () => {
+  const report = kept('pages')
+  adapter.read(report, shown('pages'))
+  report.verdicts.functions[0].asked[0].text = 'the result satisfies the postcondition'
+  assert.throws(() => adapter.read(report, shown('pages')), /individual checks only/)
+})

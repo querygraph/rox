@@ -230,13 +230,18 @@ included header. The two programs never link together.
 If the two functions differ, Box first looks for an input that shows it.
 It evaluates both models at zero, one, the largest word, single bits and
 a fixed list of other values, within the `requires` of the function. An
-input that it finds becomes a theorem: both results at that input, and
-that they are different words. Once both kernels accept it, the equality
+input that it finds becomes a theorem: both results at that input, that
+they are different words, and that the Blood function returns there. Once both kernels accept it, the equality
 is `refuted`, and the report has the input with both results. Change
 `<< 32` to `<< 31` in `under.cpp` alone to see it at `a = 1, b = 0`. The
 claims about the Blood function stay proved. Without such an input the
 authored proof is tried, and a refused proof leaves the equality `open`.
 The search is a help and no part of the trusted base.
+
+The equality is about the values of the two models, and the model of a
+function has a value even where Blood traps. Read it with the safety
+claim beside it. `box claims` does this itself: it calls an equality proved
+only if safety is proved too.
 
 ## Scope and trust
 

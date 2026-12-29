@@ -61,6 +61,10 @@ fn the_site_count_agrees_with_the_question_and_source() {
     assert_eq!(list["scope"]["sources"], detail["sources"]);
     detail["functions"][0]["checks"]["remaining"] = json!(0);
     assert!(work(&detail.to_string()).is_err());
+    // Proved sites say nothing about a stronger question.
+    let mut label: Value = serde_json::from_str(PAGES).unwrap();
+    label["verdicts"]["functions"][0]["asked"][0]["text"] = json!("the result satisfies the postcondition");
+    assert!(work(&label.to_string()).is_err());
 }
 
 #[test]
