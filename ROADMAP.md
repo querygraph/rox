@@ -140,6 +140,13 @@ establish that the tools produced it. Keep the same cases for both.
   review, standalone Vox and live C++ and Blood actions passed.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
+- [x] Reconcile delayed file creation events with the checked inputs.
+  On Intel macOS an event for an unchanged `Cargo.toml` canceled the
+  first unsaved Rust check. Both live sessions passed with the new
+  adapter in a test profile. Unit tests covered changed files, new
+  inputs, removed files and links.
+- [ ] Rebuild the private Intel VSIX with the watcher fix. Recheck the
+  three projects, the native language actions and offline assembly.
 - [ ] Check Rust with the installed extension and live Rat. Change the
   division without saving, compare CLI replay, repair and reopen.
 - [ ] Check the mixed project with the installed extension and live
@@ -153,6 +160,15 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Add [four opt-in live cases](rox/tests/joint.rs) with executable
   digests, timings and [run instructions](rox/tests/unirox/README.md#live-joint-test).
   They compile and reject simulated evidence. Live results belong below.
+- [x] Confirm the mixed CLI case on Intel macOS. Rat ran the suite
+  from `63a4f97` with Rat `870a88b`, Box `47a0d58` and Lox `9555ea1`
+  targeting x86-64 Linux. The edit and repair cycle took 623 seconds
+  with other work running. The first header case failed before FTLC
+  could preprocess the source.
+- [ ] Pass the project include directory to FTLC on Intel macOS. Verify
+  that a change to a quoted header alone invalidates replay.
+- [ ] Check early rejection of stale replay through Rat. Show which
+  inputs changed, withhold skipped results and retain saved evidence.
 - [ ] Run the [mixed test](UNIROX.md#3-run-the-joint-test-before-moving-repositories)
   from a clean checkout through Rat, the Rox CLI and VS Code. Compare
   the original, C++ edit, checked refutation and repair.
@@ -162,8 +178,11 @@ establish that the tools produced it. Keep the same cases for both.
   `c1eeeb9` and Rattle `3237c1496` for x86-64 Linux. On Intel macOS
   the whole case took 122 seconds, including stale replay, division by
   zero, work, comparison, fresh proof of the repair and replay.
-- [ ] Repeat the CLI case with OxCaml. Record the exact tools, target and
-  first failure for each platform before advancing the integration pins.
+- [x] Repeat the CLI case with OxCaml on Intel macOS. Rat reported
+  115 seconds with Rat `870a88b` and Vox candidate `31b8f1a`. Keep
+  the existing Vox pin pending the full Vox run.
+- [ ] Repeat the live cases with the agreed Rat and Vox pins. Record
+  each platform’s tools, target and first failure before moving pins.
 - [x] Add the shared [client regression cases to CI](.github/workflows/ci.yml).
   The same command passed locally with `ROX_TEST_EDITOR=1`. Keep the
   [public release checks](ROADMAP.md#3-ship-one-vs-code-extension) separate.

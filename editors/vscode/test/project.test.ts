@@ -8,7 +8,7 @@ import {Approvals} from '../core/approvals.ts'
 import type {Approval} from '../core/types.ts'
 import {run} from '../core/process.ts'
 import {hash} from '../core/text.ts'
-import {details, projectFolder, ProjectSession, readProject, requestProject} from '../project.ts'
+import {details, projectFolder, ProjectInputs, ProjectSession, readProject, requestProject} from '../project.ts'
 import {decision, exportDecisions, reviewStore, statementText} from '../project-review.ts'
 
 const repo = path.resolve(import.meta.dirname, '../../..')
@@ -59,6 +59,51 @@ test('the nearest manifest wins inside the workspace and a new check retires the
   assert(old.aborted && !next.aborted)
   jobs.invalidate()
   assert(next.aborted)
+})
+
+test('delayed workspace creation events must agree with the inputs checked by Rox', async t => {
+  const root = await fresh()
+  t.after(() => fs.rm(root, {recursive: true, force: true}))
+  const manifest = path.join(root, 'Cargo.toml'), source = path.join(root, 'src/lib.rs')
+  await fs.mkdir(path.dirname(source))
+  await fs.writeFile(manifest, '[package]')
+  await fs.writeFile(source, 'n / 2')
+  const inputs = new ProjectInputs(root)
+  const sources = {'Cargo.toml': hash('[package]'), 'src/lib.rs': hash('n / n')}
+  const overlay = (file: string) => file === source ? 'n / n' : undefined
+  for (const file of [manifest, source, manifest]) assert(await inputs.created(file))
+  await inputs.verify(sources, overlay)
+  assert(await inputs.created(manifest))
+  assert.equal(await inputs.created(path.join(root, '..', 'outside')), false)
+  assert.equal(await inputs.created(path.join(root, 'build.rs')), false)
+  await fs.writeFile(manifest, '[changed]')
+  assert.equal(await inputs.created(manifest), false)
+  const edited = new ProjectInputs(root)
+  await edited.created(manifest)
+  await assert.rejects(edited.verify(sources, overlay), /source changed/)
+  await fs.rm(manifest)
+  assert.equal(await inputs.created(manifest), false)
+})
+
+test('a new input or a link invalidates the pending project report', async t => {
+  const root = await fresh()
+  t.after(() => fs.rm(root, {recursive: true, force: true}))
+  const source = path.join(root, 'src/lib.rs'), script = path.join(root, 'build.rs')
+  await fs.mkdir(path.dirname(source))
+  await fs.writeFile(source, 'n / 2')
+  const sources = {'src/lib.rs': hash('n / 2')}
+  const inputs = new ProjectInputs(root)
+  await fs.writeFile(script, 'fn main() {}')
+  await inputs.created(script)
+  await assert.rejects(inputs.verify(sources, () => undefined), /project changed/)
+  const published = new ProjectInputs(root)
+  await published.verify(sources, () => undefined)
+  await fs.rename(path.dirname(source), path.join(root, 'other'))
+  await fs.symlink('other', path.dirname(source), 'dir')
+  assert.equal(await published.created(source), false)
+  const linked = new ProjectInputs(root)
+  await linked.created(source)
+  await assert.rejects(linked.verify(sources, () => undefined), /project changed/)
 })
 
 test('CLI and editor agree on selection, stale replay, unsaved refutation, replay and repair',

@@ -164,6 +164,54 @@ export class ProjectSession {
   }
 }
 
+// VS Code can report the creation of existing workspace files several
+// seconds after opening a folder. Reconcile those events with the exact
+// inputs of this run. Edits, saves and deletions still cancel immediately.
+export class ProjectInputs {
+  private additions = new Set<string>()
+  private checked?: Record<string, string>
+  private readonly root: string
+  constructor(root: string) { this.root = root }
+
+  async created(file: string) {
+    const name = relative(this.root, file)
+    if (!name || !validSource(name)) return false
+    if (!this.checked) {
+      this.additions.add(name)
+      return true
+    }
+    if (!Object.hasOwn(this.checked, name)) return false
+    try {
+      return await this.regular(name) && hash(await fs.readFile(file)) === this.checked[name]
+    } catch { return false }
+  }
+
+  private async regular(name: string) {
+    let dir = this.root
+    for (const part of name.split('/').slice(0, -1)) {
+      dir = path.join(dir, part)
+      if (!(await fs.lstat(dir)).isDirectory()) return false
+    }
+    return (await fs.lstat(path.join(this.root, name))).isFile()
+  }
+
+  async verify(sources: Record<string, string>, unsaved: (file: string) => string | undefined) {
+    // Invalidate on any new event during the final reads.
+    this.checked = {}
+    for (const name of this.additions) {
+      if (!Object.hasOwn(sources, name) || !await this.regular(name))
+        throw Error('The project changed. Run the project check again.')
+    }
+    for (const [name, expected] of Object.entries(sources)) {
+      const file = path.resolve(this.root, name)
+      if (relative(this.root, file) !== name) throw Error('The report names a file outside the project.')
+      if (hash(unsaved(file) ?? await fs.readFile(file)) !== expected)
+        throw Error('The source changed. Run the project check again.')
+    }
+    this.checked = sources
+  }
+}
+
 export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Options) => Promise<string>) {
   const {register, window} = tools
   const jobs = new ProjectSession()
@@ -192,7 +240,7 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     watch = undefined
   }
 
-  function follow(v: typeof VSCode, root: string, buffers: BufferText[]) {
+  function follow(v: typeof VSCode, root: string, buffers: BufferText[], job: AbortSignal, inputs?: ProjectInputs) {
     if (!markers) {
       markers = v.languages.createDiagnosticCollection('rox-project')
       channel = window.createOutputChannel('Rox Project Claims')
@@ -202,7 +250,9 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     const onChange = (doc: VSCode.TextDocument) => {
       if (doc.uri.scheme === 'file' && relative(root, doc.fileName)) clear()
     }
-    watch = v.Disposable.from(watcher, watcher.onDidChange(clear), watcher.onDidCreate(clear), watcher.onDidDelete(clear),
+    watch = v.Disposable.from(watcher, watcher.onDidChange(clear), watcher.onDidCreate(async uri => {
+      if (!await inputs?.created(uri.fsPath) && !job.aborted) clear()
+    }), watcher.onDidDelete(clear),
       v.workspace.onDidChangeTextDocument(e => { if (e.contentChanges.length) onChange(e.document) }),
       v.workspace.onDidSaveTextDocument(onChange), v.workspace.onDidCloseTextDocument(doc => {
         if (buffers.some(buffer => buffer.fileName === doc.fileName)) onChange(doc)
@@ -226,7 +276,8 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     if (requested === 'current-file' && !file) throw Error('Open a project source, specification or proof first.')
     const buffers = v.workspace.textDocuments.filter(d => d.uri.scheme === 'file' && d.isDirty && relative(root, d.fileName))
       .map(doc => ({fileName: doc.fileName, text: doc.getText()}))
-    follow(v, root, buffers)
+    const inputs = new ProjectInputs(root)
+    follow(v, root, buffers, job, op === 'list-claims' ? undefined : inputs)
     const manifest = path.join(root, 'rox.toml')
     const digest = hash(buffers.find(b => b.fileName === manifest)?.text ?? await fs.readFile(manifest))
     if (job.aborted) return
@@ -275,12 +326,8 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     }
     const report = readProject(done, request, names)
     if (report.sources['rox.toml'] !== digest) throw Error('The manifest changed during the check.')
-    for (const [name, expected] of Object.entries(report.sources)) {
-      const file = path.resolve(root, name)
-      if (relative(root, file) !== name) throw Error('The report names a file outside the project.')
-      const open = v.workspace.textDocuments.find(d => d.uri.scheme === 'file' && d.fileName === file && d.isDirty)
-      if (hash(open?.getText() ?? await fs.readFile(file)) !== expected) throw Error('The source changed. Run the project check again.')
-    }
+    await inputs.verify(report.sources, file => v.workspace.textDocuments.find(d =>
+      d.uri.scheme === 'file' && d.fileName === file && d.isDirty)?.getText())
     if (job.aborted) return
     const view = details(report)
     const byFile = new Map<string, VSCode.Diagnostic[]>()
