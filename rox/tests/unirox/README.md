@@ -103,7 +103,7 @@ engine configuration. It leaves the user's configuration intact.
 
 ### Native Linux x86-64
 
-Build the four programs from separate clean checkouts. The joint cases
+Build the four programs from separate clean checkouts. The mixed cases
 use Rat `929d1dc`, Rox `53ce526`, Box `47a0d58` and Lox `9555ea1`.
 Use Lox without the Intel Mac patch. Rat and Box can depend on different
 Grotto commits, so keep their locked dependency trees separate.
@@ -121,6 +121,36 @@ and access to its own Docker daemon. For a mixed-project run, add
 `--exact mixed_project` after `--nocapture`. Then repeat with `header_only`
 and `nearer_header`. These cases use the real tools. The Linux client
 test with simulated Rat records is independent.
+
+### OxCaml on Linux x86-64
+
+For the [postage test](vox/postage/rate.ml) use Rox `53ce526`, Rat
+`929d1dc` and [Vox `31b8f1a`](https://github.com/querygraph/vox/commit/31b8f1a550fbd24b13712b1f8274599735cb19b5).
+In the Vox checkout, use OxCaml `5.4.0+ox` and run
+`dune build --root . --profile release -j 1 vox/command/vox.exe`.
+The development profile treats two unused parameters as errors.
+
+The joint run used native kernels in a Debian 13 container without
+network access. Match `antt`, `antt-core` and the library to
+[Vox's checksums](https://github.com/querygraph/vox/blob/31b8f1a550fbd24b13712b1f8274599735cb19b5/vox/kernels/portable.json).
+Vox reads the library with `git archive`, so `RATTLE` must name a Git
+repository containing `3237c1496`. Set `RAT_ENGINES` to a file like this
+one and adapt the paths to the installation.
+
+```toml
+[vox]
+program = "/work/vox/_build/default/vox/command/vox.exe"
+[vox.env]
+PATH = "/home/vox/.opam/5.4.0+ox/bin:/usr/local/bin:/usr/bin:/bin"
+RATTLE = "/work/rattle"
+ANTT_BIN = "/antt/bin"
+```
+
+With the live test variables above, add `--exact ox_caml` after
+`--nocapture`. Check that the call targets `x86_64-linux`. The unsaved
+edit charges 499 on an order of 5000. The test requires stale replay,
+then a counterexample attributed only to Vox. The repaired source must
+prove and replay with exit 0.
 
 ### Headers on Intel macOS
 

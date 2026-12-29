@@ -1,6 +1,6 @@
 # Rox roadmap
 
-28 December 2026 · Local progress and release gates · [Engineering review and evidence](ASTRA-REVIEW1.md)
+29 December 2026 · Local progress and release gates · [Engineering review and evidence](ASTRA-REVIEW1.md)
 
 ## UniRox roadmap
 
@@ -21,8 +21,10 @@ establish that the tools produced it. Keep the same cases for both.
   relative model paths, header dependencies and handing the unmodified
   output to Box.
 - [x] Check the Vox postage contract and its failing edit with `vox claims`.
-  Vox tested replay and a weakened rule on Intel macOS. The current pin
-  `fd48428` passed the Vox suite and examples on Intel macOS and Linux.
+  [Vox `31b8f1a`](https://github.com/querygraph/vox/commit/31b8f1a550fbd24b13712b1f8274599735cb19b5)
+  supersedes `fd48428`. Vox reported passing unit tests, 163 claims
+  proved by AnTT, 35 changed programs refused and all examples passing
+  on Intel macOS and Linux x86-64. Apple silicon remains untested at this pin.
 - [x] Exercise the [Lox to Box handoff](box/tests/claims.rs) on Intel macOS
   at `ef299a4`. The original test passed in 189 seconds using the Intel FTLC
   runner, Blood 0.0.25 and both kernels. Box read the original Lox files.
@@ -271,14 +273,16 @@ establish that the tools produced it. Keep the same cases for both.
   `c1eeeb9` and Rattle `3237c1496` for x86-64 Linux. On Intel macOS
   the whole case took 122 seconds, including stale replay, division by
   zero, work, comparison, fresh proof of the repair and replay.
-- [x] Repeat the CLI case with OxCaml on Intel macOS. Rat reported
-  115 seconds with Rat `870a88b` and Vox candidate `31b8f1a`. Keep
-  the existing Vox pin pending the full Vox run.
-- [x] Repeat the OxCaml CLI case with Rat `929d1dc` and the Vox
-  candidate on Intel macOS. The 103-second run included the edited
-  fee, replay of the refutation, work, comparison, repair and replay.
-- [ ] Repeat the live cases with the agreed Rat and Vox pins. Record
-  each platform’s tools, target and first failure before moving pins.
+- [x] Run the OxCaml CLI case on Intel macOS. Rat reported 115 seconds
+  with Rat `870a88b` and Vox `31b8f1a`. With Rat `929d1dc` the same
+  case took 103 seconds including the edited fee, replay of the
+  refutation, work, comparison, repair and replay.
+- [x] Run [`ox_caml` on Linux x86-64](rox/tests/unirox/README.md#oxcaml-on-linux-x86-64)
+  with Rat `929d1dc`, Vox `31b8f1a`, Rox `53ce526` and OxCaml `5.4.0+ox`.
+  The first check took 18.1 seconds. Changing `< 5000` to `< 5001` in
+  memory made replay stale (exit 2). Check and replay returned exit 1
+  with a fee of 499 at 5000, witnessed by Vox alone. Comparison, work,
+  a fresh proof of the repair and replay passed in 112.79 seconds overall.
 - [x] Clarify the equality's return theorem. It covers the Blood
   call. Both kernels check agreement with the translated C++ model.
   Lox `9555ea1` can miss thread-local state, pragmas and function
@@ -295,8 +299,11 @@ establish that the tools produced it. Keep the same cases for both.
   Intel Mac. An edit and a nearer header both invalidated replay.
   Restoring the original files restored replay. The tests took
   123 and 60 seconds.
-- [ ] Qualify Lox's next named revision with the next Box. Check
-  the model handoff, signedness, instances, declared domain and
+- [ ] Test Lox `17b8c8d` with Box `eb535e2` on Intel macOS and Linux
+  x86-64. Check the Intel FTLC platform constants, the Lox suites
+  and the reasons for refusals on each host. Keep `9555ea1` and
+  `47a0d58` as the joint pins until qualification is complete.
+- [ ] Check the model handoff, signedness, instances, declared domain and
   `C++: …` assumptions in `given`. Make domain changes require
   review. Reject malformed or omitted assumptions. Require a fresh
   proof with the new `Word.antt`, then rerun header search order,
@@ -441,10 +448,10 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Repeat the live Blood edits in a second clean profile. Both
   sessions passed again in `0.3.0-unirox.9`. The separate Blood
   review and Vox coexistence checks passed as well.
-- [ ] Complete the direct Box bridge rerun with `0.3.0-unirox.9`
-  and `ROX_TEST_CPP_HOLD=1`. The run stopped before a host restart.
-  Build 8 passed this test. The unpacked native tools and Box,
-  Lox and Vox adapters matched byte for byte in both builds.
+- [x] Repeat the direct Box bridge check in the installed Intel Mac
+  `0.3.0-unirox.9` with `ROX_TEST_CPP_HOLD=1`. The first run stopped
+  before a host restart. The fresh profile passed on 29 December
+  with the bridge limited to `FK::under` and standalone C++ withheld.
 - [x] Compare an unfinished theorem, then prove an edited theorem
   with the same statement. On reopening the mixed project,
   `0.3.0-unirox.8` showed the incomplete proof before checking.
