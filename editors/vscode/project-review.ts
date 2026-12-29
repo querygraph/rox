@@ -7,7 +7,8 @@ import path from 'node:path'
 import type * as VSCode from 'vscode'
 import * as core from './core/approvals.ts'
 import {hash} from './core/text.ts'
-import type {Approval, ApprovedRules, Tools} from './core/types.ts'
+import type {Approval, Tools} from './core/types.ts'
+import {compareStatements, comparisonViews, contractLines, fromExport, readExport} from './project-diff.ts'
 import type {Report} from './project.ts'
 import type {Judged} from './report.ts'
 
@@ -15,9 +16,9 @@ export type Statement = {
   name: string, digest: string | null, proof: string | null,
   contract: {
     name: string, kind: string, owner: string, statement: string, given: string[],
-    subjects: {name: string, engine: string, source: string, symbol: string}[],
+    subjects: {name: string, engine: string, source: string, symbol: string, target: string | null}[],
     spec: {path: string, sha256: string} | null, sites: {path: string, sha256: string} | null,
-    scope: {unit: string, engine: string, target: string, flags: string[] | null, search: string[] | null}[]
+    scope: {unit: string, engine: string, target: string | null, flags: string[] | null, search: string[] | null}[]
   }
 }
 export type Current = {root: string, report: Report}
@@ -80,14 +81,7 @@ export function exportDecisions(store: core.Approvals, current: Current, file: s
   if (!pairs.length) throw Error('No current statements have been approved in this selection.')
   // An existing file is only the destination. Keep entries we have no
   // decision to update, without importing them into the local store.
-  if (before !== undefined) {
-    const old: ApprovedRules = JSON.parse(before)
-    if (old?.format !== 'approved-rules-1' || old.tool !== 'unirox' || !Array.isArray(old.rules) ||
-        old.rules.some(r => r?.file !== relative || typeof r.function !== 'string' || !r.function.trim() ||
-          !/^[0-9a-f]{64}$/.test(r.digest) || Object.hasOwn(r, 'elsewhere')) ||
-        new Set(old.rules.map(r => r.function)).size !== old.rules.length)
-      throw Error('Choose a valid approval file for this project or a new file.')
-  }
+  if (before !== undefined) readExport(relative, before)
   return core.exported('unirox', before, relative, Object.fromEntries(pairs))
 }
 
@@ -115,15 +109,7 @@ export function statementText(store: core.Approvals, {root, report}: Current, in
   const lines = [rule.name + ' · ' + contract.owner + ' · ' + contract.kind, '',
     'Proof · ' + row.verdict + ' · ' + report.run.claims[index].run,
     'Statement review · ' + status, 'Approval records the requirement you intend. It leaves the proof result unchanged.',
-    '', 'Statement', contract.statement, '', 'Assumptions', ...(contract.given.length ? contract.given : ['None listed by the engine.']),
-    '', 'Subjects', ...contract.subjects.map(s => s.engine + ' · ' + s.symbol + ' · ' + s.source)]
-  for (const call of contract.scope) {
-    lines.push(call.unit + ' · ' + call.target)
-    if (call.flags?.length) lines.push('Build flags ' + JSON.stringify(call.flags))
-    if (call.search?.length) lines.push('Search path ' + JSON.stringify(call.search))
-  }
-  if (contract.spec) lines.push('Specification ' + contract.spec.path + ' · ' + contract.spec.sha256)
-  if (contract.sites) lines.push('Compiler sites in ' + contract.sites.path + ' · ' + contract.sites.sha256)
+    '', ...contractLines(contract)]
   if (rule.proof) lines.push('Proof companion ' + rule.proof)
   if (rule.digest) lines.push('', 'Statement digest', rule.digest)
   lines.push('', 'Current evidence')
@@ -136,7 +122,9 @@ export function statementText(store: core.Approvals, {root, report}: Current, in
   else if (!reasons.length && !row.asked?.length && !row.counts) lines.push('No checker result.')
   if (status === 'changed') {
     const old = store.get(manifest(root), rule.name)
-    lines.push('', 'Previously approved statement', JSON.stringify(old?.contract ?? old?.digest, null, 2))
+    lines.push('', 'Previously approved statement')
+    try { lines.push(compareStatements(old, rule).before) }
+    catch (e) { lines.push(String(e), 'Saved digest', old?.digest ?? 'Unavailable') }
   }
   return lines.join('\n') + '\n'
 }
@@ -146,6 +134,7 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
   let store: core.Approvals | undefined
   let viewed: Viewed | undefined
   let events: VSCode.EventEmitter<VSCode.Uri> | undefined
+  let comparisons: ReturnType<typeof comparisonViews> | undefined
   let serial = 0
   const same = (uri: VSCode.Uri | undefined) => !!viewed && current() === viewed.project && viewed.uri.toString() === uri?.toString()
   const active = () => same(window.activeTextEditor?.document.uri) ? viewed : undefined
@@ -158,10 +147,12 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
   function invalidate() {
     const previous = viewed
     viewed = undefined
+    comparisons?.clear()
     if (previous) events?.fire(previous.uri)
   }
   function install(v: typeof VSCode) {
     if (events) return
+    comparisons = comparisonViews(v, tools.context)
     events = new v.EventEmitter<VSCode.Uri>()
     tools.context.subscriptions.push(events, v.workspace.registerTextDocumentContentProvider('rox-claim', {
       onDidChange: events.event,
@@ -178,8 +169,13 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
         const lens = (command: string, title: string, ...args: string[]) =>
           new v.CodeLens(new v.Range(0, 0, 0, 0), {command: 'rox.' + command, title, arguments: args})
         const actions: VSCode.CodeLens[] = []
-        if (rule.digest && decision(local(), project.root, rule) !== 'approved')
-          actions.push(lens('approveProjectClaim', '✓ Approve statement', rule.digest))
+        if (rule.digest) {
+          const status = decision(local(), project.root, rule)
+          if (status === 'changed')
+            actions.push(lens('compareProjectClaim', 'Compare approved ↔ current', rule.name, rule.digest))
+          actions.push(lens('compareProjectExport', 'Compare with approval file…', rule.name, rule.digest))
+          if (status !== 'approved') actions.push(lens('approveProjectClaim', '✓ Approve statement', rule.digest))
+        }
         if (local().get(manifest(project.root), rule.name))
           actions.push(lens('forgetProjectReview', 'Forget approval', rule.name))
         for (const file of locations(project, index))
@@ -227,6 +223,28 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
     const document = await v.workspace.openTextDocument(v.Uri.file(path.join(project.root, name)))
     if (current() === project) await window.showTextDocument(document, {preview: false, selection: new v.Range(line, 0, line, 0)})
   })
+  for (const action of ['compareProjectClaim', 'compareProjectExport'] as const) {
+    command(action, async (project, v, name?: string, digest?: string, file?: VSCode.Uri) => {
+      const view = active()
+      if (view?.index === undefined) throw Error('Open the current statement with Review Project Claim first.')
+      const rule = project.report.statements[view.index]
+      if (!rule.digest || (name !== undefined && name !== rule.name) || (digest !== undefined && digest !== rule.digest))
+        throw Error('Review the current statement again.')
+      if (action === 'compareProjectClaim') {
+        if (decision(local(), project.root, rule) !== 'changed') throw Error('There is no changed local approval for this claim.')
+        const old = local().get(manifest(project.root), rule.name)
+        return comparisons!.show(rule.name, 'Approved', compareStatements(old, rule))
+      }
+      const uri = file ?? (await window.showOpenDialog({canSelectMany: false, filters: {JSON: ['json']},
+        defaultUri: v.Uri.file(project.root), title: 'Compare with a project approval file without importing decisions'}))?.[0]
+      if (!uri || active() !== view) return
+      if (uri.scheme !== 'file' || path.extname(uri.fsPath) !== '.json' || !(await fs.lstat(uri.fsPath)).isFile())
+        throw Error('Choose a regular local JSON file for comparison.')
+      const json = await fs.readFile(uri.fsPath, 'utf8')
+      if (active() !== view) return
+      return comparisons!.show(rule.name, 'Export', fromExport(project.root, uri.fsPath, json, rule))
+    })
+  }
   for (const action of ['approveProjectClaim', 'forgetProjectReview'] as const) {
     command(action, async (project, _v, expected?: string) => {
       const view = active()
@@ -241,6 +259,7 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
         await local().forget(file, name)
       }
       if (current() === project) {
+        comparisons?.clear()
         events!.fire(view.uri)
         refresh()
       }

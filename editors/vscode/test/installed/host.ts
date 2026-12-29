@@ -21,7 +21,7 @@ async function until<T>(get: () => Promise<T>, why: string): Promise<NonNullable
 async function projectClaims(folder: string, extension: string) {
   const commands = new Set(await vscode.commands.getCommands(true))
   for (const action of ['checkProject', 'proveProject', 'replayProject', 'selectClaims', 'selectFileClaims', 'showProjectEvidence',
-    'reviewProjectClaim', 'approveProjectClaim', 'forgetProjectReview', 'exportProjectReviews'])
+    'reviewProjectClaim', 'compareProjectClaim', 'compareProjectExport', 'approveProjectClaim', 'forgetProjectReview', 'exportProjectReviews'])
     assert(commands.has('rox.' + action), action)
   const external = process.env.ROX_TEST_RAT || process.env.ROX_LIVE_RAT
   assert(!(process.env.ROX_TEST_RAT && process.env.ROX_LIVE_RAT))
@@ -94,6 +94,38 @@ async function projectClaims(folder: string, extension: string) {
     assert.equal(report.exit, exit)
     return report
   }
+  async function compareClause(view: vscode.TextDocument, name: string, digest: string, clause: string) {
+    const lenses: vscode.CodeLens[] = await execute('vscode.executeCodeLensProvider', view.uri, 32)
+    const saved = await fs.readFile(exported.fsPath, 'utf8')
+    const pages: vscode.TextDocument[] = []
+    for (const [command, label] of [['compareProjectClaim', 'Approved'], ['compareProjectExport', 'Export']]) {
+      const link = lenses.find(l => l.command?.command === 'rox.' + command)?.command
+      assert(link, command)
+      assert.deepEqual(link.arguments, [name, digest])
+      assert.equal(await execute(link.command, ...link.arguments, ...(label === 'Export' ? [exported] : [])), true)
+      const input = await until(async () => {
+        const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input
+        if (tab instanceof vscode.TabInputTextDiff && tab.original.path === '/' + label + '.txt') return tab
+      }, 'no diff against ' + label)
+      assert.equal(input.original.scheme, 'rox-claim-diff')
+      assert.equal(input.modified.scheme, 'rox-claim-diff')
+      const left = await vscode.workspace.openTextDocument(input.original)
+      const right = await vscode.workspace.openTextDocument(input.modified)
+      assert(left.getText().includes('r > n') && !left.getText().includes(clause))
+      assert(right.getText().includes(clause) && !right.getText().includes('r > n'))
+      for (const page of [left, right]) {
+        assert.match(page.getText(), /Assumptions[\s\S]*Subjects[\s\S]*words\/words.blood/)
+        assert.doesNotMatch(page.getText(), /"statement":/)
+        pages.push(page)
+      }
+      // The diff is read-only. A command from a pane cannot approve it.
+      assert.equal(await execute('rox.approveProjectClaim', digest), undefined)
+      await vscode.window.showTextDocument(view, {preview: false})
+      assert.match(view.getText(), /Statement review · changed/)
+    }
+    assert.equal(await fs.readFile(exported.fsPath, 'utf8'), saved)
+    return pages
+  }
   const files = await fs.readdir(folder)
   const conditional = files.includes('words') && !files.includes('bridge')
   if (files.includes('postage') || files.includes('src') || conditional) {
@@ -128,14 +160,31 @@ async function projectClaims(folder: string, extension: string) {
         assert(digest)
         assert.equal(await execute('rox.approveProjectClaim', digest), digest)
         await until(async () => view.getText().includes('Statement review · approved'), 'approval missing')
+        assert.equal(await execute('rox.exportProjectReviews', exported), 1)
         await vscode.window.showTextDocument(doc, {preview: false})
       }
     }
     if (!reopen) {
+      let previous = before
+      let pages: vscode.TextDocument[] = []
+      if (conditional) {
+        const weaker = new vscode.WorkspaceEdit()
+        previous = 'r >= n'
+        weaker.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + before.length)), previous)
+        assert(await vscode.workspace.applyEdit(weaker))
+        const proven = await run('check', 0)
+        assert.equal(proven.coverage.proved, 1)
+        await execute('rox.reviewProjectClaim', name)
+        const view = vscode.window.activeTextEditor!.document
+        assert.match(view.getText(), /Proof · proved[\s\S]*Statement review · changed/)
+        pages = await compareClause(view, name, proven.statements[0].digest, previous)
+        await vscode.window.showTextDocument(doc, {preview: false})
+      }
       const change = new vscode.WorkspaceEdit()
-      change.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + before.length)), after)
+      change.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + previous.length)), after)
       assert(await vscode.workspace.applyEdit(change))
       assert(doc.isDirty)
+      await until(async () => pages.every(page => page.isClosed || page.getText().includes('expired')), 'stale diff after edit')
       assert.equal(await execute('rox.replayProject'), undefined, 'stale replay supplied an answer')
       const failing = await run('check', 1)
       assert.equal(await fs.readFile(doc.fileName, 'utf8'), text)
@@ -157,6 +206,7 @@ async function projectClaims(folder: string, extension: string) {
         assert.match(mark.message, /at \(n = 9\)\. Box computed result = 10\./)
         assert.deepEqual(claim.witness.returned, {result: '10'})
         assert.notEqual(failing.statements[0].digest, good.statements[0].digest)
+        await compareClause(view, name, failing.statements[0].digest, after)
       } else {
         assert.match(view.getText(), /Checked by vox/)
         assert.match(mark.message, /Refuted in the Vox model.*5000.*499/)

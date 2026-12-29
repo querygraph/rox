@@ -143,6 +143,18 @@
         "enablement": "isWorkspaceTrusted"
       },
       {
+        "command": "rox.compareProjectClaim",
+        "title": "Compare Approved and Current Project Statements",
+        "category": "Rox",
+        "enablement": "isWorkspaceTrusted && resourceScheme == rox-claim"
+      },
+      {
+        "command": "rox.compareProjectExport",
+        "title": "Compare with Project Approval File…",
+        "category": "Rox",
+        "enablement": "isWorkspaceTrusted && resourceScheme == rox-claim"
+      },
+      {
         "command": "rox.approveProjectClaim",
         "title": "Approve Displayed Project Statement",
         "category": "Rox",

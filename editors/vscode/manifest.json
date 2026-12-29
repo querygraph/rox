@@ -22,6 +22,8 @@
     {"command":"rox.selectClaims","title":"Choose Project Claims…","category":"Rox","enablement":"isWorkspaceTrusted"},
     {"command":"rox.selectFileClaims","title":"Select Project Claims for This File","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == file"},
     {"command":"rox.reviewProjectClaim","title":"Review Project Claim…","category":"Rox","enablement":"isWorkspaceTrusted"},
+    {"command":"rox.compareProjectClaim","title":"Compare Approved and Current Project Statements","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == rox-claim"},
+    {"command":"rox.compareProjectExport","title":"Compare with Project Approval File…","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == rox-claim"},
     {"command":"rox.approveProjectClaim","title":"Approve Displayed Project Statement","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == rox-claim"},
     {"command":"rox.forgetProjectReview","title":"Forget Displayed Project Approval","category":"Rox","enablement":"isWorkspaceTrusted && resourceScheme == rox-claim"},
     {"command":"rox.exportProjectReviews","title":"Export Approved Project Statements…","category":"Rox","enablement":"isWorkspaceTrusted"},

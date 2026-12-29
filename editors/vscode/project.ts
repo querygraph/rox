@@ -8,6 +8,7 @@ import {run} from './core/process.ts'
 import type {Tool, Ended} from './core/process.ts'
 import {hash} from './core/text.ts'
 import {checkerLine, projectReviews} from './project-review.ts'
+import {readableContract} from './project-diff.ts'
 import type {Current, Statement} from './project-review.ts'
 import type {Options, Tools, Verdict} from './core/types.ts'
 import type {Judged} from './report.ts'
@@ -107,7 +108,7 @@ export function readProject(done: Ended, op: ProjectOp, names: string[]): Report
       || answer.statements.some(({contract, digest, name}, i) => name !== rows[i].name || contract.name !== name
         || contract.statement !== rows[i].statement || contract.owner !== rows[i].owner || contract.kind !== rows[i].kind
         || JSON.stringify(contract.given) !== JSON.stringify(rows[i].given)
-        || !Array.isArray(contract.subjects) || !contract.subjects.length || !Array.isArray(contract.scope)
+        || !readableContract(contract)
         || contract.subjects[0].source !== rows[i].source.file
         || digest !== (rows[i].verdict === 'unknown' ? null : hash(JSON.stringify(contract))))
       || rows.some((r, i) => !r.name || !r.statement || !Array.isArray(r.units) || !r.units.length || !Array.isArray(r.given) || !Array.isArray(r.checkers)

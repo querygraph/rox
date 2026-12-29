@@ -10,6 +10,7 @@ import {run} from '../core/process.ts'
 import {hash} from '../core/text.ts'
 import {details, projectFolder, ProjectInputs, ProjectSession, readProject, requestProject} from '../project.ts'
 import {decision, exportDecisions, reviewStore, statementText} from '../project-review.ts'
+import {compareStatements, fromExport} from '../project-diff.ts'
 
 const repo = path.resolve(import.meta.dirname, '../../..')
 const fresh = () => fs.mkdtemp(path.join(os.tmpdir(), 'Rox project '))
@@ -155,6 +156,34 @@ test('a conditional claim shows what the kernels checked and what Box computed',
     assert(rule.digest)
     await store.approve(path.join(root, 'rox.toml'), rule.name, {digest: rule.digest, contract: rule.contract}, {files: {}})
     assert.match(statementText(store, {root, report: checked}, 0), /Statement review · approved[\s\S]*if the function returns normally/)
+    const file = path.join(tmp, 'approvals.json')
+    const baseline = exportDecisions(store, {root, report: checked}, file)
+    const weaker = await run('check', original.replace('r > n', 'r >= n'))
+    const current = weaker.statements[0]
+    assert.equal(weaker.exit, 0)
+    assert.equal(decision(store, root, current), 'changed')
+    const saved = store.get(path.join(root, 'rox.toml'), rule.name)
+    const diff = compareStatements(saved, current)
+    assert.match(diff.before, /ensures \{ r => r > n \}/)
+    assert.match(diff.after, /ensures \{ r => r >= n \}/)
+    assert.doesNotMatch(diff.after, /r > n/)
+    assert.doesNotMatch(statementText(store, {root, report: weaker}, 0), /"statement":/)
+    assert.deepEqual(fromExport(root, file, baseline, current), diff)
+    const parsed = JSON.parse(baseline)
+    const row = parsed.rules[0]
+    row.contract = Object.fromEntries(Object.entries(row.contract).reverse())
+    assert.deepEqual(fromExport(root, file, JSON.stringify(parsed), current), diff)
+    row.contract.statement = current.contract.statement
+    assert.throws(() => fromExport(root, file, JSON.stringify(parsed), current), /valid approval/)
+    delete row.contract
+    assert.throws(() => fromExport(root, file, JSON.stringify(parsed), current), /digest alone/)
+    assert.throws(() => fromExport(root, path.join(root, 'sub', 'a.json'), baseline, current), /valid approval/)
+    assert.throws(() => fromExport(root, file, baseline, {...current, name: 'missing'}), /no decision/)
+    assert.throws(() => compareStatements({...saved!, digest: 'f'.repeat(64)}, current), /claim and digest/)
+    assert.throws(() => compareStatements(saved, {...current, digest: null}), /unknown/)
+    const future = {...rule.contract, v2: 'another requirement'}
+    assert.throws(() => compareStatements({contract: future, digest: hash(JSON.stringify(future))}, current), /all fields/)
+    assert.equal(decision(store, root, current), 'changed')
     const edited = original.replace('r > n', 'r != 10')
     const report = await run('check', edited)
     assert.equal(report.exit, 1)
@@ -263,8 +292,10 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     assert.equal(JSON.parse(exportDecisions(other, part, file)).rules.length, 1)
     const duplicate = JSON.parse(sent)
     duplicate.rules.push(duplicate.rules[0])
-    for (const invalid of [sent.replace('rox.toml', 'other/rox.toml'), sent.replace('unirox', 'rox'), JSON.stringify(duplicate)])
+    for (const invalid of [sent.replace('rox.toml', 'other/rox.toml'), sent.replace('unirox', 'rox'), JSON.stringify(duplicate)]) {
       assert.throws(() => exportDecisions(other, part, file, invalid), /valid approval/)
+      assert.throws(() => fromExport(cwd, file, invalid, rule), /valid approval/)
+    }
     await fs.writeFile(file, updated)
     const both = await run({...program, args: ['check', '.', '--claim', rule.name, '--claim', safety.name, '--require-reviewed', file, '--json'],
       env: {...program.env, ROX_RAT: rat}}, '', jobs.begin())
@@ -283,6 +314,10 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
       const report = readProject(await requestProject(other, rat, 'check', [], [], jobs.begin()), 'check', [])
       assert.equal(decision(approvals, cwd, report.statements[3]), 'changed', change)
       assert.match(statementText(approvals, {root: cwd, report}, 3), /Previously approved statement/)
+      const diff = fromExport(cwd, file, sent, report.statements[3])
+      const value = change === 'assumption' ? 'a = 0' : change === 'weaker' ? 'result fits in 64 bits' : 'aarch64-macos'
+      assert(!diff.before.includes(value) && diff.after.includes(value), change)
+      assert(diff.before.includes('bridge/Spec.antt') && diff.before.includes('x86_64-linux'))
       assert.throws(() => exportDecisions(approvals, {root: cwd, report}, file))
     }
     await requestProject(program, rat, 'check', [], [], jobs.begin())

@@ -65,10 +65,14 @@ pub(super) fn answer(operation: &str, project: &Path, overlay: Option<&Path>, ou
         let file = overlay.map(|root| root.join(path)).filter(|p| p.exists()).unwrap_or_else(|| project.join(path));
         fs::read(file).unwrap()
     };
-    let bad = String::from_utf8(input(files[1])).unwrap().contains(edit);
+    let source = String::from_utf8(input(files[1])).unwrap();
+    let bad = source.contains(edit);
     let exit = u8::from(bad);
     let inputs = files.map(|path| json!({"path":path,"sha256":sha256(&input(path))}));
     let (mut row, tools) = make(bad);
+    if row["name"] == "after_post" && source.contains("r >= n") {
+        row["statement"] = json!("words.after: if the function returns normally, the result satisfies ensures { r => r >= n }");
+    }
     let engine = row["owner"].as_str().unwrap().to_string();
     let name = row["name"].clone();
     let path = format!("{engine}/result.json");
