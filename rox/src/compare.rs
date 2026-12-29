@@ -90,6 +90,9 @@ pub fn compare(before: &str, after: &str) -> Result<Comparison, String> {
             if a["format"] != b["format"] {
                 return Err("Compare reports in the same format".into());
             }
+            if a["format"] == crate::claims::FORMAT {
+                return crate::claims::compare(&a, &b);
+            }
             if a["format"] == "rox-check-1" {
                 for field in ["target", "features", "program", "uses", "verdicts_folder"] {
                     if a[field].is_null() || a[field] != b[field] {

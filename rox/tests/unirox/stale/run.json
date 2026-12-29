@@ -1,0 +1,42 @@
+{
+  "format": "rat-claims-1",
+  "operation": "replay",
+  "selection": [
+    "pair_checks",
+    "pair_safe",
+    "pair_post",
+    "pair_is_under"
+  ],
+  "evidence": {
+    "path": "evidence.json",
+    "sha256": "677fe7ea188633e6adbfe4ef079f9bff26782226e3d543da400d85774e704e42"
+  },
+  "exit": 2,
+  "claims": [
+    {
+      "name": "pair_checks",
+      "run": "replayed"
+    },
+    {
+      "name": "pair_safe",
+      "run": "replayed"
+    },
+    {
+      "name": "pair_post",
+      "run": "replayed"
+    },
+    {
+      "name": "pair_is_under",
+      "run": "stale"
+    }
+  ],
+  "problems": [
+    {
+      "what": "stale",
+      "path": "bridge/under.cpp",
+      "claims": [
+        "pair_is_under"
+      ]
+    }
+  ]
+}

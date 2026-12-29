@@ -8,7 +8,7 @@ const LAYER: &str = "sha256:3dd03629a8f8903a0cfb1ab12579dc3ad9ed61d02e6adc1a1669
 const SAFETY: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate";
 /// The same question about code that calls a function with a contract.
 const OBLIGED: &str = ", and meet the contract of each called function";
-const SITES: &str = "the checks that Blood lists in it can't fail";
+pub(crate) const SITES: &str = "the checks that Blood lists in it can't fail";
 const KERNELS: [&str; 2] =
     ["61008ed2c260628a2a73fdce1643d9cdcaeb02d94f9e0acd66c128da80c577f8", "388fc89b22a125f72d275cb5bb737d1a2d8ff206ea02c2fe69ac8119aa8a3be7"];
 
@@ -170,6 +170,8 @@ pub(crate) fn promise(c: &Value, i: usize) -> &Value {
 /// Include tool identities and selection scope, excluding the changing source.
 pub(crate) fn identity(c: &Value) -> Value {
     match c["format"].as_str() {
+        Some(crate::claims::FORMAT) => json!({"format":c["format"],"selection":c["run"]["selection"],"digest":c["run"]["evidence"]["sha256"],
+            "tools":c["evidence"]["tools"],"calls":c["evidence"]["calls"]}),
         Some("lox-assessment-1") => json!({"format":c["format"],"compiler":c["compiler"],"ftlc":c["ftlc"],"libclang":c["libclang"],"file":c["file"]}),
         Some("box-antt-1") => {
             json!({"format":c["format"],"version":c["version"],"blood":c["blood"]["version"],"compiler":c["blood"]["compiler_sha256"],"checker":c["checker"]})

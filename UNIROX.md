@@ -193,16 +193,20 @@ establish that the tools produced it. Keep the same cases for both.
 
 - [x] Agree on the [manifest, run and evidence formats](#1-check-both-clients-against-the-agreed-examples).
   Rat supplied the passing, changed and stale examples at `942a638`.
-- [x] Integrate Box `ef299a4` and the [mixed project](box-antt/examples/rox.toml).
-  Box tested the four claims, stale replay, checked witness and repair on Apple silicon.
+- [x] Integrate the [mixed project](box-antt/examples/rox.toml) and update
+  Box to `47a0d58`. This supersedes `ef299a4` after the
+  [review of functions that trap](ASTRA-REVIEW2.md).
 - [x] Pin Lox `9555ea1` for the joint run. On Apple silicon Lox tested
   relative model paths, header dependencies and handing the unmodified
   output to Box.
 - [x] Check the Vox postage contract and its failing edit with `vox claims`.
   Vox tested `28a9133` on Intel macOS, including replay and a weakened rule.
-- [x] Exercise the [Lox to Box handoff](box/tests/claims.rs) on Intel macOS.
-  On 28 December the live test passed in 189 seconds with the Intel FTLC
+- [x] Exercise the [Lox to Box handoff](box/tests/claims.rs) on Intel macOS
+  at `ef299a4`. The original test passed in 189 seconds using the Intel FTLC
   runner, Blood 0.0.25 and both kernels. Box read the original Lox files.
+- [x] Repeat on Box `47a0d58` and test an equality requested on its own.
+  Both live Intel tests passed in 204 seconds. A proved equality required
+  the return theorem. The tests distinguished a trap from unequal results.
 - [ ] Exercise a Rust crate and a failing edit through Rattle under the
   engine request, preserving target, assumptions and review scope.
 - [ ] Rat runs `claims check`, `prove` and `replay` headlessly. Verify
@@ -210,18 +214,24 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### Rox CLI and shared claim rules
 
-- [ ] Read `rox.toml`, validate explicit units and claims and preserve
-  manifest order for `--claim`. Keep ordinary Rust projects working.
-- [ ] Route `rox check .`, `rox prove .` and `rox replay .` through Rat.
-  Support saved evidence, source overlays, text and JSON for agents.
-- [ ] Match the exact selection, evidence digest, inputs and artifacts.
+- [x] [Read `rox.toml`](rox/src/claims/project.rs), validate explicit units
+  and claims and preserve manifest order for `--claim`. The two selection
+  and invalid-manifest tests pass.
+- [x] [Route project commands](rox/src/claims.rs) through `rat claims`.
+  The [client tests](rox/tests/unirox/cli.rs) exercise `check`, `prove`,
+  `replay`, overlays and saved evidence with a test double.
+- [x] Match the exact selection, evidence digest, inputs and artifacts.
   Reject missing, duplicate, stale and conflicting results with exit 2.
 - [ ] Project claims into `verdicts-1`. Distinguish site counts, safety,
   contracts and equality. Identify who checked each counterexample.
-- [ ] Expose selected claim coverage, open work and comparison with a
+- [ ] Track a claim by its project name across edits. Flag changed subjects,
+  statements and assumptions. Reject a stronger label on a site count in
+  both the Rust and editor readers.
+- [x] Expose selected claim coverage, open work and comparison with a
   baseline. Keep human review separate from the proof result.
-- [ ] Test the CLI with Rat’s example records, including both failing
-  exits, invalid records and unchanged Rust behavior.
+- [x] Test the CLI with Rat’s example records, including both failing
+  exits, invalid records and unchanged Rust behavior. The Rox suite and
+  [separate CLI run](rox/tests/unirox/README.md) passed on Intel macOS.
 
 ### VS Code
 

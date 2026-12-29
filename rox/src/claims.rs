@@ -1,0 +1,136 @@
+//! Mixed projects use a single Rat request, whether started in VS Code or a terminal.
+mod comparison;
+mod evidence;
+pub(crate) use comparison::compare;
+mod project;
+mod verdicts;
+
+use crate::rules::sha256;
+use evidence::{Evidence, Run};
+use project::Project;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub(crate) const FORMAT: &str = "rox-claims-1";
+
+#[derive(Default)]
+pub(crate) struct Options {
+    pub names: Vec<String>,
+    pub overlay: Option<PathBuf>,
+    pub out: Option<PathBuf>,
+}
+
+impl Options {
+    pub fn given(&self) -> bool {
+        self.out.is_some() || self.overlay.is_some() || !self.names.is_empty()
+    }
+}
+
+fn directory(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize().ok().filter(|p| p.is_dir()).ok_or_else(|| format!("Expected a project or overlay directory at {}.", path.display()))
+}
+
+fn present(manifest: &str, run: &Value, record: &Value) -> Result<Value, String> {
+    let project = Project::read(manifest)?;
+    let info: Run = serde_json::from_value(run.clone()).map_err(|e| format!("Rat run: {e}"))?;
+    let selected = project.select(&info.selection)?;
+    info.validate(&info.operation, &selected, info.exit)?;
+    let evidence: Evidence = serde_json::from_value(record.clone()).map_err(|e| format!("Rat evidence: {e}"))?;
+    evidence.validate(&project, &info, &selected, manifest)?;
+    let (verdicts, exit, coverage) = verdicts::project(&project, &evidence)?;
+    if exit != info.exit {
+        return Err("Rat's exit status disagrees with the selected verdicts.".into());
+    }
+    Ok(json!({"format":FORMAT,"manifest":manifest,"run":run,"evidence":record,"sources":evidence.sources(),
+        "exit":exit,"coverage":coverage,"verdicts":verdicts}))
+}
+
+/// Offline inspection rechecks the projection. Only Rat can replay the underlying evidence.
+pub(crate) fn saved(check: &Value) -> Result<grotto_verdicts::Verdicts, String> {
+    let manifest = check["manifest"].as_str().ok_or("Missing project description.")?;
+    if check["evidence"].get("example").is_some() || present(manifest, &check["run"], &check["evidence"])? != *check {
+        return Err("The saved project report disagrees with its evidence.".into());
+    }
+    grotto_verdicts::Verdicts::from_value(&check["verdicts"])
+}
+
+pub(crate) fn run(path: &Path, operation: &str, opts: &Options) -> Result<(u8, Value), String> {
+    let root = directory(path)?;
+    let overlay = opts.overlay.as_deref().map(directory).transpose()?;
+    let from = evidence::source(&root, overlay.as_deref(), "rox.toml")?;
+    let manifest = String::from_utf8(evidence::read(from, "rox.toml")?).map_err(|e| e.to_string())?;
+    let project = Project::read(&manifest)?;
+    let selected = project.select(&opts.names)?;
+    if operation == "list-claims" {
+        if opts.out.is_some() {
+            return Err("Listing claims does not create evidence. Omit --out.".into());
+        }
+        return Ok((0, json!({"format":"rox-claim-list-1","claims":selected,"units":project.unit,"manifest_sha256":sha256(manifest.as_bytes())})));
+    }
+    let out = match &opts.out {
+        Some(path) => std::path::absolute(path).map_err(|e| e.to_string())?,
+        None => {
+            let key = serde_json::to_vec(&(&root, selected.iter().map(|c| &c.name).collect::<Vec<_>>())).map_err(|e| e.to_string())?;
+            let base = crate::rattle::cache().join("claims");
+            if operation != "replay" {
+                std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
+            }
+            base.join(sha256(&key))
+        }
+    };
+    if out.starts_with(&root) || root.starts_with(&out) || overlay.as_ref().is_some_and(|o| out.starts_with(o) || o.starts_with(&out)) {
+        return Err("Keep --out outside the project and its overlay.".into());
+    }
+    let program = std::env::var_os("ROX_RAT").filter(|v| !v.is_empty()).unwrap_or_else(|| "rat".into());
+    let mut command = Command::new(&program);
+    command.args(["claims", operation]).arg(&root);
+    if !opts.names.is_empty() {
+        for c in &selected {
+            command.arg("--claim").arg(&c.name);
+        }
+    }
+    if let Some(dir) = &overlay {
+        command.arg("--overlay").arg(dir);
+    }
+    let output =
+        command.arg("--out").arg(&out).arg("--json").stdin(Stdio::null()).output().map_err(|e| format!("Could not start {program:?} for rat claims: {e}"))?;
+    let exit = output.status.code().and_then(|n| u8::try_from(n).ok()).ok_or("Rat was interrupted.")?;
+    let run: Value = serde_json::from_slice(&output.stdout).map_err(|e| {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        format!("Expected rat-claims-1 from {program:?} ({e}). {}", detail.trim())
+    })?;
+    let info: Run = serde_json::from_value(run.clone()).map_err(|e| format!("Invalid Rat response: {e}"))?;
+    info.validate(operation, &selected, exit)?;
+    let record = info.load(&out)?;
+    let report = present(&manifest, &run, &record)?;
+    let evidence: Evidence = serde_json::from_value(record).map_err(|e| e.to_string())?;
+    evidence.current(&root, overlay.as_deref(), &out)?;
+    Ok((exit, report))
+}
+
+pub(crate) fn describe(report: &Value) -> String {
+    let mut lines = vec![];
+    if let Some(rows) = report["evidence"]["claims"].as_array() {
+        for (index, row) in rows.iter().enumerate() {
+            let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+            let name = text(&row["name"]);
+            let state = text(&report["run"]["claims"][index]["run"]);
+            lines.push(format!("{}  {name}  ({state})  {}  {}", text(&row["verdict"]), text(&row["source"]["file"]), text(&row["statement"])));
+            if let Some(checkers) = row["checkers"].as_array().filter(|v| !v.is_empty()) {
+                lines.push(format!("  Checked by {}", checkers.iter().map(text).collect::<Vec<_>>().join(", ")));
+            }
+            if let Some(given) = row["given"].as_array().filter(|v| !v.is_empty()) {
+                lines.push(format!("  Given {}", given.iter().map(text).collect::<Vec<_>>().join(", ")));
+            }
+        }
+    }
+    for function in report["verdicts"]["functions"].as_array().into_iter().flatten() {
+        for why in function["why"].as_array().into_iter().flatten() {
+            lines.push(why["message"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    let counts = &report["coverage"];
+    lines.push(format!("{} of {} requested claims proved ({} declared).", counts["proved"], counts["requested"], counts["declared"]));
+    lines.join("\n")
+}

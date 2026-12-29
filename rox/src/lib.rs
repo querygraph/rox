@@ -13,6 +13,7 @@ pub mod approvals;
 pub mod bridge;
 pub mod cargo;
 pub mod check;
+mod claims;
 pub mod cli;
 mod companion;
 pub mod compare;

@@ -21,3 +21,8 @@ toml = "1"
 
 [profile.release]
 overflow-checks = true
+
+[[test]]
+name = "unirox"
+path = "tests/unirox/cli.rs"
+harness = false

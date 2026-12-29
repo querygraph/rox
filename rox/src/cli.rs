@@ -14,6 +14,11 @@ use std::time::Instant;
 const HELP: &str = "Prove things about ordinary Rust, using Rattle and AnTT.
 
 rox setup            download Rattle, once, and have Docker unpack it
+rox check PROJECT    check the claims in rox.toml through Rat, allowing reuse
+rox prove PROJECT    request fresh proofs through Rat
+rox replay PROJECT   replay the saved evidence through Rat
+rox coverage PROJECT check and count selected claims separately from all declared claims
+rox list-claims PROJECT list the declared claims without starting Rat
 rox check PATH       say which functions are safe, and which can panic
 rox verdicts PATH    say the same for other programs, as `verdicts-1`: a verdict for each function, what was asked of it, and why
 rox compare BASE NOW compare two reports of the same format and tool, and print rox-compare-1 JSON.
@@ -26,6 +31,10 @@ rox roxify NAME      copy a crate that your project uses into its folder `roxifi
                      It builds the copy with Cargo, which runs build scripts
 
 PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
+PROJECT is a folder with rox.toml. Use --claim NAME repeatedly for a subset,
+--overlay DIR for unsaved files, --out DIR for evidence outside the project, and
+--json for a rox-claims-1 report. ROX_RAT selects the Rat executable.
+Project exits are 0 for all proved, 1 for open or refuted, 2 for unknown or stale.
 `rox verdicts` takes the options of `rox check` other than `--json`, `--approved` and `--require-reviewed`.
 If Rox refuses any input, inspect `refused` in `rox check --json`. No portable verdicts can cover that run.
 `rox roxify NAME PATH` takes another project than the one in this folder. NAME can have a version, as in `slab@0.4.12`.
@@ -67,6 +76,7 @@ in a crate that has some. 2 if the check couldn't run.
 
 #[derive(Default)]
 struct Options {
+    project: crate::claims::Options,
     command: String,
     /// The crate to copy, or to check in place of the project.
     name: String,
@@ -86,18 +96,33 @@ impl Options {
         options.command = words.next().unwrap_or_default();
         let allowed: &[&str] = match options.command.as_str() {
             "check" => &["--build-scripts", "--ends", "--examples", "--fresh", "--json", "--listed", "--progress", "--visible"],
+            "prove" | "replay" | "coverage" | "list-claims" => &["--json"],
             "verdicts" => &["--build-scripts", "--ends", "--examples", "--fresh", "--progress", "--visible"],
             "functions" => &["--build-scripts", "--visible"],
             "compare" | "work" | "status" => &[],
             "setup" => &[],
             "roxify" => &["--build-scripts", "--fresh", "--repo", "--smaller"],
-            "" => return Err("Say `setup`, `check`, `verdicts`, `compare`, `work`, `status`, `functions` or `roxify`.".to_string()),
+            "" => {
+                return Err(
+                    "Say `setup`, `check`, `prove`, `replay`, `coverage`, `verdicts`, `compare`, `work`, `status`, `functions` or `roxify`.".to_string()
+                );
+            }
             other => return Err(format!("Rox has no command `{other}`.")),
         };
         let checks = ["check", "verdicts"].contains(&options.command.as_str());
         while let Some(word) = words.next() {
             if allowed.contains(&word.as_str()) {
                 options.switches.push(word);
+            } else if matches!(options.command.as_str(), "check" | "prove" | "replay" | "coverage" | "list-claims")
+                && matches!(word.as_str(), "--claim" | "--out" | "--overlay")
+            {
+                let value = words.next().filter(|s| !s.is_empty() && !s.starts_with('-')).ok_or_else(|| format!("{word} needs a value."))?;
+                match word.as_str() {
+                    "--claim" => options.project.names.push(value),
+                    "--out" if options.project.out.is_none() => options.project.out = Some(value.into()),
+                    "--overlay" if options.project.overlay.is_none() => options.project.overlay = Some(value.into()),
+                    _ => return Err(format!("Specify {word} only once.")),
+                }
             } else if let Some(file) = word.strip_prefix("--approved=").filter(|_| options.command == "check") {
                 options.approved = Some(file.into());
             } else if options.command == "check" && (word == "--require-reviewed" || word.starts_with("--require-reviewed=")) {
@@ -134,7 +159,9 @@ impl Options {
             "work" if options.path.is_none() => Err("Say `rox work REPORT`.".into()),
             "roxify" if options.has("--repo") && options.path.is_none() => Err("Say which repository to copy, and where to.".to_string()),
             "roxify" if options.name.is_empty() => Err("Say which crate.".to_string()),
-            "check" | "verdicts" | "functions" if options.path.is_none() => Err("Say which file or folder.".to_string()),
+            "check" | "verdicts" | "functions" | "prove" | "replay" | "coverage" | "list-claims" if options.path.is_none() => {
+                Err("Say which file or folder.".to_string())
+            }
             "check" if options.approved.is_some() && options.require_reviewed.is_some() => {
                 Err("Choose either `--approved` or `--require-reviewed`.".to_string())
             }
@@ -193,6 +220,42 @@ pub fn stop_with_us() -> Result<(), Unavailable> {
 }
 
 fn run(options: &Options) -> Result<u8, Unavailable> {
+    if let Some(path) = &options.path
+        && (matches!(options.command.as_str(), "prove" | "replay" | "coverage" | "list-claims")
+            || options.project.given()
+            || options.command == "check" && path.is_dir() && path.join("rox.toml").symlink_metadata().is_ok())
+    {
+        if !options.name.is_empty()
+            || options.approved.is_some()
+            || options.require_reviewed.is_some()
+            || options.budget.is_some()
+            || options.minutes.is_some()
+            || options.switches.iter().any(|s| !matches!(s.as_str(), "--json" | "--fresh"))
+        {
+            return Err(Unavailable("Rust-specific flags cannot be applied to a rox.toml project.".into()));
+        }
+        let operation = match options.command.as_str() {
+            "check" if options.has("--fresh") => "prove",
+            "coverage" => "check",
+            word => word,
+        };
+        match crate::claims::run(path, operation, &options.project) {
+            Ok((exit, report)) => {
+                if options.has("--json") || operation == "list-claims" {
+                    say(report);
+                } else {
+                    say(crate::claims::describe(&report));
+                }
+                return Ok(exit);
+            }
+            Err(why) => {
+                if options.has("--json") {
+                    say(json!({"format":"rox-claims-error-1","operation":operation,"exit":2,"message":why}));
+                }
+                return Err(Unavailable(why));
+            }
+        }
+    }
     if options.command == "work" {
         let path = options.path.as_ref().unwrap();
         let data = if path.as_os_str() == "-" { std::io::read_to_string(std::io::stdin()) } else { std::fs::read_to_string(path) }.map_err(crate::at(path))?;
