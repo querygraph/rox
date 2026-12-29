@@ -4,19 +4,41 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import {actions} from '../actions.ts'
+import {Approvals} from '../core/approvals.ts'
+import type {Approval} from '../core/types.ts'
 import {run} from '../core/process.ts'
 import {hash} from '../core/text.ts'
 import {details, projectFolder, ProjectSession, readProject, requestProject} from '../project.ts'
+import {decision, exportDecisions, reviewStore, statementText} from '../project-review.ts'
 
 const repo = path.resolve(import.meta.dirname, '../../..')
 const fresh = () => fs.mkdtemp(path.join(os.tmpdir(), 'Rox project '))
+
+test('a local decision survives reopening, and forgetting supersedes a legacy approval', async t => {
+  const dir = await fresh()
+  t.after(() => fs.rm(dir, {recursive: true, force: true}))
+  const old = {digest: 'a'.repeat(64), sources: {}}
+  const open = () => new Approvals(reviewStore(dir, {get: () => old}), 'unirox')
+  const current = open()
+  const file = '/work/rox.toml', name = 'pair_safe'
+  assert.deepEqual(current.get(file, name), old)
+  const next = {digest: 'b'.repeat(64), contract: {name}}
+  await current.approve(file, name, next, {files: {}})
+  const again = open()
+  assert.equal(again.get(file, name)?.digest, next.digest)
+  await again.forget(file, name)
+  assert.equal(current.get(file, name), undefined)
+  assert.equal(open().get(file, name), undefined)
+  assert.deepEqual(await fs.readdir(path.join(dir, 'reviews')), [hash(current.key(file, name)) + '.json'])
+})
 
 test('the picker offers the project commands in every language', async () => {
   const manifest = JSON.parse(await fs.readFile(path.resolve(import.meta.dirname, '../package.json'), 'utf8'))
   for (const file of ['lib.rs', 'post.ml', 'words.blood', 'under.cpp', 'rox.toml', '']) {
     const group = actions(file, manifest.contributes.commands).find(g => g.name.includes('rox.toml'))
     assert.deepEqual(group?.choices.map(c => c.command),
-      ['rox.checkProject', 'rox.proveProject', 'rox.replayProject', 'rox.selectClaims', 'rox.showProjectEvidence'])
+      ['rox.checkProject', 'rox.proveProject', 'rox.replayProject', 'rox.selectClaims',
+        'rox.reviewProjectClaim', 'rox.showProjectEvidence', 'rox.exportProjectReviews'])
   }
 })
 
@@ -77,6 +99,45 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     const checked = readProject(await requestProject(program, rat, 'check', [], [], jobs.begin()), 'check', [])
     assert.deepEqual(checked, JSON.parse(direct.out))
     assert.equal(checked.coverage.proved, 4)
+    assert(details(checked).lines.includes('Blood checks · 2 proved · 0 remaining'))
+    const old = new Map<string, Approval>()
+    const approvals = new Approvals({get: key => old.get(key), update: (key, value) => value ? old.set(key, value) : old.delete(key)}, 'unirox')
+    const state = {root: cwd, report: checked}
+    const rule = checked.statements[3]
+    assert(rule.digest)
+    assert.equal(decision(approvals, cwd, rule), 'new')
+    const file = path.join(cwd, 'approved-claims.json')
+    assert.throws(() => exportDecisions(approvals, state, file), /No current/)
+    assert.throws(() => exportDecisions(approvals, state, path.join(tmp, 'other', 'review.json')), /parent folder/)
+    const external = {digest: rule.digest, contract: rule.contract, sources: {}, elsewhere: true as const}
+    old.set(approvals.key(manifest, rule.name), external)
+    assert.notEqual(decision(approvals, cwd, rule), 'approved')
+    assert.throws(() => exportDecisions(approvals, state, file), /No current/)
+    approvals.approve(manifest, rule.name, {digest: rule.digest, contract: rule.contract}, {files: {}})
+    assert.equal(decision(approvals, cwd, rule), 'approved')
+    assert.equal(decision(approvals, tmp, rule), 'new')
+    const text = statementText(approvals, state, 3)
+    for (const word of ['Statement review · approved', 'a: u32', 'FK::under', 'x86_64-linux', 'bridge/Spec.antt', 'bridge/Proof.antt'])
+      assert(text.includes(word), word)
+    const sent = exportDecisions(approvals, state, file)
+    assert(!sent.includes(cwd))
+    assert.equal(JSON.parse(sent).rules.length, 1)
+    await fs.writeFile(file, sent)
+    const audit = await run({...program, args: ['check', '.', '--claim', rule.name, '--require-reviewed', file, '--json'],
+      env: {...program.env, ROX_RAT: rat}}, '', jobs.begin())
+    assert.equal(audit.status, 0, audit.out + audit.err)
+    assert.equal(JSON.parse(audit.out).review.approved, 1)
+    const tampered = structuredClone(checked)
+    tampered.statements[3].contract.given.push('changed')
+    assert.throws(() => readProject({...direct, out: JSON.stringify(tampered)}, 'check', []))
+    for (const change of ['assumption', 'weaker', 'target']) {
+      const other = {...program, env: {...program.env, ROX_TEST_CASE: change}}
+      const report = readProject(await requestProject(other, rat, 'check', [], [], jobs.begin()), 'check', [])
+      assert.equal(decision(approvals, cwd, report.statements[3]), 'changed', change)
+      assert.match(statementText(approvals, {root: cwd, report}, 3), /Previously approved statement/)
+      assert.throws(() => exportDecisions(approvals, {root: cwd, report}, file))
+    }
+    await requestProject(program, rat, 'check', [], [], jobs.begin())
     const stale = await requestProject(program, rat, 'replay', [], buffers, jobs.begin())
     assert.equal(stale.status, 2)
     assert.throws(() => readProject(stale, 'replay', []), /bridge\/under.cpp/)
@@ -84,6 +145,10 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     assert.equal(changed.exit, 1)
     assert.equal(changed.sources['bridge/under.cpp'], hash(edited))
     const view = details(changed)
+    assert.equal(decision(approvals, cwd, changed.statements[3]), 'approved')
+    assert.match(statementText(approvals, {root: cwd, report: changed}, 3), /Proof · refuted[\s\S]*Statement review · approved/)
+    approvals.forget(manifest, rule.name)
+    assert.equal(decision(approvals, cwd, rule), 'new')
     assert.deepEqual(view.rows.map(r => r.name), all)
     assert.deepEqual(view.rows.map(r => r.verdict), ['proved', 'proved', 'proved', 'refuted'])
     assert.equal(view.rows[3].file, 'words/words.blood')
@@ -109,6 +174,24 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     assert.match(issue.rows[0].description, /Refuted in the Vox model at \(subtotal = 5000\).*standard\(5000, 499\)/)
     assert(issue.lines.includes('Checked by vox'))
     assert.doesNotMatch(issue.lines.join('\n'), /antt-/)
+    const half = {...program, cwd: path.join(tmp, 'half')}
+    await fs.cp(path.join(repo, 'rox/tests/unirox/rust'), half.cwd, {recursive: true})
+    const source = path.join(half.cwd, 'src/lib.rs')
+    const start = await fs.readFile(source, 'utf8')
+    const panic = [{fileName: source, text: start.replace('n / 2', 'n / n')}]
+    const safe = readProject(await requestProject(half, rat, 'check', [], [], jobs.begin()), 'check', [])
+    assert.equal(safe.coverage.proved, 1)
+    const open = readProject(await requestProject(half, rat, 'check', [], panic, jobs.begin()), 'check', [])
+    const questions = details(open)
+    assert.equal(open.exit, 1)
+    assert.equal(questions.rows[0].verdict, 'open')
+    assert.match(questions.rows[0].description, /n == 0/)
+    assert(questions.lines.includes('safe · proved'))
+    assert(questions.lines.includes('never panics · open'))
+    assert.match(statementText(approvals, {root: half.cwd, report: open}, 0), /safe · proved\nnever panics · open/)
+    const checkedAgain = readProject(await requestProject(half, rat, 'replay', [], panic, jobs.begin()), 'replay', [])
+    assert.deepEqual(checkedAgain.verdicts, open.verdicts)
+    assert.equal(await fs.readFile(source, 'utf8'), start)
     const canceled = jobs.begin()
     jobs.invalidate()
     await assert.rejects(requestProject(program, rat, 'check', [], buffers, canceled), {name: 'AbortError'})

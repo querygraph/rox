@@ -11,6 +11,46 @@ The shared preview uses `querygraph.rox`. It brings together Rox for Rust, Vox f
 
 Rat’s archived function views currently cover Rust and OxCaml. For Blood and C++, save local reports. Checking a Rattle package or a Rats library does not certify the application that uses it.
 
+## UniRox project commands
+
+The integration branch adds [project checks, review and replay](../../UNIROX.md#project-commands-on-the-integration-branch).
+They require a Rat that understands `rat claims`. Set the machine setting
+`rox.ratExecutable` to its absolute path when the bundled Rat lacks these
+commands. This is independent of the existing **Box → Try the Blood and
+C++ Proof** action.
+
+For an installed client test, run this from the repository root with
+the editor dependencies installed. The test uses the installed Rox and
+an external test double for Rat.
+
+```sh
+ROX_TEST_VSIX=/absolute/path/to/rox.vsix ROX_TEST_EDITOR=1 \
+  cargo test --manifest-path rox/Cargo.toml --locked --test unirox
+```
+
+For a live test use the same Rat and tools as the
+[headless joint test](../../rox/tests/unirox/README.md#live-joint-test).
+Leave `ROX_TEST_RAT` and `ROX_TEST_CASE` unset. Supply `ROX_LIVE_RAT` only
+when testing an external Rat. Set `LOX_TARGET=x86_64-linux` on Intel macOS
+with the Linux FTLC runner.
+
+```sh
+ROX_TEST_PROJECT="$PWD/box-antt/examples" ROX_LIVE_RAT=/absolute/path/to/rat \
+  node editors/vscode/test/installed/try.ts /absolute/path/to/rox.vsix
+```
+
+The mixed test installs into a fresh profile, copies the project, selects two
+claims and then all four, approves the equality, exports the decision,
+edits C++ without saving, checks the counterexample and repairs it. The
+CLI reads the export and replays both snapshots. A second editor session
+checks replay, the saved decision and its removal.
+
+The client test runs two more projects in separate profiles. To test them
+live, repeat the Node command with `ROX_TEST_PROJECT` set first to
+`$PWD/rox/tests/unirox/rust` and then to `$PWD/rox/tests/unirox/vox`.
+The editor must distinguish a possible panic from a safety failure and
+identify the Vox model as the source of the postage counterexample.
+
 ## Native tools
 
 The shared preview uses [Rats `bead6216`](https://github.com/querygraph/rats/commit/bead62163c22005f31724050fd0a373268ab8383) from Cargo Git. Box and Lox use `rats-layout` for shift decisions and `rats-script` for complete proof counts. Lox also uses `rats-flow`. Both consumers match theorem names and check both kernel summaries. The [Box replay test](../../box-antt/tests/rats.rs) uses the locked Git sources in a temporary Rat project. Maintain the shared Rust, proof library and checker in Rats.

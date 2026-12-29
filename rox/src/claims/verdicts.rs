@@ -8,6 +8,13 @@ fn kernels(names: &[String]) -> bool {
     names.len() == 2 && names.iter().any(|n| n == "antt-new") && names.iter().any(|n| n == "antt-proved")
 }
 
+// Box prints either two booleans or two unsigned decimal words. Distinct
+// spellings of one integer must never be shown as unequal results.
+fn different(left: &str, right: &str) -> bool {
+    let word = |s: &str| s.parse::<u64>().ok().filter(|v| v.to_string() == s);
+    matches!((left, right), ("true", "false") | ("false", "true")) || matches!((word(left),word(right)),(Some(a),Some(b)) if a!=b)
+}
+
 impl Witness {
     fn explain(&self, row: &Answer) -> Result<String, String> {
         let inputs = self.inputs.iter().map(|(k, v)| format!("{k} = {v}")).collect::<Vec<_>>().join(", ");
@@ -25,9 +32,7 @@ impl Witness {
                 && self.traps.is_none()
                 && results.len() == 2
                 && let (Some(left), Some(right)) = (results.get(&row.units[0]), results.get("specification"))
-                && !left.is_empty()
-                && !right.is_empty()
-                && left != right
+                && different(left, right)
             {
                 return Ok(format!("Both kernels confirmed ({inputs}) gives {left} for {} and {right} for the specification.", row.units[0]));
             }
@@ -48,6 +53,23 @@ impl Witness {
 impl Answer {
     fn explain(&self, symbol: &str) -> Result<Option<String>, String> {
         use Verdict::*;
+        if self.verdict == Unknown && !self.checkers.is_empty() {
+            return Err("No checker can certify an unknown claim.".into());
+        }
+        if self.owner == "rox" && self.kind == "safety" && (self.verdict != Unknown || !self.asked.is_empty()) {
+            let [safe, panic] = self.asked.as_slice() else {
+                return Err("The Rust safety claim requires both native answers.".into());
+            };
+            let expected = match (safe.verdict, panic.verdict) {
+                (Proved, Proved) => Proved,
+                (Unknown, _) | (_, Unknown) => Unknown,
+                (Open, Open | Proved) | (Proved, Open) => Open,
+                _ => return Err("Unexpected Rust safety or panic answer.".into()),
+            };
+            if safe.text != "safe" || panic.text != "never panics" || expected != self.verdict {
+                return Err("The Rust safety and panic answers disagree with the verdict.".into());
+            }
+        }
         if self.witness.is_some() != (self.verdict == Refuted) || self.returns.is_some() && (self.kind != "equality" || self.verdict != Proved) {
             return Err("Witness or return theorem contradicts the verdict.".into());
         }
@@ -180,4 +202,36 @@ pub(super) fn project(project: &Project, evidence: &Evidence) -> Result<(Verdict
         functions.push(function);
     }
     Ok((Verdicts::new("unirox", "rox.toml", functions).checked()?, exit, counts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compare_words_as_box_prints_them() {
+        assert!(different("false", "true"));
+        assert!(different("18446744073709551615", "0"));
+        for (a, b) in [("1", "01"), ("0", "false"), ("true", "true"), ("0", "-0"), ("", "1"), ("18446744073709551616", "0")] {
+            assert!(!different(a, b));
+        }
+    }
+
+    #[test]
+    fn safety_alone_does_not_prove_the_absence_of_panics() {
+        let mut row: Answer = serde_json::from_value(json!({"name":"half_safe","owner":"rox","kind":"safety","units":["half"],
+            "statement":"half is safe and never panics","given":[],"source":{"file":"src/lib.rs","line":1},
+            "verdict":"proved","checkers":["rattle"],"inputs":[],"artifacts":[],"tools":[],
+            "asked":[{"text":"safe","verdict":"proved"},{"text":"never panics","verdict":"open"}]}))
+        .unwrap();
+        assert!(row.explain("half").is_err());
+        row.verdict = Verdict::Open;
+        row.checkers.clear();
+        assert!(row.explain("half").unwrap().is_some());
+        row.asked[1].verdict = Verdict::Proved;
+        row.verdict = Verdict::Proved;
+        row.checkers.push("rattle".into());
+        assert_eq!(row.explain("half").unwrap(), None);
+        row.asked[1].text = "always ends".into();
+        assert!(row.explain("half").is_err());
+    }
 }

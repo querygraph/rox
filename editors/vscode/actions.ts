@@ -28,7 +28,8 @@ export function actions(filename: string, commands: Item[]) {
   } else if (filename.endsWith('.rt')) {
     group(path.basename(filename), ['rox.verifyRattle'])
   }
-  group('Project claims · rox.toml', ['rox.checkProject', 'rox.proveProject', 'rox.replayProject', 'rox.selectClaims', 'rox.showProjectEvidence'])
+  group('Project claims · rox.toml', ['rox.checkProject', 'rox.proveProject', 'rox.replayProject', 'rox.selectClaims',
+    'rox.reviewProjectClaim', 'rox.showProjectEvidence', 'rox.exportProjectReviews'])
   group('Packages and the Den', ['rat.showPackages', 'rat.check', 'rox.reviewRelease'])
   group('Saved evidence', ['rox.reviewReport', 'rox.compareReports', 'rox.checkReplay'])
   group('Examples and setup', ['rox.openExample', 'vox.openExample', 'vox.runTypeSecExample', 'lox.openExample', 'lox.runTypeSecExample',

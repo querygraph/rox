@@ -64,6 +64,8 @@ pub(super) struct Answer {
     pub source: Source,
     pub verdict: Verdict,
     pub checkers: Vec<String>,
+    #[serde(default)]
+    pub asked: Vec<grotto_verdicts::Asked>,
     pub witness: Option<Witness>,
     pub counts: Option<Counts>,
     pub returns: Option<String>,
@@ -98,6 +100,28 @@ pub(super) struct Witness {
 
 fn digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Input {
+    fn local(&self) -> bool {
+        !self.path.starts_with("toolchain:") && !self.path.starts_with("supplied:")
+    }
+
+    /// Some records keep an engine's original supplied:UNIT/FILE names.
+    /// They describe artifacts handed across by Rat, never project files.
+    fn supplied<'a>(&'a self, project: &Project, artifacts: &[File]) -> Option<(&'a str, &'a str)> {
+        let (unit, file) = self.path.strip_prefix("supplied:")?.split_once('/')?;
+        if self.absent
+            || self.listing.is_some()
+            || !relative(file)
+            || file.contains('/')
+            || !project.unit.iter().any(|u| u.name == unit)
+            || !artifacts.iter().any(|a| a.path.rsplit('/').next() == Some(file) && Some(&a.sha256) == self.sha256.as_ref())
+        {
+            return None;
+        }
+        Some((unit, file))
+    }
 }
 
 fn measured(tool: &Value) -> bool {
@@ -249,7 +273,7 @@ impl Evidence {
         for input in &self.inputs {
             let path = &input.path;
             let toolchain = path.strip_prefix("toolchain:").is_some_and(relative);
-            if !(relative(path) || toolchain || path == "." && input.listing.is_some())
+            if !(relative(path) || toolchain || input.supplied(project, &self.artifacts).is_some() || path == "." && input.listing.is_some())
                 || input.listing.as_ref().is_some_and(|s| s.is_empty() || s.contains(['/', '\\', '\0', '\n', '\r']))
                 || (input.absent && (input.sha256.is_some() || input.listing.is_some()))
                 || (!input.absent && !input.sha256.as_deref().is_some_and(digest))
@@ -279,6 +303,17 @@ impl Evidence {
                     return Err(format!("Missing evidence reference for {}.", claim.name));
                 }
             }
+            for input in self.inputs.iter().filter(|i| i.path.starts_with("supplied:") && answer.inputs.contains(&i.path)) {
+                let (supplier, file) = input.supplied(project, &self.artifacts).ok_or("Unidentified supplied file.")?;
+                if !claim.units.iter().skip(1).any(|u| u == supplier)
+                    || !self
+                        .artifacts
+                        .iter()
+                        .any(|a| answer.artifacts.contains(&a.path) && a.path.rsplit('/').next() == Some(file) && Some(&a.sha256) == input.sha256.as_ref())
+                {
+                    return Err(format!("{} lacks the matching supplied artifact for {}.", claim.name, input.path));
+                }
+            }
             for name in &claim.units {
                 let subject = project.unit(name);
                 if !self.calls.iter().any(|call| {
@@ -305,11 +340,7 @@ impl Evidence {
     }
 
     pub fn sources(&self) -> BTreeMap<&str, &str> {
-        self.inputs
-            .iter()
-            .filter(|i| !i.absent && i.listing.is_none() && !i.path.starts_with("toolchain:"))
-            .filter_map(|i| Some((i.path.as_str(), i.sha256.as_deref()?)))
-            .collect()
+        self.inputs.iter().filter(|i| !i.absent && i.listing.is_none() && i.local()).filter_map(|i| Some((i.path.as_str(), i.sha256.as_deref()?))).collect()
     }
 
     pub fn current(&self, root: &Path, overlay: Option<&Path>, out: &Path) -> Result<(), String> {
@@ -318,7 +349,7 @@ impl Evidence {
                 return Err(format!("Stale input {file}. Check again."));
             }
         }
-        for input in self.inputs.iter().filter(|i| !i.path.starts_with("toolchain:")) {
+        for input in self.inputs.iter().filter(|i| i.local()) {
             if let Some(suffix) = &input.listing {
                 if Some(listing(root, overlay, &input.path, suffix)?) != input.sha256 {
                     return Err(format!("The input listing changed under {}. Check again.", input.path));

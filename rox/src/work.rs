@@ -57,6 +57,18 @@ pub fn work(text: &str) -> Result<Value, String> {
             _ => 3,
         };
         let source = check.as_ref().map(|c| {
+            if c["format"] == crate::claims::FORMAT {
+                let statements: Vec<_> = c["statements"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| {
+                        let subject = &s["contract"]["subjects"][0];
+                        subject["source"] == f.file && subject["symbol"] == f.function
+                    })
+                    .collect();
+                return json!({"file":f.file,"sha256":c["sources"][&f.file],"statements":statements});
+            }
             if c["format"] != "rox-check-1" {
                 return json!({"file":f.file,"sha256":crate::companion::sources(c)[&f.file],"promise":crate::companion::promise(c,index)});
             }
@@ -78,6 +90,11 @@ pub fn work(text: &str) -> Result<Value, String> {
         if c["format"] != "rox-check-1" {
             let mut scope = crate::companion::identity(c);
             scope["sources"] = crate::companion::sources(c).clone();
+            if c["format"] == crate::claims::FORMAT
+                && let Some(review) = c.get("review")
+            {
+                scope["review"] = review.clone();
+            }
             return scope;
         }
         json!({"program":c["program"],"target":c["target"],

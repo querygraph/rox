@@ -21,9 +21,7 @@ fn named(report: &Value) -> Result<BTreeMap<String, Item>, String> {
     for answer in evidence["claims"].as_array().ok_or("Missing claims.")? {
         let claim = project.claim.iter().find(|c| c.name == answer["name"]).ok_or("Unknown claim.")?;
         let units: Vec<_> = claim.units.iter().map(|n| project.unit(n)).collect();
-        let spec = claim.spec.as_ref().and_then(|path| evidence["inputs"].as_array()?.iter().find(|i| i["path"] == *path));
-        let meaning = json!({"owner":claim.owner,"kind":claim.kind,"subjects":units,"spec":spec,
-            "statement":answer["statement"],"given":answer["given"]});
+        let meaning = super::review::statement(&project, claim, answer, evidence).contract;
         let used = answer["tools"].as_array().ok_or("Missing claim tools.")?;
         let tools: BTreeMap<_, _> = evidence["tools"]
             .as_array()
@@ -34,20 +32,13 @@ fn named(report: &Value) -> Result<BTreeMap<String, Item>, String> {
             .collect();
         // A C++ compiler or target can change the equality without affecting
         // the independent Blood claims. Ignore the order of the tool table.
-        let calls: BTreeSet<_> = evidence["calls"]
-            .as_array()
-            .ok_or("Missing engine calls.")?
-            .iter()
-            .filter(|call| units.iter().any(|u| call["engine"] == u.engine && call["units"].as_array().is_some_and(|names| names.iter().any(|n| *n == u.name))))
-            .map(|call| json!([call["engine"], call["target"], call["flags"], call["search"]]).to_string())
-            .collect();
         items.insert(
             claim.name.clone(),
             Item {
                 file: units[0].source.clone(),
                 symbol: units[0].symbol.clone(),
                 meaning,
-                build: json!([tools, calls]),
+                build: json!(tools),
                 verdict: serde_json::from_value(answer["verdict"].clone()).map_err(|e| e.to_string())?,
             },
         );
@@ -77,7 +68,7 @@ pub(crate) fn compare(before: &Value, after: &Value) -> Result<Comparison, Strin
                     before: Some(json!({"name":name,"claim":x.meaning})),
                     after: Some(json!({"name":name,"claim":y.meaning})),
                 });
-                "claim changed"
+                if x.meaning["scope"] != y.meaning["scope"] && x.meaning["subjects"] == y.meaning["subjects"] { "build changed" } else { "claim changed" }
             }
             (None, _) => "added",
             (_, None) => "missing",

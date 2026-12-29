@@ -1,6 +1,6 @@
 // A second extension is the test driver. Rox itself is an installed production extension.
 import assert from 'node:assert/strict'
-import {spawnSync} from 'node:child_process'
+import {execFile, spawnSync} from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,13 +18,113 @@ async function until<T>(get: () => Promise<T>, why: string): Promise<NonNullable
 
 // Run against an installed candidate or the local extension under development.
 // The client-only test uses an explicitly selected Rat double outside the extension.
-async function projectClaims(folder: string) {
+async function projectClaims(folder: string, extension: string) {
   const commands = new Set(await vscode.commands.getCommands(true))
-  for (const action of ['checkProject', 'proveProject', 'replayProject', 'selectClaims', 'showProjectEvidence'])
+  for (const action of ['checkProject', 'proveProject', 'replayProject', 'selectClaims', 'showProjectEvidence',
+    'reviewProjectClaim', 'approveProjectClaim', 'forgetProjectReview', 'exportProjectReviews'])
     assert(commands.has('rox.' + action), action)
-  if (process.env.ROX_TEST_RAT) {
-    assert(path.isAbsolute(process.env.ROX_TEST_RAT))
-    await vscode.workspace.getConfiguration('rox').update('ratExecutable', process.env.ROX_TEST_RAT, vscode.ConfigurationTarget.Global)
+  const external = process.env.ROX_TEST_RAT || process.env.ROX_LIVE_RAT
+  assert(!(process.env.ROX_TEST_RAT && process.env.ROX_LIVE_RAT))
+  if (external) {
+    assert(path.isAbsolute(external))
+    await vscode.workspace.getConfiguration('rox').update('ratExecutable', external, vscode.ConfigurationTarget.Global)
+  }
+  const bin = path.join('tool', 'bin', 'rox')
+  const cli = await fs.realpath(path.join(extension, 'rox', bin)).catch(() => fs.realpath(path.join(extension, bin)))
+  const rat = external || path.join(extension, 'rat/tool/bin/rat')
+  // Replay the editor's snapshot, including the unsaved bytes, with its
+  // own CLI and Rat. Only the mixed case also exports a review.
+  const exported = vscode.Uri.file(path.join(path.dirname(folder), 'project-review.json'))
+  async function compareReplay(editor: {verdicts: unknown, coverage: unknown, statements: unknown, exit: number},
+    doc: vscode.TextDocument, withReview = false) {
+    const overlay = await fs.mkdtemp(path.join(os.tmpdir(), 'rox-cli-review-'))
+    try {
+      const args = ['replay', '.', '--json']
+      if (withReview) args.push('--approved', exported.fsPath)
+      if (doc.isDirty) {
+        const relative = path.relative(folder, doc.fileName)
+        assert(!path.isAbsolute(relative) && !relative.split(path.sep).includes('..'))
+        const file = path.join(overlay, relative)
+        await fs.mkdir(path.dirname(file), {recursive: true})
+        await fs.writeFile(file, doc.getText())
+        args.push('--overlay', overlay)
+      }
+      const result = await new Promise<{code: number | string, stdout: string, stderr: string}>(resolve =>
+        execFile(cli, args, {cwd: folder, env: {...process.env, ROX_RAT: rat}, timeout: 600_000, maxBuffer: 1 << 25, encoding: 'utf8'},
+          (error, stdout, stderr) => resolve({code: error ? error.code ?? -1 : 0, stdout, stderr})))
+      assert.equal(result.code, editor.exit, result.stderr || result.stdout.slice(0, 1000))
+      const report = JSON.parse(result.stdout)
+      assert.deepEqual(report.verdicts, editor.verdicts)
+      assert.deepEqual(report.coverage, editor.coverage)
+      assert.deepEqual(report.statements, editor.statements)
+      if (!withReview) return
+      assert.equal(report.review.passed, true)
+      assert.equal(report.review.complete, false)
+      assert.equal(report.review.approved, 1)
+      assert.deepEqual(report.review.claims[3], {name: 'pair_is_under', standing: 'approved'})
+    } finally {
+      await fs.rm(overlay, {recursive: true, force: true})
+    }
+  }
+  const run = async (op: string, exit: number) => {
+    const report = await execute('rox.' + op + 'Project')
+    assert.equal(report?.format, 'rox-claims-1', op + ' did not return a project report')
+    assert.equal(!!report.evidence.synthetic_test, !!process.env.ROX_TEST_RAT)
+    assert.equal(report.evidence.example, undefined)
+    assert.equal(report.exit, exit)
+    return report
+  }
+  const files = await fs.readdir(folder)
+  if (files.includes('postage') || files.includes('src')) {
+    const rust = files.includes('src')
+    const [file, name, before, after] = rust
+      ? ['src/lib.rs', 'half_safe', 'n / 2', 'n / n']
+      : ['postage/rate.ml', 'quote_standard', '< 5000', '< 5001']
+    const doc = await vscode.workspace.openTextDocument(path.join(folder, file))
+    await vscode.window.showTextDocument(doc, {preview: false})
+    const text = doc.getText()
+    const at = text.indexOf(before)
+    assert(at >= 0)
+    const marks = () => vscode.languages.getDiagnostics(doc.uri).filter(d => d.source === 'Rox' && d.code === name)
+    const reopen = process.env.ROX_TEST_PASS === 'reopen'
+    const good = await run(reopen ? 'replay' : 'check', 0)
+    assert.deepEqual(good.run.selection, [name])
+    assert.equal(good.coverage.proved, 1)
+    assert.equal(marks().length, 0)
+    if (!reopen) {
+      const change = new vscode.WorkspaceEdit()
+      change.replace(doc.uri, new vscode.Range(doc.positionAt(at), doc.positionAt(at + before.length)), after)
+      assert(await vscode.workspace.applyEdit(change))
+      assert(doc.isDirty)
+      assert.equal(await execute('rox.replayProject'), undefined, 'stale replay supplied an answer')
+      const failing = await run('check', 1)
+      assert.equal(await fs.readFile(doc.fileName, 'utf8'), text)
+      assert.deepEqual(failing.run.selection, [name])
+      const claim = failing.evidence.claims[0]
+      const mark = await until(async () => marks()[0], 'no diagnostic for ' + name)
+      assert.equal(mark.range.start.line, claim.source.line - 1)
+      assert.equal(mark.severity, rust ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error)
+      assert.equal(claim.verdict, rust ? 'open' : 'refuted')
+      await execute('rox.reviewProjectClaim', name)
+      const view = vscode.window.activeTextEditor!.document
+      assert.equal(view.uri.scheme, 'rox-claim')
+      if (rust) {
+        assert.match(view.getText(), /safe · proved\nnever panics · open/)
+        assert.match(mark.message, /n == 0/)
+      } else {
+        assert.match(view.getText(), /Checked by vox/)
+        assert.match(mark.message, /Refuted in the Vox model.*5000.*499/)
+        assert.deepEqual(claim.checkers, [])
+      }
+      await compareReplay(failing, doc)
+      await vscode.window.showTextDocument(doc, {preview: false})
+      assert.deepEqual((await run('replay', 1)).verdicts, failing.verdicts)
+      await execute('workbench.action.files.revert')
+      await until(async () => !doc.isDirty && !marks().length, 'stale diagnostic after repair')
+      assert.equal(doc.getText(), text)
+      assert.deepEqual((await run('prove', 0)).verdicts, good.verdicts)
+    }
+    return fs.writeFile(process.env.ROX_TEST_RECEIPT!, name + ' passed')
   }
   const cpp = await vscode.workspace.openTextDocument(path.join(folder, 'bridge/under.cpp'))
   const blood = vscode.Uri.file(path.join(folder, 'words/words.blood'))
@@ -34,23 +134,63 @@ async function projectClaims(folder: string) {
   await vscode.window.showTextDocument(cpp, {preview: false})
   const marks = () => vscode.languages.getDiagnostics(blood).filter(d => d.source === 'Rox' && d.code === 'pair_is_under')
   const expect = async (op: string, exit: number) => {
-    const report = await execute('rox.' + op + 'Project')
-    assert.equal(report?.format, 'rox-claims-1', op + ' did not return a project report')
-    assert.equal(report.exit, exit)
+    const report = await run(op, exit)
     assert.deepEqual(report.run.selection, ['pair_checks', 'pair_safe', 'pair_post', 'pair_is_under'])
     assert.deepEqual(report.evidence.claims.map((c: {verdict: string}) => c.verdict),
       ['proved', 'proved', 'proved', exit === 0 ? 'proved' : 'refuted'])
     return report
   }
+  const review = async (standing: string) => {
+    await execute('rox.reviewProjectClaim', 'pair_is_under')
+    const doc = vscode.window.activeTextEditor!.document
+    assert.equal(doc.uri.scheme, 'rox-claim')
+    await until(async () => doc.getText().includes('Statement review · ' + standing), 'expected review ' + standing)
+    for (const word of ['pair_is_under', 'words.pair', 'FK::under', 'bridge/Spec.antt', 'bridge/Proof.antt'])
+      assert(doc.getText().includes(word), word)
+    return doc
+  }
+  const useLink = async (doc: vscode.TextDocument, command: string, file?: string) => {
+    const link = await until(async () => {
+      const lenses: vscode.CodeLens[] = await execute('vscode.executeCodeLensProvider', doc.uri, 32)
+      return lenses.find(l => l.command?.command === 'rox.' + command && (!file || l.command?.arguments?.[0] === file))?.command
+    }, 'No project link for ' + command)
+    return execute(link.command, ...(link.arguments ?? []))
+  }
   if (process.env.ROX_TEST_PASS === 'reopen') {
     await expect('replay', 0)
     assert.equal(marks().length, 0)
+    const saved = await review('approved')
+    assert.equal(await useLink(saved, 'forgetProjectReview'), true)
+    await until(async () => saved.getText().includes('Statement review · new'), 'forgotten approval persisted')
   } else {
+    const selection = ['pair_safe', 'pair_post']
+    assert.deepEqual(await execute('rox.selectClaims', [...selection].reverse()), selection)
+    const partial = await execute('rox.checkProject')
+    assert.deepEqual(partial.run.selection, selection)
+    assert.equal(partial.coverage.requested, 2)
+    assert.equal(partial.coverage.declared, 4)
+    const subset = await execute('rox.replayProject')
+    assert.deepEqual(subset.verdicts, partial.verdicts)
+    await execute('rox.selectClaims', ['pair_checks', ...selection, 'pair_is_under'])
     const original = await expect('check', 0)
+    const statement = await review('new')
+    const digest = await useLink(statement, 'approveProjectClaim')
+    assert.equal(digest, original.statements[3].digest)
+    await until(async () => statement.getText().includes('Statement review · approved'), 'approval was not displayed')
+    assert.equal(await execute('rox.exportProjectReviews', exported), 1)
+    const decisions = JSON.parse(await fs.readFile(exported.fsPath, 'utf8'))
+    assert.equal(decisions.tool, 'unirox')
+    assert.equal(decisions.rules[0].function, 'pair_is_under')
+    assert.equal(decisions.rules[0].digest, digest)
+    await compareReplay(original, cpp, true)
+    await useLink(statement, 'openProjectInput', 'bridge/Proof.antt')
+    assert.equal(vscode.window.activeTextEditor?.document.fileName, path.join(folder, 'bridge/Proof.antt'))
+    await vscode.window.showTextDocument(cpp, {preview: false})
     const change = new vscode.WorkspaceEdit()
     change.replace(cpp.uri, new vscode.Range(cpp.positionAt(at), cpp.positionAt(at + 5)), '<< 31')
     assert(await vscode.workspace.applyEdit(change))
     assert(cpp.isDirty)
+    await until(async () => statement.isClosed || statement.getText().includes('expired'), 'stale statement remained visible')
     assert.equal(await execute('rox.replayProject'), undefined, 'stale replay supplied an answer')
     const broken = await expect('check', 1)
     assert.equal(await fs.readFile(cpp.fileName, 'utf8'), text)
@@ -58,8 +198,13 @@ async function projectClaims(folder: string) {
     assert.equal(error.range.start.line, broken.evidence.claims[3].source.line - 1)
     assert.equal(error.severity, vscode.DiagnosticSeverity.Error)
     assert.match(error.message, /4294967296.*2147483648/)
+    const failing = await review('approved')
+    assert.match(failing.getText(), /Proof · refuted/)
+    await useLink(failing, 'openProjectInput', 'bridge/under.cpp')
+    assert.equal(vscode.window.activeTextEditor?.document.fileName, cpp.fileName)
     const replay = await expect('replay', 1)
     assert.deepEqual(replay.verdicts, broken.verdicts)
+    await compareReplay(replay, cpp, true)
     await execute('rox.showProjectEvidence')
     assert.deepEqual(JSON.parse(vscode.window.activeTextEditor!.document.getText()), replay)
     await vscode.window.showTextDocument(cpp, {preview: false})
@@ -78,7 +223,10 @@ export async function run() {
   assert(ext && vscode.workspace.isTrusted)
   const sibling = !!vscode.extensions.getExtension('querygraph.vox')
   const activated = await ext.activate()
-  if (process.env.ROX_TEST_PROJECT) return projectClaims(folder)
+  if (process.env.ROX_TEST_PROJECT) {
+    if (activated?.failed) assert.deepEqual(activated.failed, [])
+    return projectClaims(folder, ext.extensionPath)
+  }
   const {failed} = activated
   assert.deepEqual(failed, sibling ? ['vox'] : [])
   const commands = new Set(await vscode.commands.getCommands(true))

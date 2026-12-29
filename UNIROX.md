@@ -57,6 +57,22 @@ equivalence from two independent proofs, or promote an approval to a proof.
 Rat must distinguish a successful process exit, a cache hit and a fresh
 checker verdict. A missing obligation or checker result stays visible.
 
+### Conditional postconditions
+
+After the first joint milestone, an engine that can check a loop without
+proving it terminates may offer `postcondition-if-returns`. The manifest,
+request and answer must all name that kind. The statement says that if
+the function returns normally, the result satisfies the stated property.
+A proved conditional claim establishes neither termination nor freedom
+from traps. It cannot supply the return theorem required for equality.
+A refutation needs an admitted input and a normally returned result that
+violates the property.
+
+Keep a request for an unconditional postcondition visible when it cannot
+be answered. Readers that lack the conditional kind must refuse it. Name
+the invariants and any trusted loop rule in the assumptions of every
+affected claim. A change in the kind or these assumptions requires review.
+
 ## Loxies in the Den
 
 A **loxie** is a versioned C++ source package prepared for verification
@@ -113,10 +129,44 @@ to choose a location, and `ROX_RAT` to select the Rat executable. Save
 replay checks saved evidence against the current project.
 
 In VS Code open the project folder and choose **Rox → Continuous Proving…**.
-Choose project claims, then check, prove afresh or replay. The command uses
-unsaved buffers and leaves the saved files alone. **Inspect Project Evidence**
-opens the last report as JSON. Editing withdraws the displayed results.
-For individual files use the language commands until file selection is ready.
+Use **Choose Project Claims…** to select a subset, then check, prove afresh
+or replay. Select all to return to checking the whole project. The command
+uses unsaved buffers and leaves the saved files alone. **Inspect Project
+Evidence** opens the last report as JSON. Editing withdraws the displayed
+results. For individual files use the language commands until file selection
+is ready.
+
+### Review a statement
+
+After checking the project, choose **Review Project Claim…** and open
+`pair_is_under`. Read the statement, assumptions, targets and source links.
+Open `bridge/Proof.antt` to inspect or edit the companion. After an edit
+run another check. Approve a displayed statement only if it says what you
+want verified. You can forget the approval in the same view.
+
+Change the C++ shift from 32 to 31. The intended equality stays the same.
+Its review can still say **approved** while the proof says **refuted**.
+Changing the specification, assumptions, subjects or target requires a
+new decision. For Blood's compiler checks the reviewed statement also
+depends on the source that determines which checks exist.
+
+Use **Export Approved Project Statements…** to share the current selection's
+approved statements. Save the file beside `rox.toml` or in a parent folder.
+The editor never takes a local approval from this file. A colleague or
+agent can use it as a baseline.
+
+```sh
+rox check . --approved approved-claims.json
+rox check . --claim pair_is_under --require-reviewed approved-claims.json --json
+```
+
+`--approved` fails if a reviewed statement changed, disappeared or can no
+longer be identified. `--require-reviewed` also requires a matching approval
+for every selected claim. An unselected claim still declared in the manifest
+is marked `not checked`. The report keeps Rat's exit in `run.exit`, review
+in `review` and the combined command status in `exit`. A failed review can
+raise a successful check to exit 1. Missing evidence or invalid input still
+gives exit 2.
 
 ## First milestone and owners
 
@@ -182,7 +232,9 @@ See [the request and test procedure](rox/tests/unirox/README.md#rust-engine).
 ### 3. Run the joint test before moving repositories
 
 Rat schedules the shared workers and collects the following evidence from
-the owners. Rox runs the same cases in CI and records the first failing step.
+the owners. The [live test procedure](rox/tests/unirox/README.md#live-joint-test)
+records the tool identities and first failing step. CI exercises the clients
+with controlled records while Rat's implementation is in progress.
 
 1. Prove and replay the original pair with both AnTT kernels. Record the
    native reports, selected claims and tool revisions.
@@ -259,6 +311,9 @@ establish that the tools produced it. Keep the same cases for both.
   disk and in an overlay, symlink aliases and out-of-project paths.
 - [x] Expose selected claim coverage, open work and comparison with a
   baseline. Keep human review separate from the proof result.
+- [x] [Identify reviewable statements](rox/src/claims/review.rs) and check
+  exports with `--approved` and `--require-reviewed`. The [CLI tests](rox/tests/unirox/review.rs)
+  preserve a proved result without a review and a refutation with one.
 - [x] Test the CLI with Rat’s example records, including both failing
   exits, invalid records and unchanged Rust behavior. The Rox suite and
   [separate CLI run](rox/tests/unirox/README.md) passed on Intel macOS.
@@ -273,20 +328,35 @@ establish that the tools produced it. Keep the same cases for both.
   stayed unchanged and the diagnostic disappeared on repair.
 - [x] Show each claim, assumptions, source, evidence and witness. The
   project commands leave human approvals alone.
+- [x] [Review project statements](editors/vscode/project-review.ts).
+  In VS Code, open a source and a proof companion, approve the equality,
+  export it, reopen and forget it. The CLI read the decision on both
+  snapshots. Changed assumptions and canceled jobs passed client tests.
 - [x] [Compare the editor with the CLI](editors/vscode/test/project.test.ts)
   using controlled records. Selection, exit codes, diagnostics, stale
   replay, the unsaved shift change and repair agree.
+- [x] Check the individual Rust answers and OxCaml model witness through
+  both clients with [controlled records](rox/tests/unirox/single.rs).
+  The editor kept safety proved when panic freedom was open and named
+  Vox alone for the failing fee.
 - [x] Run the [client cases in VS Code](editors/vscode/test/installed/host.ts)
   on Intel macOS with the development extension and simulated Rat records.
   The first session showed the witness and raw evidence. Reopening the
   same profile and replaying the repaired project passed.
+- [ ] Install a local combined build in a disposable profile. Compare its
+  project commands with the CLI on controlled records and check that the
+  existing language actions still work.
+- [ ] Exercise the Rust and OxCaml projects in the installed editor with
+  controlled records. Compare each unsaved failure with CLI replay,
+  repair it and reopen the project.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
 
 ### Joint acceptance
 
-- [ ] Add a repeatable live test with the pinned Rat executable. Keep
-  the sample data and test double out of that run.
+- [x] Add [four opt-in live cases](rox/tests/joint.rs) with executable
+  digests, timings and [run instructions](rox/tests/unirox/README.md#live-joint-test).
+  They compile and reject simulated evidence. Live results belong below.
 - [ ] Run the [mixed test](#3-run-the-joint-test-before-moving-repositories)
   from a clean checkout through Rat, the Rox CLI and VS Code. Compare
   the original, C++ edit, checked refutation and repair.
@@ -300,6 +370,9 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### After the joint milestone
 
+- [ ] Add `postcondition-if-returns` as a distinct claim kind. Exercise
+  nontermination, traps and a returned counterexample. Require fresh
+  review when the kind, invariants or trusted loop rule change.
 - [ ] Select project claims by source file and show definition coverage
   separately from the number of claims proved.
 - [ ] Evaluate the [LexLean experiments](#lexlean) on translation errors,

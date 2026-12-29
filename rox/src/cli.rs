@@ -35,6 +35,9 @@ PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
 PROJECT is a folder with rox.toml. Use --claim NAME repeatedly for a subset,
 --overlay DIR for unsaved files, --out DIR for evidence outside the project, and
 --json for a rox-claims-1 report. ROX_RAT selects the Rat executable.
+--approved FILE compares exported project statements. --require-reviewed FILE
+also requires a decision for every requested claim. Review never changes a
+proof verdict. A review failure makes the command fail even if Rat returned 0.
 Project exits are 0 for all proved, 1 for open or refuted, 2 for unknown or stale.
 `rox verdicts` takes the options of `rox check` other than `--json`, `--approved` and `--require-reviewed`.
 If Rox refuses any input, inspect `refused` in `rox check --json`. No portable verdicts can cover that run.
@@ -111,6 +114,7 @@ impl Options {
             other => return Err(format!("Rox has no command `{other}`.")),
         };
         let checks = ["check", "verdicts"].contains(&options.command.as_str());
+        let reviews = matches!(options.command.as_str(), "check" | "prove" | "replay" | "coverage");
         while let Some(word) = words.next() {
             if allowed.contains(&word.as_str()) {
                 options.switches.push(word);
@@ -124,14 +128,16 @@ impl Options {
                     "--overlay" if options.project.overlay.is_none() => options.project.overlay = Some(value.into()),
                     _ => return Err(format!("Specify {word} only once.")),
                 }
-            } else if let Some(file) = word.strip_prefix("--approved=").filter(|_| options.command == "check") {
-                options.approved = Some(file.into());
-            } else if options.command == "check" && (word == "--require-reviewed" || word.starts_with("--require-reviewed=")) {
-                if options.require_reviewed.is_some() {
-                    return Err("Give `--require-reviewed` just one file.".to_string());
+            } else if reviews && matches!(word.split('=').next(), Some("--approved" | "--require-reviewed")) {
+                let (flag, file) = match word.split_once('=') {
+                    Some((flag, path)) => (flag, Some(path.to_string())),
+                    None => (word.as_str(), words.next().filter(|s| !s.starts_with('-'))),
+                };
+                let dest = if flag == "--approved" { &mut options.approved } else { &mut options.require_reviewed };
+                if dest.is_some() {
+                    return Err(format!("Give `{flag}` just one file."));
                 }
-                let file = word.strip_prefix("--require-reviewed=").map(str::to_string).or_else(|| words.next().filter(|s| !s.starts_with('-')));
-                options.require_reviewed = Some(file.filter(|s| !s.is_empty()).ok_or("`--require-reviewed` needs a file.")?.into());
+                *dest = Some(file.filter(|s| !s.is_empty()).ok_or_else(|| format!("`{flag}` needs a file."))?.into());
             } else if word == "--crate" && checks {
                 options.name = words.next().filter(|name| !name.is_empty()).ok_or("`--crate` needs a name.")?;
             } else if word == "--minutes" && (checks || options.command == "roxify") {
@@ -140,8 +146,6 @@ impl Options {
             } else if word == "--budget" && (checks || options.command == "roxify") {
                 let minutes = words.next().and_then(|n| n.parse().ok()).filter(|n| (1..=6000).contains(n));
                 options.budget = Some(minutes.ok_or("`--budget` needs a number of minutes from 1 to 6000.")?);
-            } else if word == "--approved" && options.command == "check" {
-                options.approved = Some(words.next().ok_or("`--approved` needs a file.")?.into());
             } else if options.command == "status" && word == "--since" {
                 options.since = words.next().and_then(|v| v.parse().ok()).ok_or("Expected Unix seconds after --since.")?;
             } else if (word.starts_with('-') && !(word == "-" && options.command == "work")) || options.path.is_some() || options.command == "setup" {
@@ -163,9 +167,7 @@ impl Options {
             "check" | "verdicts" | "functions" | "prove" | "replay" | "coverage" | "list-claims" if options.path.is_none() => {
                 Err("Say which file or folder.".to_string())
             }
-            "check" if options.approved.is_some() && options.require_reviewed.is_some() => {
-                Err("Choose either `--approved` or `--require-reviewed`.".to_string())
-            }
+            _ if options.approved.is_some() && options.require_reviewed.is_some() => Err("Choose either `--approved` or `--require-reviewed`.".to_string()),
             "check" if options.has("--listed") && !(options.has("--visible") && options.has("--json")) => {
                 Err("`--listed` goes with `--visible` and `--json`.".to_string())
             }
@@ -287,8 +289,6 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
             || options.command == "check" && path.is_dir() && path.join("rox.toml").symlink_metadata().is_ok())
     {
         if !options.name.is_empty()
-            || options.approved.is_some()
-            || options.require_reviewed.is_some()
             || options.budget.is_some()
             || options.minutes.is_some()
             || options.switches.iter().any(|s| !matches!(s.as_str(), "--json" | "--fresh"))
@@ -300,7 +300,8 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
             "coverage" => "check",
             word => word,
         };
-        match crate::claims::run(path, operation, &options.project) {
+        let approvals = options.require_reviewed.as_deref().map(|path| (path, true)).or_else(|| options.approved.as_deref().map(|path| (path, false)));
+        match crate::claims::run(path, operation, &options.project, approvals) {
             Ok((exit, report)) => {
                 if options.has("--json") || operation == "list-claims" {
                     say(report);

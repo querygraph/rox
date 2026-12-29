@@ -7,6 +7,8 @@ import type * as VSCode from 'vscode'
 import {run} from './core/process.ts'
 import type {Tool, Ended} from './core/process.ts'
 import {hash} from './core/text.ts'
+import {projectReviews} from './project-review.ts'
+import type {Current, Statement} from './project-review.ts'
 import type {Options, Tools, Verdict} from './core/types.ts'
 import type {Judged} from './report.ts'
 
@@ -16,10 +18,13 @@ type Declared = {name: string, kind: string, owner: string, units: string[]}
 type Claims = {format: 'rox-claim-list-1', claims: Declared[], manifest_sha256: string}
 type Answer = Declared & {
   source: {file: string, line: number | null}, verdict: Verdict, statement: string, given: string[],
+  asked?: {text: string, verdict: Verdict}[],
+  counts?: {proved: number, remaining: number},
   checkers: string[], witness?: {checked_by: string[], inputs: Record<string, string>, results?: Record<string, string>, traps?: boolean}
 }
-type Report = {
+export type Report = {
   format: 'rox-claims-1', exit: number, sources: Record<string, string>,
+  statements: Statement[],
   run: {operation: ProjectOp, selection: string[], claims: {name: string, run: string}[]},
   coverage: {declared: number, requested: number, proved: number},
   verdicts: {functions: {why: {message: string}[]}[]}, evidence: {claims: Answer[]}
@@ -83,12 +88,20 @@ export function readProject(done: Ended, op: ProjectOp, names: string[]): Report
       || answer.run?.operation !== op || !Array.isArray(rows) || !rows.length || !answer.sources?.['rox.toml']
       || answer.coverage?.requested !== rows.length || answer.run.claims?.length !== rows.length
       || !Array.isArray(answer.verdicts?.functions) || !Array.isArray(answer.run.selection)
+      || !Array.isArray(answer.statements) || answer.statements.length !== rows.length
       || !Object.keys(answer.sources).every(validSource)
       || rows.filter(r => r.verdict === 'proved').length !== answer.coverage.proved
-      || answer.coverage.declared < rows.length
+      || !Number.isSafeInteger(answer.coverage.declared) || answer.coverage.declared < rows.length
+      || (!names.length && answer.coverage.declared !== rows.length)
       || JSON.stringify(rows.map(r => r.name)) !== JSON.stringify(answer.run.selection)
-      || (names.length && JSON.stringify(names) !== JSON.stringify(answer.run.selection))
+      || (names.length && (names.length !== rows.length || rows.some(row => !names.includes(row.name))))
       || new Set(answer.run.selection).size !== rows.length
+      || answer.statements.some(({contract, digest, name}, i) => name !== rows[i].name || contract.name !== name
+        || contract.statement !== rows[i].statement || contract.owner !== rows[i].owner || contract.kind !== rows[i].kind
+        || JSON.stringify(contract.given) !== JSON.stringify(rows[i].given)
+        || !Array.isArray(contract.subjects) || !contract.subjects.length || !Array.isArray(contract.scope)
+        || contract.subjects[0].source !== rows[i].source.file
+        || digest !== (rows[i].verdict === 'unknown' ? null : hash(JSON.stringify(contract))))
       || rows.some((r, i) => !r.name || !r.statement || !Array.isArray(r.given) || !Array.isArray(r.checkers)
         || r.name !== answer.run.claims[i]?.name || !Object.hasOwn(answer.sources, r.source?.file)
         || r.source.line != null && (!Number.isSafeInteger(r.source.line) || r.source.line < 1)
@@ -98,7 +111,7 @@ export function readProject(done: Ended, op: ProjectOp, names: string[]): Report
   return answer
 }
 
-export function details(report: Report) {
+export function details(report: Report, decision?: (statement: Statement) => string) {
   const {coverage, evidence, run} = report
   const lines = [`Rox · ${coverage.proved} of ${coverage.requested} requested claims proved · ${coverage.declared} declared`]
   const problems = report.verdicts.functions.flatMap(f => f.why.map(r => r.message))
@@ -109,8 +122,11 @@ export function details(report: Report) {
     lines.push('', `${row.name} · ${row.verdict} · ${run.claims[index].run} · ${file}:${line ?? '?'}`,
       `${row.owner} · ${row.kind} · ${row.units.join(' ↔ ')}`, row.statement)
     if (row.given.length) lines.push('Given ' + row.given.join(', '))
+    if (row.counts) lines.push(`Blood checks · ${row.counts.proved} proved · ${row.counts.remaining} remaining`)
+    for (const question of row.asked ?? []) lines.push(question.text + ' · ' + question.verdict)
     const checked = row.witness?.checked_by || row.checkers
     if (checked.length) lines.push('Checked by ' + checked.join(', '))
+    if (decision) lines.push('Statement review · ' + decision(report.statements[index]))
     lines.push(...notes)
     return {file, line, verdict: row.verdict, name: row.name, description}
   })
@@ -137,12 +153,22 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
   let watch: VSCode.Disposable | undefined
   let markers: VSCode.DiagnosticCollection | undefined
   let channel: VSCode.OutputChannel | undefined
-  let current: Report | undefined
-  let selection: {root: string, names: string[], manifest: string} | undefined
+  let current: Current | undefined
+  const selections = new Map<string, string[]>()
+  const reviews = projectReviews(tools, () => current, display)
+
+  function display() {
+    if (!current) return
+    const {root, report} = current
+    const view = details(report, rule => reviews.decision(root, rule))
+    channel!.clear()
+    channel!.appendLine(view.lines.join('\n'))
+  }
 
   function clear() {
     jobs.invalidate()
     current = undefined
+    reviews.invalidate()
     markers?.clear()
     channel?.clear()
     watch?.dispose()
@@ -166,16 +192,18 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
       }))
   }
 
-  async function perform(op: ProjectOp | 'list-claims') {
+  async function perform(op: ProjectOp | 'list-claims', requested?: string[]) {
+    const reviewed = reviews.activeFolder()
     clear()
     const job = jobs.begin()
     const v = await import('vscode')
     if (!v.workspace.isTrusted) throw Error('Project checks require a trusted workspace.')
     const active = window.activeTextEditor?.document
-    const folder = (active && v.workspace.getWorkspaceFolder(active.uri)) ||
+    const folder = (reviewed && v.workspace.getWorkspaceFolder(v.Uri.file(reviewed))) ||
+      (active && v.workspace.getWorkspaceFolder(active.uri)) ||
       (v.workspace.workspaceFolders?.length === 1 ? v.workspace.workspaceFolders[0] : undefined)
     if (folder?.uri.scheme !== 'file') throw Error('Open a local project folder.')
-    const root = await projectFolder(folder.uri.fsPath, active?.fileName)
+    const root = await projectFolder(folder.uri.fsPath, reviewed ? path.join(reviewed, 'rox.toml') : active?.fileName)
     if (job.aborted) return
     const buffers = v.workspace.textDocuments.filter(d => d.uri.scheme === 'file' && d.isDirty && relative(root, d.fileName))
       .map(doc => ({fileName: doc.fileName, text: doc.getText()}))
@@ -183,12 +211,14 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     const manifest = path.join(root, 'rox.toml')
     const digest = hash(buffers.find(b => b.fileName === manifest)?.text ?? await fs.readFile(manifest))
     if (job.aborted) return
-    if (selection?.root !== root || selection.manifest !== digest) selection = undefined
+    // Keep an explicit selection when the manifest is edited. Rox checks the
+    // names against the new manifest and refuses an unknown or missing claim.
+    const selection = selections.get(root)
     const opts = tools.options()
     const program = {...tool(opts, []), cwd: root}
     const executable = await rat(opts)
     if (job.aborted) return
-    const names = op === 'list-claims' ? [] : selection?.names ?? []
+    const names = op === 'list-claims' ? [] : selection ?? []
     const request = op === 'check' && opts.fresh ? 'prove' : op
     const done = await window.withProgress({location: v.ProgressLocation.Notification, title: 'Rox · ' + request + ' · ' + path.basename(root),
       cancellable: true}, async (_, token) => {
@@ -205,14 +235,16 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
       const list: Claims = response(done)
       if (done.status !== 0 || list.format !== 'rox-claim-list-1' || list.manifest_sha256 !== digest || !list.claims?.length)
         throw Error('The project changed. Choose the claims again.')
-      const picked = await window.showQuickPick(list.claims.map(c => ({label: c.name, description: c.owner + ' · ' + c.kind,
-        detail: c.units.join(' ↔ '), picked: !selection || selection.names.includes(c.name)})),
-        {canPickMany: true, title: 'Choose claims for check, fresh proof and replay · Select all to reset'})
+      const picked = requested ?? (await window.showQuickPick(list.claims.map(c => ({label: c.name, description: c.owner + ' · ' + c.kind,
+        detail: c.units.join(' ↔ '), picked: !selection || selection.includes(c.name)})),
+        {canPickMany: true, title: 'Choose claims for check, fresh proof and replay · Select all to reset'}))?.map(p => p.label)
       if (job.aborted || !picked) return
       if (!picked.length) throw Error('Select at least one claim.')
-      const chosen = list.claims.filter(c => picked.some(p => p.label === c.name)).map(c => c.name)
-      selection = chosen.length === list.claims.length ? undefined : {root, manifest: digest, names: chosen}
-      return
+      const chosen = list.claims.filter(c => picked.includes(c.name)).map(c => c.name)
+      if (chosen.length !== picked.length) throw Error('Choose each declared claim at most once.')
+      if (chosen.length === list.claims.length) selections.delete(root)
+      else selections.set(root, chosen)
+      return [...chosen]
     }
     const report = readProject(done, request, names)
     if (report.sources['rox.toml'] !== digest) throw Error('The manifest changed during the check.')
@@ -237,22 +269,17 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
       byFile.set(row.file, existing)
     }
     for (const [file, marks] of byFile) markers!.set(v.Uri.file(path.join(root, file)), marks)
-    current = report
-    channel!.appendLine(view.lines.join('\n'))
+    current = {root, report}
+    display()
     channel!.show(true)
-    return report
+    // Another extension can invoke this command. Keep the reviewable copy private.
+    return structuredClone(report)
   }
 
   for (const [command, op] of [['checkProject', 'check'], ['proveProject', 'prove'], ['replayProject', 'replay'], ['selectClaims', 'list-claims']] as const) {
-    register(command, async () => {
-      try { return await perform(op) }
+    register(command, async (names?: unknown) => {
+      try { return await perform(op, op === 'list-claims' && Array.isArray(names) ? names : undefined) }
       catch (e) { void window.showErrorMessage(String(e).slice(0, 1400)) }
     })
   }
-  register('showProjectEvidence', async () => {
-    if (!current) return window.showInformationMessage('Check a project before inspecting its evidence.')
-    const {workspace} = await import('vscode')
-    const doc = await workspace.openTextDocument({language: 'json', content: JSON.stringify(current, null, 2)})
-    return window.showTextDocument(doc)
-  })
 }

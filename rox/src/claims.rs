@@ -4,6 +4,7 @@ pub(crate) mod engine;
 mod evidence;
 pub(crate) use comparison::compare;
 mod project;
+mod review;
 mod verdicts;
 
 use crate::rules::sha256;
@@ -32,7 +33,7 @@ fn directory(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize().ok().filter(|p| p.is_dir()).ok_or_else(|| format!("Expected a project or overlay directory at {}.", path.display()))
 }
 
-fn present(manifest: &str, run: &Value, record: &Value) -> Result<Value, String> {
+fn present(manifest: &str, run: &Value, record: &Value, policy: Option<&review::Policy>) -> Result<Value, String> {
     let project = Project::read(manifest)?;
     let info: Run = serde_json::from_value(run.clone()).map_err(|e| format!("Rat run: {e}"))?;
     let selected = project.select(&info.selection)?;
@@ -43,20 +44,33 @@ fn present(manifest: &str, run: &Value, record: &Value) -> Result<Value, String>
     if exit != info.exit {
         return Err("Rat's exit status disagrees with the selected verdicts.".into());
     }
-    Ok(json!({"format":FORMAT,"manifest":manifest,"run":run,"evidence":record,"sources":evidence.sources(),
-        "exit":exit,"coverage":coverage,"verdicts":verdicts}))
+    let statements: Vec<_> = selected.iter().enumerate().map(|(i, c)| review::statement(&project, c, &record["claims"][i], record)).collect();
+    let mut report = json!({"format":FORMAT,"manifest":manifest,"run":run,"evidence":record,"sources":evidence.sources(),
+        "exit":exit,"coverage":coverage,"verdicts":verdicts,"statements":statements});
+    if let Some(policy) = policy {
+        let (passed, review) = policy.assess(&project, &statements)?;
+        report["review"] = review;
+        report["exit"] = json!(exit.max(u8::from(!passed)));
+    }
+    Ok(report)
 }
 
 /// Offline inspection rechecks the projection. Only Rat can replay the underlying evidence.
 pub(crate) fn saved(check: &Value) -> Result<grotto_verdicts::Verdicts, String> {
     let manifest = check["manifest"].as_str().ok_or("Missing project description.")?;
-    if check["evidence"].get("example").is_some() || present(manifest, &check["run"], &check["evidence"])? != *check {
+    let policy = check.get("review").map(|r| serde_json::from_value(r["policy"].clone())).transpose().map_err(|e| format!("Invalid review policy: {e}"))?;
+    let mut rebuilt = present(manifest, &check["run"], &check["evidence"], policy.as_ref())?;
+    // Earlier rox-claims-1 reports predate the editor's review commands.
+    if policy.is_none() && check.get("statements").is_none() {
+        rebuilt.as_object_mut().unwrap().remove("statements");
+    }
+    if check["evidence"].get("example").is_some() || rebuilt != *check {
         return Err("The saved project report disagrees with its evidence.".into());
     }
     grotto_verdicts::Verdicts::from_value(&check["verdicts"])
 }
 
-pub(crate) fn run(path: &Path, operation: &str, opts: &Options) -> Result<(u8, Value), String> {
+pub(crate) fn run(path: &Path, operation: &str, opts: &Options, approvals: Option<(&Path, bool)>) -> Result<(u8, Value), String> {
     let root = directory(path)?;
     let overlay = opts.overlay.as_deref().map(directory).transpose()?;
     let from = evidence::source(&root, overlay.as_deref(), "rox.toml")?;
@@ -69,6 +83,7 @@ pub(crate) fn run(path: &Path, operation: &str, opts: &Options) -> Result<(u8, V
         }
         return Ok((0, json!({"format":"rox-claim-list-1","claims":selected,"units":project.unit,"manifest_sha256":sha256(manifest.as_bytes())})));
     }
+    let policy = approvals.map(|(file, required)| review::Policy::read(file, &root, required)).transpose()?;
     let out = match &opts.out {
         Some(path) => crate::krate::resolve(path),
         None => {
@@ -104,10 +119,11 @@ pub(crate) fn run(path: &Path, operation: &str, opts: &Options) -> Result<(u8, V
     let info: Run = serde_json::from_value(run.clone()).map_err(|e| format!("Invalid Rat response: {e}"))?;
     info.validate(operation, &selected, exit)?;
     let record = info.load(&out)?;
-    let report = present(&manifest, &run, &record)?;
+    let report = present(&manifest, &run, &record, policy.as_ref())?;
     let evidence: Evidence = serde_json::from_value(record).map_err(|e| e.to_string())?;
     evidence.current(&root, overlay.as_deref(), &out)?;
-    Ok((exit, report))
+    let status = report["exit"].as_u64().ok_or("Missing project status.")? as u8;
+    Ok((status, report))
 }
 
 pub(crate) fn describe(report: &Value) -> String {
@@ -133,6 +149,12 @@ pub(crate) fn describe(report: &Value) -> String {
             if let Some(given) = row["given"].as_array().filter(|v| !v.is_empty()) {
                 lines.push(format!("  Given {}", given.iter().map(text).collect::<Vec<_>>().join(", ")));
             }
+            if let Some(counts) = row["counts"].as_object() {
+                lines.push(format!("  Blood checks  {} proved  {} remaining", counts["proved"], counts["remaining"]));
+            }
+            for answer in row["asked"].as_array().into_iter().flatten() {
+                lines.push(format!("  {}  {}", text(&answer["verdict"]), text(&answer["text"])));
+            }
         }
     }
     for function in report["verdicts"]["functions"].as_array().into_iter().flatten() {
@@ -142,5 +164,11 @@ pub(crate) fn describe(report: &Value) -> String {
     }
     let counts = &report["coverage"];
     lines.push(format!("{} of {} requested claims proved ({} declared).", counts["proved"], counts["requested"], counts["declared"]));
+    if let Some(review) = report.get("review") {
+        for row in review["claims"].as_array().into_iter().flatten() {
+            lines.push(format!("Review  {}  {}", row["name"].as_str().unwrap_or_default(), row["standing"].as_str().unwrap_or_default()));
+        }
+        lines.push(format!("{} of {} requested statements approved.", review["approved"], review["requested"]));
+    }
     lines.join("\n")
 }

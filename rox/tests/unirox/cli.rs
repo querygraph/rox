@@ -7,6 +7,9 @@ use std::{
     process::Command,
 };
 
+mod review;
+mod single;
+
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unirox");
 const EXAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../box-antt/examples");
 
@@ -31,8 +34,8 @@ fn stand_in(args: &[String]) -> u8 {
     assert_eq!(args.last().unwrap(), "--json");
     let option = |key| args.windows(2).find(|p| p[0] == key).map(|p| Path::new(&p[1]));
     let out = option("--out").unwrap();
-    if project.join("postage/rate.ml").is_file() {
-        return postage(operation, project, option("--overlay"), out);
+    if project.join("postage/rate.ml").is_file() || project.join("src/lib.rs").is_file() {
+        return single::answer(operation, project, option("--overlay"), out);
     }
     let picks: Vec<_> = args.windows(2).filter(|p| p[0] == "--claim").map(|p| p[1].clone()).collect();
     let file = "bridge/under.cpp";
@@ -51,6 +54,7 @@ fn stand_in(args: &[String]) -> u8 {
             doc["selection"] = json!(picks);
             doc["claims"].as_array_mut().unwrap().retain(|r| picks.iter().any(|n| r["name"] == *n));
         }
+        run["exit"] = json!(u8::from(evidence["claims"].as_array().unwrap().iter().any(|row| row["verdict"] != "proved")));
     }
     if case == "subject" {
         let manifest = evidence["inputs"].as_array_mut().unwrap().iter_mut().find(|i| i["path"] == "rox.toml").unwrap();
@@ -67,6 +71,13 @@ fn stand_in(args: &[String]) -> u8 {
         println!("{}", read(&Path::new(DATA).join("stale/run.json")));
         return 2;
     }
+    if matches!(case.as_str(), "supplied" | "bad-supply" | "wrong-supplier") {
+        let supplier = if case == "wrong-supplier" { "pair" } else { "under" };
+        let path = format!("supplied:{supplier}/Word.antt");
+        let hash = if case == "bad-supply" { "0".repeat(64) } else { sha256(&fs::read(data.join("lox/Word.antt")).unwrap()) };
+        evidence["inputs"].as_array_mut().unwrap().push(json!({"path":path,"sha256":hash}));
+        evidence["claims"][3]["inputs"].as_array_mut().unwrap().push(json!(path));
+    }
     let rows = &mut evidence["claims"];
     match case.as_str() {
         "duplicate" => rows[2] = rows[0].clone(),
@@ -81,6 +92,7 @@ fn stand_in(args: &[String]) -> u8 {
         "no-kernel" => rows[3]["checkers"] = json!(["antt-new"]),
         "no-witness" => rows[3]["witness"] = Value::Null,
         "equal" => rows[3]["witness"]["results"]["specification"] = json!("4294967296"),
+        "noncanonical" => rows[3]["witness"]["results"]["specification"] = json!("04294967296"),
         "trap" => {
             rows[3]["witness"].as_object_mut().unwrap().remove("results");
             rows[3]["witness"]["traps"] = json!(true);
@@ -103,9 +115,11 @@ fn stand_in(args: &[String]) -> u8 {
         "new-input" => evidence["inputs"].as_array_mut().unwrap().push(json!({"path":"words/new.antt","absent":true})),
         "toolchain" => evidence["inputs"].as_array_mut().unwrap().push(json!({"path":"toolchain:bin/compiler","sha256":"a".repeat(64)})),
         "out-of-order" => run["selection"].as_array_mut().unwrap().reverse(),
-        "unknown" => {
+        "unknown" | "unknown-checked" => {
             rows[1]["verdict"] = json!("unknown");
-            rows[1]["checkers"] = json!([]);
+            if case == "unknown" {
+                rows[1]["checkers"] = json!([]);
+            }
             run["exit"] = json!(2);
         }
         "reused" => run["claims"][0]["run"] = json!("reused"),
@@ -130,60 +144,6 @@ fn stand_in(args: &[String]) -> u8 {
     }
     println!("{run}");
     run["exit"].as_u64().unwrap() as u8
-}
-
-// Exercise the Vox model witness without invoking either kernel or treating
-// a compiler identity as evidence that a kernel confirmed the counterexample.
-fn postage(operation: &str, project: &Path, overlay: Option<&Path>, out: &Path) -> u8 {
-    let source = "postage/rate.ml";
-    let input = |path: &str| {
-        let file = overlay.map(|root| root.join(path)).filter(|p| p.exists()).unwrap_or_else(|| project.join(path));
-        fs::read(file).unwrap()
-    };
-    let bad = String::from_utf8(input(source)).unwrap().contains("< 5001");
-    let exit = u8::from(bad);
-    let files = ["rox.toml", source, "postage/rate.mli"];
-    let inputs = files.map(|path| json!({"path":path,"sha256":sha256(&input(path))}));
-    let names = ["quote_standard"];
-    let mut row = json!({
-        "name":names[0], "owner":"vox", "kind":"contract", "units":["quote"],
-        "source":{"file":source,"line":6}, "given":["valid subtotal"], "statement":"quote requires valid ensures standard",
-        "inputs":files, "verdict":"proved", "checkers":["antt-new","antt-proved"],
-        "tools":["vox","ocaml","antt","antt-core"], "artifacts":["vox/result.json"]
-    });
-    if bad {
-        row["verdict"] = json!("refuted");
-        row["tools"] = json!(["vox", "ocaml"]);
-        row["checkers"] = json!([]);
-        row["witness"] = json!({"inputs":{"subtotal":"5000"},"checked_by":["vox"]});
-        row["why"] = json!([{"message":"standard(5000, 499) fails."}]);
-        match env::var("ROX_TEST_CASE").as_deref() {
-            Ok("false-kernels") => row["checkers"] = json!(["antt-new", "antt-proved"]),
-            Ok("no-model-check") => row["witness"]["checked_by"] = json!([]),
-            _ => (),
-        }
-    }
-    let artifact = serde_json::to_vec(&json!({"synthetic_test":true,"claims":[row]})).unwrap();
-    let evidence = json!({
-        "format":"evidence-1","synthetic_test":true,"manifest":"rox.toml","selection":names,"claims":[row],
-        "inputs":inputs, "artifacts":[{"path":"vox/result.json","sha256":sha256(&artifact)}],
-        "tools":[{"name":"vox","sha256":"1".repeat(64)},{"name":"ocaml","blake2b256":"2".repeat(64)},
-                 {"name":"antt","sha256":"3".repeat(64)},{"name":"antt-core","sha256":"4".repeat(64)}],
-        "calls":[{"engine":"vox","operation":"check","target":"x86_64-macos","units":["quote"]}]
-    });
-    let record = serde_json::to_vec(&evidence).unwrap();
-    if operation != "replay" {
-        fs::create_dir_all(out.join("vox")).unwrap();
-        fs::write(out.join("vox/result.json"), artifact).unwrap();
-        fs::write(out.join("evidence.json"), &record).unwrap();
-    }
-    let run = if operation == "replay" { "replayed" } else { "fresh" };
-    println!(
-        "{}",
-        json!({"format":"rat-claims-1","operation":operation,"exit":exit,"selection":names,"problems":[],
-        "claims":[{"name":names[0],"run":run}],"evidence":{"path":"evidence.json","sha256":sha256(&record)}})
-    );
-    exit
 }
 
 struct Trial(PathBuf);
@@ -211,7 +171,7 @@ fn main() {
     let original = fs::read_to_string(&source).unwrap();
     fs::create_dir_all(tmp.join("edited/bridge")).unwrap();
     fs::write(tmp.join("edited/bridge/under.cpp"), original.replace("<< 32", "<< 31")).unwrap();
-    let invoke = |args: &[&str], case: &str, exit: i32| {
+    let output = |args: &[&str], case: &str, exit: i32| {
         let output = Command::new(env!("CARGO_BIN_EXE_rox"))
             .current_dir(&project)
             .args(args)
@@ -221,7 +181,11 @@ fn main() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(exit), "{args:?} {case} {}", String::from_utf8_lossy(&output.stderr));
-        serde_json::from_slice::<Value>(&output.stdout).unwrap_or_else(|_| panic!("{args:?} {case}: {}", String::from_utf8_lossy(&output.stderr)))
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let invoke = |args: &[&str], case: &str, exit: i32| {
+        let text = output(args, case, exit);
+        serde_json::from_str::<Value>(&text).unwrap_or_else(|_| panic!("{args:?} {case}: {text}"))
     };
     let check = ["check", ".", "--json"];
     let listed = invoke(&["list-claims", ".", "--json"], "", 0);
@@ -230,7 +194,28 @@ fn main() {
     let overlay = ["check", ".", "--overlay", "../edited", "--json"];
     let good = invoke(&check, "", 0);
     assert_eq!(good["coverage"]["proved"], 4);
+    let summary = output(&["check", "."], "", 0);
+    assert!(summary.contains("Blood checks  2 proved  0 remaining") && summary.contains("4 of 4 requested claims proved"));
+    review::exercise(&project, &good, &invoke);
+    if let Some(vsix) = env::var_os("ROX_TEST_VSIX") {
+        for example in [project.clone(), Path::new(DATA).join("rust"), Path::new(DATA).join("vox")] {
+            let status = Command::new("node")
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .args(["--no-warnings", "../editors/vscode/test/installed/try.ts"])
+                .arg(&vsix)
+                .env("ROX_TEST_PROJECT", &example)
+                .env("ROX_TEST_RAT", env::current_exe().unwrap())
+                .env("ROX_TEST_CASE", "editor")
+                .env_remove("ROX_LIVE_RAT")
+                .env_remove("ROX_TEST_JOINT")
+                .env("XDG_CACHE_HOME", tmp.join("editor-cache"))
+                .status()
+                .unwrap();
+            assert!(status.success(), "Installed UniRox client checks failed for {}.", example.display());
+        }
+    }
     assert_eq!(invoke(&check, "toolchain", 0)["sources"], good["sources"]);
+    assert_eq!(invoke(&check, "supplied", 0)["sources"], good["sources"]);
     let separate = ["check", ".", "--out", "../proofs", "--json"];
     assert_eq!(invoke(&separate, "", 0)["verdicts"], good["verdicts"]);
     assert!(tmp.join("proofs/evidence.json").is_file());
@@ -251,6 +236,8 @@ fn main() {
     assert_eq!(bad["coverage"]["proved"], 3);
     assert_eq!(bad["coverage"]["refuted"], 1);
     assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    let safety = ["check", ".", "--claim", "pair_safe", "--overlay", "../edited", "--json"];
+    assert_eq!(invoke(&safety, "", 0)["coverage"]["proved"], 1);
     assert_eq!(invoke(&["replay", ".", "--overlay", "../edited", "--json"], "", 1)["verdicts"], bad["verdicts"]);
     let work = rox::work::work(&bad.to_string()).unwrap();
     assert_eq!(work["items"][0]["preserve"].as_array().unwrap().len(), 3);
@@ -299,7 +286,7 @@ fn main() {
     ] {
         assert_eq!(invoke(&check, case, 2)["format"], "rox-claims-error-1", "{case}");
     }
-    for case in ["no-witness", "equal", "ambiguous"] {
+    for case in ["no-witness", "equal", "ambiguous", "noncanonical"] {
         invoke(&overlay, case, 2);
     }
     assert_eq!(invoke(&overlay, "trap", 1)["evidence"]["claims"][3]["witness"]["traps"], true);
@@ -311,7 +298,7 @@ fn main() {
     );
     let sites = invoke(&["check", ".", "--claim", "pair_checks", "--json"], "", 0);
     assert_eq!(sites["verdicts"]["functions"][0]["verdict"], "partial");
-    for case in ["no-model", "bad-digest", "bad-call", "bad-path", "bad-folder"] {
+    for case in ["no-model", "bad-digest", "bad-call", "bad-path", "bad-folder", "bad-supply", "wrong-supplier", "unknown-checked"] {
         assert_eq!(invoke(&check, case, 2)["format"], "rox-claims-error-1");
     }
     fs::create_dir_all(tmp.join("edited/words")).unwrap();
@@ -340,6 +327,25 @@ fn main() {
     for case in ["false-kernels", "no-model-check"] {
         invoke(&overlay, case, 2);
     }
+    let rust = Path::new(DATA).join("rust");
+    copy_files(&rust, &project);
+    copy_files(&rust.join("src"), &project.join("src"));
+    let source = "src/lib.rs";
+    let original = fs::read_to_string(project.join(source)).unwrap();
+    fs::create_dir_all(tmp.join("edited/src")).unwrap();
+    fs::write(tmp.join("edited").join(source), original.replace("n / 2", "n / n")).unwrap();
+    let good = invoke(&check, "", 0);
+    for case in ["one-answer", "claims-safe"] {
+        assert_eq!(invoke(&check, case, 2)["format"], "rox-claims-error-1");
+    }
+    let bad = invoke(&overlay, "", 1);
+    assert_eq!(bad["coverage"]["open"], 1);
+    let warning = output(&["check", ".", "--overlay", "../edited"], "", 1);
+    assert!(warning.contains("proved  safe") && warning.contains("open  never panics") && warning.contains("n == 0"));
+    assert_eq!(bad["statements"], good["statements"]);
+    assert_eq!(rox::compare::compare(&good.to_string(), &bad.to_string()).unwrap().lost, 1);
+    assert_eq!(invoke(&["replay", ".", "--overlay", "../edited", "--json"], "", 1)["verdicts"], bad["verdicts"]);
+    assert_eq!(invoke(&["prove", ".", "--json"], "", 0)["verdicts"], good["verdicts"]);
     println!("UniRox client checks passed with simulated Rat records.");
     if env::var_os("ROX_TEST_EDITOR").is_some() {
         let status = Command::new("node")

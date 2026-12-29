@@ -63,6 +63,9 @@ establish that the tools produced it. Keep the same cases for both.
   disk and in an overlay, symlink aliases and out-of-project paths.
 - [x] Expose selected claim coverage, open work and comparison with a
   baseline. Keep human review separate from the proof result.
+- [x] [Identify reviewable statements](rox/src/claims/review.rs) and check
+  exports with `--approved` and `--require-reviewed`. The [CLI tests](rox/tests/unirox/review.rs)
+  preserve a proved result without a review and a refutation with one.
 - [x] Test the CLI with Rat’s example records, including both failing
   exits, invalid records and unchanged Rust behavior. The Rox suite and
   [separate CLI run](rox/tests/unirox/README.md) passed on Intel macOS.
@@ -77,20 +80,35 @@ establish that the tools produced it. Keep the same cases for both.
   stayed unchanged and the diagnostic disappeared on repair.
 - [x] Show each claim, assumptions, source, evidence and witness. The
   project commands leave human approvals alone.
+- [x] [Review project statements](editors/vscode/project-review.ts).
+  In VS Code, open a source and a proof companion, approve the equality,
+  export it, reopen and forget it. The CLI read the decision on both
+  snapshots. Changed assumptions and canceled jobs passed client tests.
 - [x] [Compare the editor with the CLI](editors/vscode/test/project.test.ts)
   using controlled records. Selection, exit codes, diagnostics, stale
   replay, the unsaved shift change and repair agree.
+- [x] Check the individual Rust answers and OxCaml model witness through
+  both clients with [controlled records](rox/tests/unirox/single.rs).
+  The editor kept safety proved when panic freedom was open and named
+  Vox alone for the failing fee.
 - [x] Run the [client cases in VS Code](editors/vscode/test/installed/host.ts)
   on Intel macOS with the development extension and simulated Rat records.
   The first session showed the witness and raw evidence. Reopening the
   same profile and replaying the repaired project passed.
+- [ ] Install a local combined build in a disposable profile. Compare its
+  project commands with the CLI on controlled records and check that the
+  existing language actions still work.
+- [ ] Exercise the Rust and OxCaml projects in the installed editor with
+  controlled records. Compare each unsaved failure with CLI replay,
+  repair it and reopen the project.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
 
 ### Joint acceptance
 
-- [ ] Add a repeatable live test with the pinned Rat executable. Keep
-  the sample data and test double out of that run.
+- [x] Add [four opt-in live cases](rox/tests/joint.rs) with executable
+  digests, timings and [run instructions](rox/tests/unirox/README.md#live-joint-test).
+  They compile and reject simulated evidence. Live results belong below.
 - [ ] Run the [mixed test](UNIROX.md#3-run-the-joint-test-before-moving-repositories)
   from a clean checkout through Rat, the Rox CLI and VS Code. Compare
   the original, C++ edit, checked refutation and repair.
@@ -104,6 +122,9 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### After the joint milestone
 
+- [ ] Add `postcondition-if-returns` as a distinct claim kind. Exercise
+  nontermination, traps and a returned counterexample. Require fresh
+  review when the kind, invariants or trusted loop rule change.
 - [ ] Select project claims by source file and show definition coverage
   separately from the number of claims proved.
 - [ ] Evaluate the [LexLean experiments](UNIROX.md#lexlean) on translation errors,
