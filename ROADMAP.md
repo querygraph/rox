@@ -281,8 +281,9 @@ establish that the tools produced it. Keep the same cases for both.
   each platform’s tools, target and first failure before moving pins.
 - [x] Clarify the equality's return theorem. It covers the Blood
   call. Both kernels check agreement with the translated C++ model.
-  Lox `9555ea1` can miss thread-local state and function attributes,
-  including in callees. Limit the joint result to the reviewed
+  Lox `9555ea1` can miss thread-local state, pragmas and function
+  attributes, including in callees. Host and target headers can
+  give different values. Limit the joint result to the reviewed
   `FK::under` example. Withhold general C++ conclusions.
 - [x] Refuse other positive C++ project results in the Rox CLI,
   including replay and saved reports, and in the editor using it.
@@ -372,9 +373,12 @@ establish that the tools produced it. Keep the same cases for both.
   postcondition stayed unknown, giving exit 2 on check and replay.
   Both reports retained the loop and recursion assumptions. The
   complete case took 140 seconds.
-- [ ] Repeat the mixed CLI project with these later Rat and Box builds
-  on Intel macOS. Check the unchanged equality, refutation, repair
-  and reuse before considering any change to the first joint pins.
+- [x] Repeat the mixed CLI project with Rat `46e67c4`, Box `9be2792`
+  and Rox `c2b9605` on Intel macOS. The initial four claims took
+  47.8 seconds and the unchanged check took 1.4 seconds. The
+  shifted expression refuted the equality while three results were
+  reused. Repair, replay and a missing artifact completed the
+  372-second test. The first joint pins are unchanged.
 - [x] Run the three conditional CLI cases on Linux x86-64 with
   Box `9be2792` and Rat `46e67c4`, separate from the first joint tools.
   The weaker clause proved and failed review on check and replay
@@ -413,6 +417,15 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Assemble `0.3.0-unirox.8` with the source comparisons.
   Reassembling the adapter from `67a9165` and CLI from `c2b9605`
   reproduced the same bytes. Eight controlled sessions passed.
+- [x] Reproduce the canceled check of a new `requires` clause in
+  the first live `0.3.0-unirox.8` run. VS Code reported the
+  existing root, folder and files as newly created. Check saved
+  identities and unsaved text separately. Nine client tests passed
+  at `473f15b`, including a replacement with identical contents.
+- [x] Assemble the fix in private build `0.3.0-unirox.9`. The
+  offline rebuild produced an identical Intel Mac VSIX.
+- [ ] Test the installed fix in clean profiles for all four projects
+  with controlled records, then repeat the live conditional case.
 - [ ] Compare an unsaved `requires` and a weaker proved `ensures`
   in the installed client with Rat `46e67c4` and Box `9be2792`.
   Keep `r > n` while adding `requires n < 100`. Show the new

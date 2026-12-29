@@ -45,10 +45,11 @@ The [language test](host.ts) uses the real compilers and both AnTT kernels.
 | `0.3.0-unirox.6` | Adapter from `e317f83`, CLI from `53ce526` | Eight controlled sessions passed, including local and exported statement comparisons, a weaker proved clause, a refutation and the repaired project on reopening. |
 | `0.3.0-unirox.7` | `c2b9605` | Eight controlled sessions passed. The editor withheld an unsupported C++ source with the same function name. The private adapters hold standalone Lox verification and limit the direct Box bridge to the reviewed packing example. |
 | `0.3.0-unirox.8` | Adapter from `67a9165`, CLI from `c2b9605` | Eight controlled sessions passed. Compare a working file with the local copy at approval, including a half-written proof after reopening VS Code. |
+| `0.3.0-unirox.9` | Adapter from `473f15b`, CLI from `c2b9605` | A delayed folder notification canceled the first live precondition check in build 8. This build checks the saved file and parent folders separately from the unsaved text. |
 
-Reassembling builds 2 through 8 from the saved adapter sources and native
-programs reproduced their exact bytes. The SHA-256 of the eighth package is
-`baad13bd9dc6ba7b4ef2e7542404373ffde0cca9472b45944a83ca2df548432d`.
+Reassembling builds 2 through 9 from the saved adapter sources and native
+programs reproduced their exact bytes. The SHA-256 of the ninth package is
+`2e44bfc382615487834ed7ee58856659f307ceb26cacffb4112b891c02434654`.
 The installation tests do not publish an extension or install it into
 the developer's normal profile.
 
@@ -174,7 +175,7 @@ BOX_LIVE_BLOOD="$BOX_BLOOD" node editors/vscode/test/installed/try.ts "$VSIX"
 ROX_TEST_CPP_HOLD=1 ROX_TEST_JOINT=1 node editors/vscode/test/installed/try.ts "$VSIX"
 ```
 
-Set `ROX_TEST_CPP_HOLD=1` for private builds 7 and 8. The test expects
+Set `ROX_TEST_CPP_HOLD=1` for private builds 7 through 9. The test expects
 an unknown result without an approval digest for standalone C++. The
 reviewed `FK::under` example still runs through Box. Omit the variable
 for earlier builds that predate the C++ restriction.
