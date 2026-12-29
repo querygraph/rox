@@ -819,6 +819,8 @@ pub struct Input {
     /// How many indexes it takes. The name has `[]` for each.
     pub depth: usize,
     pub length: bool,
+    /// Which of these indexes is into an array, with its length.
+    pub sizes: Vec<(usize, u64)>,
     /// The tags around this word, with the variant that it belongs to.
     pub within: Vec<(String, usize)>,
 }
@@ -862,7 +864,8 @@ impl Input {
 /// The words of a parameter, each with the name that a person can read.
 fn inputs(ty: &Ty, name: String, within: &[(String, usize)], all: &mut Vec<Input>) {
     let depth = name.matches("[]").count();
-    let mut push = |width, name: &str, variants| all.push(Input { name: name.to_owned(), width, variants, depth, length: false, within: within.to_vec() });
+    let mut push =
+        |width, name: &str, variants| all.push(Input { name: name.to_owned(), width, variants, depth, length: false, sizes: vec![], within: within.to_vec() });
     match ty {
         Ty::Word(w) => push(*w, &name, vec![]),
         Ty::Tuple(parts) => parts.iter().enumerate().for_each(|(i, t)| inputs(t, format!("{name}.{i}"), within, all)),
@@ -876,8 +879,13 @@ fn inputs(ty: &Ty, name: String, within: &[(String, usize)], all: &mut Vec<Input
             }
         }
         Ty::Seq(t) => {
-            all.push(Input { name: format!("{name}.len()"), width: 64, variants: vec![], depth, length: true, within: within.to_vec() });
+            all.push(Input { name: format!("{name}.len()"), width: 64, variants: vec![], depth, length: true, sizes: vec![], within: within.to_vec() });
             inputs(t, format!("{name}[]"), within, all);
+        }
+        Ty::Array(t, n) => {
+            let from = all.len();
+            inputs(t, format!("{name}[]"), within, all);
+            all[from..].iter_mut().for_each(|input| input.sizes.push((depth, *n)));
         }
         Ty::Variant | Ty::List | Ty::Opaque(_) | Ty::Map(_) => {}
     }
@@ -893,6 +901,7 @@ fn count(ty: &Ty) -> usize {
     match ty {
         Ty::Word(_) => 1,
         Ty::Seq(t) => 1 + count(t),
+        Ty::Array(t, _) => count(t),
         _ => ty.parts().iter().map(count).sum(),
     }
 }
@@ -947,6 +956,13 @@ fn build(c: &mut Circuit, ty: &Ty, numbers: &mut &[Option<usize>], index: &[Valu
             let (own, rest) = numbers.split_at(1 + count(t));
             *numbers = rest;
             Tree::Seq { element: t.clone(), numbers: own.to_vec(), index: index.to_vec() }
+        }
+        Ty::Array(t, n) => {
+            let (own, rest) = numbers.split_at(count(t));
+            *numbers = rest;
+            // No word stands for the length.
+            let numbers = std::iter::once(None).chain(own.iter().copied()).collect();
+            Tree::Sized(Box::new(Tree::Seq { element: t.clone(), numbers, index: index.to_vec() }), Value::lit(64, *n))
         }
         _ => Tree::Parts(ty.parts().iter().map(|t| build(c, t, numbers, index)).collect::<Result<_>>()?),
     })
@@ -1275,7 +1291,12 @@ fn describe(inputs: &[Input], values: &[u64], tables: &Tables) -> Vec<(String, S
         if input.depth == 0 {
             all.push((input, &[], values[i]));
         }
-        all.extend(tables.range((i, vec![])..(i + 1, vec![])).map(|((_, index), v)| (input, index.as_slice(), *v)));
+        all.extend(
+            tables
+                .range((i, vec![])..(i + 1, vec![]))
+                .filter(|((_, index), _)| input.sizes.iter().all(|(depth, n)| index[*depth] < *n))
+                .map(|((_, index), v)| (input, index.as_slice(), *v)),
+        );
     }
     let tags = all.iter().filter(|(i, ..)| !i.variants.is_empty());
     let chosen = tags.map(|(i, index, v)| (Input::at(&i.name, index), i.variant(*v))).collect::<Vec<_>>();
@@ -1592,7 +1613,6 @@ fn structs_tuples_and_enums() {
     for bad in [
         "(a:Bare,b:Bare)->bool { a == b }",
         "(h:Heap,g:Heap)->bool { h == g }",
-        "(h:Heap)->u32 { h.wide[0].to_u32() }",
         "(h:Heap)->str { h.name.trim() }",
         "(l:Loop)->u8 { l.x }",
         "(r:Row)->u32 { r.missing }",
@@ -1702,6 +1722,8 @@ fn effects() {
         ("back", "@overflow(wrap)\nfn back(v: [u8], i: u64) -> u8 { v[i - 1] }"),
         ("tight", "@overflow(wrap)\nfn tight(a: u8) -> u8 ensures { r => r == a + 1 } { a + 1 }"),
         ("Sum", "pub enum Sum { None, Pair(u32, u32) }"),
+        ("Seen", "@derive(Copy)\npub struct Seen { id: u32 = 9, seen: [u32; 4] = [0; 4] }"),
+        ("total", "fn total(v: [u32]) -> u64 { v.len() }"),
         ("Late", "pub struct Late { n: u32 = 0, used: [u32; 5] = [first(); 5] }"),
         ("Odd", "pub enum Odd { Much, Text(str) }"),
         ("P.up", "fn P.up(mut p: P, by: u32) -> u32 { p.x = p.x.wrapping_add(by)\n p.x }"),
@@ -1777,6 +1799,27 @@ fn effects() {
     }
     assert_ne!(check("(c:Cell)->bool requires c.list.len() == 1 ensures { b => b } { c.list[0].load(.Relaxed) == c.list[0].load(.Relaxed) }"), ok);
     assert_ne!(check("(a:u8)->u8 ensures { r => r == 0 } { a.mul_hi(2) }"), ok);
+    // The length of an array is part of its type. Everything here passed in the VM.
+    for s in [
+        "(a:[u32; 4])->u64 ensures { n => n == 4 } { a.len() }",
+        "(a:[u32; 4], i:u64)->u32 requires i < 4 ensures { r => r == a[i] } { a[i] }",
+        "(mut a:[u32; 4], i:u64, x:u32) requires i < 4 ensures { _ => a[i] == x && a.len() == 4 } { a[i] = x }",
+        "()->u32 ensures { r => r == 0 } { let r = Seen {}\n let s = r\n s.seen[1] = 5\n r.seen[1] }",
+        "()->[u32; 3] ensures { r => r[2] == 3 } { [1, 2, 3] }",
+        "()->bool ensures { b => b } { let g: [[u8; 2]; 3] = [[1, 2], [3, 4], [5, 6]]\n g[2][1] == 6 && g[0].len() == 2 }",
+        "()->u32 ensures { r => r == 9 } { let v = [Seen {}; 5]\n v[4].id }",
+        "(a:[u32; 4])->bool ensures { b => b } { total(a) == 4 && total(a[1..3]) == 2 }",
+        "(x:u32)->bool ensures { b => b } { let a: [u32; 2] = [x, 1]\n a[0] == x && a[1] == 1 }",
+    ] {
+        assert_eq!(check(s), ok, "{s}");
+    }
+    assert_eq!(check("(a:[u32; 4], i:u64)->u32 { a[i] }"), ["i=4"]);
+    assert_eq!(check("(a:[u32; 4])->u32 ensures { r => r == 0 } { a[3] }")[0], "ok");
+    assert_ne!(check("(a:[u32; 4])->u32 ensures { r => r == 0 } { a[3] }"), ok);
+    assert_ne!(check("(a:[u32; 4])->u64 { a[2..5].len() }")[0], "ok");
+    assert_eq!(check("(a:[u32; 4])->u32 { let t: u32 = 0\n for x in a { t = t.wrapping_add(x) }\n for i in 0..a.len() { t = t ^ a[i] }\n t }"), ["ok"]);
+    assert_eq!(check("(mut a:[u32; 4]) { for x in mut a { x = 0 }\n a[3] = 1 }"), ["ok"]);
+    assert!(model("(mut a:[u32; 4]) { a.push(1) }").is_err() && model("()->[u32; 3] { [1, 2] }").is_err());
     // The attribute reaches no called function and no clause, and an index that wrapped is outside.
     assert_ne!(check("(a:u8,b:u8)->u8 { over_wrap(a, b) }")[0], "ok");
     assert_ne!(check("(v:[u8])->u8 requires v.len() > 0 { back(v, 0) }")[0], "ok");

@@ -366,8 +366,8 @@ only if safety is proved too.
   other name binds, also where a constant has it.
 - With `@overflow(wrap)` the arithmetic of a body wraps and shift counts
   are masked. Clauses and called functions stay checked, as the VM shows.
-- What a `Box`, an atomic word or a fixed array like `[u32; 5]` holds is
-  unknown. `Box.new(x)` runs `x`. Another thread can change an atomic word,
+- An array like `[u32; 5]` has its length from its type. What a `Box` or an
+  atomic word holds is unknown. `Box.new(x)` runs `x`. Another thread can change an atomic word,
   so each read of one gives any value. `mul_hi` gives any value too.
 - A pattern may have alternatives that bind the same names. The first one
   that fits gives the values. With a condition on the arm Box refuses it,

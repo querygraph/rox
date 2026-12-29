@@ -12,6 +12,8 @@ pub enum Ty {
     Enum(Rc<Enum>),
     /// A slice or a `Vec`: a length, and an element for each index. Only for reading.
     Seq(Rc<Ty>),
+    /// `[T; n]`: a sequence whose length is part of the type.
+    Array(Rc<Ty>, u64),
     /// `[a, b]` before the type of its elements is known.
     List,
     /// `.Name(..)` before the enum is known.
@@ -59,6 +61,7 @@ impl PartialEq for Ty {
             (Ty::Struct(a), Ty::Struct(b)) => a.name == b.name,
             (Ty::Enum(a), Ty::Enum(b)) => a.name == b.name,
             (Ty::Seq(a), Ty::Seq(b)) => a == b,
+            (Ty::Array(a, n), Ty::Array(b, m)) => a == b && n == m,
             (Ty::List, Ty::List) => true,
             (Ty::Opaque(a), Ty::Opaque(b)) => a == b,
             (Ty::Map(a), Ty::Map(b)) => a == b,
@@ -77,6 +80,7 @@ impl std::fmt::Display for Ty {
             Ty::Struct(s) => write!(f, "{}", s.name),
             Ty::Enum(e) => write!(f, "{}", e.name),
             Ty::Seq(t) => write!(f, "[{t}]"),
+            Ty::Array(t, n) => write!(f, "[{t}; {n}]"),
             Ty::List => write!(f, "a list without a type"),
             Ty::Variant => write!(f, "a variant without a type"),
             Ty::Opaque(s) => write!(f, "{s}"),
@@ -86,6 +90,11 @@ impl std::fmt::Display for Ty {
 }
 
 impl Ty {
+    /// The type of the elements of a sequence.
+    pub fn element(&self) -> Option<&Rc<Ty>> {
+        if let Ty::Seq(t) | Ty::Array(t, _) = self { Some(t) } else { None }
+    }
+
     pub fn open(&self) -> bool {
         match self {
             Ty::Word(0) | Ty::Variant | Ty::List => true,
@@ -106,14 +115,14 @@ impl Ty {
     }
 
     pub fn modelled(&self) -> bool {
-        !matches!(self, Ty::Opaque(_) | Ty::Map(_) | Ty::Seq(_)) && self.parts().iter().all(Ty::modelled)
+        !matches!(self, Ty::Opaque(_) | Ty::Map(_) | Ty::Seq(_) | Ty::Array(..)) && self.parts().iter().all(Ty::modelled)
     }
 
     pub fn comparable(&self) -> bool {
         let own = match self {
             Ty::Struct(s) => s.eq,
             Ty::Enum(e) => e.eq,
-            Ty::Opaque(_) | Ty::Map(_) | Ty::Seq(_) => false,
+            Ty::Opaque(_) | Ty::Map(_) | Ty::Seq(_) | Ty::Array(..) => false,
             _ => true,
         };
         own && self.parts().iter().all(Ty::comparable)
@@ -123,6 +132,7 @@ impl Ty {
         let kind = match self {
             Ty::Word(_) => Kind::Lit(0),
             Ty::Seq(t) => Kind::Fill(Box::new(Expr { ty: Ty::Word(64), kind: Kind::Lit(0) }), Box::new(t.zero())),
+            Ty::Array(t, n) => Kind::Fill(Box::new(Expr { ty: Ty::Word(64), kind: Kind::Lit(*n) }), Box::new(t.zero())),
             _ => Kind::Tuple(self.parts().iter().map(Ty::zero).collect()),
         };
         Expr { ty: self.clone(), kind }
@@ -292,8 +302,7 @@ impl Expr {
     }
 
     pub fn at(self, index: Self) -> Result<Self> {
-        let Ty::Seq(ty) = &self.ty else { bail!("unsupported index into {}", self.ty) };
-        let ty = (**ty).clone();
+        let ty = (**self.ty.element().with_context(|| format!("unsupported index into {}", self.ty))?).clone();
         Ok(Expr { ty, kind: Kind::Index(Box::new(self), Box::new(index.resolve(&Ty::Word(64))?)) })
     }
 
@@ -355,7 +364,7 @@ impl Expr {
 
     pub fn put(self, index: Self, value: Self) -> Result<Self> {
         let ty = self.ty.clone();
-        let Ty::Seq(t) = &ty else { bail!("unsupported write to {ty}") };
+        let t = ty.element().with_context(|| format!("unsupported write to {ty}"))?;
         let (index, value) = (index.resolve(&Ty::Word(64))?, value.resolve(t)?);
         Ok(Expr { kind: Kind::Put(Box::new(self), Box::new(index), Box::new(value)), ty })
     }
@@ -379,6 +388,13 @@ impl Expr {
     }
 
     pub fn resolve(self, want: &Ty) -> Result<Self> {
+        // Blood has checked the lengths. A list may have got its type before the array was known, and a slice takes an array.
+        if let (Ty::Seq(a), Ty::Array(b, n)) | (Ty::Array(a, n), Ty::Seq(b)) = (&self.ty, want)
+            && a == b
+        {
+            let len = Self::number(*n).resolve(&Ty::Word(64))?;
+            return Ok(Expr { ty: want.clone(), kind: Kind::Sized(Box::new(self), Box::new(len)) });
+        }
         if !self.ty.open() {
             ensure!(self.ty == *want, "inconsistent types, expected {want}, got {}", self.ty);
             return Ok(self);
@@ -404,6 +420,15 @@ impl Expr {
             }
             (Kind::Open(name, given), Ty::Enum(e)) => return e.build(&name, given),
             (Kind::Fill(n, x), Ty::Seq(t)) => Kind::Fill(n, Box::new(x.resolve(t)?)),
+            (Kind::Fill(n, x), Ty::Array(t, len)) => {
+                ensure!(matches!(n.kind, Kind::Lit(n) if n == *len), "an array of another length");
+                Kind::Fill(n, Box::new(x.resolve(t)?))
+            }
+            (Kind::List(items), Ty::Array(t, len)) => {
+                ensure!(items.len() as u64 == *len, "an array of another length");
+                let items = items.into_iter().map(|e| e.resolve(t)).collect::<Result<_>>()?;
+                return Expr { ty: Ty::List, kind: Kind::List(items) }.resolve(&Ty::Seq(t.clone()))?.resolve(want);
+            }
             (Kind::List(items), Ty::Seq(t)) => {
                 let len = Self::number(items.len() as u64).resolve(&Ty::Word(64))?;
                 let none = Expr { ty: want.clone(), kind: Kind::Fill(Box::new(len), Box::new(t.zero())) };

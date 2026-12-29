@@ -470,7 +470,7 @@ fn ordering() -> Ty {
 fn plain(ty: &Ty, own: &dyn Fn(bool, bool) -> bool) -> bool {
     match ty {
         Ty::Word(w) => *w > 0,
-        Ty::Seq(ty) => plain(ty, own),
+        Ty::Seq(ty) | Ty::Array(ty, _) => plain(ty, own),
         Ty::Opaque(name) => name == "str" || name == BIG,
         Ty::Tuple(ts) => ts.iter().all(|t| plain(t, own)),
         Ty::Struct(s) => own(s.eq, s.hash) && ty.parts().iter().all(|t| plain(t, own)),
@@ -675,6 +675,13 @@ impl<'a, 's> Reader<'a, 's> {
                 if self.eat("]") {
                     return Ok(Ty::Seq(Rc::new(ty)));
                 }
+                if self.peek() == ";"
+                    && self.ahead(2) == "]"
+                    && let Ok(n) = self.ahead(1).replace('_', "").parse()
+                {
+                    self.pos += 3;
+                    return Ok(Ty::Array(Rc::new(ty), n));
+                }
                 self.pos = start;
                 self.group()?;
                 opaque(self)
@@ -874,7 +881,9 @@ impl<'a, 's> Reader<'a, 's> {
                     let map = (0..5).map(|i| self.ahead(i)).eq(["Map", ".", "new", "(", ")"])
                         && matches!(self.ahead(5), "," | "}")
                         && matches!(self.reference("Map")?, (_, Err(_)));
-                    if matches!(ty, Ty::Opaque(_)) && (text || filled) || matches!(ty, Ty::Map(_)) && map {
+                    if matches!(ty, Ty::Array(..)) && filled {
+                        default = Some(self.expr(1)?.resolve(&ty)?);
+                    } else if matches!(ty, Ty::Opaque(_)) && (text || filled) || matches!(ty, Ty::Map(_)) && map {
                         default = Some(Expr { ty: ty.clone(), kind: Kind::Tuple(vec![]) });
                     } else if matches!(ty, Ty::Seq(_)) && self.peek() == "[" && self.ahead(1) == "]" {
                         default = Some(ty.zero());
@@ -1189,7 +1198,7 @@ impl<'a, 's> Reader<'a, 's> {
                 self.pos += 1;
                 a = self.propagate(a)?;
                 spot = None;
-            } else if matches!(a.ty, Ty::Seq(_)) && !self.first.get(self.pos).is_none_or(|f| *f) && self.eat("[") {
+            } else if a.ty.element().is_some() && !self.first.get(self.pos).is_none_or(|f| *f) && self.eat("[") {
                 let mark = self.steps.len();
                 let bracket = self.pos - 1;
                 let index = if self.peek() == "." { Expr::number(0) } else { self.whole()? };
@@ -1449,8 +1458,8 @@ impl<'a, 's> Reader<'a, 's> {
             return self.call(&name, text, Some((a, spot)));
         }
         self.need("(")?;
-        if let Ty::Seq(ty) = &a.ty {
-            if matches!(method, "push" | "truncate" | "clear") {
+        if let Some(ty) = a.ty.element() {
+            if matches!((&a.ty, method), (Ty::Seq(_), "push" | "truncate" | "clear")) {
                 return self.resized(method, ty.clone(), a, spot);
             }
             if method == "get_view" || method == "get_cloned" && plain(ty, &|_, _| false) {
@@ -1607,6 +1616,14 @@ impl<'a, 's> Reader<'a, 's> {
                     let item = self.whole()?;
                     self.keep(mark, &mut items)?;
                     items.push(item);
+                    if items.len() == 1 && self.eat(";") {
+                        let n = self.take()?.replace('_', "").parse().context("unsupported length of an array")?;
+                        self.need("]")?;
+                        let one = items.remove(0);
+                        let ty = if one.ty.open() { Ty::List } else { Ty::Array(Rc::new(one.ty.clone()), n) };
+                        let len = Expr::number(n).resolve(&Ty::Word(64))?;
+                        return Ok(Expr { ty, kind: Kind::Fill(Box::new(len), Box::new(one)) });
+                    }
                     if !self.eat(",") {
                         self.need("]")?;
                         break;
@@ -1921,6 +1938,7 @@ impl<'a, 's> Reader<'a, 's> {
             }
         }
         self.steps.push(Step::Assert(word(start).binary("<=", word(end))?.binary("&&", word(end).binary("<=", word(len))?)?));
+        let ty = Ty::Seq(ty.element().context("a sequence")?.clone());
         Ok(self.any("a slice of a sequence", &ty)?.sized(word(end).binary("wrapping_sub", word(start))?))
     }
 
@@ -3087,7 +3105,7 @@ impl<'a> Reader<'a, '_> {
                 // The name is another one for the element, so a write reaches the sequence at once.
                 let (value, spot) = self.target()?;
                 ensure!(spot.1.iter().all(|at| matches!(at, At::Part(_))), "unsupported for over mut elements");
-                ensure!(matches!(value.ty, Ty::Seq(_)), "unsupported for over mut {}", value.ty);
+                ensure!(value.ty.element().is_some(), "unsupported for over mut {}", value.ty);
                 alias = Some(spot);
                 value
             } else {
@@ -3110,7 +3128,7 @@ impl<'a> Reader<'a, '_> {
                 from = from.resolve(&ty)?;
                 to.resolve(&ty)?
             } else {
-                ensure!(matches!(from.ty, Ty::Seq(_)), "unsupported for over {}", from.ty);
+                ensure!(from.ty.element().is_some(), "unsupported for over {}", from.ty);
                 let slot = self.slot();
                 let whole = Expr::var(slot, from.ty.clone());
                 self.steps.push(Step::Let(slot, from));

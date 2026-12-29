@@ -105,3 +105,17 @@ pub fn rest(v: Vec<u32>, at: u64, more: Option<u64>) -> u64
     } else { at }
     v[from..].len()
 }
+
+/// A small cache with one place for every four keys. The length of an array is part of its type.
+pub struct Cache { keys: [u32; 4] = [0; 4], used: u32 = 0 }
+
+/// Remember a key, and give the one that was there. The count wraps.
+@overflow(wrap)
+pub fn Cache.put(mut c: Cache, key: u32) -> u32
+    ensures { _ => c.keys[(key & 3).to_u64()] == key }
+{
+    let old = c.keys[(key & 3).to_u64()]
+    c.keys[(key & 3).to_u64()] = key
+    c.used += 1
+    old
+}

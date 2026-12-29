@@ -344,12 +344,15 @@ fn tables_agree_with_the_vm() {
             "tables.Store.near",
             "tables.clean",
             "tables.rest",
+            "tables.Cache.put",
         ],
         0,
     );
     for row in report["verdicts"]["functions"].as_array().unwrap() {
         let given = row["given"].as_array().unwrap();
-        assert!(given.iter().any(|g| g == "a slice or Vec has fewer than 2^48 elements"), "{row}");
+        // No length of an array is assumed.
+        let array = row["function"] == "tables.Cache.put";
+        assert_eq!(given.iter().any(|g| g == "a slice or Vec has fewer than 2^48 elements"), !array, "{row}");
     }
     let vm = |test: &str, status: i32| {
         fs::write(package.join("test.blood"), format!("namespace tables\ntest \"Box tables\" {{\n{test}\n}}\n")).unwrap();
@@ -373,6 +376,8 @@ fn tables_agree_with_the_vm() {
         ids.insert(8, 1)
         ids.insert(9, 5)
         assert s.near(ids, 8) == s.size(1) && s.near(ids, 9) == 0 && s.near(ids, 1) == 0
+        let c = Cache { used: 4294967295 }
+        assert c.put(6) == 0 && c.put(10) == 6 && c.keys[2] == 10 && c.used == 1
         assert clean([0, 0]) && clean([]) && !clean([0, 1])
         assert rest([1, 2, 3], 1, .None) == 2 && rest([1, 2, 3], 1, .Some(2)) == 0 && rest([1, 2, 3], 1, .Some(3)) == 0",
         0,
@@ -386,6 +391,15 @@ fn tables_agree_with_the_vm() {
     let claim = &report["definitions"]["tables.Store.size"]["claims"][0];
     assert_eq!((claim["verdict"].as_str(), claim["counterexample"]["s.rows.len()"].as_str()), (Some("refuted"), Some("0")));
     let detail = vm("assert Store {}.size(0) == 0", 1);
+    assert!(detail.contains("bounds"), "{detail}");
+
+    // One place too few for the last key.
+    fs::write(&file, source.replace("keys: [u32; 4] = [0; 4]", "keys: [u32; 3] = [0; 3]")).unwrap();
+    let report = build(&package, &tmp.path().join("array"), &["tables.Cache.put"], 1);
+    let claim = &report["definitions"]["tables.Cache.put"]["claims"][0];
+    assert_eq!(claim["verdict"], "refuted");
+    let key = claim["counterexample"]["key"].as_str().unwrap();
+    let detail = vm(&format!("let c = Cache {{}}\nassert c.put({key}) == 0"), 1);
     assert!(detail.contains("bounds"), "{detail}");
 
     fs::write(&file, source.replace(".Join(a, _) { a } else { t }", ".Leaf(a) { a } else { t }")).unwrap();
