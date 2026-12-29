@@ -131,6 +131,12 @@
         "enablement": "isWorkspaceTrusted"
       },
       {
+        "command": "rox.selectFileClaims",
+        "title": "Select Project Claims for This File",
+        "category": "Rox",
+        "enablement": "isWorkspaceTrusted && resourceScheme == file"
+      },
+      {
         "command": "rox.reviewProjectClaim",
         "title": "Review Project Claim…",
         "category": "Rox",

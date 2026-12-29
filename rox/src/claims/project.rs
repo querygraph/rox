@@ -1,5 +1,6 @@
 //! Which claims the person or agent asked Rat to check.
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -86,6 +87,35 @@ impl Project {
         Ok(chosen)
     }
 
+    /// Resolve the file entirely in the manifest. Rat still receives a
+    /// normal named selection. An empty match must never mean "check all".
+    pub fn select_file(&self, file: &str) -> Result<Vec<&Claim>, String> {
+        if !relative(file) {
+            return Err("Use a project-relative source, specification or proof path for --file.".into());
+        }
+        let chosen: Vec<_> = self
+            .claim
+            .iter()
+            .filter(|claim| {
+                claim.spec.as_deref() == Some(file) || claim.proof.as_deref() == Some(file) || claim.units.iter().any(|name| self.unit(name).source == file)
+            })
+            .collect();
+        if chosen.is_empty() {
+            return Err(format!("No declared claim mentions {file}. Check rox.toml or use list-claims."));
+        }
+        Ok(chosen)
+    }
+
+    /// Count references in the manifest only. A unit on the right-hand
+    /// side of an equality participates even without a claim of its own.
+    pub fn unit_coverage(&self, selected: &[&Claim]) -> Value {
+        let mentioned: BTreeSet<_> = selected.iter().flat_map(|claim| &claim.units).collect();
+        let named: BTreeSet<_> = self.claim.iter().flat_map(|claim| &claim.units).collect();
+        let without: Vec<_> = self.unit.iter().filter(|u| !named.contains(&u.name)).map(|u| &u.name).collect();
+        let names: Vec<_> = self.unit.iter().filter(|u| mentioned.contains(&u.name)).map(|u| &u.name).collect();
+        json!({"declared":self.unit.len(),"selected":names.len(),"names":names,"without_claim":without})
+    }
+
     pub fn unit(&self, name: &str) -> &Unit {
         self.unit.iter().find(|u| u.name == name).expect("all unit references validated by read")
     }
@@ -105,6 +135,22 @@ mod tests {
         assert_eq!(selected[1].units, ["pair", "under"]);
         assert!(project.select(&["pair_safe".into(), "pair_safe".into()]).is_err());
         assert!(project.select(&["unknown".into()]).is_err());
+    }
+
+    #[test]
+    fn selection_by_file_is_symmetric_and_has_no_default() {
+        let project =
+            Project::read(&format!("{EXAMPLE}\n[[unit]]\nname = \"extra\"\nengine = \"box\"\nsource = \"extra.blood\"\nsymbol = \"extra.f\"")).unwrap();
+        for file in ["bridge/under.cpp", "bridge/Spec.antt", "bridge/Proof.antt"] {
+            let picked = project.select_file(file).unwrap();
+            assert_eq!(picked.len(), 1);
+            assert_eq!(picked[0].name, "pair_is_under");
+            assert_eq!(project.unit_coverage(&picked), json!({"declared":3,"selected":2,"names":["pair","under"],"without_claim":["extra"]}));
+        }
+        assert_eq!(project.select_file("words/words.blood").unwrap().len(), 4);
+        for file in ["", "extra.blood", "missing.cpp", "/bridge/under.cpp", "../under.cpp", "bridge/./under.cpp"] {
+            assert!(project.select_file(file).is_err());
+        }
     }
 
     #[test]

@@ -29,6 +29,7 @@ export function actions(filename: string, commands: Item[]) {
     group(path.basename(filename), ['rox.verifyRattle'])
   }
   group('Project claims · rox.toml', ['rox.checkProject', 'rox.proveProject', 'rox.replayProject', 'rox.selectClaims',
+    ...(filename && path.basename(filename) !== 'rox.toml' ? ['rox.selectFileClaims'] : []),
     'rox.reviewProjectClaim', 'rox.showProjectEvidence', 'rox.exportProjectReviews'])
   group('Packages and the Den', ['rat.showPackages', 'rat.check', 'rox.reviewRelease'])
   group('Saved evidence', ['rox.reviewReport', 'rox.compareReports', 'rox.checkReplay'])

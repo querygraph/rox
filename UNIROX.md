@@ -4,8 +4,8 @@
 to open a mixed project in Rox, state a property in the language of the code,
 see what was checked and replay the proof after an edit.
 
-**Rox leads integration.** Box and Lox can continue language work on their
-own branches. Keep the joint test on the revisions in the
+**Rox leads integration.** Keep changes to each language engine separate
+from the joint test. Use the revisions in the
 [UniRox roadmap](#unirox-roadmap) while the shared workflow takes shape.
 The combined editor preview and the Blood–C++ bridge already work.
 
@@ -117,6 +117,8 @@ for progress on the live run.
 cd box-antt/examples
 rox list-claims . --json
 rox check . --claim pair_safe --claim pair_is_under
+rox check . --file bridge/under.cpp
+rox replay . --file bridge/Proof.antt
 rox prove .
 rox replay .
 rox coverage .
@@ -128,13 +130,26 @@ to choose a location, and `ROX_RAT` to select the Rat executable. Save
 `--json` output for `rox work FILE` or `rox compare BASE NOW`. Only a
 replay checks saved evidence against the current project.
 
+Use one `--file` or one or more `--claim` arguments. A file path is relative
+to the folder with `rox.toml`. The example's C++ source, specification and
+proof companion all select `pair_is_under`. The Blood source selects all
+four claims. Rat receives the names in manifest order. A path with no
+matching claim gives an error. Header dependencies still belong to Rat's
+snapshot and replay checks.
+
+The selected equality mentions two declared units and counts as one
+claim. `coverage.units` lists the selected units and any declared units
+without a claim. These counts say nothing about functions outside the
+manifest, how many bodies translated, or whether every function is safe.
+
 In VS Code open the project folder and choose **Rox → Continuous Proving…**.
-Use **Choose Project Claims…** to select a subset, then check, prove afresh
-or replay. Select all to return to checking the whole project. The command
+Use **Choose Project Claims…** or **Select Project Claims for This File**,
+then check, prove afresh or replay. The selected names stay in effect
+for that project in the current session, even when you switch files. Use
+**Choose Project Claims…** and select all to reset. A project command
 uses unsaved buffers and leaves the saved files alone. **Inspect Project
 Evidence** opens the last report as JSON. Editing withdraws the displayed
-results. For individual files use the language commands until file selection
-is ready.
+results.
 
 ### Review a statement
 
@@ -152,8 +167,9 @@ depends on the source that determines which checks exist.
 
 Use **Export Approved Project Statements…** to share the current selection's
 approved statements. Save the file beside `rox.toml` or in a parent folder.
-The editor never takes a local approval from this file. A colleague or
-agent can use it as a baseline.
+Updating an existing file keeps entries outside the export. The editor
+never takes a local approval from this file. A colleague or agent can use
+it as a baseline.
 
 ```sh
 rox check . --approved approved-claims.json
@@ -317,6 +333,12 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Test the CLI with Rat’s example records, including both failing
   exits, invalid records and unchanged Rust behavior. The Rox suite and
   [separate CLI run](rox/tests/unirox/README.md) passed on Intel macOS.
+- [x] [Select claims by file](rox/src/claims/project.rs) with `--file`.
+  The C++ source and both companions selected the same equality. CLI
+  replay by name found the same evidence. An unmatched path failed.
+- [x] Show the declared units mentioned by selected claims and list
+  units without a claim. One equality mentions two units. The tests
+  count it once and expose a third unit without a claim.
 
 ### VS Code
 
@@ -332,6 +354,13 @@ establish that the tools produced it. Keep the same cases for both.
   In VS Code, open a source and a proof companion, approve the equality,
   export it, reopen and forget it. The CLI read the decision on both
   snapshots. Changed assumptions and canceled jobs passed client tests.
+- [x] Select project claims for the current file in VS Code. The
+  [editor test](editors/vscode/test/installed/host.ts) selected just the
+  equality, rejected replay after an unsaved edit, replayed the new
+  refutation and restored all four claims on repair.
+- [x] Preserve unrelated decisions when exporting a partial selection.
+  The CLI accepted both decisions in the updated file. The editor
+  retained only its own local approval.
 - [x] [Compare the editor with the CLI](editors/vscode/test/project.test.ts)
   using controlled records. Selection, exit codes, diagnostics, stale
   replay, the unsaved shift change and repair agree.
@@ -343,12 +372,17 @@ establish that the tools produced it. Keep the same cases for both.
   on Intel macOS with the development extension and simulated Rat records.
   The first session showed the witness and raw evidence. Reopening the
   same profile and replaying the repaired project passed.
-- [ ] Install a local combined build in a disposable profile. Compare its
-  project commands with the CLI on controlled records and check that the
-  existing language actions still work.
-- [ ] Exercise the Rust and OxCaml projects in the installed editor with
-  controlled records. Compare each unsaved failure with CLI replay,
-  repair it and reopen the project.
+- [x] Install the [private Intel Mac build](editors/continuous/README.md#unirox-project-commands)
+  at `ee08895` in empty profiles. The mixed project matched CLI replay on
+  controlled records. The live Blood review survived reopening, and
+  standalone Vox coexisted with the combined extension.
+- [x] Exercise the Rust and OxCaml projects with controlled records in
+  the installed Intel Mac build at `ee08895`. CLI replay agreed with
+  the editor on both unsaved failures. Repair and reopening passed.
+- [x] Run the [installed language actions](editors/continuous/host.ts)
+  on real C++ and Blood in that build. The C++ edit, agreement across
+  languages, out-of-range shift at 8 and repaired replays passed with
+  both AnTT kernels. This path calls Lox and Box directly.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
 
@@ -373,8 +407,9 @@ establish that the tools produced it. Keep the same cases for both.
 - [ ] Add `postcondition-if-returns` as a distinct claim kind. Exercise
   nontermination, traps and a returned counterexample. Require fresh
   review when the kind, invariants or trusted loop rule change.
-- [ ] Select project claims by source file and show definition coverage
-  separately from the number of claims proved.
+- [ ] Use each engine’s inventory through Rat to distinguish definitions
+  found, bodies translated and definitions without a claim. Include
+  definitions outside the manifest.
 - [ ] Evaluate the [LexLean experiments](#lexlean) on translation errors,
   statement identity and proposed proof repairs.
 - [ ] Revisit repository moves once independent builds and replay agree.

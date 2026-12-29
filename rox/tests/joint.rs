@@ -178,6 +178,12 @@ fn mixed_project() {
     assert!(unchanged["run"]["claims"].as_array().unwrap().iter().all(|row| row["run"] == "reused"));
     let selected = p.command(&p.rox, &["check", "project", "--claim", "pair_post", "--claim", "pair_safe", "--out", "selection", "--json"], 0);
     assert_eq!(selected["run"]["selection"], json!(["pair_safe", "pair_post"]));
+    assert_eq!(selected["coverage"]["units"]["names"], json!(["pair"]));
+    let equality = p.command(&p.rox, &["check", "project", "--file", SHIFT, "--out", "equality", "--json"], 0);
+    assert_eq!(equality["run"]["selection"], json!(["pair_is_under"]));
+    assert_eq!(equality["coverage"]["units"]["names"], json!(["pair", "under"]));
+    let companion = p.command(&p.rox, &["replay", "project", "--file", "bridge/Proof.antt", "--out", "equality", "--json"], 0);
+    assert_eq!(companion["verdicts"], equality["verdicts"]);
     for file in ["words/words.blood", "bridge/Spec.antt", "bridge/Proof.antt"] {
         p.overlay(file, |text| format!("{text}\n"));
         p.stale(file);

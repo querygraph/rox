@@ -67,8 +67,17 @@ fn stand_in(args: &[String]) -> u8 {
         }
     }
     let path = out.join("evidence.json");
-    if operation == "replay" && changed && path.is_file() && read(&path)["claims"][3]["verdict"] == "proved" {
-        println!("{}", read(&Path::new(DATA).join("stale/run.json")));
+    if operation == "replay"
+        && changed
+        && path.is_file()
+        && read(&path)["claims"].as_array().unwrap().iter().any(|c| c["name"] == "pair_is_under" && c["verdict"] == "proved")
+    {
+        let mut stale = read(&Path::new(DATA).join("stale/run.json"));
+        if !picks.is_empty() {
+            stale["selection"] = json!(picks);
+            stale["claims"].as_array_mut().unwrap().retain(|c| picks.iter().any(|name| *name == c["name"]));
+        }
+        println!("{stale}");
         return 2;
     }
     if matches!(case.as_str(), "supplied" | "bad-supply" | "wrong-supplier") {
@@ -191,9 +200,45 @@ fn main() {
     let listed = invoke(&["list-claims", ".", "--json"], "", 0);
     assert_eq!(listed["claims"][3]["name"], "pair_is_under");
     assert_eq!(listed["units"][1]["symbol"], "FK::under");
+    let equality = json!(["pair_is_under"]);
+    for source in ["bridge/under.cpp", "bridge/Proof.antt", "bridge/Spec.antt"] {
+        let subset = invoke(&["list-claims", ".", "--file", source, "--json"], "", 0);
+        assert_eq!(subset["declared"], 4);
+        assert_eq!(subset["claims"], json!([listed["claims"][3]]));
+        assert_eq!(subset["unit_coverage"]["names"], json!(["pair", "under"]));
+    }
+    assert_eq!(invoke(&["list-claims", ".", "--file", "words/words.blood", "--json"], "", 0)["claims"], listed["claims"]);
+    let by_file = invoke(&["check", ".", "--file", "bridge/under.cpp", "--json"], "", 0);
+    assert_eq!(by_file["run"]["selection"], equality);
+    assert_eq!(by_file["coverage"]["units"], listed["unit_coverage"]);
+    for args in [["replay", ".", "--claim", "pair_is_under", "--json"], ["replay", ".", "--file", "bridge/Proof.antt", "--json"]] {
+        assert_eq!(invoke(&args, "", 0)["verdicts"], by_file["verdicts"]);
+    }
+    let stale = invoke(&["replay", ".", "--file", "bridge/under.cpp", "--overlay", "../edited", "--json"], "", 2);
+    assert!(stale["message"].as_str().unwrap().contains("bridge/under.cpp"));
+    let broken = invoke(&["coverage", ".", "--file", "bridge/under.cpp", "--overlay", "../edited", "--json"], "", 1);
+    assert_eq!(broken["run"]["selection"], equality);
+    assert_eq!(broken["coverage"]["proved"], 0);
+    assert_eq!(broken["coverage"]["refuted"], 1);
+    assert_eq!(broken["coverage"]["requested"], 1);
+    assert_eq!(broken["coverage"]["units"]["selected"], 2);
+    assert_eq!(rox::work::work(&broken.to_string()).unwrap()["scope"]["coverage"], broken["coverage"]);
+    for args in [
+        &["check", ".", "--file", "unknown.cpp", "--json"][..],
+        &["check", ".", "--file", "../escape", "--json"],
+        &["check", ".", "--file", "bridge/under.cpp", "--claim", "pair_safe", "--json"],
+    ] {
+        assert_eq!(invoke(args, "", 2)["format"], "rox-claims-error-1");
+    }
     let overlay = ["check", ".", "--overlay", "../edited", "--json"];
     let good = invoke(&check, "", 0);
     assert_eq!(good["coverage"]["proved"], 4);
+    let mut old = good.clone();
+    old["coverage"].as_object_mut().unwrap().remove("units");
+    assert!(rox::work::work(&old.to_string()).is_ok());
+    let mut fake = good.clone();
+    fake["coverage"]["units"]["selected"] = json!(1);
+    assert!(rox::work::work(&fake.to_string()).is_err());
     let summary = output(&["check", "."], "", 0);
     assert!(summary.contains("Blood checks  2 proved  0 remaining") && summary.contains("4 of 4 requested claims proved"));
     review::exercise(&project, &good, &invoke);

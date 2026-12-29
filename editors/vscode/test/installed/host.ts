@@ -20,7 +20,7 @@ async function until<T>(get: () => Promise<T>, why: string): Promise<NonNullable
 // The client-only test uses an explicitly selected Rat double outside the extension.
 async function projectClaims(folder: string, extension: string) {
   const commands = new Set(await vscode.commands.getCommands(true))
-  for (const action of ['checkProject', 'proveProject', 'replayProject', 'selectClaims', 'showProjectEvidence',
+  for (const action of ['checkProject', 'proveProject', 'replayProject', 'selectClaims', 'selectFileClaims', 'showProjectEvidence',
     'reviewProjectClaim', 'approveProjectClaim', 'forgetProjectReview', 'exportProjectReviews'])
     assert(commands.has('rox.' + action), action)
   const external = process.env.ROX_TEST_RAT || process.env.ROX_LIVE_RAT
@@ -169,8 +169,15 @@ async function projectClaims(folder: string, extension: string) {
     assert.deepEqual(partial.run.selection, selection)
     assert.equal(partial.coverage.requested, 2)
     assert.equal(partial.coverage.declared, 4)
+    assert.deepEqual(partial.coverage.units.names, ['pair'])
     const subset = await execute('rox.replayProject')
     assert.deepEqual(subset.verdicts, partial.verdicts)
+    await vscode.window.showTextDocument(cpp, {preview: false})
+    assert.deepEqual(await execute('rox.selectFileClaims'), ['pair_is_under'])
+    const equality = await run('check', 0)
+    assert.deepEqual(equality.run.selection, ['pair_is_under'])
+    assert.deepEqual(equality.coverage.units.names, ['pair', 'under'])
+    assert.equal(equality.coverage.requested, 1)
     await execute('rox.selectClaims', ['pair_checks', ...selection, 'pair_is_under'])
     const original = await expect('check', 0)
     const statement = await review('new')
@@ -208,9 +215,18 @@ async function projectClaims(folder: string, extension: string) {
     await execute('rox.showProjectEvidence')
     assert.deepEqual(JSON.parse(vscode.window.activeTextEditor!.document.getText()), replay)
     await vscode.window.showTextDocument(cpp, {preview: false})
+    assert.deepEqual(await execute('rox.selectFileClaims'), ['pair_is_under'])
+    assert.equal(await execute('rox.replayProject'), undefined, 'file selection reused stale evidence')
+    const edited = await run('check', 1)
+    assert.deepEqual(edited.run.selection, ['pair_is_under'])
+    assert.equal(edited.coverage.refuted, 1)
+    assert.equal(edited.coverage.proved, 0)
+    assert.deepEqual((await run('replay', 1)).verdicts, edited.verdicts)
+    await vscode.window.showTextDocument(cpp, {preview: false})
     await execute('workbench.action.files.revert')
     await until(async () => !cpp.isDirty && marks().length === 0, 'the old diagnostic survived a repair')
     assert.equal(cpp.getText(), text)
+    assert.deepEqual(await execute('rox.selectClaims', original.run.selection), original.run.selection)
     assert.deepEqual((await expect('prove', 0)).verdicts, original.verdicts)
     assert.deepEqual((await expect('replay', 0)).verdicts, original.verdicts)
   }

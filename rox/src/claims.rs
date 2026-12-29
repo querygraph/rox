@@ -19,13 +19,14 @@ pub(crate) const FORMAT: &str = "rox-claims-1";
 #[derive(Default)]
 pub(crate) struct Options {
     pub names: Vec<String>,
+    pub file: Option<String>,
     pub overlay: Option<PathBuf>,
     pub out: Option<PathBuf>,
 }
 
 impl Options {
     pub fn given(&self) -> bool {
-        self.out.is_some() || self.overlay.is_some() || !self.names.is_empty()
+        self.out.is_some() || self.overlay.is_some() || self.file.is_some() || !self.names.is_empty()
     }
 }
 
@@ -40,7 +41,8 @@ fn present(manifest: &str, run: &Value, record: &Value, policy: Option<&review::
     info.validate(&info.operation, &selected, info.exit)?;
     let evidence: Evidence = serde_json::from_value(record.clone()).map_err(|e| format!("Rat evidence: {e}"))?;
     evidence.validate(&project, &info, &selected, manifest)?;
-    let (verdicts, exit, coverage) = verdicts::project(&project, &evidence)?;
+    let (verdicts, exit, mut coverage) = verdicts::project(&project, &evidence)?;
+    coverage["units"] = project.unit_coverage(&selected);
     if exit != info.exit {
         return Err("Rat's exit status disagrees with the selected verdicts.".into());
     }
@@ -64,6 +66,10 @@ pub(crate) fn saved(check: &Value) -> Result<grotto_verdicts::Verdicts, String> 
     if policy.is_none() && check.get("statements").is_none() {
         rebuilt.as_object_mut().unwrap().remove("statements");
     }
+    // Unit counts were added after the first client reports.
+    if check["coverage"].get("units").is_none() {
+        rebuilt["coverage"].as_object_mut().unwrap().remove("units");
+    }
     if check["evidence"].get("example").is_some() || rebuilt != *check {
         return Err("The saved project report disagrees with its evidence.".into());
     }
@@ -76,12 +82,20 @@ pub(crate) fn run(path: &Path, operation: &str, opts: &Options, approvals: Optio
     let from = evidence::source(&root, overlay.as_deref(), "rox.toml")?;
     let manifest = String::from_utf8(evidence::read(from, "rox.toml")?).map_err(|e| e.to_string())?;
     let project = Project::read(&manifest)?;
-    let selected = project.select(&opts.names)?;
+    let selected = match opts.file.as_deref() {
+        Some(_) if !opts.names.is_empty() => return Err("Choose either --file or named --claim arguments.".into()),
+        Some(file) => project.select_file(file)?,
+        None => project.select(&opts.names)?,
+    };
     if operation == "list-claims" {
         if opts.out.is_some() {
             return Err("Listing claims does not create evidence. Omit --out.".into());
         }
-        return Ok((0, json!({"format":"rox-claim-list-1","claims":selected,"units":project.unit,"manifest_sha256":sha256(manifest.as_bytes())})));
+        return Ok((
+            0,
+            json!({"format":"rox-claim-list-1","claims":selected,"declared":project.claim.len(),
+            "units":project.unit,"unit_coverage":project.unit_coverage(&selected),"manifest_sha256":sha256(manifest.as_bytes())}),
+        ));
     }
     let policy = approvals.map(|(file, required)| review::Policy::read(file, &root, required)).transpose()?;
     let out = match &opts.out {
@@ -101,7 +115,7 @@ pub(crate) fn run(path: &Path, operation: &str, opts: &Options, approvals: Optio
     let program = std::env::var_os("ROX_RAT").filter(|v| !v.is_empty()).unwrap_or_else(|| "rat".into());
     let mut command = Command::new(&program);
     command.args(["claims", operation]).arg(&root);
-    if !opts.names.is_empty() {
+    if !opts.names.is_empty() || opts.file.is_some() {
         for c in &selected {
             command.arg("--claim").arg(&c.name);
         }
@@ -164,6 +178,11 @@ pub(crate) fn describe(report: &Value) -> String {
     }
     let counts = &report["coverage"];
     lines.push(format!("{} of {} requested claims proved ({} declared).", counts["proved"], counts["requested"], counts["declared"]));
+    let units = &counts["units"];
+    lines.push(format!("Selected claims mention {} of {} units declared in rox.toml.", units["selected"], units["declared"]));
+    for unit in units["without_claim"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        lines.push(format!("No declared claim mentions {unit}."));
+    }
     if let Some(review) = report.get("review") {
         for row in review["claims"].as_array().into_iter().flatten() {
             lines.push(format!("Review  {}  {}", row["name"].as_str().unwrap_or_default(), row["standing"].as_str().unwrap_or_default()));

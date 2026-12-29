@@ -90,10 +90,11 @@ pub fn work(text: &str) -> Result<Value, String> {
         if c["format"] != "rox-check-1" {
             let mut scope = crate::companion::identity(c);
             scope["sources"] = crate::companion::sources(c).clone();
-            if c["format"] == crate::claims::FORMAT
-                && let Some(review) = c.get("review")
-            {
-                scope["review"] = review.clone();
+            if c["format"] == crate::claims::FORMAT {
+                scope["coverage"] = c["coverage"].clone();
+                if let Some(review) = c.get("review") {
+                    scope["review"] = review.clone();
+                }
             }
             return scope;
         }

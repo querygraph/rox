@@ -19,6 +19,13 @@ They require a Rat that understands `rat claims`. Set the machine setting
 commands. This is independent of the existing **Box → Try the Blood and
 C++ Proof** action.
 
+The private Intel Mac client build at `ee08895` used the preview.5 assembly
+recipe and its Grotto core, bundled Rat and Vox, with Box `47a0d58` and
+Lox `9555ea1` plus the [Intel FTLC change](lox-intel.patch). The adapter
+tests used that same core in isolated checkouts. Blood 0.0.25 was external.
+Six project sessions passed using controlled records. The separate
+[language test](host.ts) used the real compilers and both AnTT kernels.
+
 For an installed client test, run this from the repository root with
 the editor dependencies installed. The test uses the installed Rox and
 an external test double for Rat.
@@ -40,7 +47,7 @@ ROX_TEST_PROJECT="$PWD/box-antt/examples" ROX_LIVE_RAT=/absolute/path/to/rat \
 ```
 
 The mixed test installs into a fresh profile, copies the project, selects two
-claims and then all four, approves the equality, exports the decision,
+claims, selects by file and returns to all four. It approves the equality, exports the decision,
 edits C++ without saving, checks the counterexample and repairs it. The
 CLI reads the export and replays both snapshots. A second editor session
 checks replay, the saved decision and its removal.

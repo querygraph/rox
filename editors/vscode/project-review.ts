@@ -24,6 +24,14 @@ export type Current = {root: string, report: Report}
 type Viewed = {uri: VSCode.Uri, project: Current, index?: number}
 const manifest = (root: string) => path.join(root, 'rox.toml')
 
+async function replaceFile(file: string, text: string) {
+  const temp = file + '.' + randomUUID()
+  try {
+    await fs.writeFile(temp, text, {flag: 'wx', mode: 0o600})
+    await fs.rename(temp, file)
+  } finally { await fs.rm(temp, {force: true}) }
+}
+
 // Keep the same decisions when a user switches between the standalone
 // extension and a combined build. Older standalone cores only have a
 // Memento, which the development extension loses between test sessions.
@@ -49,13 +57,8 @@ export function reviewStore(folder: string, legacy: Pick<core.Store, 'get'>): co
     },
     async update(key, value) {
       await fs.mkdir(dir, {recursive: true, mode: 0o700})
-      const dest = file(key)
-      const temp = dest + '.' + randomUUID()
       // Null records a deliberate removal, including for legacy approvals.
-      try {
-        await fs.writeFile(temp, JSON.stringify(value ?? null), {flag: 'wx', mode: 0o600})
-        await fs.rename(temp, dest)
-      } finally { await fs.rm(temp, {force: true}) }
+      await replaceFile(file(key), JSON.stringify(value ?? null))
     }
   }
 }
@@ -66,7 +69,7 @@ export function decision(store: core.Approvals, root: string, rule: Statement) {
   return core.standing({digest: rule.digest}, previous?.elsewhere ? undefined : previous)
 }
 
-export function exportDecisions(store: core.Approvals, current: Current, file: string) {
+export function exportDecisions(store: core.Approvals, current: Current, file: string, before?: string) {
   const project = manifest(current.root)
   const relative = path.relative(path.dirname(file), project).split(path.sep).join('/')
   if (!core.portable(relative)) throw Error('Keep the export beside rox.toml or in a parent folder.')
@@ -75,9 +78,17 @@ export function exportDecisions(store: core.Approvals, current: Current, file: s
     return [[rule.name, store.get(project, rule.name)] as const]
   })
   if (!pairs.length) throw Error('No current statements have been approved in this selection.')
-  // Rebuild from local decisions only. A file supplied by the project never
-  // contributes a decision, even when its digest matches a current rule.
-  return core.exported('unirox', undefined, relative, Object.fromEntries(pairs))
+  // An existing file is only the destination. Keep entries we have no
+  // decision to update, without importing them into the local store.
+  if (before !== undefined) {
+    const old: ApprovedRules = JSON.parse(before)
+    if (old?.format !== 'approved-rules-1' || old.tool !== 'unirox' || !Array.isArray(old.rules) ||
+        old.rules.some(r => r?.file !== relative || typeof r.function !== 'string' || !r.function.trim() ||
+          !/^[0-9a-f]{64}$/.test(r.digest) || Object.hasOwn(r, 'elsewhere')) ||
+        new Set(old.rules.map(r => r.function)).size !== old.rules.length)
+      throw Error('Choose a valid approval file for this project or a new file.')
+  }
+  return core.exported('unirox', before, relative, Object.fromEntries(pairs))
 }
 
 function locations(project: Current, index: number) {
@@ -236,19 +247,20 @@ export function projectReviews(tools: Tools<Judged>, current: () => Current | un
     const previous = await fs.lstat(file).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== 'ENOENT') throw e
     })
-    if (previous) {
-      if (!previous.isFile()) throw Error('Choose a regular file for the export.')
-      const old: ApprovedRules = JSON.parse(await fs.readFile(file, 'utf8'))
-      if (old?.format !== 'approved-rules-1' || old.tool !== 'unirox' || !Array.isArray(old.rules))
-        throw Error('That file contains something else.')
-      const replace = await window.showWarningMessage('Replace the existing project review?', {
-        modal: true, detail: 'Only locally approved statements in the current selection will be exported.'
-      }, 'Replace')
-      if (replace !== 'Replace') return
+    if (previous && !previous.isFile()) throw Error('Choose a regular file for the export.')
+    const before = previous ? await fs.readFile(file, 'utf8') : undefined
+    const text = exportDecisions(local(), project, file, before)
+    if (before !== undefined) {
+      const choice = await window.showWarningMessage('Update the existing project review?', {
+        modal: true, detail: 'Update locally approved statements in this selection. Keep all other entries in the file.'
+      }, 'Update')
+      if (choice !== 'Update' || current() !== project) return
+      if (await fs.readFile(file, 'utf8') !== before || exportDecisions(local(), project, file, before) !== text)
+        throw Error('The file or your approvals changed. Export again.')
     }
     if (current() !== project) return
-    const text = exportDecisions(local(), project, file)
-    await fs.writeFile(file, text, {flag: previous ? 'w' : 'wx', mode: 0o600})
+    if (previous) await replaceFile(file, text)
+    else await fs.writeFile(file, text, {flag: 'wx', mode: 0o600})
     return JSON.parse(text).rules.length
   })
   return {invalidate, activeFolder: () => active()?.project.root,

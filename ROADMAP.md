@@ -69,6 +69,12 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Test the CLI with Rat’s example records, including both failing
   exits, invalid records and unchanged Rust behavior. The Rox suite and
   [separate CLI run](rox/tests/unirox/README.md) passed on Intel macOS.
+- [x] [Select claims by file](rox/src/claims/project.rs) with `--file`.
+  The C++ source and both companions selected the same equality. CLI
+  replay by name found the same evidence. An unmatched path failed.
+- [x] Show the declared units mentioned by selected claims and list
+  units without a claim. One equality mentions two units. The tests
+  count it once and expose a third unit without a claim.
 
 ### VS Code
 
@@ -84,6 +90,13 @@ establish that the tools produced it. Keep the same cases for both.
   In VS Code, open a source and a proof companion, approve the equality,
   export it, reopen and forget it. The CLI read the decision on both
   snapshots. Changed assumptions and canceled jobs passed client tests.
+- [x] Select project claims for the current file in VS Code. The
+  [editor test](editors/vscode/test/installed/host.ts) selected just the
+  equality, rejected replay after an unsaved edit, replayed the new
+  refutation and restored all four claims on repair.
+- [x] Preserve unrelated decisions when exporting a partial selection.
+  The CLI accepted both decisions in the updated file. The editor
+  retained only its own local approval.
 - [x] [Compare the editor with the CLI](editors/vscode/test/project.test.ts)
   using controlled records. Selection, exit codes, diagnostics, stale
   replay, the unsaved shift change and repair agree.
@@ -95,12 +108,17 @@ establish that the tools produced it. Keep the same cases for both.
   on Intel macOS with the development extension and simulated Rat records.
   The first session showed the witness and raw evidence. Reopening the
   same profile and replaying the repaired project passed.
-- [ ] Install a local combined build in a disposable profile. Compare its
-  project commands with the CLI on controlled records and check that the
-  existing language actions still work.
-- [ ] Exercise the Rust and OxCaml projects in the installed editor with
-  controlled records. Compare each unsaved failure with CLI replay,
-  repair it and reopen the project.
+- [x] Install the [private Intel Mac build](editors/continuous/README.md#unirox-project-commands)
+  at `ee08895` in empty profiles. The mixed project matched CLI replay on
+  controlled records. The live Blood review survived reopening, and
+  standalone Vox coexisted with the combined extension.
+- [x] Exercise the Rust and OxCaml projects with controlled records in
+  the installed Intel Mac build at `ee08895`. CLI replay agreed with
+  the editor on both unsaved failures. Repair and reopening passed.
+- [x] Run the [installed language actions](editors/continuous/host.ts)
+  on real C++ and Blood in that build. The C++ edit, agreement across
+  languages, out-of-range shift at 8 and repaired replays passed with
+  both AnTT kernels. This path calls Lox and Box directly.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
 
@@ -125,8 +143,9 @@ establish that the tools produced it. Keep the same cases for both.
 - [ ] Add `postcondition-if-returns` as a distinct claim kind. Exercise
   nontermination, traps and a returned counterexample. Require fresh
   review when the kind, invariants or trusted loop rule change.
-- [ ] Select project claims by source file and show definition coverage
-  separately from the number of claims proved.
+- [ ] Use each engine’s inventory through Rat to distinguish definitions
+  found, bodies translated and definitions without a claim. Include
+  definitions outside the manifest.
 - [ ] Evaluate the [LexLean experiments](UNIROX.md#lexlean) on translation errors,
   statement identity and proposed proof repairs.
 - [ ] Revisit repository moves once independent builds and replay agree.
@@ -218,7 +237,9 @@ The comparison emits `rox-compare-1` and exits 0 for retention, 1 for a loss, 2 
 
 **Grotto assembles `querygraph.rox`. Each language maintains its adapter beside its checker.**
 
-**Current integration.** The private [0.3.0-preview.5 build](editors/continuous/README.md#rebuild-the-intel-vsix) uses Lox `52a9596`. Its setup requires the portable checker and both kernels. The CLI test covers relative output paths and both Lox report formats. [The installed test](editors/continuous/host.ts) checks unsaved C++ edits, replays the Blood and C++ agreement, changes the `one_hot` precondition, checks the counterexample at 8 and replays the repair. The platform results below describe earlier builds.
+**UniRox on Intel macOS.** The [installed client tests](#unirox-roadmap) cover the mixed project, Rust and OxCaml with controlled Rat records. The same private VSIX ran real C++ and Blood checks, edits and replay through the language actions. The project commands still need a live Rat with `claims` for joint acceptance.
+
+**Previous integration.** The private [0.3.0-preview.5 build](editors/continuous/README.md#rebuild-the-intel-vsix) uses Lox `52a9596`. Its setup requires the portable checker and both kernels. The CLI test covers relative output paths and both Lox report formats. [The installed test](editors/continuous/host.ts) checks unsaved C++ edits, replays the Blood and C++ agreement, changes the `one_hot` precondition, checks the counterexample at 8 and replays the repair. The platform results below describe earlier builds.
 
 **Private second preview** with [installed integration tests](editors/continuous/host.ts).
 

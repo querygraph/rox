@@ -15,7 +15,8 @@ import type {Judged} from './report.ts'
 type ProjectOp = 'check' | 'prove' | 'replay'
 type BufferText = {fileName: string, text: string}
 type Declared = {name: string, kind: string, owner: string, units: string[]}
-type Claims = {format: 'rox-claim-list-1', claims: Declared[], manifest_sha256: string}
+type Claims = {format: 'rox-claim-list-1', declared: number, claims: Declared[], manifest_sha256: string}
+type UnitCoverage = {declared: number, selected: number, names: string[], without_claim: string[]}
 type Answer = Declared & {
   source: {file: string, line: number | null}, verdict: Verdict, statement: string, given: string[],
   asked?: {text: string, verdict: Verdict}[],
@@ -26,7 +27,7 @@ export type Report = {
   format: 'rox-claims-1', exit: number, sources: Record<string, string>,
   statements: Statement[],
   run: {operation: ProjectOp, selection: string[], claims: {name: string, run: string}[]},
-  coverage: {declared: number, requested: number, proved: number},
+  coverage: {declared: number, requested: number, proved: number, units?: UnitCoverage},
   verdicts: {functions: {why: {message: string}[]}[]}, evidence: {claims: Answer[]}
 }
 type Command = (options: Options, args: string[]) => Tool
@@ -47,9 +48,10 @@ export async function projectFolder(folder: string, file?: string) {
 }
 
 export async function requestProject(program: Tool, rat: string, op: ProjectOp | 'list-claims', names: string[],
-  buffers: BufferText[], signal: AbortSignal): Promise<Ended> {
+  buffers: BufferText[], signal: AbortSignal, file?: string): Promise<Ended> {
   const root = program.cwd
   const args = [op, '.', '--json', ...names.flatMap(name => ['--claim', name])]
+  if (file !== undefined) args.push('--file', file)
   let overlay: string | undefined
   try {
     for (const {fileName, text} of buffers) {
@@ -102,18 +104,33 @@ export function readProject(done: Ended, op: ProjectOp, names: string[]): Report
         || !Array.isArray(contract.subjects) || !contract.subjects.length || !Array.isArray(contract.scope)
         || contract.subjects[0].source !== rows[i].source.file
         || digest !== (rows[i].verdict === 'unknown' ? null : hash(JSON.stringify(contract))))
-      || rows.some((r, i) => !r.name || !r.statement || !Array.isArray(r.given) || !Array.isArray(r.checkers)
+      || rows.some((r, i) => !r.name || !r.statement || !Array.isArray(r.units) || !r.units.length || !Array.isArray(r.given) || !Array.isArray(r.checkers)
         || r.name !== answer.run.claims[i]?.name || !Object.hasOwn(answer.sources, r.source?.file)
         || r.source.line != null && (!Number.isSafeInteger(r.source.line) || r.source.line < 1)
         || (r.verdict === 'refuted') !== !!r.witness
         || !['proved', 'refuted', 'unknown', 'open', 'partial'].includes(r.verdict)))
     throw Error('Incomplete or mismatched project report.')
+  const units = answer.coverage.units
+  if (units !== undefined) {
+    const mentioned = new Set(rows.flatMap(r => r.units))
+    if (!Number.isSafeInteger(units?.declared) || units.selected !== mentioned.size ||
+        !Array.isArray(units.names) || !Array.isArray(units.without_claim) ||
+        units.names.length !== mentioned.size || units.names.some(name => !mentioned.has(name)) ||
+        new Set([...units.names, ...units.without_claim]).size !== units.selected + units.without_claim.length ||
+        units.selected + units.without_claim.length > units.declared)
+      throw Error('Inconsistent coverage of declared units.')
+  }
   return answer
 }
 
 export function details(report: Report, decision?: (statement: Statement) => string) {
   const {coverage, evidence, run} = report
   const lines = [`Rox · ${coverage.proved} of ${coverage.requested} requested claims proved · ${coverage.declared} declared`]
+  if (coverage.units) {
+    const {selected, declared, without_claim} = coverage.units
+    lines.push(`Selected claims mention ${selected} of ${declared} units declared in rox.toml.`)
+    for (const name of without_claim) lines.push(`No declared claim mentions ${name}.`)
+  }
   const problems = report.verdicts.functions.flatMap(f => f.why.map(r => r.message))
   const rows = evidence.claims.map((row, index) => {
     const {file, line} = row.source
@@ -192,7 +209,7 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
       }))
   }
 
-  async function perform(op: ProjectOp | 'list-claims', requested?: string[]) {
+  async function perform(op: ProjectOp | 'list-claims', requested?: string[] | 'current-file') {
     const reviewed = reviews.activeFolder()
     clear()
     const job = jobs.begin()
@@ -205,6 +222,8 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     if (folder?.uri.scheme !== 'file') throw Error('Open a local project folder.')
     const root = await projectFolder(folder.uri.fsPath, reviewed ? path.join(reviewed, 'rox.toml') : active?.fileName)
     if (job.aborted) return
+    const file = requested === 'current-file' && active?.uri.scheme === 'file' ? relative(root, active.fileName) : undefined
+    if (requested === 'current-file' && !file) throw Error('Open a project source, specification or proof first.')
     const buffers = v.workspace.textDocuments.filter(d => d.uri.scheme === 'file' && d.isDirty && relative(root, d.fileName))
       .map(doc => ({fileName: doc.fileName, text: doc.getText()}))
     follow(v, root, buffers)
@@ -216,7 +235,7 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     const selection = selections.get(root)
     const opts = tools.options()
     const program = {...tool(opts, []), cwd: root}
-    const executable = await rat(opts)
+    const executable = op === 'list-claims' ? '' : await rat(opts)
     if (job.aborted) return
     const names = op === 'list-claims' ? [] : selection ?? []
     const request = op === 'check' && opts.fresh ? 'prove' : op
@@ -226,7 +245,7 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
       const listener = token.onCancellationRequested(() => cancel.abort())
       try {
         return await requestProject(program, executable, request, names, buffers,
-          AbortSignal.any([job, cancel.signal, AbortSignal.timeout(600_000)]))
+          AbortSignal.any([job, cancel.signal, AbortSignal.timeout(600_000)]), file)
       } catch (e) { if (!job.aborted && !cancel.signal.aborted) throw e }
       finally { listener.dispose() }
     })
@@ -235,6 +254,14 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
       const list: Claims = response(done)
       if (done.status !== 0 || list.format !== 'rox-claim-list-1' || list.manifest_sha256 !== digest || !list.claims?.length)
         throw Error('The project changed. Choose the claims again.')
+      if (requested === 'current-file') {
+        const chosen = list.claims.map(c => c.name)
+        if (!Number.isSafeInteger(list.declared) || list.declared < chosen.length || new Set(chosen).size !== chosen.length)
+          throw Error('Rox could not identify the claims for this file.')
+        selections.set(root, chosen)
+        void window.showInformationMessage(`Selected ${chosen.length} of ${list.declared} project claims for ${file}. Check, prove or replay this selection.`)
+        return [...chosen]
+      }
       const picked = requested ?? (await window.showQuickPick(list.claims.map(c => ({label: c.name, description: c.owner + ' · ' + c.kind,
         detail: c.units.join(' ↔ '), picked: !selection || selection.includes(c.name)})),
         {canPickMany: true, title: 'Choose claims for check, fresh proof and replay · Select all to reset'}))?.map(p => p.label)
@@ -276,9 +303,10 @@ export function projectCommands(tools: Tools<Judged>, tool: Command, rat: (o: Op
     return structuredClone(report)
   }
 
-  for (const [command, op] of [['checkProject', 'check'], ['proveProject', 'prove'], ['replayProject', 'replay'], ['selectClaims', 'list-claims']] as const) {
+  for (const [command, op] of [['checkProject', 'check'], ['proveProject', 'prove'], ['replayProject', 'replay'],
+    ['selectClaims', 'list-claims'], ['selectFileClaims', 'list-claims']] as const) {
     register(command, async (names?: unknown) => {
-      try { return await perform(op, op === 'list-claims' && Array.isArray(names) ? names : undefined) }
+      try { return await perform(op, command === 'selectFileClaims' ? 'current-file' : op === 'list-claims' && Array.isArray(names) ? names : undefined) }
       catch (e) { void window.showErrorMessage(String(e).slice(0, 1400)) }
     })
   }

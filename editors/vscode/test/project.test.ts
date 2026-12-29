@@ -34,10 +34,11 @@ test('a local decision survives reopening, and forgetting supersedes a legacy ap
 
 test('the picker offers the project commands in every language', async () => {
   const manifest = JSON.parse(await fs.readFile(path.resolve(import.meta.dirname, '../package.json'), 'utf8'))
-  for (const file of ['lib.rs', 'post.ml', 'words.blood', 'under.cpp', 'rox.toml', '']) {
+  for (const file of ['lib.rs', 'post.ml', 'words.blood', 'under.cpp', 'bridge/Proof.antt', 'rox.toml', '']) {
     const group = actions(file, manifest.contributes.commands).find(g => g.name.includes('rox.toml'))
     assert.deepEqual(group?.choices.map(c => c.command),
       ['rox.checkProject', 'rox.proveProject', 'rox.replayProject', 'rox.selectClaims',
+        ...(file && file !== 'rox.toml' ? ['rox.selectFileClaims'] : []),
         'rox.reviewProjectClaim', 'rox.showProjectEvidence', 'rox.exportProjectReviews'])
   }
 })
@@ -81,6 +82,11 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     const list = await requestProject(program, rat, 'list-claims', [], [], jobs.begin())
     const all = ['pair_checks', 'pair_safe', 'pair_post', 'pair_is_under']
     assert.deepEqual(JSON.parse(list.out).claims.map((c: {name: string}) => c.name), all)
+    for (const path of ['bridge/under.cpp', 'bridge/Spec.antt', 'bridge/Proof.antt']) {
+      const related = JSON.parse((await requestProject(program, rat, 'list-claims', [], [], jobs.begin(), path)).out)
+      assert.deepEqual(related.claims.map((c: {name: string}) => c.name), ['pair_is_under'])
+      assert.equal(related.declared, 4)
+    }
     const draft = (await fs.readFile(manifest, 'utf8')).replace('pair_post', 'new_name')
     const renamed = await requestProject(program, rat, 'list-claims', [], [{fileName: manifest, text: draft}], jobs.begin())
     assert.equal(JSON.parse(renamed.out).manifest_sha256, hash(draft))
@@ -90,6 +96,11 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     const selected = await requestProject(program, rat, 'prove', names, [], jobs.begin())
     const selection = readProject(selected, 'prove', names)
     assert.deepEqual(selection.run.selection, names)
+    assert.deepEqual(selection.coverage.units, {declared: 2, selected: 1, names: ['pair'], without_claim: []})
+    assert(details(selection).lines.includes('Selected claims mention 1 of 2 units declared in rox.toml.'))
+    const impossible = structuredClone(selection)
+    impossible.coverage.units!.names = ['under']
+    assert.throws(() => readProject({...selected, out: JSON.stringify(impossible)}, 'prove', names), /coverage/)
     assert(selection.run.claims.every(c => c.run === 'fresh'))
     assert.throws(() => readProject(selected, 'prove', ['pair_safe']))
     assert.throws(() => readProject(selected, 'check', names))
@@ -122,6 +133,25 @@ test('CLI and editor agree on selection, stale replay, unsaved refutation, repla
     const sent = exportDecisions(approvals, state, file)
     assert(!sent.includes(cwd))
     assert.equal(JSON.parse(sent).rules.length, 1)
+    // A prior export stays on disk. Its contents confer no local approval.
+    const other = new Approvals({get: key => old.get(key), update: (key, v) => v ? old.set(key, v) : old.delete(key)}, 'other')
+    const safety = selection.statements[0]
+    assert(safety.digest)
+    other.approve(manifest, safety.name, {digest: safety.digest, contract: safety.contract}, {files: {}})
+    const part = {root: cwd, report: selection}
+    const updated = exportDecisions(other, part, file, sent)
+    assert.deepEqual(JSON.parse(updated).rules.map((r: {function: string}) => r.function), ['pair_is_under', 'pair_safe'])
+    assert.equal(decision(other, cwd, rule), 'new')
+    assert.equal(JSON.parse(exportDecisions(other, part, file)).rules.length, 1)
+    const duplicate = JSON.parse(sent)
+    duplicate.rules.push(duplicate.rules[0])
+    for (const invalid of [sent.replace('rox.toml', 'other/rox.toml'), sent.replace('unirox', 'rox'), JSON.stringify(duplicate)])
+      assert.throws(() => exportDecisions(other, part, file, invalid), /valid approval/)
+    await fs.writeFile(file, updated)
+    const both = await run({...program, args: ['check', '.', '--claim', rule.name, '--claim', safety.name, '--require-reviewed', file, '--json'],
+      env: {...program.env, ROX_RAT: rat}}, '', jobs.begin())
+    assert.equal(both.status, 0, both.out + both.err)
+    assert.equal(JSON.parse(both.out).review.approved, 2)
     await fs.writeFile(file, sent)
     const audit = await run({...program, args: ['check', '.', '--claim', rule.name, '--require-reviewed', file, '--json'],
       env: {...program.env, ROX_RAT: rat}}, '', jobs.begin())

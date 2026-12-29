@@ -32,7 +32,8 @@ rox roxify NAME      copy a crate that your project uses into its folder `roxifi
                      It builds the copy with Cargo, which runs build scripts
 
 PATH is an .rs file, or a folder with a src/lib.rs or src/main.rs.
-PROJECT is a folder with rox.toml. Use --claim NAME repeatedly for a subset,
+PROJECT is a folder with rox.toml. Use --claim NAME repeatedly for a subset
+or --file PATH for one project-relative source, specification or proof. Use
 --overlay DIR for unsaved files, --out DIR for evidence outside the project, and
 --json for a rox-claims-1 report. ROX_RAT selects the Rat executable.
 --approved FILE compares exported project statements. --require-reviewed FILE
@@ -119,11 +120,12 @@ impl Options {
             if allowed.contains(&word.as_str()) {
                 options.switches.push(word);
             } else if matches!(options.command.as_str(), "check" | "prove" | "replay" | "coverage" | "list-claims")
-                && matches!(word.as_str(), "--claim" | "--out" | "--overlay")
+                && matches!(word.as_str(), "--claim" | "--file" | "--out" | "--overlay")
             {
                 let value = words.next().filter(|s| !s.is_empty() && !s.starts_with('-')).ok_or_else(|| format!("{word} needs a value."))?;
                 match word.as_str() {
                     "--claim" => options.project.names.push(value),
+                    "--file" if options.project.file.is_none() => options.project.file = Some(value),
                     "--out" if options.project.out.is_none() => options.project.out = Some(value.into()),
                     "--overlay" if options.project.overlay.is_none() => options.project.overlay = Some(value.into()),
                     _ => return Err(format!("Specify {word} only once.")),
