@@ -3,6 +3,7 @@
 use crate::{
     blood::{self, Function, Known},
     circuit::{glance, limited},
+    expr::Ty,
     model,
     package::Package,
     report::pretty,
@@ -35,6 +36,49 @@ pub fn amended(text: &str, f: &Function, more: &[String]) -> String {
     let (old, all) = (text[from..to].trim(), more.join(" && "));
     let clause = if old.is_empty() { format!("requires {all}\n") } else { format!("({old}) && {all}\n") };
     format!("{}{clause}{}", &text[..from], &text[to..])
+}
+
+/// The text with these clauses about the result `r` too. Only for a function without an `ensures`.
+pub fn promising(text: &str, f: &Function, more: &[String], gives: &[String]) -> String {
+    if gives.is_empty() {
+        return amended(text, f, more);
+    }
+    let rest = &text[f.place.1..];
+    let whole = amended(text, f, more);
+    let head = &whole[..whole.len() - rest.len()];
+    format!("{} ensures {{ r => {} }}\n{rest}", head.trim_end(), gives.join(" && "))
+}
+
+/// What the caller of a function with a loop may want to know, since it sees only the contract: is the result an index?
+fn offers(f: &Function) -> Vec<String> {
+    fn lengths(name: String, ty: &Ty, all: &mut Vec<String>) {
+        match ty {
+            Ty::Seq(_) => all.push(format!("{name}.len()")),
+            Ty::Struct(s) if name.matches('.').count() < 2 => {
+                s.fields.iter().for_each(|field| lengths(format!("{name}.{}", field.name), &field.ty, all));
+            }
+            _ => {}
+        }
+    }
+    let gives = f.signature.rsplit("->").next().unwrap_or("").trim();
+    let width = gives.strip_prefix('u').and_then(|w| w.split(|c: char| !c.is_ascii_digit()).next()).and_then(|w| w.parse::<u8>().ok());
+    let Some(width) = width.filter(|_| f.signature.contains("->")) else { return vec![] };
+    let real = f.params.iter().filter(|(name, _)| name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'));
+    if f.loops.is_empty() || !f.ensures.is_empty() || real.clone().any(|(name, _)| name == "r") {
+        return vec![];
+    }
+    let result = if width == 64 { "r" } else { "r.to_u64()" };
+    let mut all = vec![];
+    for (name, ty) in real {
+        if *ty == Ty::Word(width) {
+            all.push(format!("r <= {name}"));
+        }
+        let mut found = vec![];
+        lengths(name.clone(), ty, &mut found);
+        all.extend(found.into_iter().map(|len| format!("{result} < {len}")));
+    }
+    all.truncate(MOST);
+    all
 }
 
 /// How a function is read: with the code of each call in it, or apart from it.
@@ -106,9 +150,10 @@ fn find(how: How, name: &str, text: &str, known: &mut Known) -> (Found, BTreeSet
 }
 
 /// Every selected function with the conditions it needs, given those that its callees need.
-pub fn search(package: &Package) -> BTreeMap<String, Found> {
+pub fn search(package: &Package) -> BTreeMap<String, (Found, Vec<String>)> {
     let mut known = package.known.clone();
     let mut all: BTreeMap<String, (Found, BTreeSet<String>)> = BTreeMap::new();
+    let mut promises: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut changed: Option<BTreeSet<String>> = None;
     for _ in 0..ROUNDS {
         let mut now = BTreeSet::new();
@@ -137,7 +182,16 @@ pub fn search(package: &Package) -> BTreeMap<String, Found> {
             }
             if known.contains_key(&d.name) {
                 let more = if let Found::Proved(more) = &found { &more[..] } else { &[] };
-                let text = d.model().map_or(d.text.clone(), |f| amended(&d.text, f, more));
+                let mut gives = vec![];
+                if let (Found::Proved(_), Ok(f)) = (&found, d.model()) {
+                    let mut holds = |one: &String| {
+                        let text = promising(&d.text, f, more, std::slice::from_ref(one));
+                        matches!(limited(WORK, || proved(blood::search, &d.name, &text, &mut known)).0, Ok(true))
+                    };
+                    gives = offers(f).into_iter().filter(|one| holds(one)).collect();
+                }
+                let text = d.model().map_or(d.text.clone(), |f| promising(&d.text, f, more, &gives));
+                promises.insert(d.name.clone(), gives);
                 if known.insert(d.name.clone(), Ok(text.clone())) != Some(Ok(text)) {
                     now.insert(d.name.clone());
                 }
@@ -149,7 +203,8 @@ pub fn search(package: &Package) -> BTreeMap<String, Found> {
         }
         changed = Some(now);
     }
-    all.into_iter().map(|(name, (found, _))| (name, found)).collect()
+    let mut gives = |name: &str| promises.remove(name).unwrap_or_default();
+    all.into_iter().map(|(name, (found, _))| (name.clone(), (found, gives(&name)))).collect()
 }
 
 /// No kernel runs here, and Blood hasn't seen the conditions. They are a proposal to the author.
@@ -158,7 +213,7 @@ pub fn report(package: &Package, json: bool) -> Result<String> {
     let mut rows = vec![];
     let mut text = String::from("Conditions with which Box finds a proof. Nothing was checked by a kernel. A condition can be stronger than needed.\n");
     for d in &package.definitions {
-        let (state, needs, why) = match all.get(&d.name) {
+        let (state, needs, why) = match all.get(&d.name).map(|(found, _)| found) {
             Some(Found::Proved(needs)) if needs.is_empty() => ("as it is", vec![], None),
             Some(Found::Proved(needs)) => ("with these conditions", needs.clone(), None),
             Some(Found::Open(why)) => ("open", vec![], Some(why.clone())),
@@ -167,7 +222,11 @@ pub fn report(package: &Package, json: bool) -> Result<String> {
         if !needs.is_empty() {
             text.push_str(&format!("{}:{}  {}\n    requires {}\n", d.file, d.line, d.name, needs.join(" && ")));
         }
-        rows.push(json!({"function":d.name,"file":d.file,"line":d.line,"found":state,"requires":needs,"why":why}));
+        let gives = all.get(&d.name).map_or(&[][..], |(_, gives)| gives);
+        if !gives.is_empty() {
+            text.push_str(&format!("{}:{}  {}\n    ensures {{ r => {} }}\n", d.file, d.line, d.name, gives.join(" && ")));
+        }
+        rows.push(json!({"function":d.name,"file":d.file,"line":d.line,"found":state,"requires":needs,"ensures":gives,"why":why}));
     }
     if json { pretty(&json!({"format":"box-requires-1","unit":package.unit,"rows":rows})) } else { Ok(text) }
 }

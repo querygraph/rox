@@ -85,6 +85,11 @@ pub fn glance<T>(ask: impl FnOnce() -> T) -> T {
     found
 }
 
+/// Whether this is only about a guess.
+pub fn guessing() -> bool {
+    QUICK.get()
+}
+
 /// Ask about a guess, of which there are many. It gets the smaller limit for each path too.
 pub fn quick<T>(ask: impl FnOnce() -> T) -> T {
     let old = QUICK.replace(true);
@@ -108,6 +113,9 @@ pub struct Circuit {
     facts: Vec<String>,
     /// The local names around the present expression, with their types and values.
     pub locals: Vec<(String, u8, String)>,
+    /// Take the result of a large multiplication for any word, as if it were read from somewhere.
+    pub opaque: bool,
+    pub products: usize,
 }
 
 impl Circuit {

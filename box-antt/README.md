@@ -178,6 +178,11 @@ A condition holds only for the path that needs it, as in
 `i >= 4 || i < r.ids.len()`. Callers get what their callees need, in
 their own words. Without `--only` it takes the whole package.
 
+Box takes a call of a function with a loop by its contract alone. So this
+command also proposes an `ensures` for such a function, if it has none and
+Box can prove that the result is a valid index or at most a parameter:
+`ensures { r => r < s.slots.len() }`. Its callers can then rely on it.
+
 It is a proposal. No kernel runs, Blood hasn't seen the clause, and the
 author decides whether it is meant. Put it into the source, then run
 `check`. A search stops at a count of proof steps, so every machine

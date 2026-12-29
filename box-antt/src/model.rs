@@ -171,6 +171,23 @@ fn shift(c: &mut Circuit, lib: &mut Library, x: &Value, count: &Value, left: boo
     Eval { value, safe }
 }
 
+/// Most claims don't depend on what a large product is, and its circuit alone can be too large for a proof.
+fn product(c: &mut Circuit, lib: &mut Library, a: &Value, b: &Value, literal: Option<u64>, wrapping: bool) -> Result<Eval> {
+    let mut all = multiply(c, lib, a, b, literal, wrapping);
+    let w = a.width();
+    if w >= 32 && literal.is_none_or(|n| n.count_ones() > 2) {
+        c.products += 1;
+        if c.opaque {
+            let text = all.value.text.clone();
+            all.value.bits = c.read(PRODUCT + usize::from(w), vec![a.bits.clone(), b.bits.clone()], |c| closed(c, text), w, false)?;
+        }
+    }
+    Ok(all)
+}
+
+/// No parameter has this number.
+const PRODUCT: usize = 1 << 20;
+
 /// Add the shifted copies of `a` that the bits of `b` select. The exact product
 /// fits if no copy loses a bit and no sum carries, since nothing is negative.
 /// For a literal `n` that is the same as `a <= MAX / n`, which has a short proof.
@@ -439,8 +456,8 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
                     // Multiplication commutes, and a literal needs far fewer sums.
                     let wrapping = op != "*";
                     match (literal(x), literal(y)) {
-                        (Some(n), None) => multiply(c, lib, right, left, Some(n), wrapping),
-                        (_, n) => multiply(c, lib, left, right, n, wrapping),
+                        (Some(n), None) => product(c, lib, right, left, Some(n), wrapping)?,
+                        (_, n) => product(c, lib, left, right, n, wrapping)?,
                     }
                 }
                 _ => operation(c, op, left, right)?,
@@ -925,6 +942,17 @@ fn count(ty: &Ty) -> usize {
     }
 }
 
+/// A term with the local names that it uses.
+fn closed(c: &Circuit, inner: String) -> String {
+    let all = c.locals.iter().rev().fold(
+        inner,
+        |all, (name, w, init)| {
+            if names(&all, name) { format!("let {name} : W.{} = {init} in {all}", word::ty(*w)) } else { all }
+        },
+    );
+    all.replace("W.", "Word.").replace("(value", "(Code.value")
+}
+
 /// One word of a parameter, or of an element at these indexes.
 fn leaf(c: &mut Circuit, number: Option<usize>, w: u8, tag: bool, index: &[Value]) -> Result<Value> {
     let Some(i) = number else { return Ok(Value::new(UNREAD.into(), vec![OFF; w.into()])) };
@@ -933,17 +961,8 @@ fn leaf(c: &mut Circuit, number: Option<usize>, w: u8, tag: bool, index: &[Value
         return Ok(Value::new(format!("x{i}"), bits));
     }
     let text = format!("(x{i} {})", index.iter().map(|v| v.text.as_str()).collect::<Vec<_>>().join(" "));
-    let closed = |c: &Circuit| {
-        let inner = text[1..text.len() - 1].to_owned();
-        let closed = c.locals.iter().rev().fold(
-            inner,
-            |all, (name, w, init)| {
-                if names(&all, name) { format!("let {name} : W.{} = {init} in {all}", word::ty(*w)) } else { all }
-            },
-        );
-        closed.replace("W.", "Word.").replace("(value", "(Code.value")
-    };
-    let bits = c.read(i, index.iter().map(|v| v.bits.clone()).collect(), closed, w, tag)?;
+    let inner = text[1..text.len() - 1].to_owned();
+    let bits = c.read(i, index.iter().map(|v| v.bits.clone()).collect(), |c| closed(c, inner), w, tag)?;
     Ok(Value::new(text, bits))
 }
 
@@ -1138,6 +1157,17 @@ fn returned_names(f: &Function) -> Vec<Input> {
 
 /// With `returning` the model also has the claim that the clause holds if the function returns, whether it can trap or not.
 pub fn lower_with(f: &Function, returning: bool) -> Result<Model> {
+    // A proof for any product holds for this one. A counterexample may need another product than there is.
+    if let Ok((model, products)) = lower_as(f, returning, true)
+        && (products == 0 || crate::circuit::guessing() || model.claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())))
+    {
+        return Ok(model);
+    }
+    Ok(lower_as(f, returning, false)?.0)
+}
+
+/// Also give the number of large products.
+fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize)> {
     let mut all = vec![];
     for (name, ty) in &f.params {
         inputs(ty, name.clone(), &[], &mut all);
@@ -1166,6 +1196,8 @@ pub fn lower_with(f: &Function, returning: bool) -> Result<Model> {
         let none = c.inv(live);
         ensure!(c.certify(none, n)?.answer.is_err(), "the precondition admits no input");
     }
+    // Whether the precondition admits an input depends on each product in it.
+    c.opaque = opaque;
     let result = eval(&mut c, &mut lib, &f.body, &mut env)?;
     let mut given = vec![];
     if returning {
@@ -1301,7 +1333,7 @@ pub fn lower_with(f: &Function, returning: bool) -> Result<Model> {
         claims.last_mut().context("a claim")?.returned = returned;
     }
     ensure!(!code.contains(UNREAD) && code.len() < 4 * TOO_LONG, "the model is incomplete or too large");
-    Ok(Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", inputs: live })
+    Ok((Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", inputs: live }, c.products))
 }
 
 fn describe(inputs: &[Input], values: &[u64], tables: &Tables) -> Vec<(String, String)> {
@@ -2855,8 +2887,12 @@ fn effects_of_an_arm() {
 fn calls_apart() {
     let known = [
         // Too much for a decision diagram, and safe for all arguments.
-        ("mix", "fn mix(a: u64, b: u64) -> u64 { let x = a.wrapping_mul(b)\n x ^ (x >> 29) }"),
+        (
+            "mix",
+            "fn mix(a: u64, b: u64) -> u64 { let x = (a ^ (b >> 13)).wrapping_add(b ^ (a >> 17))\n let y = (x ^ (a << 9)).wrapping_add(b ^ (x >> 11))\n y ^ (y >> 29) }",
+        ),
         ("part", "fn part(a: u64, b: u64) -> u64 ensures { r => r < 8 } { mix(a, b) & 7 }"),
+        ("low", "fn low(a: u64) -> u64 { a & 7 }"),
         ("bad", "fn bad(a: u64, b: u64) -> u64 { mix(a, b) + 1 }"),
         ("need", "fn need(a: u64, b: u64) -> u64 requires b < 8 { (mix(a, b) & 7) + b }"),
     ];
@@ -2894,7 +2930,7 @@ fn calls_apart() {
         assert_eq!(answers(s).0, [want], "{s}");
     }
     // A plain counterexample stays one.
-    let (found, notes) = answers("(a:u64)->u64 { (mix(a, 1) & 7) + a + 1 }");
+    let (found, notes) = answers("(a:u64)->u64 { low(a) + a + 1 }");
     assert!(found == ["refuted"] && notes.is_empty(), "{found:?} {notes:?}");
 }
 
@@ -2955,4 +2991,26 @@ fn a_constant_alone_in_a_pattern() {
     assert!(format!("{why:#}").contains("N alone in a pattern"), "{why:#}");
     let f = read("fn f(p: P) -> u32 ensures { r => r == 0 || p.N == 7 } { match p { P { N: N, x } => x, _ => 0 } }").unwrap();
     assert!(lower(&f).unwrap().claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())));
+}
+
+/// A proof can take a large product for any word. A counterexample can't.
+#[test]
+fn products_that_a_proof_need_not_know() {
+    let known = crate::blood::Known::new();
+    let check = |s: &str| {
+        let f = crate::blood::settle("f", &format!("fn f{s}"), &known).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        lower(&f).unwrap().claims.iter().map(|c| c.cert.as_ref().ok().map(|c| c.answer.is_ok())).collect::<Vec<_>>()
+    };
+    let good = vec![Some(true), Some(true)];
+    const K: &str = "11400714819323198485";
+    assert_eq!(check(&format!("(a:u64,m:u64)->u64 ensures {{ r => r <= m }} {{ let y = a.wrapping_mul({K})\n ((y ^ (y >> 31)) >> 5) & m }}")), good);
+    assert_eq!(check("(a:u64,b:u64)->bool ensures { r => r } { a.wrapping_mul(b) == a.wrapping_mul(b) }"), good);
+    assert_eq!(check("(a:u32,b:u32)->u32 ensures { r => r < 8 } { a.wrapping_mul(b) >> 29 }"), good);
+    // The product matters here, so nothing may be refuted by a product that can't be.
+    assert_eq!(check("(a:u32)->u32 ensures { r => r & 1 == a & 1 } { a.wrapping_mul(7) }"), good);
+    assert_eq!(check("(a:u32)->u32 ensures { r => r & 1 == 0 } { a.wrapping_mul(7) }"), [Some(true), Some(false)]);
+    assert_ne!(check(&format!("(a:u64)->bool ensures {{ r => r }} {{ a.wrapping_mul({K}) != 3 }}"))[1], Some(true));
+    // A checked product still traps.
+    assert_eq!(check("(a:u32)->u32 { a * 7 }"), [Some(false)]);
+    assert_eq!(check("(a:u32)->u32 requires a < 9 { a * 7 }"), [Some(true)]);
 }

@@ -598,6 +598,22 @@ pub fn Rows.first(r: Rows, n: u32) -> u32
 {
     r.at((n & 3).to_u64())
 }
+
+pub fn Rows.place(rows: Rows, hash: u64) -> u64
+{
+    let mask = rows.ids.len() - 1
+    let i = (hash.wrapping_mul(11400714819323198485) >> 5) & mask
+    while rows.ids[i] != 0 {
+        if rows.ids[i] == 7 { return i }
+        i = (i + 1) & mask
+    }
+    i
+}
+
+pub fn Rows.find(r: Rows, hash: u64) -> u32
+{
+    r.ids[r.place(hash)]
+}
 ";
     let file = package.join("words.blood");
     fs::write(&file, source).unwrap();
@@ -614,8 +630,13 @@ pub fn Rows.first(r: Rows, n: u32) -> u32
         let head = format!("pub fn {}(", row["function"].as_str().unwrap().trim_start_matches("words."));
         let at = changed.find(&head).unwrap();
         let brace = at + changed[at..].find("\n{").unwrap();
-        changed.insert_str(brace, &format!("\n    requires {all}"));
+        // Its caller knows only the contract of a function with a loop.
+        let gives = row["ensures"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect::<Vec<_>>().join(" && ");
+        assert_eq!(gives, if row["function"] == "words.Rows.place" { "r < rows.ids.len()" } else { "" });
+        let gives = if gives.is_empty() { gives } else { format!("\n    ensures {{ r => {gives} }}") };
+        changed.insert_str(brace, &format!("\n    requires {all}{gives}"));
     }
     fs::write(&file, changed).unwrap();
+    let names = [&names[..], &["words.Rows.place", "words.Rows.find"]].concat();
     build(&package, &tmp.path().join("after"), &names, 0);
 }
