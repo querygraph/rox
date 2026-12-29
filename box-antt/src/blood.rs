@@ -240,6 +240,29 @@ struct Frame {
     resume: Option<usize>,
     /// The loop, if this is the block of one.
     turn: Option<Rc<Turn>>,
+    /// Where the value of the block goes, if a statement takes it.
+    sink: Option<Rc<Sink>>,
+}
+
+/// A `let` or an assignment whose value comes from an `if`, a `match` or a loop. Each arm goes on with the code after it.
+struct Sink {
+    /// The place of the value in the text, and of the code after it.
+    at: usize,
+    after: usize,
+    /// How many names and blocks there are outside of the value.
+    names: usize,
+    frames: usize,
+    ty: Option<Ty>,
+    into: Into,
+}
+
+#[derive(Clone)]
+enum Into {
+    /// The place of the name.
+    Name(usize),
+    /// The place of the pattern, and of the end of it.
+    Pattern(usize, usize),
+    Place(Spot),
 }
 
 #[derive(Clone)]
@@ -271,6 +294,10 @@ struct Reader<'a, 's> {
     check: Option<Rc<(usize, Option<Expr>)>>,
     /// Which names each loop changes, with their types.
     changed: BTreeMap<usize, BTreeMap<usize, Ty>>,
+    /// The types that the arms of a sink have, by the place of the value.
+    sunk: BTreeMap<usize, Ty>,
+    /// The sinks where an arm has only a literal, so that its type has to come from another one.
+    untyped: BTreeSet<usize>,
 }
 
 /// How a function ends.
@@ -296,6 +323,34 @@ enum Step {
 type Spot = (usize, Vec<At>);
 
 const OUTCOME: &str = "Result<";
+
+const BIG: &str = "std.bigint.BigInt";
+
+fn option(ty: Ty) -> Ty {
+    let value = Field { name: "value".into(), ty: ty.clone(), default: None };
+    let variants = vec![("None".into(), vec![]), ("Some".into(), vec![value])];
+    Ty::Enum(Rc::new(Enum { name: format!("Option<{ty}>"), variants, eq: true, hash: true }))
+}
+
+/// The answer of `a.cmp(b)`.
+fn ordering() -> Ty {
+    let variants = Vec::from(["Less", "Equal", "Greater"].map(|name| (name.to_owned(), vec![])));
+    Ty::Enum(Rc::new(Enum { name: "Ordering".into(), variants, eq: false, hash: false }))
+}
+
+/// Whether something runs only code of the library on these values: comparing, hashing or cloning.
+/// `own` says it for a type of the package.
+fn plain(ty: &Ty, own: &dyn Fn(bool, bool) -> bool) -> bool {
+    match ty {
+        Ty::Word(w) => *w > 0,
+        Ty::Seq(ty) => plain(ty, own),
+        Ty::Opaque(name) => name == "str" || name == BIG,
+        Ty::Tuple(ts) => ts.iter().all(|t| plain(t, own)),
+        Ty::Struct(s) => own(s.eq, s.hash) && ty.parts().iter().all(|t| plain(t, own)),
+        Ty::Enum(e) => (own(e.eq, e.hash) || e.name.starts_with("Option<")) && ty.parts().iter().all(|t| plain(t, own)),
+        _ => false,
+    }
+}
 
 fn text() -> Expr {
     Expr { ty: Ty::Opaque("str".into()), kind: Kind::Tuple(vec![]) }
@@ -358,6 +413,8 @@ impl<'a, 's> Reader<'a, 's> {
             steps: vec![],
             check: None,
             changed: BTreeMap::new(),
+            sunk: BTreeMap::new(),
+            untyped: BTreeSet::new(),
         };
         if r.eat("namespace") {
             r.space = r.path()?;
@@ -504,9 +561,15 @@ impl<'a, 's> Reader<'a, 's> {
                     self.pos += 2;
                     let ty = self.ty()?;
                     self.closing()?;
-                    let value = Field { name: "value".into(), ty: ty.clone(), default: None };
-                    let variants = vec![("None".into(), vec![]), ("Some".into(), vec![value])];
-                    return Ok(Ty::Enum(Rc::new(Enum { name: format!("Option<{ty}>"), variants, eq: true })));
+                    return Ok(option(ty));
+                }
+                if t == "Map" && self.ahead(1) == "<" && matches!(self.reference(t)?, (_, Err(_))) {
+                    self.pos += 2;
+                    let key = self.ty()?;
+                    self.need(",")?;
+                    let value = self.ty()?;
+                    self.closing()?;
+                    return Ok(Ty::Map(Rc::new((key, value))));
                 }
                 if t == "Vec" && self.ahead(1) == "<" && matches!(self.reference(t)?, (_, Err(_))) {
                     self.pos += 2;
@@ -518,6 +581,12 @@ impl<'a, 's> Reader<'a, 's> {
                 if self.peek() == "<" {
                     self.group()?;
                     return opaque(self);
+                }
+                if path == "Ordering" && self.reference(&path)?.1.is_err() {
+                    return Ok(ordering());
+                }
+                if path == BIG && self.reference(&path)?.1.is_err() {
+                    return Ok(Ty::Opaque(path));
                 }
                 match self.reference(&path)? {
                     (name, Ok(text)) => Ok(self.declared(&name, text)?.unwrap_or(Ty::Opaque(name))),
@@ -576,12 +645,14 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     fn declaration(&mut self, name: &str) -> Result<Option<(Ty, String)>> {
-        let mut eq = false;
+        let (mut eq, mut hash) = (false, false);
         while self.eat("@") {
             self.need("derive")?;
             self.need("(")?;
             while !self.eat(")") {
-                eq |= self.path()? == "Eq";
+                let what = self.path()?;
+                eq |= what == "Eq";
+                hash |= what == "Hash";
                 self.eat(",");
             }
         }
@@ -596,7 +667,7 @@ impl<'a, 's> Reader<'a, 's> {
         let short = self.path()?;
         ensure!(self.full(&short) == name, "unexpected binding for {name}");
         let ty = if kind == "struct" {
-            Ty::Struct(Rc::new(Struct { name: name.to_owned(), fields: self.fields()?, eq }))
+            Ty::Struct(Rc::new(Struct { name: name.to_owned(), fields: self.fields()?, eq, hash }))
         } else {
             self.need("{")?;
             let mut variants = vec![];
@@ -622,7 +693,7 @@ impl<'a, 's> Reader<'a, 's> {
                 self.eat(",");
             }
             ensure!((1..=256).contains(&variants.len()), "unsupported number of variants");
-            Ty::Enum(Rc::new(Enum { name: name.to_owned(), variants, eq }))
+            Ty::Enum(Rc::new(Enum { name: name.to_owned(), variants, eq, hash }))
         };
         ensure!(self.pos == self.ts.len(), "trailing tokens after {name}");
         Ok(Some((ty, spelling(&self.ts[head..]))))
@@ -669,6 +740,50 @@ impl<'a, 's> Reader<'a, 's> {
         let value = read(self)?;
         ensure!(self.steps.len() == steps, "unsupported effect in a part that may not run");
         Ok(value)
+    }
+
+    /// The right side of `&&` or `||`. Its effects happen only if `a` is true, or false for `||`.
+    fn perhaps(&mut self, a: &mut Expr, when: bool, min: u8) -> Result<Expr> {
+        let (mark, before) = (self.steps.len(), self.names.clone());
+        let b = self.expr(min)?;
+        if self.steps.len() == mark {
+            return Ok(b);
+        }
+        let steps = self.steps.split_off(mark);
+        let slot = self.slot();
+        let left = Expr::var(slot, BOOL);
+        self.steps.push(Step::Let(slot, std::mem::replace(a, left.clone()).resolve(&BOOL)?));
+        let runs = if when { left } else { Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(left)) } };
+        self.only(steps, before, runs)?;
+        Ok(b)
+    }
+
+    /// Take these steps, and the changes of names since `before`, only if `runs` is true.
+    fn only(&mut self, steps: Vec<Step>, before: Vec<Name<'a>>, runs: Expr) -> Result<()> {
+        for step in steps {
+            self.steps.push(match step {
+                Step::Let(slot, init) => {
+                    let none = init.ty.zero();
+                    Step::Let(slot, Expr::choose(runs.clone(), init, none)?)
+                }
+                Step::Leave(test, with) => Step::Leave(runs.clone().binary("&&", test)?, with),
+                Step::Assert(holds) => Step::Assert(Expr::choose(runs.clone(), holds, Expr::truth(true))?),
+            });
+        }
+        for (i, old) in before.into_iter().enumerate().take(self.names.len()) {
+            let same = match (&old.value.kind, &self.names[i].value.kind) {
+                (Kind::Var(a), Kind::Var(b)) => a == b,
+                (_, Kind::Var(_)) => false,
+                _ => true,
+            };
+            if !same {
+                let value = Expr::choose(runs.clone(), self.names[i].value.clone(), old.value)?;
+                let slot = self.slot();
+                self.names[i].value = Expr::var(slot, value.ty.clone());
+                self.steps.push(Step::Let(slot, value));
+            }
+        }
+        Ok(())
     }
 
     /// Put the effects since `mark` before this value.
@@ -734,7 +849,10 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     /// The value at the end of a block. At the end of the function it is the result.
-    fn ending(&self, value: Expr) -> Result<Expr> {
+    fn ending(&mut self, value: Expr) -> Result<Expr> {
+        if let Some(sink) = self.frames.last().and_then(|f| f.sink.clone()) {
+            return self.sink(&sink, value);
+        }
         if let Some(way) = &self.ret { self.finish(way, value) } else { Ok(value) }
     }
 
@@ -798,9 +916,28 @@ impl<'a, 's> Reader<'a, 's> {
         let slot = self.slot();
         let place = Expr::var(slot, a.ty.clone());
         let (there, value) = self.success(&place)?;
-        let other = self.sometimes(|r| r.expr(PREFIX))?;
-        ensure!(prec(self.peek()) == 0 && !matches!(self.peek(), "is" | "?"), "unsupported operator beside ??");
-        Ok(Expr::bind(slot, a, Expr::choose(there, value, other)?))
+        let absent = Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(there.clone())) };
+        let alone = |r: &Self| prec(r.peek()) == 0 && !matches!(r.peek(), "is" | "?");
+        if self.ret.is_some() && self.peek() == "{" && matches!(self.ahead(1), "return" | "fail" | "break" | "continue") {
+            let (names, frames, end) = (self.names.clone(), self.frames.clone(), self.close(self.pos)?);
+            // This block only leaves, so it goes on nowhere.
+            let with = self.arm(Some(self.ts.len()), names.len())?;
+            (self.names, self.frames, self.pos) = (names, frames, end + 1);
+            ensure!(alone(self), "unsupported operator beside ??");
+            self.steps.push(Step::Let(slot, a));
+            self.steps.push(Step::Leave(absent, with));
+            return Ok(value);
+        }
+        let (mark, before) = (self.steps.len(), self.names.clone());
+        let other = self.expr(PREFIX)?;
+        ensure!(alone(self), "unsupported operator beside ??");
+        let steps = self.steps.split_off(mark);
+        if steps.is_empty() {
+            return Ok(Expr::bind(slot, a, Expr::choose(there, value, other)?));
+        }
+        self.steps.push(Step::Let(slot, a));
+        self.only(steps, before, absent)?;
+        Expr::choose(there, value, other)
     }
 
     /// A local, or a part of one, that a call can change.
@@ -879,8 +1016,13 @@ impl<'a, 's> Reader<'a, 's> {
                 spot = None;
             } else if matches!(a.ty, Ty::Seq(_)) && !self.first.get(self.pos).is_none_or(|f| *f) && self.eat("[") {
                 let mark = self.steps.len();
-                let index = self.whole()?;
-                ensure!(self.peek() != ".", "unsupported slice");
+                let index = if self.peek() == "." { Expr::number(0) } else { self.whole()? };
+                if self.peek() == "." {
+                    self.keep(mark, [&mut a])?;
+                    a = self.slice(a, index)?;
+                    spot = None;
+                    continue;
+                }
                 self.need("]")?;
                 self.keep(mark, [&mut a])?;
                 let index = index.resolve(&Ty::Word(64))?;
@@ -910,7 +1052,7 @@ impl<'a, 's> Reader<'a, 's> {
                 let also = negated(self);
                 let next = prec(op) + 1;
                 let mark = self.steps.len();
-                let b = if matches!(op, "&&" | "||") { self.sometimes(|r| r.expr(next))? } else { self.expr(next)? };
+                let b = if matches!(op, "&&" | "||") { self.perhaps(&mut a, op == "&&", next)? } else { self.expr(next)? };
                 self.keep(mark, [&mut a])?;
                 match op {
                     "&&" => denied = false,
@@ -923,7 +1065,7 @@ impl<'a, 's> Reader<'a, 's> {
                         denied = false;
                     }
                 }
-                a = a.binary(op, b)?;
+                a = self.compared(a, op, b)?;
             } else {
                 break;
             }
@@ -934,6 +1076,20 @@ impl<'a, 's> Reader<'a, 's> {
         }
         self.shared.depth -= 1;
         Ok(a)
+    }
+
+    /// An operator between two values. Whether two sequences or strings are equal stays open.
+    fn compared(&mut self, a: Expr, op: &str, b: Expr) -> Result<Expr> {
+        let ty = if a.ty.open() { b.ty.clone() } else { a.ty.clone() };
+        if !matches!(op, "==" | "!=") || ty.open() || ty.comparable() || !plain(&ty, &|eq, _| eq) {
+            return a.binary(op, b);
+        }
+        for one in [a, b] {
+            let slot = self.slot();
+            let one = one.resolve(&ty)?;
+            self.steps.push(Step::Let(slot, one));
+        }
+        self.any(&format!("{op} of {ty}"), &BOOL)
     }
 
     /// How many bits are on: add neighbours, then pairs, and so on.
@@ -1000,6 +1156,9 @@ impl<'a, 's> Reader<'a, 's> {
 
     fn member(&mut self, a: Expr, spot: &mut Option<Spot>) -> Result<Expr> {
         let method = self.take()?;
+        if let (Ty::Seq(ty), "sort_by" | "retain", "{") = (&a.ty, method, self.peek()) {
+            return self.arranged(method, ty.clone(), a, spot.take());
+        }
         if self.peek() != "(" || self.first[self.pos] {
             let part = a.field(method)?;
             if let (Some((_, path)), Kind::Field(_, i)) = (spot, &part.kind) {
@@ -1019,6 +1178,16 @@ impl<'a, 's> Reader<'a, 's> {
             if matches!(method, "push" | "truncate" | "clear") {
                 return self.resized(method, ty.clone(), a, spot);
             }
+            if method == "get_view" || method == "get_cloned" && plain(ty, &|_, _| false) {
+                let some = option((**ty).clone());
+                let slot = self.slot();
+                self.steps.push(Step::Let(slot, a.clone()));
+                let whole = Expr::var(slot, a.ty.clone());
+                let index = self.arguments(&[Ty::Word(64)])?.remove(0);
+                let one = Expr { ty: Ty::Variant, kind: Kind::Open("Some".into(), vec![(None, whole.clone().at(index.clone())?)]) };
+                let none = Expr { ty: Ty::Variant, kind: Kind::Open("None".into(), vec![]) };
+                return Expr::choose(index.binary("<", whole.len())?, one.resolve(&some)?, none.resolve(&some)?);
+            }
             self.need(")")?;
             return match method {
                 "len" => Ok(a.len()),
@@ -1027,9 +1196,8 @@ impl<'a, 's> Reader<'a, 's> {
                 _ => bail!("unsupported method {method} of {}", a.ty),
             };
         }
-        if a.ty == text().ty && matches!(method, "clone" | "view_of") {
-            self.need(")")?;
-            return Ok(a);
+        if matches!(a.ty, Ty::Map(_)) || a.ty == text().ty || a.ty == Ty::Opaque(BIG.into()) {
+            return self.library(method, a, spot.is_some());
         }
         ensure!(matches!(a.ty, Ty::Word(_)), "unsupported method {method} of {}", a.ty);
         let w = a.word()?;
@@ -1044,6 +1212,30 @@ impl<'a, 's> Reader<'a, 's> {
             let mut a = a;
             self.keep(mark, [&mut a])?;
             a.binary(method, b)?
+        } else if method == "cmp" {
+            ensure!(w > 1, "cmp needs a word of known width");
+            let ty = a.ty.clone();
+            let (x, y) = (self.slot(), self.slot());
+            let mark = self.steps.len();
+            let b = self.whole()?.resolve(&ty)?;
+            let mut a = a;
+            self.keep(mark, [&mut a])?;
+            let [p, q] = [x, y].map(|slot| Expr::var(slot, ty.clone()));
+            let answer = |name: &str| Expr { ty: Ty::Variant, kind: Kind::Open(name.into(), vec![]) }.resolve(&ordering());
+            let rest = Expr::choose(p.clone().binary("==", q.clone())?, answer("Equal")?, answer("Greater")?)?;
+            let all = Expr::choose(p.binary("<", q)?, answer("Less")?, rest)?;
+            Expr::bind(x, a, Expr::bind(y, b, all))
+        } else if matches!(method, "trailing_zeros" | "leading_zeros") {
+            ensure!(w > 1, "{method} needs a word of known width");
+            let slot = self.slot();
+            let x = Expr::var(slot, a.ty.clone());
+            let lit = |n: u64| Expr { ty: a.ty.clone(), kind: Kind::Lit(n) };
+            let mut all = lit(w.into());
+            for i in (0..u64::from(w)).rev() {
+                let bit = if method == "trailing_zeros" { i } else { u64::from(w) - 1 - i };
+                all = Expr::choose(x.clone().binary("&", lit(1 << bit))?.binary("!=", lit(0))?, lit(i), all)?;
+            }
+            Expr::bind(slot, a, all)
         } else if method == "popcount" {
             ensure!(w > 1, "popcount needs a word of known width");
             self.ones(a, w)?
@@ -1158,7 +1350,7 @@ impl<'a, 's> Reader<'a, 's> {
                 let ret = self.ret.take();
                 let fence = std::mem::replace(&mut self.fence, self.names.len());
                 let frames = std::mem::take(&mut self.frames);
-                let value = self.matching(None)?;
+                let value = self.matching(None, None)?;
                 self.fence = fence;
                 self.frames = frames;
                 self.ret = ret;
@@ -1274,7 +1466,7 @@ impl<'a, 's> Reader<'a, 's> {
         if let Err(why) = &found {
             let missing = format!("unsupported expression or nonlocal name {name}: {why}");
             ensure!(self.peek() == ".", "{missing}");
-            if t == "Option" {
+            if matches!(t, "Option" | "Ordering") {
                 self.pos += 1;
                 let variant = self.ident()?.to_owned();
                 let given = self.given()?;
@@ -1286,6 +1478,9 @@ impl<'a, 's> Reader<'a, 's> {
             (name, found) = self.reference(&path)?;
             if path == "Vec.filled" && matches!(&found, Err(why) if why == "Blood takes it for std.Vec.filled") {
                 return Ok(Outside::Value(self.filled()?));
+            }
+            if found.is_err() && (path.starts_with("std.bytes.load_") || path.starts_with("std.bigint.BigInt.")) {
+                return Ok(Outside::Value(self.shelf(&path)?));
             }
             if found.is_err() && matches!(path.as_str(), "std.num.max" | "std.num.min") {
                 return Ok(Outside::Value(self.extreme(path == "std.num.max")?));
@@ -1321,6 +1516,177 @@ impl<'a, 's> Reader<'a, 's> {
         self.shared.used.insert(name, text);
         self.shared.open.pop();
         Ok(Outside::Value(Expr { ty, kind: Kind::Lit(n) }))
+    }
+
+    /// Any value of this type, for the result of something in the library.
+    fn any(&mut self, name: &str, ty: &Ty) -> Result<Expr> {
+        if self.check.is_none() {
+            bail!(Around(self.shared.open.last().cloned().unwrap_or_default()));
+        }
+        let note = format!("{name}: Box takes any result of its type. When it traps, and that it returns otherwise, comes from the library of Blood 0.0.25");
+        self.shared.loops.insert((name.to_owned(), usize::MAX), (note, BTreeMap::new()));
+        let slot = self.fresh(format!("the result of {name}"), ty);
+        Ok(Expr::var(slot, ty.clone()))
+    }
+
+    /// The rest of a call with these parameters. The arguments run, with their traps.
+    fn arguments(&mut self, types: &[Ty]) -> Result<Vec<Expr>> {
+        let (mark, mut given) = (self.steps.len(), vec![]);
+        for ty in types {
+            self.eat("move");
+            let before = self.steps.len();
+            let one = self.whole()?;
+            let one = self.fit(one, ty)?;
+            self.keep(before, &mut given)?;
+            given.push(one);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        self.need(")")?;
+        ensure!(given.len() == types.len(), "expected {} arguments", types.len());
+        let mut places = vec![];
+        for one in given {
+            let (slot, ty) = (self.slot(), one.ty.clone());
+            self.steps.push(Step::Let(slot, one));
+            places.push(Expr::var(slot, ty));
+        }
+        ensure!(self.steps.len() >= mark, "lost an argument");
+        Ok(places)
+    }
+
+    /// A value as this type. Blood takes a `str` as its bytes.
+    fn fit(&mut self, one: Expr, ty: &Ty) -> Result<Expr> {
+        if one.ty == text().ty && *ty == Ty::Seq(Rc::new(Ty::Word(8))) {
+            let slot = self.slot();
+            self.steps.push(Step::Let(slot, one));
+            return self.any("the bytes of a str", ty);
+        }
+        one.resolve(ty)
+    }
+
+    /// `v[from..to]`, after `from`. Of its elements nothing is known.
+    fn slice(&mut self, v: Expr, from: Expr) -> Result<Expr> {
+        let ty = v.ty.clone();
+        self.need(".")?;
+        self.need(".")?;
+        ensure!(self.peek() != "=", "unsupported closed slice");
+        let (v, len) = {
+            let slot = self.slot();
+            self.steps.push(Step::Let(slot, v));
+            (Expr::var(slot, ty.clone()), self.slot())
+        };
+        let start = self.slot();
+        self.steps.push(Step::Let(start, from.resolve(&Ty::Word(64))?));
+        self.steps.push(Step::Let(len, v.len()));
+        let word = |slot| Expr::var(slot, Ty::Word(64));
+        let to = if self.peek() == "]" { word(len) } else { self.whole()?.resolve(&Ty::Word(64))? };
+        self.need("]")?;
+        let end = self.slot();
+        self.steps.push(Step::Let(end, to));
+        self.steps.push(Step::Assert(word(start).binary("<=", word(end))?.binary("&&", word(end).binary("<=", word(len))?)?));
+        Ok(self.any("a slice of a sequence", &ty)?.sized(word(end).binary("wrapping_sub", word(start))?))
+    }
+
+    /// A method of a `Map`, a `str` or a `BigInt`. The place and the arguments were read, so only the result is open.
+    fn library(&mut self, method: &str, a: Expr, changes: bool) -> Result<Expr> {
+        let number = Ty::Word(64);
+        let name = format!("{method} of {}", a.ty);
+        let (types, result) = match (&a.ty, method) {
+            (Ty::Map(of), _) => {
+                let (key, value) = (&of.0, &of.1);
+                ensure!(plain(key, &|eq, hash| eq && hash) && plain(value, &|_, _| false), "unsupported method {name}");
+                match method {
+                    "lookup" => (vec![key.clone()], option(value.clone())),
+                    "contains" => (vec![key.clone()], BOOL),
+                    "len" => (vec![], number),
+                    "is_empty" => (vec![], BOOL),
+                    "remove" if changes => (vec![key.clone()], option(value.clone())),
+                    // Box knows nothing of what a map holds, so nothing changes for it.
+                    "insert" if changes => (vec![key.clone(), value.clone()], unit().ty),
+                    "clear" if changes => (vec![], unit().ty),
+                    _ => bail!("unsupported method {name}"),
+                }
+            }
+            (_, "clone" | "view_of") => {
+                self.need(")")?;
+                return Ok(a);
+            }
+            (Ty::Opaque(of), "len") if of == "str" => (vec![], number),
+            (Ty::Opaque(of), "bit_len") if of == BIG => (vec![], number),
+            (Ty::Opaque(of), "is_zero") if of == BIG => (vec![], BOOL),
+            _ => bail!("unsupported method {name}"),
+        };
+        if !a.place() {
+            let slot = self.slot();
+            self.steps.push(Step::Let(slot, a));
+        }
+        self.arguments(&types)?;
+        self.any(&name, &result)
+    }
+
+    /// A function of the library whose result Box leaves open.
+    fn shelf(&mut self, path: &str) -> Result<Expr> {
+        self.need("(")?;
+        let big = Ty::Opaque(BIG.into());
+        let width = match path {
+            "std.bytes.load_u32_le" => 32,
+            "std.bytes.load_u64_le" => 64,
+            _ => {
+                let types = match path {
+                    "std.bigint.BigInt.zero" | "std.bigint.BigInt.one" => vec![],
+                    "std.bigint.BigInt.from_u64" => vec![Ty::Word(64)],
+                    _ => bail!("unsupported call of {path}"),
+                };
+                self.arguments(&types)?;
+                return self.any(path, &big);
+            }
+        };
+        let given = self.arguments(&[Ty::Seq(Rc::new(Ty::Word(8))), Ty::Word(64)])?;
+        let (len, at) = (given[0].clone().len(), given[1].clone());
+        let size = Expr::number(u64::from(width) / 8);
+        let fits = at.clone().binary("<=", len.clone())?.binary("&&", len.binary("wrapping_sub", at)?.binary(">=", size)?)?;
+        self.steps.push(Step::Assert(fits));
+        self.any(path, &Ty::Word(width))
+    }
+
+    /// `v.sort_by { a, b => .. }` and `v.retain { a => .. }`. The closure can run for any elements.
+    fn arranged(&mut self, method: &str, ty: Rc<Ty>, a: Expr, spot: Option<Spot>) -> Result<Expr> {
+        let spot = spot.with_context(|| format!("unsupported receiver of {method}"))?;
+        let end = self.close(self.pos)?;
+        self.need("{")?;
+        let count = self.names.len();
+        for i in 0..if method == "sort_by" { 2 } else { 1 } {
+            ensure!(i == 0 || self.eat(","), "unsupported closure");
+            let name = self.ident()?;
+            let one = self.any(&format!("{method} of a Vec"), &ty)?;
+            let slot = self.bind(name, (*ty).clone())?;
+            self.steps.push(Step::Let(slot, one));
+        }
+        self.need("=>")?;
+        let ret = self.ret.take();
+        let fence = std::mem::replace(&mut self.fence, self.names.len());
+        let value = self.whole()?;
+        (self.ret, self.fence) = (ret, fence);
+        ensure!(self.pos == end, "unsupported closure");
+        self.pos += 1;
+        ensure!(method == "sort_by" || value.ty == BOOL, "expected a condition");
+        self.names.truncate(count);
+        let slot = self.slot();
+        self.steps.push(Step::Let(slot, value));
+        let all = self.any(&format!("{method} of a Vec"), &a.ty)?;
+        let n = self.slot();
+        let len = Expr::var(n, Ty::Word(64));
+        self.steps.push(Step::Let(n, a.len()));
+        let len = if method == "sort_by" {
+            len
+        } else {
+            let fewer = all.clone().len();
+            Expr::choose(fewer.clone().binary("<", len.clone())?, fewer, len)?
+        };
+        let all = all.sized(len);
+        self.change(&spot, all)?;
+        Ok(unit())
     }
 
     /// The larger or the smaller of two words, by the documented rule of Blood 0.0.25.
@@ -1366,6 +1732,13 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// Put a function in the place of its call. A receiver is the first argument.
     fn call(&mut self, name: &str, text: &'a str, receiver: Option<(Expr, Option<Spot>)>) -> Result<Expr> {
+        self.called(name, text, receiver).map_err(|e| {
+            let retry = e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>();
+            if retry || e.is::<Within>() { e } else { anyhow::Error::new(Within(format!("{e:#}, in {name}"))) }
+        })
+    }
+
+    fn called(&mut self, name: &str, text: &'a str, receiver: Option<(Expr, Option<Spot>)>) -> Result<Expr> {
         let inner = self.shared.open.iter().position(|n| n == name);
         if inner.is_some_and(|i| i > 0) && !self.shared.again.contains(name) {
             bail!(Again(name.to_owned()));
@@ -1399,7 +1772,8 @@ impl<'a, 's> Reader<'a, 's> {
                 }
                 self.eat("move");
                 let mark = self.steps.len();
-                let one = self.whole()?.resolve(ty)?;
+                let one = self.whole()?;
+                let one = self.fit(one, ty)?;
                 self.keep(mark, &mut given)?;
                 given.push(one);
             }
@@ -1665,7 +2039,8 @@ impl<'a, 's> Reader<'a, 's> {
     /// Read a block, and go on where it says. Names after the first `names` end with it.
     fn arm(&mut self, resume: Option<usize>, names: usize) -> Result<Expr> {
         self.need("{")?;
-        self.frames.push(Frame { names, resume, turn: None });
+        let sink = if resume.is_none() { self.frames.last().and_then(|f| f.sink.clone()) } else { None };
+        self.frames.push(Frame { names, resume, turn: None, sink });
         self.run()
     }
 
@@ -1704,7 +2079,7 @@ impl<'a, 's> Reader<'a, 's> {
             }
             "let" => self.local()?,
             "while" | "for" | "loop" => self.looping()?,
-            "break" | "continue" => self.jump()?,
+            "break" | "continue" => self.jump()?.0,
             "return" | "fail" => {
                 let value = self.returned()?;
                 self.eat(";");
@@ -1713,11 +2088,11 @@ impl<'a, 's> Reader<'a, 's> {
             }
             "if" => {
                 let after = self.after_if()?;
-                self.branch(self.goes_on(after))?
+                self.branch(self.goes_on(after), None)?
             }
             "match" => {
                 let after = self.after(self.pos + 1)?;
-                self.matching(self.goes_on(after))?
+                self.matching(self.goes_on(after), None)?
             }
             name if self.assigns() => {
                 ensure!(self.names.iter().any(|n| n.text == name), "unsupported assignment to {name}");
@@ -1725,7 +2100,14 @@ impl<'a, 's> Reader<'a, 's> {
                 let op = self.take()?;
                 let before = self.steps.len();
                 self.eat("move");
-                let mut value = self.whole()?;
+                let simple = if op == "=" { self.simple()? } else { Some(self.whole()?) };
+                let Some(mut value) = simple else {
+                    let plain = |at: &At| matches!(at, At::Part(_) | At::Item(Expr { kind: Kind::Lit(_) | Kind::Var(_), .. }));
+                    ensure!(spot.1.iter().all(plain), "unsupported index before a value with several paths");
+                    let value = self.through(Some(old.ty).filter(|ty| !ty.open()), Into::Place(spot))?;
+                    self.shared.depth -= 1;
+                    return self.flush(mark, value);
+                };
                 // The indexes come first. Whether they are inside is only asked at the end.
                 self.keep(before, spot.1.iter_mut().filter_map(|at| if let At::Item(i) = at { Some(i) } else { None }))?;
                 if op != "=" {
@@ -1755,7 +2137,8 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// Where the code goes on after a statement that ends before `after`. Nothing if it is the value of the block.
     fn goes_on(&self, after: usize) -> Option<usize> {
-        let last = self.ts.get(after) == Some(&"}") && self.frames.last().is_some_and(|f| f.resume.is_none());
+        let value = |f: &Frame| f.resume.is_none() && (self.ts.get(after) == Some(&"}") || f.sink.as_ref().is_some_and(|s| s.after == after));
+        let last = self.frames.last().is_some_and(value);
         (!last).then_some(after)
     }
 
@@ -1786,14 +2169,134 @@ impl<'a, 's> Reader<'a, 's> {
         is_name(self.peek()) && (op == "=" || (op.len() > 1 && op.ends_with('=') && prec(&op[..op.len() - 1]) >= 6))
     }
 
+    /// The value of a statement as an expression of its own. Nothing if its arms have to go on with the code after it,
+    /// since they leave, loop or change something.
+    fn simple(&mut self) -> Result<Option<Expr>> {
+        if matches!(self.peek(), "for" | "loop" | "while") {
+            return Ok(None);
+        }
+        if !matches!(self.peek(), "if" | "match") || self.ret.is_none() {
+            return self.whole().map(Some);
+        }
+        let (pos, names, frames, steps) = (self.pos, self.names.clone(), self.frames.clone(), self.steps.len());
+        let (ret, fence, open, depth) = (self.ret.clone(), self.fence, self.shared.open.len(), self.shared.depth);
+        match self.whole() {
+            Ok(value) => Ok(Some(value)),
+            Err(e) if e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>() => Err(e),
+            Err(_) => {
+                (self.pos, self.names, self.frames) = (pos, names, frames);
+                (self.ret, self.fence, self.shared.depth) = (ret, fence, depth);
+                self.steps.truncate(steps);
+                self.shared.open.truncate(open);
+                Ok(None)
+            }
+        }
+    }
+
+    /// Read a value whose arms go on with the code after it.
+    fn through(&mut self, ty: Option<Ty>, into: Into) -> Result<Expr> {
+        let at = self.pos;
+        ensure!(self.ret.is_some(), "unsupported {} inside an expression", self.peek());
+        let (names, frames, steps) = (self.names.clone(), self.frames.clone(), self.steps.len());
+        let (fresh, depth) = (self.shared.fresh.len(), self.shared.depth);
+        loop {
+            let word = self.peek();
+            let after = match word {
+                "if" => self.after_if()?,
+                "match" => self.after(at + 1)?,
+                _ => self.after_loop()?,
+            };
+            let known = ty.clone().or(self.sunk.get(&at).cloned());
+            let sink = Sink { at, after, names: names.len(), frames: frames.len(), ty: known, into: into.clone() };
+            self.frames.push(Frame { names: names.len(), resume: None, turn: None, sink: Some(Rc::new(sink)) });
+            let value = match word {
+                "if" => self.branch(None, None)?,
+                "match" => self.matching(None, None)?,
+                _ => self.looping()?,
+            };
+            if !self.untyped.remove(&at) {
+                return Ok(value);
+            }
+            ensure!(self.sunk.contains_key(&at), "the value of the {word} needs a type");
+            (self.pos, self.names, self.frames) = (at, names.clone(), frames.clone());
+            self.steps.truncate(steps);
+            self.shared.fresh.truncate(fresh);
+            self.shared.depth = depth;
+        }
+    }
+
+    /// One arm has this value. Go on with the code after the statement that takes it.
+    fn sink(&mut self, sink: &Sink, value: Expr) -> Result<Expr> {
+        self.frames.truncate(sink.frames);
+        let ty = match &sink.ty {
+            Some(ty) => ty.clone(),
+            None if value.ty.open() => {
+                // Only the type of another arm counts in this round.
+                self.untyped.insert(sink.at);
+                let way = self.ret.clone().context("a value outside of a function")?;
+                return Ok(if self.check.is_some() { Expr::truth(true) } else { way.full.zero() });
+            }
+            None => value.ty.clone(),
+        };
+        self.sunk.insert(sink.at, ty.clone());
+        let value = value.resolve(&ty)?;
+        self.names.truncate(sink.names);
+        self.pos = sink.after;
+        let mark = self.steps.len();
+        let rest = match &sink.into {
+            Into::Name(at) => {
+                let slot = self.bind(self.ts[*at], ty)?;
+                self.eat(";");
+                Expr::bind(slot, value, self.run()?)
+            }
+            Into::Pattern(start, end) => self.fits(*start, *end, value)?,
+            Into::Place(spot) => {
+                self.change(spot, value)?;
+                self.eat(";");
+                self.run()?
+            }
+        };
+        self.flush(mark, rest)
+    }
+
+    /// The position after a loop, with its `else` if it has one.
+    fn after_loop(&mut self) -> Result<usize> {
+        let (pos, names, steps) = (self.pos, self.names.clone(), self.steps.len());
+        let word = self.take()?;
+        let end = match word {
+            "while" => self.after(self.pos)?,
+            "loop" => self.close(self.pos)? + 1,
+            _ => {
+                self.take()?;
+                self.need("in")?;
+                self.eat("move");
+                self.whole()?;
+                if self.eat(".") {
+                    self.need(".")?;
+                    self.eat("=");
+                    self.whole()?;
+                }
+                self.close(self.pos)? + 1
+            }
+        };
+        (self.pos, self.names) = (pos, names);
+        self.steps.truncate(steps);
+        self.after_else(end)
+    }
+
+    fn after_else(&self, end: usize) -> Result<usize> {
+        if self.ts.get(end) == Some(&"else") { Ok(self.close(end + 1)? + 1) } else { Ok(end) }
+    }
+
     fn local(&mut self) -> Result<Expr> {
         self.need("let")?;
         if is_name(self.peek()) && matches!(self.ahead(1), "=" | ":") {
+            let at = self.pos;
             let name = self.ident()?;
             let annotation = if self.eat(":") { Some(self.ty()?) } else { None };
             self.need("=")?;
             self.eat("move");
-            let init = self.whole()?;
+            let Some(init) = self.simple()? else { return self.through(annotation, Into::Name(at)) };
             let ty = annotation.unwrap_or_else(|| init.ty.clone());
             let init = init.resolve(&ty)?;
             let slot = self.bind(name, ty)?;
@@ -1807,13 +2310,17 @@ impl<'a, 's> Reader<'a, 's> {
         let annotation = if self.eat(":") { Some(self.ty()?) } else { None };
         self.need("=")?;
         self.eat("move");
-        let init = self.whole()?;
+        let Some(init) = self.simple()? else { return self.through(annotation, Into::Pattern(start, end)) };
         let ty = annotation.unwrap_or_else(|| init.ty.clone());
-        let init = init.resolve(&ty)?;
+        self.fits(start, end, init.resolve(&ty)?)
+    }
+
+    /// `let PATTERN = value`. The code after the value comes next.
+    fn fits(&mut self, start: usize, end: usize, init: Expr) -> Result<Expr> {
         let after = self.pos;
         let names = self.names.clone();
         let slot = self.slot();
-        let place = Expr::var(slot, ty);
+        let place = Expr::var(slot, init.ty.clone());
         self.pos = start;
         let test = self.pattern(&place)?;
         ensure!(self.pos == end, "unsupported pattern");
@@ -1864,7 +2371,8 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     /// Each arm goes on with the code after the whole if, unless it returns.
-    fn branch(&mut self, resume: Option<usize>) -> Result<Expr> {
+    /// `bare` is the number of names outside of an arm of a `match` that is this `if` without braces.
+    fn branch(&mut self, resume: Option<usize>, bare: Option<usize>) -> Result<Expr> {
         self.deeper()?;
         self.need("if")?;
         let (count, mark) = (self.names.len(), self.steps.len());
@@ -1872,11 +2380,22 @@ impl<'a, 's> Reader<'a, 's> {
         // The condition can change a local for both arms. Its patterns name parts for the first alone.
         let (names, frames) = (self.names[..count].to_vec(), self.frames.clone());
         let end = self.close(self.pos)?;
-        let a = self.arm(resume, names.len())?;
+        let outer = bare.unwrap_or(names.len());
+        let a = self.arm(resume, outer)?;
         self.names = names.clone();
         self.frames = frames.clone();
         self.pos = end + 1;
-        let b = if self.eat("else") { if self.peek() == "if" { self.branch(resume)? } else { self.arm(resume, names.len())? } } else { self.run()? };
+        let b = if self.eat("else") {
+            if self.peek() == "if" { self.branch(resume, bare)? } else { self.arm(resume, outer)? }
+        } else if bare.is_none() {
+            self.run()?
+        } else if let Some(resume) = resume {
+            self.names.truncate(outer);
+            self.pos = resume;
+            self.run()?
+        } else {
+            self.ending(unit())?
+        };
         self.names = names;
         self.frames = frames;
         self.shared.depth -= 1;
@@ -1885,7 +2404,7 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     /// The first arm that fits. Blood has checked that one does, so the last needs no test.
-    fn matching(&mut self, resume: Option<usize>) -> Result<Expr> {
+    fn matching(&mut self, resume: Option<usize>, bare: Option<usize>) -> Result<Expr> {
         self.deeper()?;
         self.need("match")?;
         let value = self.whole()?;
@@ -1893,17 +2412,29 @@ impl<'a, 's> Reader<'a, 's> {
         let slot = self.slot();
         let place = if value.place() { value.clone() } else { Expr::var(slot, value.ty.clone()) };
         let (names, frames) = (self.names.clone(), self.frames.clone());
+        let outer = bare.unwrap_or(names.len());
         self.need("{")?;
         let mut arms = vec![];
         let mut guarded = false;
         while !self.eat("}") {
             self.either = false;
+            let start = self.steps.len();
+            let mut asked = vec![];
             let mut test = self.pattern(&place)?;
             guarded = self.eat("if");
             // Blood tries the next alternative if the condition fails, so the names would depend on it.
             ensure!(!(guarded && self.either), "unsupported condition after alternatives with names");
             if guarded {
-                let guard = self.sometimes(|r| r.expr(1))?.resolve(&BOOL)?;
+                // It runs if the pattern fits, and no arm before this one did.
+                let before = self.names.clone();
+                let guard = self.expr(1)?.resolve(&BOOL)?;
+                asked = self.steps.split_off(start);
+                if !asked.is_empty() {
+                    self.only(std::mem::take(&mut asked), before, test.clone().unwrap_or(Expr::truth(true)))?;
+                    asked = self.steps.split_off(start);
+                    let same = |(a, b): (&Name, &Name)| !matches!((&a.value.kind, &b.value.kind), (Kind::Var(a), Kind::Var(b)) if a != b);
+                    ensure!(names.iter().zip(&self.names).all(same), "unsupported change in the condition of an arm");
+                }
                 test = both(test, Some(guard))?;
             }
             self.need("=>")?;
@@ -1911,29 +2442,44 @@ impl<'a, 's> Reader<'a, 's> {
             let body = match self.peek() {
                 "{" => {
                     let end = self.close(self.pos)?;
-                    let body = self.arm(resume, names.len())?;
+                    let body = self.arm(resume, outer)?;
                     self.pos = end + 1;
                     body
                 }
                 "break" | "continue" => {
-                    let end = self.pos + 1;
-                    let body = self.jump()?;
+                    let (body, end) = self.jump()?;
                     self.pos = end;
                     body
                 }
                 "return" | "fail" => self.returned()?,
-                _ => {
-                    let value = self.whole()?;
+                word => {
+                    let at = self.pos;
+                    let Some(value) = self.simple()? else {
+                        ensure!(matches!(word, "if" | "match"), "unsupported {word} as an arm");
+                        let end = if word == "if" { self.after_if()? } else { self.after(at + 1)? };
+                        ensure!(self.first[end] || matches!(self.ts[end], "," | "}"), "unsupported operator after an arm");
+                        let body = if word == "if" { self.branch(resume, Some(outer))? } else { self.matching(resume, Some(outer))? };
+                        let body = self.flush(mark, body)?;
+                        (self.pos, self.names, self.frames) = (end, names.clone(), frames.clone());
+                        if !self.eat(",") {
+                            self.eat(";");
+                        }
+                        arms.push((test, body, asked));
+                        continue;
+                    };
                     if let Some(resume) = resume {
                         ensure!(value.ty == unit().ty, "unsupported value of a statement");
                         let slot = self.slot();
-                        self.names.truncate(names.len());
+                        self.names.truncate(outer);
                         let end = std::mem::replace(&mut self.pos, resume);
                         let rest = self.run()?;
                         self.pos = end;
                         Expr::bind(slot, value, rest)
                     } else {
-                        self.ending(value)?
+                        let end = self.pos;
+                        let value = self.ending(value)?;
+                        self.pos = end;
+                        value
                     }
                 }
             };
@@ -1943,12 +2489,15 @@ impl<'a, 's> Reader<'a, 's> {
             if !self.eat(",") {
                 self.eat(";");
             }
-            arms.push((test, body));
+            arms.push((test, body, asked));
         }
         ensure!(!guarded, "unsupported condition on the last arm of a match");
         let mut all = arms.pop().context("a match without arms")?.1;
-        for (test, body) in arms.into_iter().rev() {
+        for (test, body, asked) in arms.into_iter().rev() {
             all = if let Some(test) = test { Expr::choose(test, body, all)? } else { body };
+            let mark = self.steps.len();
+            self.steps.extend(asked);
+            all = self.flush(mark, all)?;
         }
         self.shared.depth -= 1;
         Ok(if value.place() { all } else { Expr::bind(slot, value, all) })
@@ -2000,6 +2549,18 @@ impl std::fmt::Display for Around {
 }
 
 impl std::error::Error for Around {}
+
+/// What a called function has that Box can't read.
+#[derive(Debug)]
+struct Within(String);
+
+impl std::fmt::Display for Within {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Within {}
 
 /// This function leads back to itself.
 #[derive(Debug)]
@@ -2147,7 +2708,9 @@ impl<'a> Reader<'a, '_> {
         }
         let count = self.names.len();
         let after = if word == "while" { self.after(self.pos)? } else { self.close(self.pos)? + 1 };
-        ensure!(self.ts.get(after) != Some(&"else"), "unsupported else after a loop");
+        let done = self.after_else(after)?;
+        ensure!(done == after || word == "for", "unsupported else after a {word}");
+        let next = self.goes_on(done);
         let number = self.ts[..at].iter().filter(|t| matches!(**t, "while" | "for" | "loop")).count() + 1;
         let mut heads = vec![];
         for (name, ty) in self.changed.get(&at).cloned().unwrap_or_default() {
@@ -2172,7 +2735,7 @@ impl<'a> Reader<'a, '_> {
         let head = heads.iter().map(|h| Expr::var(h.slot, h.first.ty.clone())).collect::<Vec<_>>();
         let first = heads.iter().map(|h| h.first.clone()).collect::<Vec<_>>();
         let names = self.names.iter().map(|n| n.value.clone()).collect();
-        let mut this = Turn { at, names, after, heads, guesses: vec![], counter };
+        let mut this = Turn { at, names, after: done, heads, guesses: vec![], counter };
 
         let mark = self.steps.len();
         let test = match word {
@@ -2193,7 +2756,7 @@ impl<'a> Reader<'a, '_> {
         let frames = self.frames.clone();
         let this = Rc::new(this);
         // The block of a turn never gives a value, so what stands last in it is a statement.
-        self.frames.push(Frame { names: count, resume: Some(usize::MAX), turn: Some(this) });
+        self.frames.push(Frame { names: count, resume: Some(usize::MAX), turn: Some(this), sink: None });
         self.need("{")?;
         let mut element = None;
         if let (Some((name, whole)), Some(turn)) = (&item, &turn) {
@@ -2228,7 +2791,15 @@ impl<'a> Reader<'a, '_> {
         let mut value = body;
         if let Some(test) = test {
             (self.names, self.frames, self.pos) = (outside, frames, after);
-            let rest = self.run()?;
+            let rest = if done == after && self.frames.last().is_some_and(|f| f.sink.as_ref().is_some_and(|s| s.after == after)) {
+                // Without an `else` such a loop has no value but the empty one.
+                self.ending(unit())?
+            } else if done == after {
+                self.run()?
+            } else {
+                self.pos += 1;
+                self.arm(next, count)?
+            };
             value = Expr::choose(test, value, rest)?;
         }
         value = self.flush(mark, value)?;
@@ -2245,6 +2816,7 @@ impl<'a> Reader<'a, '_> {
     /// The condition of an `if` that stands first in the block and only leaves the loop.
     fn exit(&mut self) -> Option<Expr> {
         let (pos, names, steps, depth) = (self.pos, self.names.clone(), self.steps.len(), self.shared.depth);
+        let open = self.shared.open.len();
         let mut found = None;
         if self.eat("{") && self.eat("if") {
             let test = self.expr(1);
@@ -2254,6 +2826,7 @@ impl<'a> Reader<'a, '_> {
         }
         (self.pos, self.names) = (pos, names);
         self.steps.truncate(steps);
+        self.shared.open.truncate(open);
         self.shared.depth = depth;
         found
     }
@@ -2295,18 +2868,28 @@ impl<'a> Reader<'a, '_> {
     }
 
     /// `break` and `continue`.
-    fn jump(&mut self) -> Result<Expr> {
+    /// With the place after the statement itself.
+    fn jump(&mut self) -> Result<(Expr, usize)> {
         let word = self.take()?;
-        ensure!(matches!(self.peek(), "}" | ";" | ",") || self.first[self.pos], "unsupported value of a {word}");
+        let alone = matches!(self.peek(), "}" | ";" | ",") || self.first[self.pos];
+        ensure!(alone || word == "break", "unsupported value of a {word}");
+        let value = if alone { None } else { Some(self.whole()?) };
+        let end = self.pos;
         let at = self.frames.iter().rposition(|f| f.turn.is_some()).with_context(|| format!("unsupported {word} inside an expression"))?;
         let turn = self.frames[at].turn.clone().context("a turn")?;
         self.frames.truncate(at);
         if word == "continue" {
-            return self.turned(&turn);
+            return Ok((self.turned(&turn)?, end));
         }
         self.names.truncate(turn.names.len());
         self.pos = turn.after;
-        self.run()
+        let value = if let Some(value) = value {
+            ensure!(self.goes_on(turn.after).is_none(), "unsupported value of a loop that is a statement");
+            self.ending(value)?
+        } else {
+            self.run()?
+        };
+        Ok((value, end))
     }
 
     fn guess(&self, turn: &mut Turn, tests: [Option<(Expr, bool)>; 2], range: &Option<(Expr, Expr, bool)>) {
@@ -2458,7 +3041,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
         }
         ensure!(variants.len() > 1, "a function that fails without an error");
         let errors = variants[1..].iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ");
-        outcome = Some(Rc::new(Enum { name: format!("{OUTCOME}{ret}, {errors}>"), variants, eq: false }));
+        outcome = Some(Rc::new(Enum { name: format!("{OUTCOME}{ret}, {errors}>"), variants, eq: false, hash: false }));
     }
     let first = outcome.clone().map_or(ret.clone(), Ty::Enum);
     let full = if muts.is_empty() { first } else { Ty::Tuple(std::iter::once(first).chain(muts.iter().map(|&i: &usize| params[i].1.clone())).collect()) };
@@ -2674,7 +3257,6 @@ mod tests {
             "{ if x > 1 { return x } }",
             "{ if x > 1 { x } x }",
             "{ let y = if x > 1 { return x } else { 2 } y }",
-            "{ let y = x let z = if x > 1 { y = 1 y } else { 2 } y + z }",
             "{ y = 1 x }",
             "{ let y = x y = 1u32 y }",
             "{ let y = 0 while x > 1 { y += 1 } x }",

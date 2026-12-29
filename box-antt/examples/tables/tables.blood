@@ -74,3 +74,34 @@ pub fn zeros(n: u64) -> Vec<u32>
     for i in 0..n { v.push(0) }
     v
 }
+
+/// The size of the row that a key stands for, or zero.
+pub fn Store.near(s: Store, ids: Map<u32, u64>, key: u32) -> u32
+    ensures { n => n == 0 || !s.rows.is_empty() }
+{
+    let at = ids.lookup(key) ?? { return 0u32 }
+    let row = s.rows.get_view(at) ?? { return 0u32 }
+    row.size
+}
+
+/// Whether every number is zero.
+pub fn clean(v: [u32]) -> bool
+    ensures { yes => yes || v.len() > 0 }
+{
+    let yes = for x in v {
+        if x != 0 { break false }
+    } else { true }
+    yes
+}
+
+/// How many numbers there are from `at` on, without the ones at the start that a flag turns off.
+pub fn rest(v: Vec<u32>, at: u64, more: Option<u64>) -> u64
+    requires at <= v.len()
+    ensures { n => n <= v.len() - at }
+{
+    let from = if more is .Some(m) {
+        if m > v.len() - at { return 0 }
+        at + m
+    } else { at }
+    v[from..].len()
+}

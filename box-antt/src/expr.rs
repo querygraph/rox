@@ -18,6 +18,8 @@ pub enum Ty {
     Variant,
     /// Box has no model of it. It can be handed on, never looked at.
     Opaque(String),
+    /// A `Map` of the library. What it holds is unknown.
+    Map(Rc<(Ty, Ty)>),
 }
 
 #[derive(Debug)]
@@ -33,6 +35,8 @@ pub struct Struct {
     pub fields: Vec<Field>,
     /// Whether `==` compares field by field. A written impl can do anything.
     pub eq: bool,
+    /// Whether the hash comes from the fields too.
+    pub hash: bool,
 }
 
 #[derive(Debug)]
@@ -40,6 +44,8 @@ pub struct Enum {
     pub name: String,
     pub variants: Vec<(String, Vec<Field>)>,
     pub eq: bool,
+    /// Whether the hash comes from the fields too.
+    pub hash: bool,
 }
 
 pub const BOOL: Ty = Ty::Word(1);
@@ -55,6 +61,7 @@ impl PartialEq for Ty {
             (Ty::Seq(a), Ty::Seq(b)) => a == b,
             (Ty::List, Ty::List) => true,
             (Ty::Opaque(a), Ty::Opaque(b)) => a == b,
+            (Ty::Map(a), Ty::Map(b)) => a == b,
             _ => false,
         }
     }
@@ -73,6 +80,7 @@ impl std::fmt::Display for Ty {
             Ty::List => write!(f, "a list without a type"),
             Ty::Variant => write!(f, "a variant without a type"),
             Ty::Opaque(s) => write!(f, "{s}"),
+            Ty::Map(of) => write!(f, "Map<{}, {}>", of.0, of.1),
         }
     }
 }
@@ -98,20 +106,20 @@ impl Ty {
     }
 
     pub fn modelled(&self) -> bool {
-        !matches!(self, Ty::Opaque(_) | Ty::Seq(_)) && self.parts().iter().all(Ty::modelled)
+        !matches!(self, Ty::Opaque(_) | Ty::Map(_) | Ty::Seq(_)) && self.parts().iter().all(Ty::modelled)
     }
 
-    fn comparable(&self) -> bool {
+    pub fn comparable(&self) -> bool {
         let own = match self {
             Ty::Struct(s) => s.eq,
             Ty::Enum(e) => e.eq,
-            Ty::Opaque(_) | Ty::Seq(_) => false,
+            Ty::Opaque(_) | Ty::Map(_) | Ty::Seq(_) => false,
             _ => true,
         };
         own && self.parts().iter().all(Ty::comparable)
     }
 
-    fn zero(&self) -> Expr {
+    pub fn zero(&self) -> Expr {
         let kind = match self {
             Ty::Word(_) => Kind::Lit(0),
             Ty::Seq(t) => Kind::Fill(Box::new(Expr { ty: Ty::Word(64), kind: Kind::Lit(0) }), Box::new(t.zero())),

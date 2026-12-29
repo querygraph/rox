@@ -300,8 +300,8 @@ only if safety is proved too.
   literals with defaults and `..old`, field assignment, methods, `match`,
   `is`, `let` with a pattern and `let .. else`. A field of any other type
   can be there as long as nothing reads it. `std.num.max` and `min` follow
-  the rule that Blood 0.0.25 documents. Generic types,
-  slices of a slice and anything that reads a string are refused. A string is
+  the rule that Blood 0.0.25 documents. Generic types
+  and anything that reads a string are refused. A string is
   a value without parts. The code in its `${..}` still runs, so it can trap or
   change a local. A new name hides an older one until its block ends. A
   theorem mentions only the parts of structured parameters that the function
@@ -310,9 +310,24 @@ only if safety is proved too.
   errors, together with the last value of each `mut` parameter. In `ensures`
   such a parameter means that last value, as in Blood, and the clause
   promises nothing if the function fails. A caller keeps the changes in both
-  cases. Box reads `fail`, `?` and `??`. It refuses an effect in a part that
-  may not run, such as the right side of `&&` or an `if` inside an
-  expression, and a `??` beside another operator.
+  cases. Box reads `fail`, `?` and `??`. An effect on the right side of
+  `&&` or `??`, or in the condition of an arm, counts only if that part runs.
+  Box refuses a `??` beside another operator.
+- `let x = if ..`, `match`, `loop` and `for .. else` can leave the function,
+  change a local or loop in each arm. Every arm then goes on with the code
+  after the statement. The same inside a larger expression is refused.
+- The result of some library operations is any value of its type: `lookup`,
+  `contains`, `len`, `is_empty` and `remove` of a `Map`, `len` of a `str`,
+  whether two strings or slices are equal, `load_u32_le` and `load_u64_le`,
+  and a few operations of `BigInt`. Of `v[a..b]` Box knows the length but
+  not the elements, and of `sort_by` and `retain` the same. The
+  bounds of a slice or a load are part of the safety claim. When such an
+  operation traps, and that it returns otherwise, was read from the library of
+  Blood 0.0.25. No kernel checks that, so the report lists it with the
+  assumptions. A counterexample could need a value that the library never
+  gives, so such a claim is proved or `open`, never refuted. The keys of a
+  `Map` have to be words, strings, slices of them, or types with a derived
+  `Eq` and `Hash`.
 - A slice or a `Vec` in a parameter is a length and a function from indexes
   to elements, also inside structs and other slices. A theorem holds for all
   such functions. Every read has to be below the length. Box assumes that a
@@ -328,7 +343,7 @@ only if safety is proved too.
 - A pattern may have alternatives that bind the same names. The first one
   that fits gives the values. With a condition on the arm Box refuses it,
   since Blood then tries the next alternative.
-- Box reads `while`, `loop` without a value, and `for` over a range, a slice
+- Box reads `while`, `loop`, and `for` over a range, a slice
   or a `Vec`. It takes a loop as one turn from any state that an invariant
   admits. Blood has no syntax for invariants, so Box guesses them: a changed
   value against its value before the loop, the bound in the condition, and a
@@ -342,7 +357,7 @@ only if safety is proved too.
 - The caller of a function with a loop proves what that function needs for
   these arguments: its `requires`, its invariants and its clause. Of the
   result it knows only the `ensures`. So a function without one tells its
-  callers nothing. Box refuses such a call in a part that may not run.
+  callers nothing.
 - A function that calls itself, directly or not, is proved for any arguments,
   with the inner call taken by its contract. That this is sound at every depth
   is again a rule of Box, listed with the assumptions. It claims neither that

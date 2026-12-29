@@ -876,7 +876,7 @@ fn inputs(ty: &Ty, name: String, within: &[(String, usize)], all: &mut Vec<Input
             all.push(Input { name: format!("{name}.len()"), width: 64, variants: vec![], depth, length: true, within: within.to_vec() });
             inputs(t, format!("{name}[]"), within, all);
         }
-        Ty::Variant | Ty::List | Ty::Opaque(_) => {}
+        Ty::Variant | Ty::List | Ty::Opaque(_) | Ty::Map(_) => {}
     }
 }
 
@@ -1032,11 +1032,18 @@ fn reads(f: &Function, all: &[Input]) -> Result<Vec<bool>> {
 }
 
 #[derive(Debug)]
-struct Weak;
+struct Weak {
+    turns: bool,
+}
 
 impl std::fmt::Display for Weak {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "Box found no invariant of the loop that is strong enough")
+        let why = if self.turns {
+            "Box found no invariant of the loop that is strong enough"
+        } else {
+            "it fails for some result that Box leaves open, of the library or of an inner call"
+        };
+        f.write_str(why)
     }
 }
 
@@ -1054,7 +1061,7 @@ pub fn holds(f: &Function) -> Option<bool> {
 /// No input may lead to the state between two turns that a counterexample needs. So it refutes nothing.
 fn settled(f: &Function, cert: Result<Certificate>) -> Result<Certificate> {
     let found = cert?;
-    ensure!(f.loops.is_empty() || found.answer.is_ok(), Weak);
+    ensure!(f.loops.is_empty() || found.answer.is_ok(), Weak { turns: f.loops.iter().any(|l| l.contains("before each turn")) });
     Ok(found)
 }
 
@@ -1580,7 +1587,7 @@ fn structs_tuples_and_enums() {
         "(a:Bare,b:Bare)->bool { a == b }",
         "(h:Heap,g:Heap)->bool { h == g }",
         "(h:Heap)->u32 { h.wide[0].to_u32() }",
-        "(h:Heap)->u64 { h.name.len() }",
+        "(h:Heap)->str { h.name.trim() }",
         "(l:Loop)->u8 { l.x }",
         "(r:Row)->u32 { r.missing }",
         "(r:Row)->u32 { r.first.parts(1) }",
@@ -1667,7 +1674,7 @@ fn sequences() {
     );
     assert_eq!(check("(s:Store,i:u64,j:u64)->u32 { if i < s.lists.len() && j < s.lists[i].len() { s.lists[i][j] } else { 0 } }"), ["ok"]);
     assert_eq!(check("(s:Store,i:u64)->bool { s.names.len() > i }"), ["ok"]);
-    for bad in ["(v:Vec<u8>)->u64 { v[1..].len() }", "(v:Vec<u8>)->u8 { v.pop() }"] {
+    for bad in ["(v:Vec<u8>)->u64 { v[1..=2].len() }", "(v:Vec<u8>)->u8 { v.pop() }"] {
         assert!(model(bad).is_err(), "{bad}");
     }
 }
@@ -1739,10 +1746,16 @@ fn effects() {
     // What a struct holds without a model is handed on.
     assert_eq!(check("(mut q:Q,i:u64) requires i < q.cells.len() ensures { _ => q.n == q.cells[i] } { q.n = q.cells[i] }"), ok);
     assert_eq!(check("()->str { \"text\" }"), ["ok"]);
+    // An effect counts only if its part runs.
+    assert_eq!(check("(c:bool)->bool ensures { r => r == c } { let p = P {}\n c && p.up(1) == 1 && p.x == 1 || p.x == 9 }"), ok);
+    assert_eq!(check("(c:bool)->u32 ensures { r => (r == 2) == c && r <= 2 } { let p = P {}\n let x = if c { p.up(1) } else { 0 }\n x + p.x }"), ok);
+    assert_eq!(
+        check(
+            "(n:u32)->bool fails { Bad } ensures { r => r } { let p = P {}\n let x = if n > 1 { safe(mut p, n)? } else { 0 }\n n > 1 || x == 0 && p.x == 0 }"
+        ),
+        ok
+    );
     for bad in [
-        "(c:bool)->bool { let p = P {}\n c && p.up(1) == 1 }",
-        "(c:bool)->u32 { let p = P {}\n let x = if c { p.up(1) } else { 0 }\n x }",
-        "(n:u32)->u32 fails { Bad } { let p = P {}\n let x = if n > 1 { safe(mut p, n)? } else { 0 }\n x }",
         "(n:u32)->u32 { let p = P {}\n safe(mut p, n)? }",
         "(n:u32)->u32 { let p = P {}\n safe(mut p, n) }",
         "(n:u32)->u32 { let p = P {}\n 1 + safe(mut p, n) ?? 3 }",
@@ -1751,7 +1764,6 @@ fn effects() {
         "(n:u32)->u32 { n + 1\n n }",
         "(n:u32) { n }",
         "(n:u32)->u32 { fail Bad { at: 1 } }",
-        "(q:Q)->bool { q.name == \"q\" }",
     ] {
         assert!(model(bad).is_err(), "{bad}");
     }
@@ -1832,11 +1844,13 @@ fn loops() {
     assert_eq!(check("(n:u8)->u8 ensures { r => r <= 1 } { let c: u8 = 0\n for i in 0..n { let q: u8 = 0\n q += 1\n c = q }\n c }"), [true, false]);
     let f = read("(n:u8)->u8 { let i: u8 = 0\n while i < n { i += 1 }\n i }").unwrap();
     assert!(!f.plain() && lower(&f).unwrap().claims[0].text.contains("at any turn of a loop or depth of a call"));
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == n } { let x = loop { break n }\n x }"), good);
+    assert_eq!(check("(n:u8)->u8 ensures { r => (r == 1) == (n > 1) } { let x = if n > 1 { while n > 3 { }\n 1 } else { 2u8 }\n x }"), good);
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == n } { for i in 0..n { } else { }\n n }"), good);
     for bad in [
         "(n:u8)->u8 { let i = 0\n while i < 3 { i += 1 }\n n }",
-        "(n:u8)->u8 { let x = loop { break n }\n x }",
-        "(n:u8)->u8 { let x = if n > 1 { while n > 3 { }\n 1 } else { 2 }\n x }",
-        "(n:u8)->u8 { for i in 0..n { } else { }\n n }",
+        "(n:u8)->u8 { while n > 3 { } else { }\n n }",
+        "(n:u8)->u8 { loop { break 3 }\n n }",
         "(n:u8)->u8 { break }",
     ] {
         assert!(read(bad).is_err(), "{bad}");
@@ -1883,9 +1897,10 @@ fn calls_around_loops() {
     assert_eq!(check("(n:u8)->u8 ensures { r => r == n || r == 77 } { until(n) ?? 77 }"), good);
     // In a loop, on each turn.
     assert_eq!(check("(n:u8) { for i in 0..n { if i < 200 { let a = up(i)\n if a != i { let x = 0 - a } } } }"), [true]);
-    for bad in ["(n:u8)->bool { n > 3 && up(n) == 3 }", "(n:u8)->u8 { let x = if n > 1 { up(1) } else { 2 }\n x }"] {
-        assert!(crate::blood::read("f", &format!("fn f{bad}"), &known).is_err(), "{bad}");
-    }
+    // The caller asks for the clause only where the call runs.
+    assert_eq!(check("(n:u8)->bool ensures { r => r == (n > 3 && n < 9) } { n < 9 && up(n) > 3 }"), good);
+    assert_eq!(check("(n:u8)->bool { n > 3 && up(n) == 3 }"), [false]);
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == 1 || r == 2 } { let x = if n > 1 { up(1) } else { 2 }\n x }"), good);
 }
 
 #[test]
@@ -1931,7 +1946,7 @@ fn shadows_strings_and_popcount() {
     for (x, n) in [(0u64, 0), (1, 1), (0b1011, 3), (u64::MAX, 64), (0x8000_0000_0000_0001, 2)] {
         assert_eq!(check(&format!("()->bool ensures {{ r => r }} {{ let x: u64 = {x}\n x.popcount() == {n} }}")), good, "{x}");
     }
-    for bad in ["(t:T)->str { \"$t\" }", "(x:u8)->str { \"$y\" }", "(s:str)->bool { s == \"a\" }", "(x:u8)->str { \"${x x}\" }", "()->[u8] { b\"a\" }"] {
+    for bad in ["(t:T)->str { \"$t\" }", "(x:u8)->str { \"$y\" }", "(x:u8)->str { \"${x x}\" }", "()->[u8] { b\"a\" }"] {
         assert!(read(bad).is_err(), "{bad}");
     }
 }
@@ -2111,7 +2126,7 @@ fn writes() {
     ] {
         assert_eq!(check(yes), good, "{yes}");
     }
-    for bad in ["(v:Vec<u8>)->u8 { let w = []\n 1 }", "()->Vec<u8> { [1, 300] }", "()->u8 { [1, true]\n 1 }", "(v:Vec<u8>)->bool { v == [1] }"] {
+    for bad in ["(v:Vec<u8>)->u8 { let w = []\n 1 }", "()->Vec<u8> { [1, 300] }", "()->u8 { [1, true]\n 1 }"] {
         assert!(read(bad).is_err(), "{bad}");
     }
 }
@@ -2187,4 +2202,176 @@ fn a_clause_for_the_calls_that_return() {
         check("(n:u8)->u8 fails { Bad } ensures { r => r > 4 } { if n < 4 { fail Bad { n } }\n if n > 4 { return n }\n n }"),
         no("result=.Ok result.Ok.0=4")
     );
+}
+
+/// Values from arms that leave, change something or loop. The VM of Blood 0.0.25 gives the same results.
+#[test]
+fn values_with_several_paths() {
+    let known = [
+        ("bump", "fn bump(mut n: u8) -> bool requires n < 200 { n += 1\n n > 2 }"),
+        ("down", "fn down(n: u8) -> u8 ensures { r => r == 0 } { let i = n\n while i > 0 { i -= 1 }\n i }"),
+        ("Bad", "struct Bad { n: u8 }"),
+        ("few", "fn few(n: u8) -> u8 fails { Bad } ensures { r => r < 9 && r == n } { if n >= 9 { fail Bad { n } }\n n }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let read = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::settle("f", &format!("fn f{s}"), &known) {
+                Err(e) if e.is::<crate::blood::Needs>() => drop(known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()))),
+                other => return other,
+            }
+        }
+    };
+    let check = |s: &str| {
+        let f = read(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        lower(&f).unwrap_or_else(|e| panic!("{s}: {e:#}")).claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>()
+    };
+    let arms = |then: &str| {
+        format!(
+            "(o:Option<u8>, m:u8)->u8 requires m < 9 && (!(o is .Some(x)) || x < 9) ensures {{ r => {then} }} {{ let n = m\n let r = if n == 0 {{ return 77 }} else if bump(mut n) {{ n * 10 }} else {{ match o {{ .Some(x) => {{ n += x\n n }}, .None => return 88 }} }}\n r + n }}"
+        )
+    };
+    let also = |then: &str| {
+        format!(
+            "(m:u8, b:bool)->u8 requires m < 9 ensures {{ n => {then} }} {{ let n = m\n if b && bump(mut n) {{ n += 100 }}\n if b || bump(mut n) {{ n += 20 }}\n n }}"
+        )
+    };
+    let good = [true, true];
+    for yes in [
+        arms("(m != 0 || r == 77) && (m < 2 || r == (m + 1) * 10 + m + 1) && !(m == 1 && o is .None && r != 88)"),
+        also("(!(m == 2 && b) || n == 123) && (!(m == 1 && b) || n == 22) && (!(m == 1 && !b) || n == 2) && (!(m == 2 && !b) || n == 23)"),
+        // The other arm must not run.
+        "(o:Option<u8>, b:bool)->Option<u8> ensures { r => b || r is .Some(a) && a == 6 } { let r = 5u8\n r = if b { o? } else { 6 }\n return .Some(r) }"
+            .into(),
+        "(o:Option<u8>, b:bool)->Option<bool> ensures { r => b || r is .Some(a) && !a } { let r = b && o? > 3\n return .Some(r) }".into(),
+        "(o:Option<u8>, b:bool)->Option<bool> ensures { r => !b || r is .Some(a) && a } { let r = b || o? > 3\n return .Some(r) }".into(),
+        // A literal takes its type from the other arm, in both orders.
+        "(o:Option<u8>, b:bool)->Option<u8> ensures { r => b || r is .Some(a) && a == 0 } { let r = if !b { 0 } else { o? }\n return .Some(r) }".into(),
+        "(o:Option<(u8, u8)>)->u8 ensures { r => !(o is .None) || r == 3 } { let (a, b) = match o { .Some(p) => p, .None => return 3 }\n a & b }".into(),
+        "(n:u8)->u8 fails { Bad } ensures { r => r < 9 } { let r = if n > 100 { few(n - 100)? } else { 4 }\n r }".into(),
+        "(n:u8)->u8 ensures { r => r == 0 } { let r = if n > 100 { down(n) } else { 0 }\n r }".into(),
+        "(n:u8, b:bool)->bool ensures { r => r == b } { let r = b && down(n) == 0\n r }".into(),
+        // Loops with a value.
+        "(v:[u8])->bool ensures { r => r || v.len() > 0 } { let same = for x in v { if x != 1 { break false } } else { true }\n same }".into(),
+        "(v:[u8])->u8 ensures { r => r != 1 } { for x in v { if x != 1 { break x } } else { 9 } }".into(),
+        "(v:[u8])->u8 ensures { r => r == 1 || r == 2 } { let r = 0u8\n for x in v { if x != 1 { r = 1\n break } } else { r = 2 }\n r }".into(),
+        "(n:u8)->u8 ensures { r => r > 5 } { let i = n\n let r = loop { if i > 5 { break i }\n i += 1 }\n r }".into(),
+        "(v:[u8], n:u8)->u8 ensures { r => r < 3 } { let r = if n == 0 { for x in v { if x == 3 { break 1 } } else { 2 } } else { 0u8 }\n r }".into(),
+        "(o:Option<u8>)->u8 requires !(o is .Some(x)) || x < 9 ensures { r => (o is .None) == (r == 99) } { let x = o ?? { return 99 }\n x + 1 }".into(),
+        "(o:Option<u8>, m:u8)->u8 requires m < 9 && (!(o is .Some(x)) || x < 9) ensures { r => !(o is .None) && r < 18 || r == 101 + m && m > 1 || r == 51 + m && m < 2 } { let n = m\n let x = o ?? (if bump(mut n) { 100 } else { 50 })\n x + n }".into(),
+        "(v:[Option<u8>])->u8 ensures { r => true } { let r = 0u8\n for o in v { let x = o ?? { continue }\n if x < 9 { r = x } }\n r }".into(),
+        "(o:Option<u8>, c:bool)->u8 requires !(o is .Some(x)) || x < 9 ensures { r => (!c || o is .None || r >= 7 && r % 8 != 6) && (c || r == 17 || r == 4) && !(c && o is .None && r != 37) } { let r = 1u8\n let z = 7u8\n match o { .Some(z) => if c { r = z }, .None => if c { r = 3 } else { return 4 } }\n r * 10 + z }".replace(" && r % 8 != 6", ""),
+        "(a:Option<u8>, b:Option<u8>)->u8 ensures { r => a is .None && r == 5 || !(a is .None) && (r == 0 || !(b is .None)) } { let r = 0u8\n loop { let (x, y) = match a { .Some(x) => match b { .Some(y) => (x, y), _ => { break } }, _ => { r = 5\n break } }\n r = x & y\n break }\n r }".into(),
+        // The condition of an arm runs only if its pattern fits.
+        "(o:Option<u8>, n:u8)->u8 requires n > 0 && !(o is .Some(x) && x == 0) ensures { r => o is .None || r == 1 || r == 2 } { match o { .Some(x) if x - 1 < 5 && down(x) == 0 => 1, .Some(_) => 2, _ => 3 } }".into(),
+        "(o:Option<u8>, n:u8)->u8 ensures { r => (r == 3) == (o is .None) } { match o { .Some(x) if x > n && down(x - n) == 0 => 1, .Some(_) => 2, _ => 3 } }".into(),
+    ] {
+        assert_eq!(check(&yes), good, "{yes}");
+    }
+    for (no, safe) in [
+        (arms("r != 88"), true),
+        (also("n != 123"), true),
+        ("(o:Option<u8>, b:bool)->Option<u8> ensures { r => r is .Some(_) } { let r = if b { o? } else { 6 }\n return .Some(r) }".into(), true),
+        ("(n:u8, b:bool)->u8 ensures { r => true } { let r = if b { return 1 } else { n + 1 }\n r }".into(), false),
+        ("(n:u8, b:bool)->u8 ensures { r => true } { let m = n\n if b && bump(mut m) { return 1 }\n m }".into(), false),
+        ("(v:[u8])->bool ensures { r => r } { let same = for x in v { if x != 1 { break false } } else { true }\n same }".into(), true),
+        ("(v:[u8])->u8 ensures { r => r != 9 } { for x in v { if x != 1 { break x } } else { 9 } }".into(), true),
+        ("(o:Option<u8>)->u8 ensures { r => r != 99 } { let x = o ?? { return 99 }\n if x < 99 { x } else { 0 } }".into(), true),
+        ("(o:Option<u8>, n:u8)->u8 ensures { r => r > 0 } { let x = (n + 1) & (o ?? { return 1 })\n x }".into(), false),
+        ("(o:Option<u8>, n:u8)->u8 ensures { r => true } { match o { .Some(x) if down(x - n) == 0 => 1, .Some(_) => 2, _ => 3 } }".into(), false),
+    ] {
+        assert_eq!(check(&no)[0], safe, "{no}");
+        assert!(!check(&no)[1], "{no}");
+    }
+    for bad in [
+        "(b:bool, o:Option<u8>)->u8 { let r = if b { 1 } else { return 2 }\n 3 }",
+        "(v:[u8])->u8 { for x in v { break x }\n 3 }",
+        // Blood wants an `else` here.
+        "(v:[u8])->u8 { let r = for x in v { break x }\n r }",
+    ] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
+}
+
+/// What the library gives is any value of the type. The VM of Blood 0.0.25 traps in the same places.
+#[test]
+fn results_of_the_library() {
+    let known = [
+        ("sum", "fn sum(v: [u8]) -> u8 { let r: u8 = 0\n for x in v { r = r ^ x }\n r }"),
+        ("first", "fn first(m: Map<u8, u8>, k: u8) -> u8 ensures { r => r > 0 } { let x = m.lookup(k) ?? 1\n if x == 0 { 7 } else { x } }"),
+        ("P", "pub struct P { x: u8, y: u8 }"),
+        ("Key", "@derive(Copy, Eq, Hash) pub enum Key { Zero, Of(u8) }"),
+        ("Half", "@derive(Eq) pub enum Half { Zero, Of(u8) }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let read = |s: &str| {
+        let mut known = known.clone();
+        loop {
+            match crate::blood::settle("f", &format!("fn f{s}"), &known) {
+                Err(e) if e.is::<crate::blood::Needs>() => drop(known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()))),
+                other => return other,
+            }
+        }
+    };
+    let check = |s: &str| {
+        let f = read(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        lower(&f).unwrap_or_else(|e| panic!("{s}: {e:#}")).claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>()
+    };
+    for yes in [
+        "(m:Map<u8,u8>, k:u8)->u8 ensures { r => r > 0 } { match m.lookup(k) { .Some(x) if x > 3 => x, _ => 1 } }",
+        "(mut m:Map<Vec<u8>,u8>, k:Vec<u8>)->u8 ensures { r => r < 9 } { m.insert(k.clone(), 4)\n if m.is_empty() || m.contains(k) { m.clear()\n return 3 }\n if m.remove(k) is .Some(x) && x < 9 { return x }\n 8 }",
+        "(m:Map<u8,u8>, k:u8)->u8 ensures { r => r > 0 } { first(m, k) }",
+        "(v:Vec<u8>, a:u64, b:u64)->u64 requires a <= b && b <= v.len() ensures { r => r == b - a } { v[a..b].len() }",
+        "(v:Vec<u8>, a:u64)->u64 requires a <= v.len() ensures { r => r == v.len() } { v[a..].len() + v[..a].len() }",
+        "(v:Vec<u8>)->bool ensures { r => true } { if v.len() < 4 { return false }\n sum(v[1..3]) > 3 }",
+        "(v:Vec<u8>, a:u64)->u64 requires v.len() >= 8 && a <= v.len() - 8 ensures { r => true } { std.bytes.load_u64_le(v, a) }",
+        "(s:str)->u32 ensures { r => true } { if s.len() < 4 { 0 } else { 1 } }",
+        "(n:u8)->u8 ensures { r => (r == 8) == (n == 0) && (n & 1 == 0 || r == 0) && (n != 8 || r == 3) } { n.trailing_zeros() }",
+        "(n:u16)->u16 ensures { r => (r == 16) == (n == 0) && (n != 3 || r == 14) && (r == 0) == (n >= 32768) } { n.leading_zeros() }",
+        "(n:u64)->bool ensures { r => true } { std.bigint.BigInt.from_u64(n).bit_len() > 3 }",
+        "(mut v:Vec<P>) ensures { _ => true } { let n = v.len()\n v.sort_by { a, b => a.x < b.x }\n if n > 0 { v[n - 1].x = 1 } }",
+        "(mut v:Vec<P>)->u64 requires v.len() < 5 ensures { r => r < 5 } { v.retain { p => p.x > p.y }\n v.len() }",
+        "(m:Map<Key,u8>, k:u8)->bool ensures { r => true } { m.contains(.Of(k)) || m.lookup(.Zero) is .Some(_) }",
+        "(a:u8, b:u8)->Ordering ensures { r => (r is .Less) == (a < b) && (r is .Equal) == (a == b) && (r is .Greater) == (a > b) } { a.cmp(b) }",
+        "(a:str, b:Vec<u8>)->bool ensures { r => r } { let x = a == \"q\" && b != [3]\n x || true }",
+        "(v:Vec<P>, i:u64)->u8 ensures { r => i < v.len() && r == v[i].x || i >= v.len() && r == 9 } { let p = v.get_view(i) ?? { return 9 }\n p.x }",
+        "(v:Vec<u8>, i:u64)->bool ensures { r => r == (i < v.len()) } { !(v.get_cloned(i) is .None) }",
+    ] {
+        assert_eq!(check(yes), [true, true], "{yes}");
+    }
+    // Nothing here is refuted, since the value is unknown. But nothing is proved either.
+    for (no, safe) in [
+        ("(m:Map<u8,u8>, k:u8)->u8 ensures { r => r == 0 } { m.lookup(k) ?? 0 }", true),
+        ("(m:Map<u8,u8>, k:u8)->bool ensures { r => r } { m.contains(k) == m.contains(k) }", true),
+        ("(m:Map<u8,u8>, k:u8)->u8 ensures { r => true } { (m.lookup(k) ?? 0) + 1 }", false),
+        ("(m:Map<u8,u8>, k:u8)->bool ensures { r => true } { m.contains(k + 1) }", false),
+        ("(v:Vec<u8>, a:u64, b:u64)->u64 requires b <= v.len() ensures { r => true } { v[a..b].len() }", false),
+        ("(v:Vec<u8>, a:u64, b:u64)->u64 requires a <= b ensures { r => true } { v[a..b].len() }", false),
+        ("(v:Vec<u8>)->u8 ensures { r => true } { v[1..][0] }", false),
+        ("(v:Vec<u8>, a:u64)->u64 requires a < v.len() ensures { r => true } { std.bytes.load_u64_le(v, a) }", false),
+        ("(v:Vec<u8>, a:u64)->u64 requires v.len() >= 8 ensures { r => true } { std.bytes.load_u64_le(v, a) }", false),
+        ("(mut v:Vec<P>) ensures { _ => true } { v.sort_by { a, b => a.x + 1 < b.x } }", false),
+        ("(mut v:Vec<P>) requires v.len() > 0 ensures { _ => true } { v.retain { p => p.x > p.y }\n v[0].x = 1 }", false),
+        ("(mut v:Vec<P>) requires v.len() > 0 && v[0].x == 3 ensures { _ => v[0].x == 3 } { v.sort_by { a, b => a.x < b.x } }", true),
+    ] {
+        assert_eq!(check(no)[0], safe, "{no}");
+        assert!(!check(no)[1], "{no}");
+    }
+    let f = read("(m:Map<u8,u8>, k:u8)->u8 { m.lookup(k) ?? 0 }").unwrap();
+    assert!(!f.plain() && f.loops[0].contains("lookup of Map<u8, u8>: Box takes any result of its type"), "{:?}", f.loops);
+    for bad in [
+        // Hashing and comparing a type of the package can run its own code.
+        "(m:Map<P,u8>, k:P)->bool { m.contains(k) }",
+        "(m:Map<Half,u8>)->bool { m.contains(.Zero) }",
+        "(a:Vec<P>, b:Vec<P>)->bool { a == b }",
+        "(a:u8)->u8 { a.cmp(3) + 1 }",
+        "(m:Map<u8,u8>, k:u16)->bool { m.contains(k) }",
+        "(m:Map<u8,u8>)->bool { m.contains() }",
+        "(m:Map<u8,u8>, k:u8)->u8 { m.get(k) ?? 0 }",
+        "(mut v:Vec<P>) { let n: u8 = 0\n v.retain { p => { n += 1\n p.x > n } } }",
+        "(m:Map<u8,u8>)->bool ensures { r => m.is_empty() } { true }",
+    ] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
 }

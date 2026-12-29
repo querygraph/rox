@@ -197,7 +197,7 @@ fn a_refused_proof_preserves_only_the_embedded_claims() {
 fn mixed_coverage_never_hides_the_unsupported_selection() {
     let tmp = tempfile::tempdir().unwrap();
     let package = copy(tmp.path());
-    fs::write(package.join("other.blood"), "namespace words\npub fn length(s:str)->u64 { s.len() }\n").unwrap();
+    fs::write(package.join("other.blood"), "namespace words\npub fn length(s:str)->str { s.trim() }\n").unwrap();
     let j = build(&package, &tmp.path().join("mixed"), &["pair", "length"], 2);
     let rows = j["verdicts"]["functions"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
@@ -333,7 +333,18 @@ fn tables_agree_with_the_vm() {
     let report = build(
         &package,
         &tmp.path().join("good"),
-        &["tables.Store.node", "tables.Store.first", "tables.Store.size", "tables.Store.last", "tables.Store.add", "tables.Store.resize", "tables.zeros"],
+        &[
+            "tables.Store.node",
+            "tables.Store.first",
+            "tables.Store.size",
+            "tables.Store.last",
+            "tables.Store.add",
+            "tables.Store.resize",
+            "tables.zeros",
+            "tables.Store.near",
+            "tables.clean",
+            "tables.rest",
+        ],
         0,
     );
     for row in report["verdicts"]["functions"].as_array().unwrap() {
@@ -357,7 +368,13 @@ fn tables_agree_with_the_vm() {
         assert s.last(0) == .None && s.last(1) == .Some(4) && s.last(2) == .None
         assert s.add(.Leaf(9)) == 2 && s.rows.len() == 3 && s.rows[2] == Row { node: .Leaf(9), size: 1 }
         assert s.resize(0, 1, 8) == 2 && s.size(0) == 8 && s.size(1) == 2
-        assert zeros(3).len() == 3 && zeros(0).is_empty()",
+        assert zeros(3).len() == 3 && zeros(0).is_empty()
+        let ids: Map<u32, u64> = Map.new()
+        ids.insert(8, 1)
+        ids.insert(9, 5)
+        assert s.near(ids, 8) == s.size(1) && s.near(ids, 9) == 0 && s.near(ids, 1) == 0
+        assert clean([0, 0]) && clean([]) && !clean([0, 1])
+        assert rest([1, 2, 3], 1, .None) == 2 && rest([1, 2, 3], 1, .Some(2)) == 0 && rest([1, 2, 3], 1, .Some(3)) == 0",
         0,
     );
 
