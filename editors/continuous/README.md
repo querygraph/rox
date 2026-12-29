@@ -31,10 +31,11 @@ The [language test](host.ts) uses the real compilers and both AnTT kernels.
 | `0.3.0-unirox.2` | `63a4f97` | The same cases with file selection, a retained approval and CLI replay of unsaved buffers |
 | `0.3.0-unirox.3` | `c1eeeb9` | All ten sessions passed again, including live Blood and C++ actions. The packaged CLI listed claims offline and refused the older Rat with setup guidance. |
 | `0.3.0-unirox.4` | Adapter from `f280ed0`, CLI from `c1eeeb9` | Both live mixed sessions passed with Rat `7595b3d`. Rust and OxCaml passed with Rat `929d1dc`. OxCaml required a rerun after the first editor replay returned no report. |
+| `0.3.0-unirox.5` | `53ce526` | All eight controlled sessions passed, including claims about normal returns and partial selections. |
 
-Reassembling builds 2, 3 and 4 from the saved adapter sources and native
-programs reproduced their exact bytes. The SHA-256 of the fourth package is
-`d313304eaa848064124578da2e1fa2c831b6ff8b1e490de4e29ae0036e0f0876`.
+Reassembling builds 2 through 5 from the saved adapter sources and native
+programs reproduced their exact bytes. The SHA-256 of the fifth package is
+`40627babc49198ed006ec3975e560c2bba73d6358a4bf8fb62470f484d4319a9`.
 The installation tests do not publish an extension or install it into
 the developer's normal profile.
 

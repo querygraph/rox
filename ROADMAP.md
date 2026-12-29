@@ -247,6 +247,13 @@ establish that the tools produced it. Keep the same cases for both.
   fee, replay of the refutation, work, comparison, repair and replay.
 - [ ] Repeat the live cases with the agreed Rat and Vox pins. Record
   each platform’s tools, target and first failure before moving pins.
+- [ ] Run the mixed, header-only and nearer-header CLI cases on
+  Linux x86-64 with native Rat, Rox, Lox, FTLC and Box. Check replay
+  and refusal of stale evidence using Blood and both kernels. Record
+  these results separately from the Linux client and inventory tests.
+- [ ] Run the Rust edit and replay case on Linux x86-64 with the same
+  Rat and Rattle builds. Confirm the open panic question survives
+  replay and the repair restores both answers.
 - [x] Add the shared [client regression cases to CI](.github/workflows/ci.yml).
   The same command passed locally with `ROX_TEST_EDITOR=1`. Keep the
   [public release checks](ROADMAP.md#3-ship-one-vs-code-extension) separate.
@@ -295,15 +302,30 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Confirm the conditional example through Rat on Apple silicon.
   Box reported that `after` and the loop `down` passed, `wrong` failed
   at 9, replay rejected the edited clause and accepted the repair.
-- [ ] Test Box `9be2792` with Rat `46e67c4` on Intel separately from the first
-  joint installation. Require the condition on normal return, keep
-  a plain loop postcondition unknown and refuse a trap as a witness.
-- [ ] In the CLI, VS Code and saved work lists, distinguish what the
-  kernels checked from the result computed by Box. Test a proved
-  clause, the failure at `n = 9`, review, replay and malformed records.
-- [ ] Build a private Intel extension with that reader and CLI. Repeat
-  the original projects, then check, review, edit and reopen the
-  conditional Blood example with the separate Rat and Box builds.
+- [x] Test Box `9be2792` with Rat `46e67c4` on Intel separately. The
+  trap at `4294967295` refuted the unconditional promise for `after`.
+  All three conditional claims proved. The loop's unconditional
+  postcondition stayed unknown, giving exit 2 on check and replay.
+  Both reports retained the loop and recursion assumptions. The
+  complete case took 140 seconds.
+- [ ] Repeat the mixed CLI project with these later Rat and Box builds
+  on Intel macOS. Check the unchanged equality, refutation, repair
+  and reuse before considering any change to the first joint pins.
+- [ ] Run the three conditional CLI cases on Linux x86-64 with
+  Box `9be2792` and Rat `46e67c4`, separate from the first joint tools.
+  Include the review of the weaker clause.
+- [x] Attribute a computed value to Box in the CLI, VS Code and saved
+  work lists. The live Intel Mac CLI run took 75 seconds. Both
+  kernels checked a normal return and the failed clause at `n = 9`.
+  Box reported the value `10`. Replay, work, comparison and repair
+  passed. The editor also passed the controlled case.
+- [x] Build the private Intel Mac extension `0.3.0-unirox.5` with
+  the editor and CLI at `53ce526`. Offline assembly reproduced the
+  same bytes. Eight controlled sessions passed across the mixed,
+  Rust, OxCaml and conditional Blood projects.
+- [ ] Run the live installed editor cases on `0.3.0-unirox.5` with
+  the two sets of engines. Review, edit, replay and reopen each
+  project and repeat the individual language actions.
 - [ ] Agree with Rat on an inventory tied to the checked snapshot. Use
   each engine’s counts to distinguish definitions found, bodies
   translated and definitions without a claim, including those outside
