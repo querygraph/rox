@@ -202,6 +202,29 @@ recover the old text. The file's origin still matters. Either comparison
 is read-only and expires on a project edit. Return to the statement
 to approve it separately.
 
+**What changed in the file?** In a source file, specification or proof,
+choose **Rox → Compare File with Project Approval…** from the context
+menu or Command Palette. If several approved claims use that file,
+pick the one you want. The left side shows the text at approval. The
+right side is your working file, including unsaved edits. Rox reads
+the manifest without asking Rat to run a proof. This works while a
+theorem is incomplete and after you reopen the project.
+
+Try editing a `requires` or `ensures` clause. Then edit
+[`proof_pair`](box-antt/examples/bridge/Proof.antt) without changing
+its statement. Both edits are visible in the file comparison. Run a
+check to see which statements need a new decision and whether each
+proof still passes. A proof-only edit leaves the statement approved.
+**Review Project Claim…** links the changed files even in this case.
+
+Rox keeps copies of the claim's checked source files, specification
+and proof companion in local extension storage. **Forget approval**
+removes that decision and its stored copies. The exported JSON carries
+the statement and digest. It cannot reconstruct an old proof file.
+For an older local approval with no saved files, review the current
+statement and choose **Confirm statement and remember files** to start
+comparing future edits.
+
 Change the C++ shift from 32 to 31. The intended equality stays the same.
 Its review can still say **approved** while the proof says **refuted**.
 Changing the specification, assumptions, subjects or target requires a
@@ -498,17 +521,20 @@ establish that the tools produced it. Keep the same cases for both.
   that two proved clauses can differ, show a refuted clause, expire
   both panes on edit and replay the repair in a new session.
   All passed with controlled records in `0.3.0-unirox.6`.
-- [ ] Keep a local copy of the checked sources, specification and
+- [x] Keep a local copy of the checked sources, specification and
   hand-written proof when a person approves a project statement.
   Keep those files out of the exported approval. This and the
   diff editor follow [Prakalp Choubey's question](https://x.com/ChoubeyPrakalp)
   about comparing clauses without reading a JSON diff.
-- [ ] Compare the open file to the text at approval, including an
+- [x] Compare the open file to the text at approval, including an
   unsaved edit to `requires`, `ensures` or a theorem. Let a reviewer
   see a work in progress before it can pass a proof check.
-- [ ] Link changed source files from the statement view even when
+- [x] Link changed source files from the statement view even when
   only the proof changed. Show the result and review separately.
-  Exercise the comparisons after closing and reopening VS Code.
+  On reopening, the installed test compared an incomplete proof
+  before any check. Renaming a bound variable in `proof_pair`
+  exposed the edit while the statement stayed approved. The first
+  run used controlled Rat records.
 - [x] [Compare the editor with the CLI](editors/vscode/test/project.test.ts)
   using controlled records. Selection, exit codes, diagnostics, stale
   replay, the unsaved shift change and repair agree.
@@ -653,6 +679,11 @@ establish that the tools produced it. Keep the same cases for both.
   Check the source and header identities as well as the symbol.
   The installed controlled test also changed only the contents of
   the named file. The client withheld the unsupported answer.
+- [x] Rerun both header cases with the C++ restriction in Rox
+  `c2b9605`, Rat `929d1dc`, Box `47a0d58` and Lox `9555ea1` on the
+  Intel Mac. An edit and a nearer header both invalidated replay.
+  Restoring the original files restored replay. The tests took
+  123 and 60 seconds.
 - [ ] Qualify Lox's next named revision with the next Box. Check
   the model handoff, signedness, instances, declared domain and
   `C++: …` assumptions in `given`. Make domain changes require
@@ -680,8 +711,9 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Withdraw `6e9c566` and discard its results. Box found that a
   later `?` could hide an earlier overflow. The joint pin refuses
   this syntax.
-- [ ] Check the `b397378` repair in Box `f69cb74`. Compare with
-  the Blood VM at 255 and 254 before `?` returns early.
+- [x] Check the `b397378` repair in Box `f69cb74`. Box and the
+  Blood VM agreed on overflow at 255 before the early return from
+  `?`. The VM returned `.None` at 254.
 - [ ] Support the new Box inventory and caller queries in a local
   Intel test runner. The existing Linux Blood launcher refused five
   of ten live cases with exit 64. Keep the joint installation intact.
@@ -763,10 +795,18 @@ establish that the tools produced it. Keep the same cases for both.
   controlled sessions passed in `0.3.0-unirox.7` with Rox `c2b9605`.
   The offline rebuild matched. The private adapters also withhold
   standalone Lox checks and limit Box's bridge to the packing fixture.
-- [ ] Assemble `0.3.0-unirox.8` with the source comparisons. Check
-  the open and checked files with live Rat and Box. Repeat the
-  mixed, Rust and OxCaml sessions and separate Blood actions.
-  Verify that the private build withholds standalone Lox checks.
+- [x] Assemble `0.3.0-unirox.8` with the source comparisons.
+  Reassembling the adapter from `67a9165` and CLI from `c2b9605`
+  reproduced the same bytes. Eight controlled sessions passed.
+- [ ] Compare an unsaved `requires` and a weaker proved `ensures`
+  in the installed client with Rat `46e67c4` and Box `9be2792`.
+- [ ] Compare an unfinished theorem, then prove an edited theorem
+  with the same statement in the mixed project. Use Rat `929d1dc`
+  and Box `47a0d58` in the installed client.
+- [ ] Repeat the Rust and OxCaml sessions in `0.3.0-unirox.8`.
+- [ ] Repeat the separate Vox and Blood actions. Verify that the
+  private build withholds standalone Lox checks and can still
+  check the reviewed example through the direct Box bridge.
 - [ ] Agree with Rat on an inventory tied to the checked snapshot. Use
   each engine’s counts to distinguish definitions found, bodies
   translated and definitions without a claim, including those outside

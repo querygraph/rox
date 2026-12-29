@@ -73,6 +73,12 @@ fn stand_in(args: &[String]) -> u8 {
     if case == "other-body" || case == "editor" {
         evidence["inputs"][2]["sha256"] = json!(sha256(&fs::read(&source).unwrap()));
     }
+    if case == "editor"
+        && let Some(proof) = option("--overlay").map(|dir| dir.join("bridge/Proof.antt")).filter(|path| path.is_file())
+    {
+        let record = evidence["inputs"].as_array_mut().unwrap().iter_mut().find(|row| row["path"] == "bridge/Proof.antt").unwrap();
+        record["sha256"] = json!(sha256(&fs::read(proof).unwrap()));
+    }
     if case == "other-flags" {
         evidence["calls"][0]["flags"] = json!(["-include", "other.hpp"]);
     }

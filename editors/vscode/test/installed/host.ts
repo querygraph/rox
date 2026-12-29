@@ -290,7 +290,29 @@ async function projectClaims(folder: string, extension: string) {
     // No check in this session yet. A half-written proof should still
     // be comparable to the file at the time of the original decision.
     await unfinishedFile('bridge/Proof.antt', 'proof_pair row sub =', 'proof_pair row sub = ?')
+    // Rename a bound variable in a valid proof. Prove it again, keeping
+    // the original statement approval and showing the authored edit.
+    const file = 'bridge/Proof.antt'
+    const proof = await vscode.workspace.openTextDocument(path.join(folder, file))
+    await vscode.window.showTextDocument(proof, {preview: false})
+    const original = proof.getText()
+    const old = 'λ i. (low32 sub i, high32 row i)'
+    const revised = original.replace(old, 'λ j. (low32 sub j, high32 row j)')
+    assert.notEqual(original, revised)
+    const edit = new vscode.WorkspaceEdit()
+    edit.replace(proof.uri, new vscode.Range(proof.positionAt(0), proof.positionAt(original.length)), revised)
+    assert(await vscode.workspace.applyEdit(edit))
+    assert.deepEqual(await execute('rox.selectFileClaims'), ['pair_is_under'])
+    const answer = await run('prove', 0)
+    assert.equal(answer.coverage.proved, 1)
+    const changed = await review('approved')
+    assert.match(changed.getText(), /Files changed since approval\nbridge\/Proof.antt\nThe statement still matches/)
+    assert.equal(await useLink(changed, 'compareProjectInput', file), true)
+    await inspectFileDiff(proof, original, revised)
+    await execute('workbench.action.files.revert')
+    await until(async () => !proof.isDirty && proof.getText() === original, 'could not restore original proof')
     await vscode.window.showTextDocument(cpp, {preview: false})
+    await execute('rox.selectClaims', ['pair_checks', 'pair_safe', 'pair_post', 'pair_is_under'])
     await expect('replay', 0)
     assert.equal(marks().length, 0)
     const saved = await review('approved')

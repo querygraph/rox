@@ -25,6 +25,10 @@ They require a Rat that understands `rat claims`. Set the machine setting
 commands. This is independent of the existing **Box → Try the Blood and
 C++ Proof** action.
 
+[Prakalp Choubey](https://x.com/ChoubeyPrakalp) asked whether reviewers
+can compare two `ensures` clauses side by side. See [Review a statement](../../UNIROX.md#review-a-statement)
+for both the statement diff and **Compare File with Project Approval…**.
+
 The private Intel Mac client builds use the preview.5 assembly
 recipe and its Grotto core, bundled Rat and Vox, with Box `47a0d58` and
 Lox `9555ea1` plus the [Intel FTLC change](lox-intel.patch). The adapter
@@ -39,10 +43,12 @@ The [language test](host.ts) uses the real compilers and both AnTT kernels.
 | `0.3.0-unirox.4` | Adapter from `f280ed0`, CLI from `c1eeeb9` | Both live mixed sessions passed with Rat `7595b3d`. Rust and OxCaml passed with Rat `929d1dc`. OxCaml required a rerun after the first editor replay returned no report. |
 | `0.3.0-unirox.5` | `53ce526` | Eight controlled and eight live project sessions and the separate language actions passed. The mixed, Rust and OxCaml projects used Rat `929d1dc`. Conditional Blood used Rat `46e67c4` and Box `9be2792`. |
 | `0.3.0-unirox.6` | Adapter from `e317f83`, CLI from `53ce526` | Eight controlled sessions passed, including local and exported statement comparisons, a weaker proved clause, a refutation and the repaired project on reopening. |
+| `0.3.0-unirox.7` | `c2b9605` | Eight controlled sessions passed. The editor withheld an unsupported C++ source with the same function name. The private adapters hold standalone Lox verification and limit the direct Box bridge to the reviewed packing example. |
+| `0.3.0-unirox.8` | Adapter from `67a9165`, CLI from `c2b9605` | Eight controlled sessions passed. Compare a working file with the local copy at approval, including a half-written proof after reopening VS Code. |
 
-Reassembling builds 2 through 6 from the saved adapter sources and native
-programs reproduced their exact bytes. The SHA-256 of the sixth package is
-`bc654edbae63264ece5d4fde0e9dae8662dc09d94b3fbeb7c425cbe970ee0a7e`.
+Reassembling builds 2 through 8 from the saved adapter sources and native
+programs reproduced their exact bytes. The SHA-256 of the eighth package is
+`baad13bd9dc6ba7b4ef2e7542404373ffde0cca9472b45944a83ca2df548432d`.
 The installation tests do not publish an extension or install it into
 the developer's normal profile.
 
@@ -70,8 +76,11 @@ ROX_TEST_PROJECT="$PWD/box-antt/examples" ROX_LIVE_RAT=/absolute/path/to/rat \
 The mixed test installs into a fresh profile, copies the project, selects two
 claims, selects by file and returns to all four. It approves the equality, exports the decision,
 edits C++ without saving, checks the counterexample and repairs it. The
-CLI reads the export and replays both snapshots. A second editor session
-checks replay, the saved decision and its removal.
+CLI reads the export and replays both snapshots. In the current driver,
+a second editor session compares an incomplete, unsaved theorem to the
+file at approval. It renames a bound variable in `proof_pair`, proves the
+edited version and follows **Compare bridge/Proof.antt** from the approved
+statement. It then restores the original, replays and removes the decision.
 
 The client test runs three more projects in separate profiles. To test Rust and OxCaml
 live, repeat the Node command with `ROX_TEST_PROJECT` set first to
@@ -81,8 +90,11 @@ identify the Vox model as the source of the postage counterexample.
 
 For the conditional Blood example use a matching CLI and adapter plus
 the [separate engine configuration](../../rox/tests/unirox/README.md#conditional-blood-claims).
-Set `ROX_TEST_PROJECT="$PWD/rox/tests/unirox/conditional"`. An edit to
-the clause changes its review status. At `n = 9` the diagnostic must
+Set `ROX_TEST_PROJECT="$PWD/rox/tests/unirox/conditional"`. The editor
+compares an unsaved `requires` and then a weaker, proved `ensures`.
+The test reads both panes of the local and exported statement diffs
+and verifies that the Working File pane is the open document.
+At `n = 9` the diagnostic for the refuted clause must
 attribute the computed result to Box. The second session replays the
 repair and removes the restored approval. To reproduce the original
 three-project test with the older private builds, use the driver and
@@ -156,7 +168,12 @@ export BOX_BLOOD=/absolute/path/to/blood
 export CLANGXX=/absolute/path/to/clang++
 export LIBCLANG_PATH=/absolute/path/to/llvm/lib
 BOX_LIVE_BLOOD="$BOX_BLOOD" node editors/vscode/test/installed/try.ts "$VSIX"
-ROX_TEST_JOINT=1 node editors/vscode/test/installed/try.ts "$VSIX"
+ROX_TEST_CPP_HOLD=1 ROX_TEST_JOINT=1 node editors/vscode/test/installed/try.ts "$VSIX"
 ```
+
+Set `ROX_TEST_CPP_HOLD=1` for private builds 7 and 8. The test expects
+an unknown result without an approval digest for standalone C++. The
+reviewed `FK::under` example still runs through Box. Omit the variable
+for earlier builds that predate the C++ restriction.
 
 [host.ts](host.ts) exercises live C++ and Blood actions, including the out-of-range count in `words.one_hot` and replay after restoring its guard. [proofs.ts](../box/test/proofs.ts) runs the same edit and repair cycle directly with Box and Rox. See [the release checklist](../../box/RELEASE.md) for CLI tests and release gates.

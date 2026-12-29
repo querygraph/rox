@@ -33,6 +33,10 @@ Choose **Review Project Claim…** after a check. The read-only view shows the r
 
 If a requirement changes, choose **Compare approved ↔ current** above the statement. The VS Code diff shows the approved and current clauses, assumptions and targets. To compare with another reviewer's baseline, use **Compare with approval file…** and select a trusted export. The comparison needs the old statement text. It grants no approval. Return to the statement to make a decision.
 
+For an edit in progress, right-click the source or hand-written theorem and choose **Rox → Compare File with Project Approval…**. Edit the working file on the right while reading the previous version on the left. This works before proving. After a check, the statement links changed files even if the statement still matches. The file copies stay in local extension storage and are omitted from the JSON export.
+
+Thanks to [Prakalp Choubey](https://x.com/ChoubeyPrakalp) for asking how to review the old and new `ensures` clauses side by side.
+
 - **Review Open Claims from the Last Rust Check** lists the selected file's unfinished work. Choose a function to see the source and its job side by side. Edit the Rust file, verify again and review any changed promise separately. Enable `rox.fresh` for a fresh run.
 - **Review Open Claims from a Report** reads a full Rox, Box, Box AnTT or Lox check or a portable `verdicts-1` report. Resolve any refused Rust inputs before creating a work list. **Review Open Claims from the Den** asks Rat for a Rust or OxCaml report, for example `rox:percent-encoding@2.3.2`. Archived jobs have no link to local source.
 - **Compare Saved Verdicts** takes the independent baseline first. **Check Replay against Saved Den History** takes the Rat replay receipt first. Both open the CLI result, including any losses. The history command applies no age cutoff.
