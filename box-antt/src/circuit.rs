@@ -42,6 +42,14 @@ impl std::fmt::Display for Unrelated {
 }
 impl std::error::Error for Unrelated {}
 
+/// The order in which a diagram tests the bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Order {
+    high: bool,
+    /// One group of words after another. The states of words that never meet would multiply otherwise.
+    apart: bool,
+}
+
 /// Reads have the numbers after those of the plain inputs.
 const READS: usize = 1 << 12;
 
@@ -53,7 +61,7 @@ enum Gate {
     Known(u16),
 }
 
-/// The most bindings of a proof. A proof of one path is the last thing to try, so it can have more.
+/// The most bindings of a proof. A proof of one path, or of everything as the last thing to try, can have more.
 const PROOF: usize = 12_000;
 const PATH: usize = 30_000;
 /// The most bindings of a search for a counterexample alone, and of one that nobody will see.
@@ -64,7 +72,7 @@ thread_local! {
     /// The bindings left for a search over many proofs. Unlike a clock, this stops at the same place on every machine.
     static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
     /// The searches that needed more bindings than they had, by the gates below the goal and the order.
-    static VAIN: RefCell<HashMap<(u128, bool), usize>> = RefCell::new(HashMap::new());
+    static VAIN: RefCell<HashMap<(u128, Order), usize>> = RefCell::new(HashMap::new());
     static QUICK: Cell<bool> = const { Cell::new(false) };
     static SEEK: Cell<usize> = const { Cell::new(COUNTER) };
 }
@@ -81,6 +89,14 @@ pub fn spend(work: usize) -> Result<()> {
 /// Ask only whether there is a proof. A counterexample that takes long to find would help nobody here.
 pub fn glance<T>(ask: impl FnOnce() -> T) -> T {
     let old = SEEK.replace(GLANCE);
+    let found = ask();
+    SEEK.set(old);
+    found
+}
+
+/// Look for a counterexample as long as in a report. Here the answer depends on one.
+pub fn seek<T>(ask: impl FnOnce() -> T) -> T {
+    let old = SEEK.replace(COUNTER);
     let found = ask();
     SEEK.set(old);
     found
@@ -120,6 +136,9 @@ pub fn limited<T>(bindings: usize, search: impl FnOnce() -> T) -> (T, bool) {
 pub struct Circuit {
     gates: Vec<Gate>,
     interned: HashMap<Gate, Id>,
+    /// For each gate an input that its value comes from, and for inputs that met in an operation another of their group.
+    from: Vec<Option<u16>>,
+    groups: HashMap<u16, u16>,
     pub reads: Vec<Read>,
     facts: Vec<String>,
     /// The local names around the present expression, with their types and values.
@@ -131,10 +150,40 @@ pub struct Circuit {
 
 impl Circuit {
     fn add(&mut self, gate: Gate) -> Id {
-        *self.interned.entry(gate).or_insert_with(|| {
-            self.gates.push(gate);
-            self.gates.len() + 1
-        })
+        if let Some(id) = self.interned.get(&gate) {
+            return *id;
+        }
+        let from = match gate {
+            Gate::Input(x) => Some(x.arg),
+            // Rather what is chosen than what decides.
+            Gate::Select([c, l, h]) => [h, l, c].into_iter().find_map(|i| self.source(i)),
+            Gate::Known(_) => None,
+        };
+        self.gates.push(gate);
+        self.from.push(from);
+        self.interned.insert(gate, self.gates.len() + 1);
+        self.gates.len() + 1
+    }
+
+    fn source(&self, i: Id) -> Option<u16> {
+        i.checked_sub(2).and_then(|i| self.from[i])
+    }
+
+    fn group(&self, mut arg: u16) -> u16 {
+        while let Some(next) = self.groups.get(&arg) {
+            arg = *next;
+        }
+        arg
+    }
+
+    /// These words are operands of one operation, so a diagram had better test their bits side by side.
+    pub fn meet(&mut self, a: &[Id], b: &[Id]) {
+        let mut all = a.iter().chain(b).filter_map(|i| self.source(*i)).map(|x| self.group(x)).collect::<Vec<_>>();
+        all.sort_unstable();
+        all.dedup();
+        if let Some((first, rest)) = all.split_first() {
+            self.groups.extend(rest.iter().map(|x| (*x, *first)));
+        }
     }
 
     /// A bit that is on for every input, by the theorem that this term proves it with. The kernels check that use.
@@ -323,7 +372,7 @@ impl Circuit {
             let conflict = related.and(together, differs);
             goal = related.or(goal, conflict);
         }
-        match [true, false].into_iter().find_map(|high| related.search(goal, nargs, high, SEEK.get()).ok()) {
+        match [true, false].into_iter().find_map(|high| related.search(goal, nargs, Order { high, apart: false }, SEEK.get()).ok()) {
             Some(found) if found.answer.is_err() => Ok(found),
             // A proof of this goal says nothing about the one that was asked.
             _ => Err(why),
@@ -331,20 +380,33 @@ impl Circuit {
     }
 
     fn certify_free(&self, root: Id, nargs: usize, budget: usize) -> Result<Certificate> {
-        let high = self.certify_order(root, nargs, true, budget);
+        match self.certify_order(root, nargs, false, budget) {
+            // Most guesses are wrong, and a second look at each would take all the work there is.
+            Err(why) if !QUICK.get() && self.several() => {
+                spend(1)?;
+                self.certify_order(root, nargs, true, budget).map_err(|_| why)
+            }
+            found => found,
+        }
+    }
+
+    fn several(&self) -> bool {
+        let mut groups = self.gates.iter().filter_map(|g| if let Gate::Input(x) = g { Some(self.group(x.arg)) } else { None });
+        groups.next().is_some_and(|first| groups.any(|g| g != first))
+    }
+
+    /// Start with the high bits, and try the low ones too if that proof is large.
+    fn certify_order(&self, root: Id, nargs: usize, apart: bool, budget: usize) -> Result<Certificate> {
+        let high = self.search(root, nargs, Order { high: true, apart }, budget);
         if high.as_ref().is_ok_and(|h| h.steps <= 250 || h.answer.is_err()) {
             return high;
         }
-        let low = self.certify_order(root, nargs, false, budget);
+        let low = self.search(root, nargs, Order { high: false, apart }, budget);
         match (high, low) {
             (Ok(a), Ok(b)) if b.steps < a.steps => Ok(b),
             (Ok(a), _) => Ok(a),
             (_, result) => result,
         }
-    }
-
-    fn certify_order(&self, root: Id, nargs: usize, high: bool, budget: usize) -> Result<Certificate> {
-        self.search(root, nargs, high, budget)
     }
 
     /// The same for two goals only if they have the same gates below them.
@@ -368,7 +430,7 @@ impl Circuit {
         half(0) << 64 | half(1)
     }
 
-    fn search(&self, root: Id, nargs: usize, high: bool, budget: usize) -> Result<Certificate> {
+    fn search(&self, root: Id, nargs: usize, order: Order, budget: usize) -> Result<Certificate> {
         let mut used = vec![false; self.gates.len() + 2];
         used[root] = true;
         for (i, g) in self.gates.iter().enumerate().rev() {
@@ -380,7 +442,7 @@ impl Circuit {
                 }
             }
         }
-        let key = (self.shape(root, &used), high);
+        let key = (self.shape(root, &used), order);
         ensure!(VAIN.with_borrow(|v| v.get(&key).is_none_or(|had| budget > *had)), "the decision diagram exceeded the proof budget");
         let mut out = Diagram {
             circuit: self,
@@ -390,7 +452,7 @@ impl Circuit {
             script: String::new(),
             bindings: 0,
             budget,
-            high,
+            order,
             quiet: SEEK.get() != COUNTER,
         };
         let mut ids = vec![OFF; self.gates.len() + 2];
@@ -476,7 +538,7 @@ struct Diagram<'a> {
     script: String,
     bindings: usize,
     budget: usize,
-    high: bool,
+    order: Order,
     /// Nobody will read the proof, so it stays unwritten.
     quiet: bool,
 }
@@ -515,6 +577,11 @@ impl Diagram<'_> {
         i.checked_sub(2).map(|j| self.nodes[j].0)
     }
 
+    fn rank(&self, x: &Input) -> (bool, u16, u8, u16) {
+        let group = if self.order.apart { self.circuit.group(x.arg) } else { 0 };
+        (!x.tag, group, rats_layout::order(x.bit, self.order.high), x.arg)
+    }
+
     fn expand(&self, i: Id, x: Input) -> ([Id; 2], String) {
         if self.top(i) == Some(x) {
             let pair = self.nodes[i - 2].1;
@@ -545,7 +612,7 @@ impl Diagram<'_> {
         if let Some((id, i)) = self.steps.get(&args) {
             return Ok((*id, self.text(|| format!("s{i}"))));
         }
-        let x = args.into_iter().filter_map(|a| self.top(a)).min_by_key(|x| (!x.tag, rats_layout::order(x.bit, self.high), x.arg)).unwrap();
+        let x = args.into_iter().filter_map(|a| self.top(a)).min_by_key(|x| self.rank(x)).unwrap();
         let expanded = args.map(|i| self.expand(i, x));
         let (a, p) = self.reduce(std::array::from_fn(|i| expanded[i].0[0]))?;
         let (b, q) = self.reduce(std::array::from_fn(|i| expanded[i].0[1]))?;
@@ -608,8 +675,8 @@ fn diagrams_match_exhaustive_four_bit_tables() {
             entries.push((c.sel(b, x, y), (!bt & xt) | (bt & yt)));
         }
         for &(id, table) in entries.iter().rev().take(4) {
-            for high in [true, false] {
-                let answer = c.certify_order(id, 4, high, PROOF).unwrap().answer;
+            for (high, apart) in [(true, false), (false, false), (true, true), (false, true)] {
+                let answer = c.search(id, 4, Order { high, apart }, PROOF).unwrap().answer;
                 match answer {
                     Ok(_) => assert_eq!(table, u16::MAX),
                     Err(vs) => {

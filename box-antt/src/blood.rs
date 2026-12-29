@@ -209,6 +209,8 @@ pub fn unmarked(words: &str) -> (String, u8) {
     let guess = if words.contains(LOOSE) { 2 } else { u8::from(words.contains(TURN)) };
     (words.replace([LOOSE, TURN], ""), guess)
 }
+/// The most arms before the last one that a condition names.
+const FEW: usize = 3;
 /// These stand before a bracket without being a function.
 const KEYWORDS: [&str; 12] = ["if", "match", "is", "in", "return", "fail", "let", "mut", "move", "else", "while", "for"];
 
@@ -224,11 +226,32 @@ impl Want {
         let mut all = String::new();
         // What a test says in one turn, it may not say in another.
         for (test, yes) in self.tests.iter().filter(|(test, _)| !test.contains(TURN)) {
-            all.push_str(&format!("{} || ", if *yes { denied(test) } else { wrap_or(test) }));
+            let part = if *yes { denied(test) } else { wrap_or(test) };
+            all.push_str(&format!("{} || ", nameless(part)));
         }
         let text = format!("{all}{}", self.text);
         if all.is_empty() { text } else { format!("({text})") }
     }
+}
+
+/// Blood refuses names in a pattern that isn't negated and has no `&&` after it, since nothing can use them.
+fn nameless(test: String) -> String {
+    let Some((value, pattern)) = test.split_once(" is ") else { return test };
+    if test.starts_with('!') || test.contains("&&") || test.contains("||") {
+        return test;
+    }
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = format!("{value} is ");
+    let mut rest = pattern;
+    while let Some(at) = rest.find(word) {
+        let end = rest[at..].find(|c| !word(c)).map_or(rest.len(), |n| at + n);
+        let (before, name) = (&rest[..at], &rest[at..end]);
+        let new = name.starts_with(|c: char| c.is_ascii_lowercase()) && !before.ends_with('.') && !matches!(name, "true" | "false");
+        out.push_str(before);
+        out.push_str(if new { "_" } else { name });
+        rest = &rest[end..];
+    }
+    out + rest
 }
 
 /// The tests that stand under an `||`.
@@ -241,6 +264,23 @@ fn denied(test: &str) -> String {
     const PAIRS: [(&str, &str); 6] = [(" < ", " >= "), (" >= ", " < "), (" > ", " <= "), (" <= ", " > "), (" == ", " != "), (" != ", " == ")];
     if let Some(rest) = test.strip_prefix('!').filter(|rest| whole(rest)) {
         return rest.to_owned();
+    }
+    // Blood takes no name out of a negated `&&`, so each side gets its own negation.
+    if test.contains(" is ") && test.contains(" && ") && !test.contains("||") {
+        let mut level = 0;
+        let mut from = 0;
+        let mut parts = vec![];
+        for (i, c) in test.char_indices() {
+            level += i32::from(c == '(') - i32::from(c == ')');
+            if level == 0 && test[i..].starts_with(" && ") {
+                parts.push(denied(&test[from..i]));
+                from = i + 4;
+            }
+        }
+        if from > 0 {
+            parts.push(denied(&test[from..]));
+            return parts.join(" || ");
+        }
     }
     let mut found = PAIRS.iter().filter(|(op, _)| test.contains(op));
     if let (Some((op, other)), None) = (found.next(), found.next())
@@ -301,6 +341,21 @@ fn merged(mut wants: Vec<Want>) -> Vec<String> {
 /// Words that keep their meaning beside any operator.
 fn wrap(words: String) -> String {
     if whole(&unmarked(&words).0) { words } else { format!("({words})") }
+}
+
+/// The length of this sequence. That of a slice follows from its bounds.
+fn length(words: &str) -> String {
+    let mut level = 0;
+    let open = words.char_indices().rev().find(|(_, c)| {
+        level += i32::from(*c == ']') - i32::from(*c == '[');
+        level == 0
+    });
+    if let Some((of, (from, to))) = open.and_then(|(at, _)| Some((&words[..at], words[at + 1..].strip_suffix(']')?.split_once("..")?))) {
+        let (from, to) = (from.trim(), to.trim());
+        let to = if to.is_empty() { length(of) } else { wrap(to.to_owned()) };
+        return if matches!(from, "" | "0") { to } else { format!("({to} - {})", wrap(from.to_owned())) };
+    }
+    format!("{words}.len()")
 }
 
 /// Whether the words stand together: no operator is outside of one pair of parentheses.
@@ -427,6 +482,13 @@ struct Reader<'a, 's> {
     fence: usize,
     /// A pattern has bound names in alternatives.
     either: bool,
+    /// The names that hold if the expression before is false, and whether it is only `value is pattern`.
+    denied: Vec<Name<'a>>,
+    fitted: bool,
+    /// The value that a pattern is about, in terms of the parameters.
+    told: Option<String>,
+    /// Whether the pattern is inside a variant. No path leads there, so a condition has to repeat the pattern.
+    inside: bool,
     /// What the function gives, where a return can stand.
     ret: Option<Rc<Way>>,
     /// The effects of the present statement, which come before its value.
@@ -578,6 +640,10 @@ impl<'a, 's> Reader<'a, 's> {
             frames: vec![],
             fence: 0,
             either: false,
+            denied: vec![],
+            fitted: false,
+            told: None,
+            inside: false,
             ret: None,
             steps: vec![],
             check: None,
@@ -1316,18 +1382,22 @@ impl<'a, 's> Reader<'a, 's> {
         Ok(e)
     }
 
-    /// The names of a pattern hold where Blood says so: after `&&`, and after `||` if the left side is negated.
-    /// Anywhere else the same name can stand for a constant.
+    /// The names of a pattern hold where Blood says so. If `x is P` or an `&&` with it is true, they hold after `&&`
+    /// and in the first arm. If `!(x is P)` or an `||` with it is false, they hold after `||`. No `!` of anything else
+    /// passes a name on. Everywhere else the same name stands for something outside.
     fn expr(&mut self, min: u8) -> Result<Expr> {
         self.deeper()?;
         let names = self.names.len();
-        let negated = |r: &Self| r.peek() == "!" && r.ahead(1) == "(";
-        let mut denied = negated(self);
+        let through = matches!(self.peek(), "(" | "!");
         // The next arm of a match can begin with a dot, so nothing follows a block.
         let block = matches!(self.peek(), "if" | "match" | "{");
         let mut spot = self.names.iter().rposition(|n| n.text == self.peek()).map(|index| self.behind(index));
         let begin = self.pos;
         let mut a = self.atom()?;
+        let after = self.pos;
+        if !through {
+            (self.denied, self.fitted) = (vec![], false);
+        }
         loop {
             if block {
                 break;
@@ -1366,22 +1436,31 @@ impl<'a, 's> Reader<'a, 's> {
                 break;
             }
         }
+        if self.pos != after {
+            (self.denied, self.fitted) = (vec![], false);
+            self.names.truncate(names);
+        }
         loop {
             let op = self.peek();
             if op == "is" && min <= IS {
+                let told = self.say(begin, self.pos).map(wrap);
                 self.pos += 1;
                 self.names.truncate(names);
-                a = self.is(a)?;
-                denied = false;
+                a = self.is(a, told)?;
+                (self.denied, self.fitted) = (vec![], true);
             } else if op == "?" && min <= 1 {
                 a = self.default(a)?;
+                self.names.truncate(names);
+                (self.denied, self.fitted) = (vec![], false);
             } else if prec(op) >= min {
                 self.pos += 1;
-                if !(op == "&&" && !denied || op == "||" && denied) {
+                if op != "&&" {
                     self.names.truncate(names);
                 }
-                let held = self.names.len();
-                let also = negated(self);
+                let mut denied = std::mem::take(&mut self.denied);
+                if op == "||" {
+                    self.names.extend(denied.iter().cloned());
+                }
                 let next = prec(op) + 1;
                 let at = self.pos - 1;
                 let mark = self.steps.len();
@@ -1395,26 +1474,20 @@ impl<'a, 's> Reader<'a, 's> {
                     self.expr(next)?
                 };
                 self.keep(mark, [&mut a])?;
-                match op {
-                    "&&" => denied = false,
-                    "||" if denied && also => {}
-                    "||" => {
-                        self.names.truncate(if denied { held } else { names });
-                    }
-                    _ => {
-                        self.names.truncate(names);
-                        denied = false;
-                    }
+                let more = std::mem::take(&mut self.denied);
+                self.fitted = false;
+                if op != "&&" {
+                    self.names.truncate(names);
+                }
+                if op == "||" {
+                    denied.extend(more);
+                    self.denied = denied;
                 }
                 a = if self.wrap { self.wrapped(a, op, b)? } else { self.compared(a, op, b)? };
                 self.fits_word(op, &a.ty, (begin, at), (at + 1, self.pos));
             } else {
                 break;
             }
-        }
-        // What a negation denies holds only in the rest of an `||`.
-        if denied && self.peek() != "||" {
-            self.names.truncate(names);
         }
         self.shared.depth -= 1;
         Ok(a)
@@ -1442,24 +1515,27 @@ impl<'a, 's> Reader<'a, 's> {
             let mut word = t.to_owned();
             if prev == "." {
                 let reads = t.starts_with("to_") || matches!(t, "len" | "is_empty" | "popcount" | "trailing_zeros" | "leading_zeros");
-                if next == "(" && !reads {
+                if next == "(" && !reads && !t.starts_with(|c: char| c.is_ascii_uppercase()) {
                     all.push(LOOSE);
                 }
             } else if let Some(n) = self.names.iter().rfind(|n| n.text == t) {
                 word = n.says.clone()?;
-            } else if is_name(t) && !matches!(t, "true" | "false") {
+            } else if is_name(t) && !matches!(t, "true" | "false" | "is") {
                 // Only a constant that the caller sees under the same name.
                 let near = self.shared.open.first()?.strip_prefix(&self.space).is_some_and(|rest| self.space.is_empty() || rest.starts_with('.'));
                 if next == "(" && near && !KEYWORDS.contains(&t) {
                     all.push(LOOSE);
+                } else if next == "." && near && self.ts.get(i + 2).is_some_and(|t| t.starts_with(|c: char| c.is_ascii_uppercase())) {
+                    // The type of a variant.
                 } else if next == "(" || next == "." || !near || t.bytes().any(|b| b.is_ascii_lowercase()) {
                     return None;
                 }
-            } else if !t.as_bytes()[0].is_ascii_digit() && !matches!(t, "(" | ")" | "[" | "]" | "." | "!" | "~" | ",") && prec(t) == 0 {
+            } else if !t.as_bytes()[0].is_ascii_digit() && !matches!(t, "(" | ")" | "[" | "]" | "." | "!" | "~" | "," | "_" | "is") && prec(t) == 0 {
                 return None;
             }
+            let variant = t == "." && (prec(prev) > 0 || prev == "is");
             let tight = all.is_empty()
-                || matches!(t, "." | ")" | "]" | ",")
+                || !variant && matches!(t, "." | ")" | "]" | ",")
                 || matches!(prev, "." | "(" | "[" | "!" | "~")
                 || matches!(t, "(" | "[") && (is_name(prev) || matches!(prev, ")" | "]"));
             if !tight {
@@ -1480,9 +1556,9 @@ impl<'a, 's> Reader<'a, 's> {
         if let (Some(v), Some(i)) = (self.say(sequence.0, sequence.1), self.say(index.0, index.1)) {
             if unmarked(&i).1 > 0 {
                 // Often all that an index with a mask needs, and shorter.
-                self.want(format!("{TURN}{v}.len() > 0"));
+                self.want(format!("{TURN}{} > 0", length(&v)));
             }
-            self.want(format!("{} < {v}.len()", wrap(i)));
+            self.want(format!("{} < {}", wrap(i), length(&v)));
         }
     }
 
@@ -1993,7 +2069,11 @@ impl<'a, 's> Reader<'a, 's> {
                 Expr { ty: Ty::Variant, kind: Kind::Open(name, given) }
             }
             "!" | "~" => {
+                let names = self.names.len();
                 let a = self.expr(PREFIX)?;
+                let found = self.names.split_off(names);
+                self.denied = if self.fitted && t == "!" { found } else { vec![] };
+                self.fitted = false;
                 let w = a.word()?;
                 ensure!(if t == "!" { w == 1 } else { w > 1 }, "unsupported unary operand");
                 Expr { ty: a.ty.clone(), kind: Kind::Unary(t.into(), Box::new(a)) }
@@ -2317,7 +2397,7 @@ impl<'a, 's> Reader<'a, 's> {
                 self.want(format!("{a} <= {b}"));
             }
             if let Some(s) = last.or(first) {
-                self.want(format!("{s} <= {v}.len()"));
+                self.want(format!("{s} <= {}", length(&v)));
             }
         }
         self.steps.push(Step::Assert(word(start).binary("<=", word(end))?.binary("&&", word(end).binary("<=", word(len))?)?));
@@ -2431,8 +2511,9 @@ impl<'a, 's> Reader<'a, 's> {
     /// `n` elements from `at` have to be inside.
     fn lanes_fit(&mut self, said: (Option<String>, Option<String>), len: Expr, at: Expr, n: u64) -> Result<()> {
         if let (Some(v), Some(at)) = said {
-            self.want(format!("{v}.len() >= {n}"));
-            self.want(format!("{at} <= {v}.len() - {n}"));
+            let v = length(&v);
+            self.want(format!("{v} >= {n}"));
+            self.want(format!("{at} <= {v} - {n}"));
         }
         let slot = self.slot();
         self.steps.push(Step::Let(slot, at));
@@ -2496,8 +2577,9 @@ impl<'a, 's> Reader<'a, 's> {
         let size = Expr::number(u64::from(width) / 8);
         if let [Some(v), Some(at)] = &self.said.clone()[..] {
             let bytes = width / 8;
-            self.want(format!("{v}.len() >= {bytes}"));
-            self.want(format!("{at} <= {v}.len() - {bytes}"));
+            let v = length(v);
+            self.want(format!("{v} >= {bytes}"));
+            self.want(format!("{at} <= {v} - {bytes}"));
         }
         let fits = at.clone().binary("<=", len.clone())?.binary("&&", len.binary("wrapping_sub", at)?.binary(">=", size)?)?;
         self.steps.push(Step::Assert(fits));
@@ -2753,15 +2835,15 @@ impl<'a, 's> Reader<'a, 's> {
     }
 
     /// `value is pattern`. Its names hold in the rest of the condition and in the first arm.
-    fn is(&mut self, a: Expr) -> Result<Expr> {
+    fn is(&mut self, a: Expr, told: Option<String>) -> Result<Expr> {
         if a.place() {
-            return Ok(self.pattern(&a)?.unwrap_or(Expr::truth(true)));
+            return Ok(self.about(told, &a)?.unwrap_or(Expr::truth(true)));
         }
         let names = self.names.len();
         let slot = self.slot();
         let place = Expr::var(slot, a.ty.clone());
         ensure!(!a.ty.open(), "a pattern needs a value of known type");
-        let test = self.pattern(&place)?.unwrap_or(Expr::truth(true));
+        let test = self.about(told, &place)?.unwrap_or(Expr::truth(true));
         // Nothing here has an effect, so a name can stand for a part of the value read again.
         for n in &mut self.names[names..] {
             n.value = n.value.clone().within(slot, &a);
@@ -2794,6 +2876,35 @@ impl<'a, 's> Reader<'a, 's> {
         Ok(test)
     }
 
+    /// The names of this pattern, for a value that the condition of a contract can give this way.
+    fn about(&mut self, told: Option<String>, place: &Expr) -> Result<Option<Expr>> {
+        let old = (std::mem::replace(&mut self.told, told), std::mem::replace(&mut self.inside, false));
+        let test = self.pattern(place);
+        (self.told, self.inside) = old;
+        test
+    }
+
+    /// The text of a value with the pattern that it fits.
+    fn fitting(&self, told: Option<&String>, start: usize, end: usize) -> Option<String> {
+        let pattern = self.say(start, end)?;
+        let text = format!("{} is {pattern}", told?);
+        Some(if pattern.contains(" | ") { format!("({text})") } else { text })
+    }
+
+    /// A name of a pattern.
+    fn part_name(&mut self, text: &'a str, value: Expr) -> Result<()> {
+        let says = if !self.inside {
+            self.told.clone()
+        } else if self.told.is_some() && !self.names.iter().any(|n| n.text == text) {
+            Some(text.to_owned())
+        } else {
+            None
+        };
+        self.name(text, value)?;
+        self.names.last_mut().context("a name")?.says = says;
+        Ok(())
+    }
+
     fn single(&mut self, place: &Expr) -> Result<Option<Expr>> {
         self.deeper()?;
         let t = self.peek();
@@ -2816,12 +2927,14 @@ impl<'a, 's> Reader<'a, 's> {
                     let tag = Expr { ty: TAG, kind: Kind::Lit(index as u64) };
                     let test = place.clone().part(0)?.binary("==", tag)?;
                     let inside = place.clone().part(index + 1)?;
+                    let outer = std::mem::replace(&mut self.inside, true);
                     let fields = match self.peek() {
                         "(" => self.parts(&inside)?,
                         // The brace after a condition opens its block.
                         "{" if self.braced() => self.members(&inside, &e.variants[index].1)?,
                         _ => None,
                     };
+                    self.inside = outer;
                     both(Some(test), fields)?
                 }
                 Ty::Struct(s) if self.peek() == "{" => self.members(place, &s.fields)?,
@@ -2834,7 +2947,7 @@ impl<'a, 's> Reader<'a, 's> {
                 }
                 _ => {
                     ensure!(t == path && t.starts_with(|c: char| c.is_ascii_lowercase()), "unsupported pattern {path} for {}", place.ty);
-                    self.name(t, place.clone())?;
+                    self.part_name(t, place.clone())?;
                     None
                 }
             }
@@ -2854,13 +2967,16 @@ impl<'a, 's> Reader<'a, 's> {
         self.need("(")?;
         let count = place.ty.parts().len();
         let mut test = None;
+        let told = self.told.clone();
         for i in 0..count {
             if i > 0 {
                 self.need(",")?;
             }
             let part = place.clone().part(i)?;
+            self.told = told.as_ref().map(|s| format!("{s}.{i}"));
             test = both(test, self.pattern(&part)?)?;
         }
+        self.told = told;
         self.eat(",");
         self.need(")")?;
         Ok(test)
@@ -2869,6 +2985,7 @@ impl<'a, 's> Reader<'a, 's> {
     fn members(&mut self, place: &Expr, fields: &[Field]) -> Result<Option<Expr>> {
         self.need("{")?;
         let mut test = None;
+        let told = self.told.clone();
         while !self.eat("}") {
             if self.eat(".") {
                 self.need(".")?;
@@ -2880,17 +2997,20 @@ impl<'a, 's> Reader<'a, 's> {
             let index = fields.iter().position(|f| f.name == name).with_context(|| format!("unsupported field {name} in a pattern"))?;
             let part = place.clone().part(index)?;
             if self.eat(":") {
+                self.told = told.as_ref().map(|s| format!("{s}.{name}"));
                 test = both(test, self.pattern(&part)?)?;
             } else {
                 // Blood 0.0.25 compares with a constant or variant of this name, and 0.0.26 binds a new name (#7118).
                 ensure!(name.starts_with(|c: char| c.is_ascii_lowercase()), "unsupported {name} alone in a pattern: write {name}: and what it stands for");
-                self.name(name, part)?;
+                self.told = told.as_ref().map(|s| format!("{s}.{name}"));
+                self.part_name(name, part)?;
             }
             if !self.eat(",") {
                 self.need("}")?;
                 break;
             }
         }
+        self.told = told;
         Ok(test)
     }
 
@@ -3255,7 +3375,7 @@ impl<'a, 's> Reader<'a, 's> {
                 self.eat(";");
                 Expr::bind(slot, value, self.run()?)
             }
-            Into::Pattern(start, end) => self.fits(*start, *end, value)?,
+            Into::Pattern(start, end) => self.fits(*start, *end, value, None)?,
             Into::Place(spot) => {
                 self.change(spot, value)?;
                 self.eat(";");
@@ -3319,19 +3439,21 @@ impl<'a, 's> Reader<'a, 's> {
         let annotation = if self.eat(":") { Some(self.ty()?) } else { None };
         self.need("=")?;
         self.eat("move");
+        let from = self.pos;
         let Some(init) = self.simple()? else { return self.through(annotation, Into::Pattern(start, end)) };
+        let told = self.say(from, self.pos).map(wrap);
         let ty = annotation.unwrap_or_else(|| init.ty.clone());
-        self.fits(start, end, init.resolve(&ty)?)
+        self.fits(start, end, init.resolve(&ty)?, told)
     }
 
     /// `let PATTERN = value`. The code after the value comes next.
-    fn fits(&mut self, start: usize, end: usize, init: Expr) -> Result<Expr> {
+    fn fits(&mut self, start: usize, end: usize, init: Expr, told: Option<String>) -> Result<Expr> {
         let after = self.pos;
         let names = self.names.clone();
         let slot = self.slot();
         let place = Expr::var(slot, init.ty.clone());
         self.pos = start;
-        let test = self.pattern(&place)?;
+        let test = self.about(told.clone(), &place)?;
         ensure!(self.pos == end, "unsupported pattern");
         self.pos = after;
         let Some(test) = test else {
@@ -3342,13 +3464,18 @@ impl<'a, 's> Reader<'a, 's> {
         let open = self.pos;
         let frames = self.frames.clone();
         self.pos = self.close(open)? + 1;
+        let (asked, before) = (self.fitting(told.as_ref(), start, end), self.tests.len());
+        self.tests.extend(asked.clone().map(|t| (t, true)));
         let fits = self.run()?;
+        self.tests.truncate(before);
+        self.tests.extend(asked.map(|t| (t, false)));
         self.names = names;
         self.frames = frames;
         self.pos = open;
         // Blood lets this block only leave the function, so it goes on nowhere.
         let count = self.names.len();
         let other = self.arm(Some(self.ts.len()), count)?;
+        self.tests.truncate(before);
         Ok(Expr::bind(slot, init, Expr::choose(test, fits, other)?))
     }
 
@@ -3422,7 +3549,10 @@ impl<'a, 's> Reader<'a, 's> {
     fn matching(&mut self, resume: Option<usize>, bare: Option<usize>) -> Result<Expr> {
         self.deeper()?;
         self.need("match")?;
+        let from = self.pos;
         let value = self.whole()?;
+        let told = self.say(from, self.pos).map(wrap);
+        let (before, mut earlier) = (self.tests.len(), vec![]);
         ensure!(!value.ty.open(), "a match needs a value of known type");
         let slot = self.slot();
         let place = if value.place() { value.clone() } else { Expr::var(slot, value.ty.clone()) };
@@ -3435,8 +3565,19 @@ impl<'a, 's> Reader<'a, 's> {
             self.either = false;
             let start = self.steps.len();
             let mut asked = vec![];
-            let mut test = self.pattern(&place)?;
+            let first = self.pos;
+            let mut test = self.about(told.clone(), &place)?;
+            let asks = self.fitting(told.as_ref(), first, self.pos);
             guarded = self.eat("if");
+            if test.is_some() {
+                self.tests.extend(asks.clone().map(|t| (t, true)));
+            } else if earlier.len() <= FEW {
+                // With more arms before it this would be longer than anyone wants to read.
+                self.tests.extend(earlier.iter().cloned().map(|t| (t, false)));
+            }
+            if !guarded {
+                earlier.extend(asks);
+            }
             // Blood tries the next alternative if the condition fails, so the names would depend on it.
             ensure!(!(guarded && self.either), "unsupported condition after alternatives with names");
             if guarded {
@@ -3479,6 +3620,7 @@ impl<'a, 's> Reader<'a, 's> {
                         if !self.eat(",") {
                             self.eat(";");
                         }
+                        self.tests.truncate(before);
                         arms.push((test, body, asked));
                         continue;
                     };
@@ -3504,6 +3646,7 @@ impl<'a, 's> Reader<'a, 's> {
             if !self.eat(",") {
                 self.eat(";");
             }
+            self.tests.truncate(before);
             arms.push((test, body, asked));
         }
         ensure!(!guarded, "unsupported condition on the last arm of a match");

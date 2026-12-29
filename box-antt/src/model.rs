@@ -89,6 +89,7 @@ fn eq(c: &mut Circuit, x: &[Id], y: &[Id]) -> Id {
     if x.len() == 1 {
         return c.eq(x[0], y[0]);
     }
+    c.meet(x, y);
     let h = x.len() / 2;
     let l = eq(c, &x[..h], &y[..h]);
     let r = eq(c, &x[h..], &y[h..]);
@@ -96,6 +97,7 @@ fn eq(c: &mut Circuit, x: &[Id], y: &[Id]) -> Id {
 }
 
 fn cmp(c: &mut Circuit, a: &Value, b: &Value, tie: bool) -> Value {
+    c.meet(&a.bits, &b.bits);
     let mut rest = if tie { ON } else { OFF };
     for (&x, &y) in a.bits.iter().zip(&b.bits) {
         let l = c.sel(y, rest, ON);
@@ -108,6 +110,7 @@ fn cmp(c: &mut Circuit, a: &Value, b: &Value, tie: bool) -> Value {
 fn arithmetic(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Eval {
     let sub = op == "-" || op == "wrapping_sub";
     let name = if sub { "sub" } else { "add" };
+    c.meet(&a.bits, &b.bits);
     let mut carry = if sub { ON } else { OFF };
     let mut bits = vec![];
     for (&x, &y) in a.bits.iter().zip(&b.bits) {
@@ -258,6 +261,9 @@ fn operation(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Result<Eval> {
                 "&" | "&&" => ("and", Circuit::and),
                 _ => ("xor", Circuit::xor),
             };
+            if w > 1 {
+                c.meet(&a.bits, &b.bits);
+            }
             let text = format!("(W.{func}{w} {} {})", a.text, b.text);
             let bits = a.bits.iter().zip(&b.bits).map(|(&x, &y)| f(c, x, y)).collect();
             Value::new(text, bits)
@@ -1197,11 +1203,11 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
     let (slots, n) = (env.len(), live.len());
     let bit = |r: Outcome| -> Result<Eval> { Ok(Eval { value: r.value.word()?.clone(), safe: r.safe }) };
     let pre = if let Some(p) = &f.pre { bit(eval(&mut c, &mut lib, p, &mut env)?)? } else { Eval::pure(Value::yes()) };
-    // Don't offer an apparently green guarantee to a caller who cannot exist.
-    if f.pre.is_some() {
+    // Don't offer an apparently green guarantee to a caller who cannot exist. The last model is no guess, so it gets asked.
+    if f.pre.is_some() && !crate::circuit::guessing() {
         let live = c.and(pre.safe.wire(), pre.value.wire());
         let none = c.inv(live);
-        ensure!(c.certify(none, n)?.answer.is_err(), "the precondition admits no input");
+        ensure!(crate::circuit::seek(|| c.certify(none, n))?.answer.is_err(), "the precondition admits no input");
     }
     // Whether the precondition admits an input depends on each product in it.
     c.opaque = opaque;
@@ -1252,10 +1258,10 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
         let post = match &f.post {
             Some(post) => post,
             None if !f.loops.is_empty() => &none,
-            None => return Err(why),
+            None => return c.certify_path(total.wire(), n).map_err(|_| why),
         };
         let paths = Paths { post, pre: &pre, safe: None, inputs: n, leaves: 0, slots, out: f.out, deep: false };
-        paths.run(&mut c, &mut lib, &f.body, &env).map_err(|_| why)
+        paths.run(&mut c, &mut lib, &f.body, &env).or_else(|e| if f.loops.is_empty() { c.certify_path(total.wire(), n) } else { Err(e) }).map_err(|_| why)
     });
     let safe = settled(f, safe);
     let shown = safe.as_ref().is_ok_and(|s| s.answer.is_ok());
@@ -1314,7 +1320,7 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
             let wire = if shown { c.known(format!("checked_safe_{name}{params}")) } else { total.wire() };
             let safe = Some(Value::bit(format!("(Code.safe_{name}{params})"), wire));
             let paths = Paths { post: f.post.as_ref().unwrap(), pre: &pre, safe, inputs: n, leaves: 0, slots, out: f.out, deep: false };
-            paths.run(&mut c, &mut lib, &f.body, &env).map_err(|_| whole)
+            paths.run(&mut c, &mut lib, &f.body, &env).or_else(|e| if f.loops.is_empty() { c.certify_path(ok.wire(), n) } else { Err(e) }).map_err(|_| whole)
         });
         let text = if f.loops.is_empty() { format!("returns and satisfies {}", f.ensures) } else { format!("satisfies {} whenever it returns", f.ensures) };
         claim("post", text, &ok, settled(f, cert));
@@ -2998,6 +3004,48 @@ fn a_constant_alone_in_a_pattern() {
     assert!(format!("{why:#}").contains("N alone in a pattern"), "{why:#}");
     let f = read("fn f(p: P) -> u32 ensures { r => r == 0 || p.N == 7 } { match p { P { N: N, x } => x, _ => 0 } }").unwrap();
     assert!(lower(&f).unwrap().claims.iter().all(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())));
+}
+
+/// Which `a` a condition means, the parameter or the name in the pattern. The VMs of Blood 0.0.25 and 0.0.26 say the same.
+#[test]
+fn how_far_the_names_of_a_pattern_reach() {
+    let known = crate::blood::Known::from([("T".to_owned(), Ok("enum T { App(u32, u32), Var(u32), Nil }".to_owned()))]);
+    let is = "t is .App(a, _)";
+    for (inner, s) in [
+        (false, "!(IS && a > 3) || a > 100"),
+        (false, "!(true && IS) || a > 100"),
+        (false, "!(!(t is .Var(_)) && IS) || a > 100"),
+        (false, "!(IS && true) || false || a > 100"),
+        (false, "t is .Var(a) && a < 9 || a > 100"),
+        (false, "(IS && a > 3) == (a > 100)"),
+        (false, "if !(IS) || a > 3 { a > 100 } else { false }"),
+        (false, "if !(IS && a > 9) { a > 100 } else { false }"),
+        (true, "!(IS) || a > 100"),
+        (true, "!((IS)) || a > 9 || a > 100"),
+        (true, "(!(IS)) || a > 100"),
+        (true, "a < 9 || !(IS) || a > 100"),
+        (true, "(a < 9 || !(IS)) || a > 100"),
+        (true, "a < 9 || (!(IS) || a > 9) || a > 100"),
+        (true, "!(IS) || !(t is .App(_, a)) || a > 100"),
+        (true, "(true && IS) && a > 100"),
+        (true, "(IS && (a == 5 || a == 7)) && a > 100"),
+    ] {
+        let s = s.replace("IS", is);
+        let f = format!("fn f(t:T, a:u32) -> bool requires t is .App(5, 0) && a == 200 ensures {{ r => r == {} }} {{ {s} }}", !inner);
+        let f = crate::blood::settle("f", &f, &known).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        assert!(proved(&lower(&f).unwrap()), "{s}");
+    }
+}
+
+/// Words that never meet have an order of their own, and a whole proof can have as many steps as one path.
+#[test]
+fn independent_comparisons() {
+    let known = crate::blood::Known::from([("Vec".into(), Err("missing".into()))]);
+    let s = "fn f(v:Vec<u32>, w:Vec<u8>, n:u64, i:u64, most:u32)->u8 requires (i >= n || i < v.len()) && (i >= n || v[i] == 0 || v[i] > most || (v[i] - 1).to_u64() < w.len()) { if i >= n { return 0 }\n let d = v[i]\n if d == 0 || d > most { return 0 }\n w[(d - 1).to_u64()] }";
+    let check = |s: &str| lower(&crate::blood::settle("f", s, &known).unwrap()).unwrap().claims[0].cert.as_ref().ok().map(|c| c.answer.is_ok());
+    assert_eq!(check(s), Some(true));
+    assert_ne!(check(&s.replace("d == 0 ||", "")), Some(true));
+    assert_ne!(check(&s.replace("w[(d - 1)", "w[(d - 0)")), Some(true));
 }
 
 /// A proof can take a large product for any word. A counterexample can't.

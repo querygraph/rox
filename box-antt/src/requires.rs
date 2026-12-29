@@ -127,12 +127,13 @@ fn find(how: How, name: &str, text: &str, known: &mut Known) -> (Found, BTreeSet
     if all.iter().filter(|(_, guess)| *guess == 0).count() > MOST {
         return (Found::Open("too many conditions".into()), uses, short);
     }
-    // First what each step asks for by itself, then with the guesses about loops, and then with calls. More can hide a proof.
-    let mut last = 0;
-    for most in 0..=2 {
-        let mut kept = all.iter().filter(|(_, guess)| *guess <= most).map(|(w, _)| w.clone()).collect::<Vec<_>>();
-        if kept.len() == last || !try_with(&kept, MORE) {
-            last = kept.len();
+    // First what each step asks for by itself, then with the guesses about loops, with calls, and with both.
+    // More conditions can hide a proof.
+    let mut tried = vec![];
+    for tiers in [&[0][..], &[0, 1], &[0, 2], &[0, 1, 2]] {
+        let mut kept = all.iter().filter(|(_, guess)| tiers.contains(guess)).map(|(w, _)| w.clone()).collect::<Vec<_>>();
+        if kept.is_empty() || tried.contains(&kept) || !try_with(&kept, MORE) {
+            tried.push(kept);
             continue;
         }
         for i in (0..kept.len()).rev() {
@@ -244,6 +245,8 @@ mod tests {
             ("S.at", "fn S.at(s: S, t: u32) -> u32 { s.rows[t.to_u64()] }"),
             ("slot", "fn slot(h: u64, mask: u64) -> u64 { let y = h ^ (h >> 31)\n (y >> 5) & mask }"),
             ("low", "fn low(n: u8) -> u8 requires n > 3 { n - 3 }"),
+            ("Node", "pub enum Node { App(u32, u32), Var(u32), Nil }"),
+            ("S.node", "fn S.node(s: S, t: u32) -> Node { if t > 9 { Node.App(t, t) } else { .Nil } }"),
         ];
         let mut known: Known = texts.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
         known.insert("Vec".into(), Err("missing".into()));
@@ -290,6 +293,24 @@ mod tests {
                 "(v:Vec<u32>, h:u64)->u64 { let mask = v.len().wrapping_sub(1)\n let i = slot(h, mask)\n loop { if v[i] == 0 { return i }\n i = (i + 1) & mask } }",
                 vec!["v.len() > 0"],
             ),
+            // The names of a pattern: a part has a path, and what is inside a variant needs the pattern again.
+            ("(v:Vec<u8>, p:(u64,u64))->u8 { let (a, b) = p\n v[a] & v[b] }", vec!["p.0 < v.len()", "p.1 < v.len()"]),
+            ("(v:Vec<u8>, s:S)->u8 { let S { n, .. } = s\n v[n.to_u64()] }", vec!["s.n.to_u64() < v.len()"]),
+            (
+                "(s:S, t:u32)->u32 { let .App(_, e) = s.node(t) else { return t }\n s.rows[e.to_u64()] }",
+                vec!["(!(s.node(t) is .App(_, e)) || e.to_u64() < s.rows.len())"],
+            ),
+            (
+                "(s:S, x:Node)->u32 { if x is .App(a, _) && a > 3 { s.rows[a.to_u64()] } else { 0 } }",
+                vec!["(!(x is .App(a, _)) || a <= 3 || a.to_u64() < s.rows.len())"],
+            ),
+            (
+                "(s:S, x:Node, i:u64)->u32 { match x { .App(a, _) | .Var(a) => s.rows[a.to_u64()], _ => s.rows[i] } }",
+                vec!["(!(x is .App(a, _) | .Var(a)) || a.to_u64() < s.rows.len())", "((x is .App(_, _) | .Var(_)) || i < s.rows.len())"],
+            ),
+            ("(s:S, x:Node, i:u64)->u32 { if x is .App(a, _) { a } else { s.rows[i] } }", vec!["(x is .App(_, _) || i < s.rows.len())"]),
+            // The length of a slice follows from its bounds.
+            ("(v:Vec<u8>, a:u64)->u64 { std.bytes.load_u64_le(v[a..20], 4) }", vec!["a <= 20", "20 <= v.len()", "(20 - a) >= 8", "4 <= (20 - a) - 8"]),
             // Only where the step runs. What both arms ask for needs no test.
             (
                 "(v:Vec<u8>, i:u64, n:u8)->bool { i < 3 && v[i] > 2 || i >= 9 && v[i - 9] > n }",
@@ -316,6 +337,8 @@ mod tests {
         assert!(matches!(ask(&known, "(m:Map<u8,u8>, k:u8)->u8 { (m.lookup(k) ?? 0) + 1 }"), Found::Open(_)));
         assert!(matches!(ask(&known, "(v:Vec<u8>, i:u64)->u8 { let j = i\n j = j & 7\n v[j] }"), Found::Open(_)));
         assert!(matches!(ask(&known, "(a:u8)->u8 { 3u8 - 4u8 }"), Found::Open(_)));
+        // In a condition this name would mean the parameter.
+        assert!(matches!(ask(&known, "(s:S, x:Node, a:u32)->u32 { match x { .Var(a) => s.rows[a.to_u64()], _ => a } }"), Found::Open(_)));
         // The callers of a function get what it needs.
         let f = blood::read("S.at", texts[2].1, &known).unwrap();
         let text = amended(texts[2].1, &f, &["t.to_u64() < s.rows.len()".into()]);

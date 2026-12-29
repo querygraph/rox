@@ -633,6 +633,40 @@ pub fn Rows.find(r: Rows, hash: u64) -> u32
 {
     r.ids[r.place(hash)]
 }
+
+pub enum Term { App(u32, u32), Var(u32), Nil }
+
+pub fn Rows.term(r: Rows, t: u32) -> Term {
+    if t > 9 { Term.App(t & 7, t) } else if t > 3 { Term.Var(t) } else { Term.Nil }
+}
+
+pub fn Rows.argument(r: Rows, t: u32) -> u32
+{
+    let .App(_, e) = r.term(t) else { return t }
+    r.ids[e.to_u64()]
+}
+
+pub fn Rows.either(r: Rows, t: Term, i: u64) -> u32
+{
+    match t {
+        .App(a, _) | .Var(a) => r.ids[a.to_u64()],
+        _ => r.more[i],
+    }
+}
+
+pub fn Rows.both(r: Rows, p: (u64, u64)) -> u32
+{
+    let (a, b) = p
+    r.ids[a] & r.more[b]
+}
+
+pub fn Rows.chosen(r: Rows, n: u64, i: u64, most: u32) -> u32
+{
+    if i >= n { return 0 }
+    let d = r.ids[i]
+    if d == 0 || d > most { return 0 }
+    r.more[(d - 1).to_u64()]
+}
 ";
     let file = package.join("words.blood");
     fs::write(&file, source).unwrap();
@@ -645,8 +679,9 @@ pub fn Rows.find(r: Rows, hash: u64) -> u32
     let mut changed = source.to_owned();
     let rows = answer["rows"].as_array().unwrap();
     // The proof for all the paths of `Ids.set` is large. What the search finds, the kernels have to get.
-    let (ids, rows): (Vec<_>, Vec<_>) = rows.iter().partition(|row| row["function"].as_str().unwrap().starts_with("words.Ids."));
-    assert!(ids.len() == 2 && ids.iter().all(|row| row["found"] == "as it is"), "{ids:?}");
+    let (ids, rows): (Vec<_>, Vec<_>) =
+        rows.iter().partition(|row| row["function"].as_str().unwrap().starts_with("words.Ids.") || row["function"] == "words.Rows.term");
+    assert!(ids.len() == 3 && ids.iter().all(|row| row["found"] == "as it is"), "{ids:?}");
     for row in rows {
         assert_eq!(row["found"], "with these conditions", "{row}");
         let all = row["requires"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect::<Vec<_>>().join(" && ");
@@ -660,6 +695,19 @@ pub fn Rows.find(r: Rows, hash: u64) -> u32
         changed.insert_str(brace, &format!("\n    requires {all}{gives}"));
     }
     fs::write(&file, changed).unwrap();
-    let names = [&names[..], &["words.Rows.place", "words.Rows.find", "words.Ids.lookup", "words.Ids.set"]].concat();
+    let names = [
+        &names[..],
+        &[
+            "words.Rows.place",
+            "words.Rows.find",
+            "words.Ids.lookup",
+            "words.Ids.set",
+            "words.Rows.argument",
+            "words.Rows.either",
+            "words.Rows.both",
+            "words.Rows.chosen",
+        ],
+    ]
+    .concat();
     build(&package, &tmp.path().join("after"), &names, 0);
 }
