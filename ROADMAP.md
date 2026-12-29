@@ -324,12 +324,13 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Check the `b397378` repair in Box `f69cb74`. Box and the
   Blood VM agreed on overflow at 255 before the early return from
   `?`. The VM returned `.None` at 254.
-- [ ] Support the new Box inventory and caller queries in a local
-  Intel test runner. The existing Linux Blood launcher refused five
-  of ten live cases with exit 64. Keep the joint installation intact.
-- [ ] Put the two extra queries in a reproducible Rust launcher. Pin
-  the local image, share the FTLC guest code and rerun the header
-  and Blood cases from the documented setup.
+- [x] Support the new Box inventory and caller queries on Intel
+  macOS. The original Linux Blood launcher refused five of ten
+  live cases with exit 64. Keep the joint installation intact.
+- [x] Put the two extra queries in a [Rust launcher](rox/examples/blood-project.rs).
+  Pin the local image and share the FTLC guest code. Five launcher
+  tests, both header cases and all ten live Blood cases passed
+  with the [documented setup](rox/tests/unirox/README.md#blood-queries-on-intel-macos).
 - [x] Check Box `b397378` and both readers in an isolated Intel Mac
   checkout. All 31 library tests, the result completeness test,
   seven Rox reader tests and six editor reader tests passed.
@@ -342,8 +343,12 @@ establish that the tools produced it. Keep the same cases for both.
   reader tests. The six editor tests passed on the Mac. On Linux,
   Blood 0.0.25 reported seven functions each in `tables` and `turns`.
   Box modeled all 14. Proof and VM checks are separate.
-- [ ] Check writes to vectors, loops and recursive calls live on the
-  Intel Mac against the Blood VM and both AnTT kernels.
+- [x] Check writes to vectors, loops and recursive calls on the
+  Intel Mac against the Blood VM and both AnTT kernels. All ten
+  live tests passed with Box `f69cb74` and Blood 0.0.25 in 615
+  seconds. The edited loop without a usable invariant stayed open.
+- [ ] Repeat the ten live cases on the Intel Mac with Box `9be2792`
+  before considering a change to the joint installation.
 - [ ] Qualify [Box `f69cb74`](https://github.com/querygraph/rox/commit/f69cb745237694dd2851e64ed14f40b03e0398e6)
   separately. Move the engine with both readers in `rox/src/companion.rs`
   and `editors/box/antt.ts` after Intel Mac, Linux and joint tests.
@@ -410,6 +415,9 @@ establish that the tools produced it. Keep the same cases for both.
   reproduced the same bytes. Eight controlled sessions passed.
 - [ ] Compare an unsaved `requires` and a weaker proved `ensures`
   in the installed client with Rat `46e67c4` and Box `9be2792`.
+  Keep `r > n` while adding `requires n < 100`. Show the new
+  assumption in both views and make CLI replay reject the old
+  approval despite a successful proof.
 - [ ] Compare an unfinished theorem, then prove an edited theorem
   with the same statement in the mixed project. Use Rat `929d1dc`
   and Box `47a0d58` in the installed client.

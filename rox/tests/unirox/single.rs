@@ -73,6 +73,9 @@ pub(super) fn answer(operation: &str, project: &Path, overlay: Option<&Path>, ou
     if row["name"] == "after_post" && source.contains("r >= n") {
         row["statement"] = json!("words.after: if the function returns normally, the result satisfies ensures { r => r >= n }");
     }
+    if row["name"] == "after_post" && source.contains("requires n < 100") {
+        row["given"].as_array_mut().unwrap().push(json!("requires n < 100"));
+    }
     let engine = row["owner"].as_str().unwrap().to_string();
     let name = row["name"].clone();
     let path = format!("{engine}/result.json");

@@ -37,11 +37,11 @@ async function projectClaims(folder: string, extension: string) {
   // own CLI and Rat. Also compare reviews when the case exports them.
   const exported = vscode.Uri.file(path.join(path.dirname(folder), 'project-review.json'))
   async function compareReplay(editor: {verdicts: unknown, coverage: unknown, statements: unknown, exit: number},
-    doc: vscode.TextDocument, withReview = false) {
+    doc: vscode.TextDocument, review?: 'partial' | 'changed') {
     const overlay = await fs.mkdtemp(path.join(os.tmpdir(), 'rox-cli-review-'))
     try {
       const args = ['replay', '.', '--json']
-      if (withReview) args.push('--approved', exported.fsPath)
+      if (review) args.push(review === 'changed' ? '--require-reviewed' : '--approved', exported.fsPath)
       if (doc.isDirty) {
         const relative = path.relative(folder, doc.fileName)
         assert(!path.isAbsolute(relative) && !relative.split(path.sep).includes('..'))
@@ -53,12 +53,18 @@ async function projectClaims(folder: string, extension: string) {
       const result = await new Promise<{code: number | string, stdout: string, stderr: string}>(resolve =>
         execFile(cli, args, {cwd: folder, env: {...process.env, ROX_RAT: rat}, timeout: 600_000, maxBuffer: 1 << 25, encoding: 'utf8'},
           (error, stdout, stderr) => resolve({code: error ? error.code ?? -1 : 0, stdout, stderr})))
-      assert.equal(result.code, editor.exit, result.stderr || result.stdout.slice(0, 1000))
+      assert.equal(result.code, review === 'changed' ? 1 : editor.exit, result.stderr || result.stdout.slice(0, 1000))
       const report = JSON.parse(result.stdout)
       assert.deepEqual(report.verdicts, editor.verdicts)
       assert.deepEqual(report.coverage, editor.coverage)
       assert.deepEqual(report.statements, editor.statements)
-      if (!withReview) return
+      if (!review) return
+      if (review === 'changed') {
+        assert.equal(report.run.exit, 0)
+        assert.equal(report.review.passed, false)
+        assert.deepEqual(report.review.claims, [{name: 'after_post', standing: 'changed'}])
+        return
+      }
       assert.equal(report.review.passed, true)
       assert.equal(report.review.complete, false)
       assert.equal(report.review.approved, 1)
@@ -110,7 +116,7 @@ async function projectClaims(folder: string, extension: string) {
     assert(await vscode.window.tabGroups.close(tab.item))
     await vscode.window.showTextDocument(doc, {preview: false})
   }
-  async function unfinishedFile(file: string, before: string, after: string) {
+  async function compareEdit(file: string, before: string, after: string, checkEdit?: () => Promise<void>) {
     const doc = await vscode.workspace.openTextDocument(path.join(folder, file))
     await vscode.window.showTextDocument(doc, {preview: false})
     const text = doc.getText()
@@ -121,6 +127,10 @@ async function projectClaims(folder: string, extension: string) {
     assert(await vscode.workspace.applyEdit(edit))
     assert.equal(await execute('rox.compareProjectFile'), true, 'no comparison before a proof run')
     await inspectFileDiff(doc, text, text.replace(before, after))
+    if (checkEdit) {
+      await checkEdit()
+      await vscode.window.showTextDocument(doc, {preview: false})
+    }
     await execute('workbench.action.files.revert')
     await until(async () => !doc.isDirty && doc.getText() === text, 'work in progress did not revert')
   }
@@ -142,7 +152,9 @@ async function projectClaims(folder: string, extension: string) {
       const left = await vscode.workspace.openTextDocument(input.original)
       const right = await vscode.workspace.openTextDocument(input.modified)
       assert(left.getText().includes('r > n') && !left.getText().includes(clause))
-      assert(right.getText().includes(clause) && !right.getText().includes('r > n'))
+      assert(right.getText().includes(clause))
+      // Strengthening the precondition leaves the postcondition unchanged.
+      assert.equal(right.getText().includes('r > n'), clause === 'n < 100')
       for (const page of [left, right]) {
         assert.match(page.getText(), /Assumptions[\s\S]*Subjects[\s\S]*words\/words.blood/)
         assert.doesNotMatch(page.getText(), /"statement":/)
@@ -191,7 +203,19 @@ async function projectClaims(folder: string, extension: string) {
         assert.equal(await execute('rox.approveProjectClaim', digest), digest)
         await until(async () => view.getText().includes('Statement review · approved'), 'approval missing')
         assert.equal(await execute('rox.exportProjectReviews', exported), 1)
-        await unfinishedFile(file, 'ensures {', 'requires n < 100\n    ensures {')
+        await compareEdit(file, 'ensures {', 'requires n < 100\n    ensures {', async () => {
+          const restricted = await run('check', 0)
+          assert.equal(restricted.coverage.proved, 1)
+          const rule = restricted.statements[0]
+          assert.equal(rule.contract.statement, good.statements[0].contract.statement)
+          assert.match(rule.contract.given.join('\n'), /n < 100/)
+          assert.notEqual(rule.digest, digest)
+          await execute('rox.reviewProjectClaim', name)
+          const changed = vscode.window.activeTextEditor!.document
+          assert.match(changed.getText(), /Statement review · changed/)
+          await compareClause(changed, name, rule.digest, 'n < 100')
+          await compareReplay(restricted, doc, 'changed')
+        })
         await vscode.window.showTextDocument(doc, {preview: false})
       }
     }
@@ -210,6 +234,7 @@ async function projectClaims(folder: string, extension: string) {
         assert.match(view.getText(), /Proof · proved[\s\S]*Statement review · changed/)
         assert.match(view.getText(), /Files changed since approval\nwords\/words.blood/)
         pages = await compareClause(view, name, proven.statements[0].digest, previous)
+        await compareReplay(proven, doc, 'changed')
         assert.equal(await execute('rox.compareProjectInput'), true)
         await inspectFileDiff(doc, text, text.replace(before, previous))
         await vscode.window.showTextDocument(doc, {preview: false})
@@ -289,7 +314,7 @@ async function projectClaims(folder: string, extension: string) {
   if (process.env.ROX_TEST_PASS === 'reopen') {
     // No check in this session yet. A half-written proof should still
     // be comparable to the file at the time of the original decision.
-    await unfinishedFile('bridge/Proof.antt', 'proof_pair row sub =', 'proof_pair row sub = ?')
+    await compareEdit('bridge/Proof.antt', 'proof_pair row sub =', 'proof_pair row sub = ?')
     // Rename a bound variable in a valid proof. Prove it again, keeping
     // the original statement approval and showing the authored edit.
     const file = 'bridge/Proof.antt'
@@ -347,7 +372,7 @@ async function projectClaims(folder: string, extension: string) {
     assert.equal(decisions.rules[0].digest, digest)
     assert(!Object.hasOwn(decisions.rules[0], 'sources'))
     assert(!JSON.stringify(decisions).includes('proof_pair row sub'))
-    await compareReplay(original, cpp, true)
+    await compareReplay(original, cpp, 'partial')
     await useLink(statement, 'openProjectInput', 'bridge/Proof.antt')
     assert.equal(vscode.window.activeTextEditor?.document.fileName, path.join(folder, 'bridge/Proof.antt'))
     await vscode.window.showTextDocument(cpp, {preview: false})
@@ -373,7 +398,7 @@ async function projectClaims(folder: string, extension: string) {
     assert.equal(vscode.window.activeTextEditor?.document.fileName, cpp.fileName)
     const replay = await expect('replay', 1)
     assert.deepEqual(replay.verdicts, broken.verdicts)
-    await compareReplay(replay, cpp, true)
+    await compareReplay(replay, cpp, 'partial')
     await execute('rox.showProjectEvidence')
     assert.deepEqual(JSON.parse(vscode.window.activeTextEditor!.document.getText()), replay)
     await vscode.window.showTextDocument(cpp, {preview: false})

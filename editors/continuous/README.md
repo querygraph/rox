@@ -91,9 +91,12 @@ identify the Vox model as the source of the postage counterexample.
 For the conditional Blood example use a matching CLI and adapter plus
 the [separate engine configuration](../../rox/tests/unirox/README.md#conditional-blood-claims).
 Set `ROX_TEST_PROJECT="$PWD/rox/tests/unirox/conditional"`. The editor
-compares an unsaved `requires` and then a weaker, proved `ensures`.
-The test reads both panes of the local and exported statement diffs
-and verifies that the Working File pane is the open document.
+adds `requires n < 100` without changing `ensures`. Both statement
+comparisons must show the new assumption, and CLI replay with
+`--require-reviewed` must reject the old approval. Then the test
+restores the original inputs and weakens `r > n` to `r >= n`.
+It reads both panes of the local and exported statement diffs and
+verifies that the Working File pane is the open document.
 At `n = 9` the diagnostic for the refuted clause must
 attribute the computed result to Box. The second session replays the
 repair and removes the restored approval. To reproduce the original
