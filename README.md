@@ -6,6 +6,8 @@ Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.c
 
 **Continuous proving in the source preview** brings Rust, OxCaml, Blood and C++ together in [VS Code](editors/continuous/README.md), with Rat for Rattle packages. [Box](box/README.md) reads Blood’s compiler checks. `box antt` can also prove the selected function’s contract and compare its result with a C++ model from Lox. The public 0.2.1 extension targets Rust. [UniRox](UNIROX.md) describes how the four language engines fit together and what we plan to share.
 
+On the integration branch, `rox list-claims box-antt/examples --json` lists the claims that Blood and C++ share. [Project commands](UNIROX.md#project-commands-on-the-integration-branch) in the CLI and VS Code use Rat. The [roadmap](ROADMAP.md#unirox-roadmap) tracks client tests and live runs separately.
+
 **[Get started](https://querygraph.github.io/rox/)** · **[Read The Rox Guide](https://firstpair.org/read/rox/)** · [Chapters](https://firstpair.org/read/rox/chapters/) · [PDF](https://firstpair.org/rox/pdf/) · [EPUB](https://firstpair.org/rox/epub/) · [In this checkout](GUIDE.md)
 
 ```

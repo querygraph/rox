@@ -90,25 +90,33 @@ keeps all three Blood claims proved and reports the equality as `refuted`
 after both kernels check the counterexample. A rejected proof without a
 checked witness leaves the equality `open`.
 
-## Proposed user interface
+## Project commands on the integration branch
 
-These commands illustrate the intended experience. Use the individual
-engine commands for language-specific checks today.
+Use `rox list-claims` to inspect a manifest without a prover. The other
+commands need a Rat build with `rat claims`. Both clients have passed
+tests with Rat’s sample records. See the [roadmap](#unirox-roadmap)
+for progress on the live run.
 
 ```sh
-rox check .
-rox check main.cpp
-rox check sort.ml
-rox check kernel.blood
-rox check lib.rs
+cd box-antt/examples
+rox list-claims . --json
+rox check . --claim pair_safe --claim pair_is_under
 rox prove .
 rox replay .
 rox coverage .
 ```
 
-Project verification should identify the chosen engine for each definition
-and the owner of each cross-language claim. A project summary should let a
-reader move from a count to the exact source, property, tool and proof.
+Use the same selection for replay. By default Rox keeps the evidence for
+each project and selection in its cache. Use `--out DIR` outside the project
+to choose a location, and `ROX_RAT` to select the Rat executable. Save
+`--json` output for `rox work FILE` or `rox compare BASE NOW`. Only a
+replay checks saved evidence against the current project.
+
+In VS Code open the project folder and choose **Rox → Continuous Proving…**.
+Choose project claims, then check, prove afresh or replay. The command uses
+unsaved buffers and leaves the saved files alone. **Inspect Project Evidence**
+opens the last report as JSON. Editing withdraws the displayed results.
+For individual files use the language commands until file selection is ready.
 
 ## First milestone and owners
 
@@ -132,7 +140,7 @@ still has to reproduce them.
 
 - `rox.toml` (`rox-project-1`) names the units, symbols and claims. Only
   `pair_is_under` joins both units and names the specification and proof.
-- Both Rox clients will call `rat claims`. Rat takes the snapshot, including
+- Both Rox clients call `rat claims`. Rat takes the snapshot, including
   any unsaved edits, asks Lox for the model and passes it unchanged to Box.
   The response (`rat-claims-1`) identifies the selected claims, whether each
   result was fresh, reused or replayed, and where to find the evidence.
@@ -192,7 +200,7 @@ establish that the tools produced it. Keep the same cases for both.
 ### Engines and evidence
 
 - [x] Agree on the [manifest, run and evidence formats](#1-check-both-clients-against-the-agreed-examples).
-  Rat supplied the passing, changed and stale examples at `942a638`.
+  Rat updated the passing, changed and stale examples at `4b9fed0`.
 - [x] Integrate the [mixed project](box-antt/examples/rox.toml) and update
   Box to `47a0d58`. This supersedes `ef299a4` after the
   [review of functions that trap](ASTRA-REVIEW2.md).
@@ -200,7 +208,8 @@ establish that the tools produced it. Keep the same cases for both.
   relative model paths, header dependencies and handing the unmodified
   output to Box.
 - [x] Check the Vox postage contract and its failing edit with `vox claims`.
-  Vox tested `28a9133` on Intel macOS, including replay and a weakened rule.
+  Vox tested replay and a weakened rule on Intel macOS. The current pin
+  `fd48428` passed the Vox suite and examples on Intel macOS and Linux.
 - [x] Exercise the [Lox to Box handoff](box/tests/claims.rs) on Intel macOS
   at `ef299a4`. The original test passed in 189 seconds using the Intel FTLC
   runner, Blood 0.0.25 and both kernels. Box read the original Lox files.
@@ -235,14 +244,21 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### VS Code
 
-- [ ] Add project check, fresh proof and replay to **Continuous Proving**.
-  Use the same Rox command, Rat executable and selection as the CLI.
-- [ ] Capture unsaved files in an overlay, keep the project untouched,
-  cancel superseded requests and withdraw results on edits.
-- [ ] Show each claim, assumptions, source, evidence and witness. Keep
-  the original human approval separate when a proof changes.
-- [ ] Exercise the editor with controlled records. Compare selections,
-  verdicts and diagnostics with the CLI, including stale replay and repair.
+- [x] Add [project check, fresh proof and replay](editors/vscode/project.ts)
+  to **Continuous Proving**. The picker offers them for all four languages.
+  The editor passes the selected claims to Rox and uses the configured Rat.
+- [x] Capture unsaved files in an overlay and remove it after the request.
+  Cancel superseded jobs. The VS Code test verified the saved C++ file
+  stayed unchanged and the diagnostic disappeared on repair.
+- [x] Show each claim, assumptions, source, evidence and witness. The
+  project commands leave human approvals alone.
+- [x] [Compare the editor with the CLI](editors/vscode/test/project.test.ts)
+  using controlled records. Selection, exit codes, diagnostics, stale
+  replay, the unsaved shift change and repair agree.
+- [x] Run the [client cases in VS Code](editors/vscode/test/installed/host.ts)
+  on Intel macOS with the development extension and simulated Rat records.
+  The first session showed the witness and raw evidence. Reopening the
+  same profile and replaying the repaired project passed.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
 
@@ -255,7 +271,8 @@ establish that the tools produced it. Keep the same cases for both.
   missing artifact. Keep unrelated answers and show unsupported code.
 - [ ] Repeat with Rust and OxCaml. Record the exact tools, target and
   first failure for each platform before advancing the integration pins.
-- [ ] Add the shared regression cases to CI. Keep the
+- [x] Add the shared [client regression cases to CI](.github/workflows/ci.yml).
+  The same command passed locally with `ROX_TEST_EDITOR=1`. Keep the
   [public release checks](ROADMAP.md#3-ship-one-vs-code-extension) separate.
 
 ### After the joint milestone

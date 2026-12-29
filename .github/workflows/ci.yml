@@ -44,6 +44,10 @@ jobs:
         working-directory: rox
       - run: npm ci
         working-directory: editors
+      - run: cargo test --locked --test unirox
+        working-directory: rox
+        env:
+          ROX_TEST_EDITOR: '1'
       - run: node editors/vscode/build.ts
       # Box alone, with its program. Its tests run that program on kept answers of Blood.
       - run: node editors/box/build.ts

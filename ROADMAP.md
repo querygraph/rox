@@ -11,7 +11,7 @@ establish that the tools produced it. Keep the same cases for both.
 ### Engines and evidence
 
 - [x] Agree on the [manifest, run and evidence formats](UNIROX.md#1-check-both-clients-against-the-agreed-examples).
-  Rat supplied the passing, changed and stale examples at `942a638`.
+  Rat updated the passing, changed and stale examples at `4b9fed0`.
 - [x] Integrate the [mixed project](box-antt/examples/rox.toml) and update
   Box to `47a0d58`. This supersedes `ef299a4` after the
   [review of functions that trap](ASTRA-REVIEW2.md).
@@ -19,7 +19,8 @@ establish that the tools produced it. Keep the same cases for both.
   relative model paths, header dependencies and handing the unmodified
   output to Box.
 - [x] Check the Vox postage contract and its failing edit with `vox claims`.
-  Vox tested `28a9133` on Intel macOS, including replay and a weakened rule.
+  Vox tested replay and a weakened rule on Intel macOS. The current pin
+  `fd48428` passed the Vox suite and examples on Intel macOS and Linux.
 - [x] Exercise the [Lox to Box handoff](box/tests/claims.rs) on Intel macOS
   at `ef299a4`. The original test passed in 189 seconds using the Intel FTLC
   runner, Blood 0.0.25 and both kernels. Box read the original Lox files.
@@ -54,14 +55,21 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### VS Code
 
-- [ ] Add project check, fresh proof and replay to **Continuous Proving**.
-  Use the same Rox command, Rat executable and selection as the CLI.
-- [ ] Capture unsaved files in an overlay, keep the project untouched,
-  cancel superseded requests and withdraw results on edits.
-- [ ] Show each claim, assumptions, source, evidence and witness. Keep
-  the original human approval separate when a proof changes.
-- [ ] Exercise the editor with controlled records. Compare selections,
-  verdicts and diagnostics with the CLI, including stale replay and repair.
+- [x] Add [project check, fresh proof and replay](editors/vscode/project.ts)
+  to **Continuous Proving**. The picker offers them for all four languages.
+  The editor passes the selected claims to Rox and uses the configured Rat.
+- [x] Capture unsaved files in an overlay and remove it after the request.
+  Cancel superseded jobs. The VS Code test verified the saved C++ file
+  stayed unchanged and the diagnostic disappeared on repair.
+- [x] Show each claim, assumptions, source, evidence and witness. The
+  project commands leave human approvals alone.
+- [x] [Compare the editor with the CLI](editors/vscode/test/project.test.ts)
+  using controlled records. Selection, exit codes, diagnostics, stale
+  replay, the unsaved shift change and repair agree.
+- [x] Run the [client cases in VS Code](editors/vscode/test/installed/host.ts)
+  on Intel macOS with the development extension and simulated Rat records.
+  The first session showed the witness and raw evidence. Reopening the
+  same profile and replaying the repaired project passed.
 - [ ] Assemble the combined extension with the tested tools and run the
   same cases in an empty VS Code profile. Reopen and verify again.
 
@@ -74,7 +82,8 @@ establish that the tools produced it. Keep the same cases for both.
   missing artifact. Keep unrelated answers and show unsupported code.
 - [ ] Repeat with Rust and OxCaml. Record the exact tools, target and
   first failure for each platform before advancing the integration pins.
-- [ ] Add the shared regression cases to CI. Keep the
+- [x] Add the shared [client regression cases to CI](.github/workflows/ci.yml).
+  The same command passed locally with `ROX_TEST_EDITOR=1`. Keep the
   [public release checks](ROADMAP.md#3-ship-one-vs-code-extension) separate.
 
 ### After the joint milestone

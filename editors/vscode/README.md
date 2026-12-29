@@ -25,6 +25,8 @@ In the combined preview, try **Box → Try the Blood and C++ Proof**. Read the n
 
 Use the matching Rox binary. The Den and Rattle commands need Rat with JSON proof results. They use the machine setting `rox.ratExecutable` first, then the shared extension's `rat.executable`, then bundled Rat, then PATH. Use absolute paths for overrides. The Packages view uses `rat.executable` independently of the Rox override.
 
+The integration branch also offers **Choose Project Claims…** for a folder with `rox.toml`. Check, prove afresh or replay the same selection. Unsaved files are passed in a temporary overlay. See **Rox Project Claims** in Output for statements, assumptions and counterexamples, or choose **Inspect Project Evidence** for the full record. Editing clears the current results. These actions require [Rat’s project interface](../../UNIROX.md#project-commands-on-the-integration-branch).
+
 - **Review Open Claims from the Last Rust Check** lists the selected file's unfinished work. Choose a function to see the source and its job side by side. Edit the Rust file, verify again and review any changed promise separately. Enable `rox.fresh` for a fresh run.
 - **Review Open Claims from a Report** reads a full Rox, Box, Box AnTT or Lox check or a portable `verdicts-1` report. Resolve any refused Rust inputs before creating a work list. **Review Open Claims from the Den** asks Rat for a Rust or OxCaml report, for example `rox:percent-encoding@2.3.2`. Archived jobs have no link to local source.
 - **Compare Saved Verdicts** takes the independent baseline first. **Check Replay against Saved Den History** takes the Rat replay receipt first. Both open the CLI result, including any losses. The history command applies no age cutoff.

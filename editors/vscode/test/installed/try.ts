@@ -2,6 +2,7 @@
 // Use the VS Code CLI to install into a disposable profile, then start one real editor at a time.
 // Set BOX_LIVE_BLOOD to an absolute path for the live Blood 0.0.25 check.
 // Set ROX_TEST_JOINT=1 for a dedicated live Lox and Box proof run in the installed extension.
+// Set ROX_TEST_PROJECT to the mixed project directory for project commands and a second session.
 // The optional compiled host lets a release tester run the same checks without installing TypeScript.
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
@@ -17,6 +18,8 @@ if (!process.argv[2] || process.argv.length > 4) throw Error('Name the combined 
 const vsix = path.resolve(process.argv[2])
 const host = process.argv[3] && path.resolve(process.argv[3])
 const joint = process.env.ROX_TEST_JOINT === '1'
+const mixed = process.env.ROX_TEST_PROJECT
+if (joint && mixed) throw Error('Use separate profiles for the language and project tests.')
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'Rox install ')))
 const words = ['--user-data-dir=' + path.join(temp, 'user'), '--extensions-dir=' + path.join(temp, 'extensions'), '--disable-telemetry']
 try {
@@ -36,20 +39,25 @@ try {
     const {compile} = await import('../../../core/dev/compile.ts')
     compile(joint ? path.resolve(import.meta.dirname, '../../../continuous') : import.meta.dirname, tests)
   }
-  for (const name of joint ? ['joint-driver'] : ['test-driver', 'vox']) {
+  for (const name of mixed ? ['project-driver'] : joint ? ['joint-driver'] : ['test-driver', 'vox']) {
     const driver = path.join(temp, 'driver-' + name), project = path.join(temp, 'workspace-' + name)
     for (const dir of [driver, project]) fs.mkdirSync(dir)
     fs.writeFileSync(path.join(driver, 'package.json'), JSON.stringify({
       name, publisher: 'querygraph', version: '0.0.0', engines: {vscode: '^1.93.0'}, main: './driver.js', activationEvents: ['onStartupFinished']
     }))
     fs.writeFileSync(path.join(driver, 'driver.js'), 'exports.activate = () => {}')
-    const passes = name === 'test-driver' && process.env.BOX_LIVE_BLOOD ? ['first', 'reopen'] : ['first']
+    if (mixed) {
+      for (const item of ['bridge', 'words', 'rox.toml'])
+        fs.cpSync(path.join(mixed, item), path.join(project, item), {recursive: true})
+    }
+    const passes = mixed || (name === 'test-driver' && process.env.BOX_LIVE_BLOOD) ? ['first', 'reopen'] : ['first']
     for (const pass of passes) {
-      const success = path.join(project, 'success')
+      const success = path.join(mixed ? temp : project, 'success')
       fs.rmSync(success, {force: true})
       const output = execFileSync(editor, [...words, '--disable-workspace-trust', '--disable-gpu', '--skip-welcome', '--skip-release-notes',
         '--extensionDevelopmentPath=' + driver, '--extensionTestsPath=' + path.join(tests, 'host.js'), project],
-      {timeout: joint ? 900_000 : 300_000, maxBuffer: 1 << 25, encoding: 'utf8', env: {...process.env, ROX_TEST_PASS: pass}})
+      {timeout: mixed || joint ? 900_000 : 300_000, maxBuffer: 1 << 25, encoding: 'utf8',
+        env: {...process.env, ROX_TEST_PASS: pass, ROX_TEST_RECEIPT: success}})
       if (!fs.existsSync(success)) throw Error(output.slice(-3000))
       console.log('Installed build passed with ' + name + ' (' + pass + ')')
     }

@@ -43,12 +43,8 @@ fn stand_in(args: &[String]) -> u8 {
         evidence.as_object_mut().unwrap().remove("example");
         evidence["synthetic_test"] = json!(true);
     }
-    let equality = &mut evidence["claims"][3];
-    if changed {
-        equality["witness"]["results"] = json!({"pair":"4294967296","specification":"2147483648"});
-    } else {
-        equality["returns"] = json!("boxproof.checked_safe_pair");
-        equality["theorem"] = json!("boxproof.checked_exact_pair");
+    if !changed && case != "example" {
+        evidence["claims"][3]["theorem"] = json!("boxproof.checked_exact_pair");
     }
     if !picks.is_empty() {
         for doc in [&mut run, &mut evidence] {
@@ -127,7 +123,8 @@ impl Drop for Trial {
 
 fn main() {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    if args.first().is_some_and(|s| s == "claims") && env::var_os("ROX_TEST_CASE").is_some() {
+    if args.first().is_some_and(|s| s == "claims") {
+        assert!(env::var_os("ROX_TEST_CASE").is_some(), "This process only serves test data.");
         std::process::exit(stand_in(&args).into());
     }
     let tmp = env::temp_dir().join(format!("rox-unirox-{}", std::process::id()));
@@ -201,4 +198,14 @@ fn main() {
     assert_eq!(sites["verdicts"]["functions"][0]["verdict"], "partial");
     invoke(&check, "stale", 2);
     println!("UniRox client checks passed with simulated Rat records.");
+    if env::var_os("ROX_TEST_EDITOR").is_some() {
+        let status = Command::new("node")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["--test", "../editors/vscode/test/project.test.ts"])
+            .env("ROX_TEST_RAT", env::current_exe().unwrap())
+            .env("ROX_PROGRAM", env!("CARGO_BIN_EXE_rox"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "Editor and CLI project checks failed.");
+    }
 }

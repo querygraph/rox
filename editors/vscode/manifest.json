@@ -16,6 +16,11 @@
   "offers": ["verifyFile", "checkSetup", "openExample"],
   "commands": [
     {"command":"rox.continuousProving","title":"Continuous Proving…","category":"Rox","enablement":"isWorkspaceTrusted"},
+    {"command":"rox.checkProject","title":"Check Project Claims","category":"Rox","enablement":"isWorkspaceTrusted"},
+    {"command":"rox.proveProject","title":"Prove Project Claims Afresh","category":"Rox","enablement":"isWorkspaceTrusted"},
+    {"command":"rox.replayProject","title":"Replay Project Claims","category":"Rox","enablement":"isWorkspaceTrusted"},
+    {"command":"rox.selectClaims","title":"Choose Project Claims…","category":"Rox","enablement":"isWorkspaceTrusted"},
+    {"command":"rox.showProjectEvidence","title":"Inspect Project Evidence","category":"Rox","enablement":"isWorkspaceTrusted"},
     {"command":"rox.reviewCurrent","title":"Review Open Claims from the Last Rust Check","category":"Rox"},
     {"command":"rox.compareReports","title":"Compare Saved Verdicts…","category":"Rox"},
     {"command":"rox.checkReplay","title":"Check Replay against Saved Den History…","category":"Rox"},
@@ -28,7 +33,7 @@
       {"command":"rox.verifyRattle","when":"resourceScheme == file && resourceExtname == .rt && isWorkspaceTrusted","group":"navigation@55"}
     ],
     "editor/context": [
-      {"command":"rox.continuousProving","when":"resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^(\\.rs|\\.rt|\\.ml|\\.blood)$/","group":"1_modification@5"},
+      {"command":"rox.continuousProving","when":"resourceScheme == file && isWorkspaceTrusted && resourceExtname =~ /^(\\.rs|\\.rt|\\.ml|\\.blood|\\.cpp|\\.cc|\\.cxx|\\.h|\\.hpp|\\.antt|\\.toml)$/","group":"1_modification@5"},
       {"command":"rox.verifyRattle","when":"resourceScheme == file && resourceExtname == .rt && isWorkspaceTrusted","group":"1_modification@1"}
     ]
   },

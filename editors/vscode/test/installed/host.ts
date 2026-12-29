@@ -16,12 +16,70 @@ async function until<T>(get: () => Promise<T>, why: string): Promise<NonNullable
   throw Error(why)
 }
 
+// Run against an installed candidate or the local extension under development.
+// The client-only test uses an explicitly selected Rat double outside the extension.
+async function projectClaims(folder: string) {
+  const commands = new Set(await vscode.commands.getCommands(true))
+  for (const action of ['checkProject', 'proveProject', 'replayProject', 'selectClaims', 'showProjectEvidence'])
+    assert(commands.has('rox.' + action), action)
+  if (process.env.ROX_TEST_RAT) {
+    assert(path.isAbsolute(process.env.ROX_TEST_RAT))
+    await vscode.workspace.getConfiguration('rox').update('ratExecutable', process.env.ROX_TEST_RAT, vscode.ConfigurationTarget.Global)
+  }
+  const cpp = await vscode.workspace.openTextDocument(path.join(folder, 'bridge/under.cpp'))
+  const blood = vscode.Uri.file(path.join(folder, 'words/words.blood'))
+  const text = cpp.getText()
+  const at = text.indexOf('<< 32')
+  assert(at >= 0)
+  await vscode.window.showTextDocument(cpp, {preview: false})
+  const marks = () => vscode.languages.getDiagnostics(blood).filter(d => d.source === 'Rox' && d.code === 'pair_is_under')
+  const expect = async (op: string, exit: number) => {
+    const report = await execute('rox.' + op + 'Project')
+    assert.equal(report?.format, 'rox-claims-1', op + ' did not return a project report')
+    assert.equal(report.exit, exit)
+    assert.deepEqual(report.run.selection, ['pair_checks', 'pair_safe', 'pair_post', 'pair_is_under'])
+    assert.deepEqual(report.evidence.claims.map((c: {verdict: string}) => c.verdict),
+      ['proved', 'proved', 'proved', exit === 0 ? 'proved' : 'refuted'])
+    return report
+  }
+  if (process.env.ROX_TEST_PASS === 'reopen') {
+    await expect('replay', 0)
+    assert.equal(marks().length, 0)
+  } else {
+    const original = await expect('check', 0)
+    const change = new vscode.WorkspaceEdit()
+    change.replace(cpp.uri, new vscode.Range(cpp.positionAt(at), cpp.positionAt(at + 5)), '<< 31')
+    assert(await vscode.workspace.applyEdit(change))
+    assert(cpp.isDirty)
+    assert.equal(await execute('rox.replayProject'), undefined, 'stale replay supplied an answer')
+    const broken = await expect('check', 1)
+    assert.equal(await fs.readFile(cpp.fileName, 'utf8'), text)
+    const error = await until(async () => marks()[0], 'missing diagnostic for the refuted equality')
+    assert.equal(error.range.start.line, broken.evidence.claims[3].source.line - 1)
+    assert.equal(error.severity, vscode.DiagnosticSeverity.Error)
+    assert.match(error.message, /4294967296.*2147483648/)
+    const replay = await expect('replay', 1)
+    assert.deepEqual(replay.verdicts, broken.verdicts)
+    await execute('rox.showProjectEvidence')
+    assert.deepEqual(JSON.parse(vscode.window.activeTextEditor!.document.getText()), replay)
+    await vscode.window.showTextDocument(cpp, {preview: false})
+    await execute('workbench.action.files.revert')
+    await until(async () => !cpp.isDirty && marks().length === 0, 'the old diagnostic survived a repair')
+    assert.equal(cpp.getText(), text)
+    assert.deepEqual((await expect('prove', 0)).verdicts, original.verdicts)
+    assert.deepEqual((await expect('replay', 0)).verdicts, original.verdicts)
+  }
+  await fs.writeFile(process.env.ROX_TEST_RECEIPT!, 'Project commands passed')
+}
+
 export async function run() {
   const folder = vscode.workspace.workspaceFolders![0].uri.fsPath
   const ext = vscode.extensions.getExtension('querygraph.rox')
   assert(ext && vscode.workspace.isTrusted)
   const sibling = !!vscode.extensions.getExtension('querygraph.vox')
-  const {failed} = await ext.activate()
+  const activated = await ext.activate()
+  if (process.env.ROX_TEST_PROJECT) return projectClaims(folder)
+  const {failed} = activated
   assert.deepEqual(failed, sibling ? ['vox'] : [])
   const commands = new Set(await vscode.commands.getCommands(true))
   for (const key of ['rox.verifyFunction', 'rox.continuousProving', 'box.verifyFunction', 'rat.check', 'rox.verifyRattle',

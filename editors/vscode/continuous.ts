@@ -5,6 +5,7 @@ import {hash} from './core/text.ts'
 import {run} from './core/process.ts'
 import {diagnostics, packageFolder} from './rattle.ts'
 import {pickAction} from './actions.ts'
+import {projectCommands} from './project.ts'
 import type {Tool} from './core/process.ts'
 import type {Options, Result, Snapshot, Tools} from './core/types.ts'
 import type {Judged, Report} from './report.ts'
@@ -43,6 +44,7 @@ export function continuous(tools: Tools<Judged>, tool: Command) {
     const configured = shared && (await import('vscode')).workspace.getConfiguration().get('rat.executable')
     return {...tool(opts, args), command: await ratCommand(extensionPath, opts.ratExecutable, configured)}
   }
+  projectCommands(tools, tool, async opts => (await ratTool(opts, [])).command)
   const command = (key: string, action: (signal: AbortSignal) => Promise<void>) => register(key, async () => {
     const abort = new AbortController()
     const timeout = setTimeout(() => abort.abort(), 600_000)
