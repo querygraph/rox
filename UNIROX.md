@@ -820,20 +820,31 @@ establish that the tools produced it. Keep the same cases for both.
   at `473f15b`, including a replacement with identical contents.
 - [x] Assemble the fix in private build `0.3.0-unirox.9`. The
   offline rebuild produced an identical Intel Mac VSIX.
-- [ ] Test the installed fix in clean profiles for all four projects
-  with controlled records, then repeat the live conditional case.
+- [x] Test the installed fix in clean profiles. All eight sessions
+  passed with controlled Rat records in `0.3.0-unirox.9`, including
+  the precondition, the weaker postcondition and the proof edit.
+- [ ] Repeat Rust and OxCaml with the installed folder notification
+  fix and live Rat `929d1dc`.
 - [ ] Compare an unsaved `requires` and a weaker proved `ensures`
   in the installed client with Rat `46e67c4` and Box `9be2792`.
   Keep `r > n` while adding `requires n < 100`. Show the new
   assumption in both views and make CLI replay reject the old
   approval despite a successful proof.
-- [ ] Compare an unfinished theorem, then prove an edited theorem
-  with the same statement in the mixed project. Use Rat `929d1dc`
-  and Box `47a0d58` in the installed client.
-- [ ] Repeat the Rust and OxCaml sessions in `0.3.0-unirox.8`.
-- [ ] Repeat the separate Vox and Blood actions. Verify that the
-  private build withholds standalone Lox checks and can still
-  check the reviewed example through the direct Box bridge.
+- [x] Compare an unfinished theorem, then prove an edited theorem
+  with the same statement. On reopening the mixed project,
+  `0.3.0-unirox.8` showed the incomplete proof before checking.
+  With Rat `929d1dc` and Box `47a0d58`, a bound variable renamed
+  from `i` to `j` passed both kernels. **Compare bridge/Proof.antt**
+  showed the edit. The statement stayed approved. Restoring the
+  original proof and replaying all four claims passed.
+- [x] Repeat the Rust and OxCaml sessions in `0.3.0-unirox.8`.
+  All four sessions passed with Rat `929d1dc`, including the open
+  Rust panic question, the refuted fee in the Vox model, agreement
+  with CLI replay and the repaired projects on reopening.
+- [x] Repeat the separate Vox and Blood actions in `0.3.0-unirox.8`.
+  Standalone Lox returned unknown without a digest. The direct Box
+  bridge checked the reviewed example, refused stale replay, caught
+  the variable shift at eight and replayed the repaired proof.
 - [ ] Agree with Rat on an inventory tied to the checked snapshot. Use
   each engine’s counts to distinguish definitions found, bodies
   translated and definitions without a claim, including those outside
