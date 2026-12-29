@@ -1,0 +1,14 @@
+format = "rox-project-1"
+
+[[unit]]
+name = "half"
+engine = "rox"
+source = "src/lib.rs"
+symbol = "half"
+target = "x86_64-linux"
+
+[[claim]]
+name = "half_safe"
+owner = "rox"
+kind = "safety"
+units = ["half"]

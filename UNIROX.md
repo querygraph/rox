@@ -160,6 +160,13 @@ With `witness.checked_by = ["vox"]`, show **Refuted in the Vox model**.
 The two-kernel requirement for the Blood–C++ equality still applies.
 A missing tool or unsupported body leaves a visible coverage gap.
 
+For [the Rust example](rox/tests/unirox/rust/rox.toml), the one safety
+claim asks two questions about Rattle's build. Does `half` avoid undefined
+behavior, and can it panic? Replacing `n / 2` with `n / n` leaves the first
+answer proved and the second open at zero. The Rust engine makes a fresh
+check for both operations and compares the complete directory on replay.
+See [the request and test procedure](rox/tests/unirox/README.md#rust-engine).
+
 ### 2. Work in parallel
 
 | Owner | First change | Acceptance test |
@@ -216,10 +223,14 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Repeat on Box `47a0d58` and test an equality requested on its own.
   Both live Intel tests passed in 204 seconds. A proved equality required
   the return theorem. The tests distinguished a trap from unequal results.
-- [ ] Implement `rox claims REQUEST.json --out DIR` for one small Rust
-  crate. Name the target, Rattle build, inputs, assumptions and source.
-- [ ] Check the Rust crate, a failing edit, replay and repair through
-  Rattle. Distinguish an unproved panic claim from a counterexample.
+- [x] Implement [`rox claims REQUEST.json --out DIR`](rox/src/claims/engine.rs)
+  for the [Rust library](rox/tests/unirox/rust/rox.toml). It names the
+  target, Rattle build, inputs, assumptions and source. This first request
+  covers one safety claim in a single-file library without dependencies.
+- [x] [Test the Rust crate through Rattle](rox/tests/engine.rs). The two
+  Intel macOS tests passed in 44 seconds with Rattle `3237c1496` for
+  x86-64 Linux. The live run checked relocation, stale replay, an open
+  panic claim after division by zero became possible, replay and repair.
 - [ ] Rat runs `claims check`, `prove` and `replay` headlessly. Verify
   snapshots, tool identities, reuse, cancellation and stale evidence.
 

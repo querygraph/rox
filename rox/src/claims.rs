@@ -1,5 +1,6 @@
 //! Mixed projects use a single Rat request, whether started in VS Code or a terminal.
 mod comparison;
+pub(crate) mod engine;
 mod evidence;
 pub(crate) use comparison::compare;
 mod project;

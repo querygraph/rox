@@ -1,0 +1,10 @@
+{
+  "format": "engine-request-1",
+  "operation": "check",
+  "engine": "rox",
+  "root": ".",
+  "target": "x86_64-linux",
+  "units": [{"name": "half", "source": "src/lib.rs", "symbol": "half"}],
+  "claims": [{"name": "half_safe", "kind": "safety", "units": ["half"]}],
+  "supplied": []
+}

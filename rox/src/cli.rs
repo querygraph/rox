@@ -19,6 +19,7 @@ rox prove PROJECT    request fresh proofs through Rat
 rox replay PROJECT   replay the saved evidence through Rat
 rox coverage PROJECT check and count selected claims separately from all declared claims
 rox list-claims PROJECT list the declared claims without starting Rat
+rox claims REQUEST.json --out DIR   answer a Rust engine request from Rat
 rox check PATH       say which functions are safe, and which can panic
 rox verdicts PATH    say the same for other programs, as `verdicts-1`: a verdict for each function, what was asked of it, and why
 rox compare BASE NOW compare two reports of the same format and tool, and print rox-compare-1 JSON.
@@ -189,6 +190,18 @@ pub fn main() -> u8 {
         say(HELP.trim_end());
         return 0;
     }
+    if words.first().is_some_and(|w| w == "claims") {
+        return match crate::claims::engine::run(&words[1..]) {
+            Ok((exit, run)) => {
+                say(run);
+                exit
+            }
+            Err(why) => {
+                rattle::say(&format!("rox claims: {why}"));
+                2
+            }
+        };
+    }
     let options = match Options::read(words.into_iter()) {
         Ok(options) => options,
         Err(why) => {
@@ -217,6 +230,54 @@ pub fn stop_with_us() -> Result<(), Unavailable> {
         }
     });
     Ok(())
+}
+
+/// Use the identical Rattle invocation and build metadata for Rust and project checks.
+fn verify(of: &Arc<krate::Crate>, options: &Options, selected_file: Option<String>) -> Result<(Report, Option<String>), Unavailable> {
+    stop_with_us()?;
+    rattle::start()?;
+    let round = AtomicUsize::new(0);
+    let hits = AtomicUsize::new(0);
+    let batches = AtomicUsize::new(0);
+    let past = (!options.has("--fresh")).then(rattle::cache);
+    let version = memory::version();
+    let prove = |crates: &rattle::Crates| {
+        batches.fetch_add(1, Relaxed);
+        rattle::build(crates)
+    };
+    let build = |crates: &rattle::Crates| {
+        if options.has("--progress") {
+            rattle::say(&json!({"round": round.fetch_add(1, Relaxed) + 1}).to_string());
+        }
+        match &past {
+            Some(folder) => memory::counted(crates, &prove, folder, &version, &hits),
+            None => prove(crates),
+        }
+    };
+    let checked = check::check_again(of.clone(), &build, options.has("--ends"), options.has("--examples"), past.as_deref());
+    // If Rattle takes too long, there is no answer. `rox verdicts` then still lists each function, with that as the reason.
+    let late = checked.as_ref().err().filter(|why| options.command == "verdicts" && why.0 == rattle::late()).map(|why| why.0.clone());
+    let mut report = match &late {
+        Some(why) => check::unanswered(of.clone(), why),
+        None => checked?,
+    };
+    report.verification = Some(crate::report::Verification {
+        rattle: grotto_prover::rattle(),
+        prover_sha256: grotto_prover::told("sha256"),
+        fresh: past.is_none(),
+        cache_hits: hits.load(Relaxed),
+        prover_batches: batches.load(Relaxed),
+        ends: options.has("--ends"),
+        examples: options.has("--examples"),
+        build_scripts: options.has("--build-scripts"),
+        selected_file,
+    });
+    Ok((report, late))
+}
+
+pub(crate) fn fresh_for_claims(of: &Arc<krate::Crate>) -> Result<Report, Unavailable> {
+    let options = Options { command: "check".into(), switches: vec!["--fresh".into()], ..Options::default() };
+    Ok(verify(of, &options, None)?.0)
 }
 
 fn run(options: &Options) -> Result<u8, Unavailable> {
@@ -317,33 +378,8 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         say(serde_json::to_string_pretty(&report).map_err(|error| Unavailable(error.to_string()))?);
         return Ok(1);
     }
-    stop_with_us()?;
-    rattle::start()?;
-    let round = AtomicUsize::new(0);
-    let hits = AtomicUsize::new(0);
-    let batches = AtomicUsize::new(0);
-    let past = (!options.has("--fresh")).then(rattle::cache);
-    let version = memory::version();
-    let prove = |crates: &rattle::Crates| {
-        batches.fetch_add(1, Relaxed);
-        rattle::build(crates)
-    };
-    let build = |crates: &rattle::Crates| {
-        if options.has("--progress") {
-            rattle::say(&json!({"round": round.fetch_add(1, Relaxed) + 1}).to_string());
-        }
-        match &past {
-            Some(folder) => memory::counted(crates, &prove, folder, &version, &hits),
-            None => prove(crates),
-        }
-    };
-    let checked = check::check_again(of.clone(), &build, options.has("--ends"), options.has("--examples"), past.as_deref());
-    // If Rattle takes too long, there is no answer. `rox verdicts` then still lists each function, with that as the reason.
-    let late = checked.as_ref().err().filter(|why| options.command == "verdicts" && why.0 == rattle::late()).map(|why| why.0.clone());
-    let mut report = match &late {
-        Some(why) => check::unanswered(of.clone(), why),
-        None => checked?,
-    };
+    let of_file = !is_other && path.extension().is_some_and(|e| e == "rs");
+    let (mut report, late) = verify(&of, options, of_file.then(|| only.clone()))?;
     if is_other {
         report.workspace = check::digests(project.beside_only(&of));
     }
@@ -358,18 +394,6 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         };
         report.approvals = approvals::compare(approved, &of, digest)?;
     }
-    let of_file = !is_other && path.extension().is_some_and(|e| e == "rs");
-    report.verification = Some(crate::report::Verification {
-        rattle: grotto_prover::rattle(),
-        prover_sha256: grotto_prover::told("sha256"),
-        fresh: past.is_none(),
-        cache_hits: hits.load(Relaxed),
-        prover_batches: batches.load(Relaxed),
-        ends: options.has("--ends"),
-        examples: options.has("--examples"),
-        build_scripts: scripts,
-        selected_file: of_file.then(|| only.clone()),
-    });
     let (shown, passed) = assess(&report, of_file.then_some(&only));
     let portable = || {
         if let Some(place) = report.refused.first() {
