@@ -1,16 +1,19 @@
 #!/bin/bash
 # A local Blood for Box on an x86-64 Docker host. Build it once from the official archive.
-# bash dev/linux-blood.sh prepare blood-0.0.25-linux-x86_64.tar.gz OUTPUT_DIRECTORY
+# bash dev/linux-blood.sh prepare blood-0.0.26-linux-x86_64.tar.gz OUTPUT_DIRECTORY
 set -euo pipefail
 
 if [[ "${1:-}" == prepare ]]; then
   [[ $# == 3 ]] || { echo "Expected an archive and an output directory." >&2; exit 64; }
   archive=$2
-  expected=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
   if command -v shasum >/dev/null; then actual=$(shasum -a 256 < "$archive")
   else actual=$(sha256sum < "$archive")
   fi
-  [[ "$actual" == "$expected  -" ]] || { echo "Wrong Blood 0.0.25 Linux x86-64 archive digest." >&2; exit 1; }
+  case "$actual" in
+    "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  -") version=0.0.25 ;;
+    "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  -") version=0.0.26 ;;
+    *) echo "Expected the official Linux x86-64 archive of Blood 0.0.25 or 0.0.26." >&2; exit 1 ;;
+  esac
   mkdir -p "$3"
   out=$(cd "$3" && pwd)
   [[ ! -e "$out/box-blood" && ! -e "$out/box-blood.image" ]] || { echo "Choose a new output directory." >&2; exit 1; }
@@ -32,12 +35,12 @@ DOCKER
   docker run --platform linux/amd64 --pull=never --network=none --cidfile="$temp/container" -i "$BOX_CLANG_IMAGE" \
     sh -ec 'mkdir -p /opt/blood && tar -xzf - --no-same-owner -C /opt/blood && chmod +x /opt/blood/blood /opt/blood/blood-dev' < "$archive"
   id=$(docker commit "$(cat "$temp/container")")
-  tag=rox-local-blood:0.0.25-$(echo "$id" | cut -c8-19)
+  tag=rox-local-blood:$version-$(echo "$id" | cut -c8-19)
   docker image tag "$id" "$tag"
   cp "$0" "$temp/box-blood"
   chmod +x "$temp/box-blood"
   echo "$id" > "$temp/box-blood.image"
-  "$temp/box-blood" --version | grep '^blood 0\.0\.25 '
+  "$temp/box-blood" --version | grep -F "blood $version "
   mv "$temp/box-blood.image" "$temp/box-blood" "$out/"
   echo "Local image $tag"
   echo "Set BOX_BLOOD or box.blood to $out/box-blood"
@@ -86,7 +89,7 @@ find . ! -name . -name '.*' -prune -o -type f -name '*.blood' -print0 |
 "${run[@]}" -i "$image" timeout --kill-after=2 "$limit" sh -ec '
   export PATH=/opt/blood:$PATH
   mkdir -p "$HOME/.blood/toolchains" "$HOME/.blood/bin" "$HOME/project"
-  ln -s /opt/blood "$HOME/.blood/toolchains/v0.0.25"
+  ln -s /opt/blood "$HOME/.blood/toolchains/v$(/opt/blood/blood --version | cut -d " " -f 2)"
   ln -s /opt/blood/blood "$HOME/.blood/bin/blood"
   cd "$HOME/project"
   tar -xf -

@@ -41,7 +41,7 @@ test('a forged, stale or incomplete positive result never counts', () => {
     r => r.verdicts.tool = 'box', r => r.checker.kernels.pop(), r => r.checker.binaries.reverse(),
     r => r.selection = 'entire package', r => r.verdicts.functions[0].asked[0].text = 'every property',
     r => r.verdicts.functions[0].function = 'words.next', r => r.verdicts.functions[0].asked.pop(),
-    r => r.sources['package.blood'] = hash('stale'), r => r.blood.version = 'blood 0.0.250',
+    r => r.sources['package.blood'] = hash('stale'), r => r.blood.version = 'blood 0.0.250', r => r.blood.version = 'blood 0.0.27',
     r => r.definitions['words.pair'].claims[1].theorem = 'boxproof.checked_safe_pair',
     r => r.definitions['words.pair'].claims.pop(), r => r.definitions['words.pair'].binding = ''
   ]

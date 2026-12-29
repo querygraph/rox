@@ -2244,7 +2244,9 @@ impl<'a, 's> Reader<'a, 's> {
         if self.check.is_none() {
             bail!(Around(self.shared.open.last().cloned().unwrap_or_default()));
         }
-        let note = format!("{name}: Box takes any result of its type. When it traps, and that it returns otherwise, comes from the library of Blood 0.0.25");
+        let note = format!(
+            "{name}: Box takes any result of its type. When it traps, and that it returns otherwise, comes from the library of the Blood that this report names"
+        );
         self.shared.loops.insert((name.to_owned(), usize::MAX), (note, BTreeMap::new()));
         let slot = self.fresh(format!("the result of {name}"), ty);
         Ok(Expr::var(slot, ty.clone()))

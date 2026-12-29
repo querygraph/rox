@@ -23,7 +23,7 @@ and the AnTT proofs each have their own results, which Box reports separately.
 
 ## Try the example
 
-Use `bin/box` from the archive for your platform. Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) separately. Put Box on `PATH`. Setup, site checks and AnTT use the first nonempty value of `BOX_BLOOD` and `BLOOD`, then fall back to `blood` on `PATH`. For VS Code set `box.blood` to an absolute path to override this choice. In the source tree, build with `cargo build --locked --release --manifest-path box/Cargo.toml` and use `box/target/release/box` with `box/tests/samples/pages` as the example.
+Use `bin/box` from the archive for your platform. Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) or 0.0.26 separately. Put Box on `PATH`. Setup, site checks and AnTT use the first nonempty value of `BOX_BLOOD` and `BLOOD`, then fall back to `blood` on `PATH`. For VS Code set `box.blood` to an absolute path to override this choice. In the source tree, build with `cargo build --locked --release --manifest-path box/Cargo.toml` and use `box/target/release/box` with `box/tests/samples/pages` as the example.
 
 ```sh
 box --version
@@ -37,7 +37,7 @@ The example deliberately leaves three checks at runtime, so the check and verdic
 
 ## Prove a function and check it again
 
-For this part use Blood 0.0.25, a local Docker engine that can run Linux amd64, and the [Vox AnTT archive](https://github.com/querygraph/vox/releases/download/v0.7.0/vox-antt-linux-amd64.tar.gz). Set `BOX_ANTT_ARCHIVE` to its absolute path if the checker image is not already loaded. The shared VS Code preview carries this archive. The standalone Box ZIP requires it separately.
+For this part use Blood 0.0.25 or 0.0.26, a local Docker engine that can run Linux amd64, and the [Vox AnTT archive](https://github.com/querygraph/vox/releases/download/v0.7.0/vox-antt-linux-amd64.tar.gz). Set `BOX_ANTT_ARCHIVE` to its absolute path if the checker image is not already loaded. The shared VS Code preview carries this archive. The standalone Box ZIP requires it separately.
 
 Run from the extracted ZIP. In the source checkout set `examples=box-antt/examples` instead.
 
@@ -66,7 +66,7 @@ Read `antt/README.md` in the archive or [the companion guide](../box-antt/README
 
 ## Using Linux Blood from an Intel Mac
 
-Blood 0.0.25 has no native Intel Mac archive. With a local x86-64 Docker engine, download `blood-0.0.25-linux-x86_64.tar.gz` from the [release](https://github.com/anomalyco/blood/releases/tag/v0.0.25). From the extracted Box archive or the `box` source directory, run the following once.
+Blood 0.0.25 has no native Intel Mac archive. With a local x86-64 Docker engine, download `blood-0.0.25-linux-x86_64.tar.gz` from the [release](https://github.com/anomalyco/blood/releases/tag/v0.0.25). From the extracted Box archive or the `box` source directory, run the following once. The archive of 0.0.26 works the same.
 
 ```sh
 bash dev/linux-blood.sh prepare "$HOME/Downloads/blood-0.0.25-linux-x86_64.tar.gz" "$HOME/.local/box/0.0.25"
@@ -112,9 +112,9 @@ cd box
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-BOX_BLOOD=/absolute/path/to/blood cargo test --locked --test all live_blood_025 -- --ignored --exact --nocapture
+BOX_BLOOD=/absolute/path/to/blood cargo test --locked --test all live_blood -- --ignored --exact --nocapture
 ```
 
-The ordinary tests use saved compiler answers and need no Blood installation. The last command runs the real 0.0.25 compiler on temporary copies of the nine samples. It also runs the passing `pages` tests on both engines and checks that the failing `wrong` tests prevent a registry report. Review generated fixture changes before accepting them.
+The ordinary tests use saved compiler answers and need no Blood installation. The last command runs the real compiler, 0.0.25 or 0.0.26, on temporary copies of the nine samples. It also runs the passing `pages` tests on both engines and checks that the failing `wrong` tests prevent a registry report. Review generated fixture changes before accepting them.
 
 Box is distributed under Apache-2.0. The `pages` example carries its own MIT license. The compiler is a separate project and is absent from these archives.

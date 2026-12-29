@@ -22,7 +22,7 @@ pub const ASKED: &str = "the checks that Blood lists in it can't fail";
 
 /// The versions of Blood that this Box was tried with. Blood's answers change from one version to the next, and Box reads
 /// none from a version that it wasn't tried with: it would have to guess at what changed.
-pub const TRIED: [&str; 2] = ["0.0.24", "0.0.25"];
+pub const TRIED: [&str; 3] = ["0.0.24", "0.0.25", "0.0.26"];
 
 /// The version in what `blood --version` says, as in `blood 0.0.24 (store vintage #e480e909)`.
 pub fn version(line: &str) -> Option<&str> {
@@ -36,8 +36,9 @@ pub const UNTRIED: &str = "Blood is of a version that this Box wasn't tried with
 fn untried(line: &str) -> String {
     let says = if line.is_empty() { "says nothing".to_string() } else { format!("says `{}`", short(line)) };
     format!(
-        "`blood --version` {says}, and this Box was tried with Blood {}. Blood's answers change from one version to the next, so Box reads none from another.",
-        TRIED.join(" and ")
+        "`blood --version` {says}, and this Box was tried with Blood {} and {}. Blood's answers change from one version to the next, so Box reads none from another.",
+        TRIED[..TRIED.len() - 1].join(", "),
+        TRIED[TRIED.len() - 1]
     )
 }
 

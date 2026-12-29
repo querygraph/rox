@@ -589,6 +589,25 @@ fn a_proposed_condition_gives_a_proof() {
 
 pub struct Rows { ids: Vec<u32>, more: Vec<u32> }
 
+pub struct Ids { plain: u64, dense: Vec<u32>, sparse: Map<u64, u32> }
+
+pub fn Ids.lookup(t: Ids, id: u64) -> u32 {
+    if id < t.plain { return id.to_u32() }
+    let hit = if id < t.dense.len() { t.dense[id] } else { 4294967295 }
+    if hit != 4294967295 || t.sparse.is_empty() { return hit }
+    t.sparse.lookup(id) ?? 4294967295
+}
+
+pub fn Ids.set(mut t: Ids, id: u64, value: u32) -> bool {
+    if t.lookup(id) != 4294967295 { return false }
+    if id < t.dense.len() { t.dense[id] = value }
+    else if id < t.dense.len() + 4096 {
+        while t.dense.len() < id { t.dense.push(4294967295) }
+        t.dense.push(value)
+    } else { t.sparse.insert(id, value) }
+    true
+}
+
 pub fn Rows.at(r: Rows, i: u64) -> u32
 {
     if i < 4 { r.ids[i] } else { r.more[i - 4] }
@@ -624,7 +643,11 @@ pub fn Rows.find(r: Rows, hash: u64) -> u32
     let answer: Value = serde_json::from_slice(&answer.stdout).unwrap();
     assert_eq!(answer["format"], "box-requires-1");
     let mut changed = source.to_owned();
-    for row in answer["rows"].as_array().unwrap() {
+    let rows = answer["rows"].as_array().unwrap();
+    // The proof for all the paths of `Ids.set` is large. What the search finds, the kernels have to get.
+    let (ids, rows): (Vec<_>, Vec<_>) = rows.iter().partition(|row| row["function"].as_str().unwrap().starts_with("words.Ids."));
+    assert!(ids.len() == 2 && ids.iter().all(|row| row["found"] == "as it is"), "{ids:?}");
+    for row in rows {
         assert_eq!(row["found"], "with these conditions", "{row}");
         let all = row["requires"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect::<Vec<_>>().join(" && ");
         let head = format!("pub fn {}(", row["function"].as_str().unwrap().trim_start_matches("words."));
@@ -637,6 +660,6 @@ pub fn Rows.find(r: Rows, hash: u64) -> u32
         changed.insert_str(brace, &format!("\n    requires {all}{gives}"));
     }
     fs::write(&file, changed).unwrap();
-    let names = [&names[..], &["words.Rows.place", "words.Rows.find"]].concat();
+    let names = [&names[..], &["words.Rows.place", "words.Rows.find", "words.Ids.lookup", "words.Ids.set"]].concat();
     build(&package, &tmp.path().join("after"), &names, 0);
 }

@@ -137,7 +137,7 @@ pub(crate) fn read(c: &Value) -> Result<Verdicts, String> {
         Some("box-antt-1") if report.tool == "box-antt" => {
             c["version"] == "0.1.0"
                 && c["selection"] == "named Blood definitions"
-                && blood["version"].as_str().is_some_and(|v| v.split_ascii_whitespace().take(2).eq(["blood", "0.0.25"]))
+                && blood["version"].as_str().is_some_and(|v| ["0.0.25", "0.0.26"].iter().any(|known| v.split_ascii_whitespace().take(2).eq(["blood", known])))
                 && ["compiler_sha256", "head", "bindings", "roots"].iter().all(|k| hash(&blood[k]))
                 && c["checker"] == json!({"kernels":["new","proved"],"image_layer":LAYER,"binaries":KERNELS})
                 && c["definitions"].as_object().is_some_and(|m| m.len() == count)

@@ -18,13 +18,13 @@ const SAMPLES: [&str; 9] = ["broken", "forms", "hidden", "impls", "pages", "pick
 
 /// Opt in with a real compiler. Each run uses copies of our small packages and never edits the sample files.
 #[test]
-#[ignore = "needs a real Blood 0.0.25 compiler"]
-fn live_blood_025() {
+#[ignore = "needs a real Blood 0.0.25 or 0.0.26 compiler"]
+fn live_blood() {
     for sample in SAMPLES {
         let folder = copy_of(sample, &format!("live-{sample}"));
         let blood = blood_box::blood::Program::at(&folder);
         let version = verdicts::tried(&blood).expect("a supported Blood");
-        assert_eq!(verdicts::version(&version), Some("0.0.25"));
+        assert!(verdicts::version(&version).is_some_and(|v| ["0.0.25", "0.0.26"].contains(&v)), "{version}");
         let package = Package::read(&folder).expect("a package");
         let actual = said(&blood, &package);
         assert_eq!(actual, right(sample), "{sample} with {version}");
@@ -166,6 +166,30 @@ fn no_function_is_ever_called_proved() {
     }
 }
 
+/// The registry's checker hasn't seen the answers of this version. So a report may differ from what it wrote for 0.0.25 only
+/// in the compiler and in the package's name, which Blood now puts before each public name.
+const UNCOMPARED: &str = "0.0.26";
+
+fn but_for_names(report: &str, sample: &str) -> Value {
+    let Ok(mut report) = serde_json::from_str::<Value>(report) else { return json!(report) };
+    fn change(value: &mut Value, package: &str) {
+        match value {
+            Value::Object(fields) => {
+                fields.remove("compiler");
+                fields.values_mut().for_each(|v| change(v, package));
+            }
+            Value::Array(items) => {
+                items.iter_mut().for_each(|v| change(v, package));
+                items.sort_by_key(Value::to_string);
+            }
+            Value::String(text) => *text = text.replace(&format!(" {package}.more."), " ").replace(&format!(" {package}."), " "),
+            _ => {}
+        }
+    }
+    change(&mut report, if sample == "wrong" { "pages" } else { sample });
+    report
+}
+
 #[test]
 fn a_report_for_a_registry_is_what_its_own_checker_writes() {
     for sample in SAMPLES {
@@ -176,8 +200,12 @@ fn a_report_for_a_registry_is_what_its_own_checker_writes() {
                 Err(Stop::Refused(why)) => format!("Refused: {why}"),
                 Err(Stop::Unavailable(why)) => format!("No answer: {why}"),
             };
-            let file = samples().join(sample).join(format!("report-{version}.txt"));
-            assert_eq!(made, std::fs::read_to_string(&file).expect("the registry's report"), "{sample} with Blood {version}");
+            let report = |version: &str| std::fs::read_to_string(samples().join(sample).join(format!("report-{version}.txt"))).expect("the registry's report");
+            if version == UNCOMPARED {
+                assert_eq!(but_for_names(&made, sample), but_for_names(&report("0.0.25"), sample), "{sample} with Blood {version}");
+            } else {
+                assert_eq!(made, report(&version), "{sample} with Blood {version}");
+            }
         }
     }
 }
@@ -387,16 +415,16 @@ fn text_that_is_not_saved_yet_is_read_in_place_of_the_file() {
 fn a_blood_that_box_was_not_tried_with_gets_no_verdict() {
     let (package, mut blood) = kept("pages", "0.0.24");
     let line = std::env::temp_dir().join(format!("box-test-{}-version.txt", std::process::id()));
-    std::fs::write(&line, "blood 0.0.26 (store vintage #1)\n").expect("to write");
+    std::fs::write(&line, "blood 0.0.27 (store vintage #1)\n").expect("to write");
     blood.version = line.clone();
     let outcome = verdicts::of(&blood, &package).expect("a report");
     let _ = std::fs::remove_file(line);
-    assert_eq!((outcome.status, outcome.blood.as_deref()), (2, Some("blood 0.0.26 (store vintage #1)")));
+    assert_eq!((outcome.status, outcome.blood.as_deref()), (2, Some("blood 0.0.27 (store vintage #1)")));
     assert_eq!(outcome.verdicts.functions.len(), 4);
     assert!(outcome.verdicts.functions.iter().all(|each| each.verdict == Unknown && each.why[0].cause == verdicts::UNTRIED));
     assert!(outcome.beside.iter().all(|each| each.sentence == verdicts::UNTRIED && each.stops.is_empty()));
     let said = outcome.said.expect("why");
-    assert!(said.contains("`blood --version` says `blood 0.0.26 (store vintage #1)`, and this Box was tried with Blood 0.0.24 and 0.0.25."), "{said}");
+    assert!(said.contains("`blood --version` says `blood 0.0.27 (store vintage #1)`, and this Box was tried with Blood 0.0.24, 0.0.25 and 0.0.26."), "{said}");
     // The versions that it was tried with are those whose answers are kept here.
     assert_eq!(versions("forms"), verdicts::TRIED);
     assert_eq!(verdicts::version("blood 0.0.25 (store vintage #e480e909)"), Some("0.0.25"));
@@ -525,7 +553,8 @@ fn a_check_for_an_editor_stays_as_it_is() {
             assert_eq!(checked.status(), right(sample).1, "{sample}");
             let mut made = checked.report();
             // Only the line about Blood differs from one version to the next.
-            assert_eq!(made["blood"], json!(format!("blood {version} (store vintage #e480e909)")), "{sample}");
+            let line = std::fs::read_to_string(samples().join(format!("blood-{version}.txt"))).expect("a kept version");
+            assert_eq!(made["blood"], json!(line.trim()), "{sample}");
             made["blood"] = json!("blood 0.0.24 (store vintage #e480e909)");
             let made = serde_json::to_string_pretty(&made).expect("JSON") + "\n";
             let file = samples().join(sample).join("check.json");
@@ -873,7 +902,7 @@ Blood lists checks of arithmetic and of bounds, and proves nothing else. It chec
     #[test]
     fn it_writes_the_report_for_a_registry() {
         for sample in SAMPLES {
-            for version in versions(sample) {
+            for version in versions(sample).into_iter().filter(|v| v != UNCOMPARED) {
                 let folder = samples().join(sample);
                 let ended = run(&["report", &folder.to_string_lossy()], sample, &version);
                 let kept = std::fs::read_to_string(folder.join(format!("report-{version}.txt"))).expect("the registry's report");

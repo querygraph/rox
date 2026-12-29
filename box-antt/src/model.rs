@@ -654,6 +654,8 @@ fn sides(c: &mut Circuit, on: &Value, a: &Outcome, b: &Outcome) -> Result<Outcom
 }
 
 const MAX_PATHS: usize = 48;
+/// The most steps of the proofs of all paths together. The kernels took a minute for 43,000 steps.
+const JOINED: usize = 64_000;
 
 impl Paths<'_> {
     /// The claim about the function, if this is what its body gives.
@@ -788,7 +790,8 @@ impl Paths<'_> {
                 let (answer, tables) = match (p.answer, q.answer) {
                     (Ok(t), Ok(e)) => {
                         let text = format!("  Word.byTest {} (λ {choice}. {either})\n    (\n{t})\n    (\n{e})", test.text);
-                        ensure!(text.len() < 8 * TOO_LONG, "the proof is too large");
+                        // A search without the text has to stop at the same place, so this counts steps.
+                        ensure!(p.steps + q.steps <= JOINED, "the proof is too large");
                         (Ok(text), Tables::new())
                     }
                     (Err(v), _) => (Err(v), p.tables),

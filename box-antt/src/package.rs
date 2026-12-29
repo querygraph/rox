@@ -162,7 +162,8 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool) -> Resul
     let compiler = tools::find(crate::blood_program())?;
     let digest = sha(fs::read(&compiler)?);
     let version = tools::run(Command::new(&compiler).arg("--version").current_dir(&root), seconds)?.trim().to_string();
-    ensure!(version.split_ascii_whitespace().take(2).eq(["blood", "0.0.25"]), "expected Blood 0.0.25, found {version}");
+    let known = version.strip_prefix("blood ").and_then(|v| v.split_ascii_whitespace().next()).is_some_and(|v| ["0.0.25", "0.0.26"].contains(&v));
+    ensure!(known, "expected Blood 0.0.25 or 0.0.26, found {version}");
     let store = tempfile::tempdir()?;
     let query_any = |words: &[&str]| -> Result<Value> {
         let output = tools::run(

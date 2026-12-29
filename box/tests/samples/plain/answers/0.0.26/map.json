@@ -1,0 +1,1 @@
+{"modules":[],"deps":[],"cycles":[],"hotspots":[],"smells":[],"outline":[],"sigs":[{"name":"plain.same","file":"plain.blood","module":".","kind":"fn","visibility":"pub","sig":"pub fn plain.same(n: u64) -> u64","exprs":1,"cc":1,"callers":0,"callees":0,"wrapper":false}],"skipped":0}
