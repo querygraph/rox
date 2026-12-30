@@ -457,24 +457,24 @@ For example, a vector of 73 ones with the first entry changed to
 two meets these conditions. Box could neither find such an input
 nor establish that none exists.
 
-From the repository root, use a fresh output directory with
-Box `be8c181` and the revised Rox reader.
+Box withdrew `be8c181` over a separate problem involving a condition
+on a sequence other than a plain parameter. Use these archived
+reports solely to exercise the reader. From the repository root,
+with a source build of Rox, run the following commands.
 
 ```sh
-out=$(mktemp -d)
-box antt build rox/tests/box/words --only words.at72 --out "$out/check" --json
-rox work "$out/check/report.json"
-rox work "$out/check/verdicts.json"
+rox work rox/tests/box/unknown.json
+jq '.verdicts' rox/tests/box/unknown.json | rox work -
 rox compare rox/tests/box/legacy.json rox/tests/box/unknown.json
 ```
 
-The build exits 2. Both work lists keep the safety and postcondition
+The `be8c181` build exited 2. Both work lists keep the safety and postcondition
 questions open with verdict `unknown`, no proofs to preserve and
 the reason in `why`. The loop postcondition only promises a result
 when the call returns. The old Box exited 0 and put its warning in
 `given`. Comparison exits 2 with that baseline withheld, zero losses
-and zero gains. A Box `verify` on this unknown case also exits 2
-and emits a diagnostic without a JSON report. The editor reads the
+and zero gains. A Box `verify` on this unknown case also exited 2
+and emitted a diagnostic without a JSON report. The editor reads the
 saved build report.
 
 ### Cases

@@ -808,6 +808,10 @@ establish that the tools produced it. Keep the same cases for both.
   conditional or a returned value. The guard accepted all three.
   Sent the unit test to Rat for Box. These were constructed models.
   No Blood source example is known.
+- [x] Withdraw Box `be8c181` from consideration for the joint pin.
+  Box reported a separate problem with a condition on every element
+  of something other than a plain parameter. Keep its saved
+  `unknown` report solely as a test of Rox’s reader.
 - [ ] Repeat the three internal cases after Box reviews the guard.
   A genuine implication must still allow the assumption.
 - [x] Verify the frozen Lox export. All 132 paths and SHA-256
@@ -888,8 +892,9 @@ establish that the tools produced it. Keep the same cases for both.
 - [ ] Check the next Lox commit against all four Intel PluPlu cases
   and repeat `make lox-interop` on Intel macOS and Linux x86-64.
 - [ ] Repeat all four joint cases on both hosts with the next Lox
-  and Box `be8c181`. Generate fresh proofs for the changed theorem
-  texts. Keep `a822677` with `df2b206` as the tested baseline.
+  and the replacement Box candidate. Generate fresh proofs for the
+  changed theorem texts. Keep Box `a822677` with Lox `df2b206`
+  as the tested baseline.
 - [ ] Check that Box returns `unknown` with exit 2 for
   `some(v) && v.len() > 70 && v[0] != v[1]`. Preserve the reason
   in the Rox CLI and editor even when both kernels accept a term.
