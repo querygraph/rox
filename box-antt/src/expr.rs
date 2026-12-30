@@ -401,6 +401,40 @@ impl Expr {
         matches!(self.kind, Kind::Every(..)) || self.inner().into_iter().any(Expr::every)
     }
 
+    /// Refuse a statement about every element unless it is only assumed. The model gives it for a few elements, which would be
+    /// too little where it has to be shown. `shown` says that this expression is a condition that has to hold.
+    pub fn assumes(&self, shown: bool) -> Result<()> {
+        match &self.kind {
+            Kind::Every(..) => bail!("a condition on every element stands where Box can only assume it"),
+            Kind::Assert(condition, body) => {
+                condition.assumes(true)?;
+                body.assumes(shown)
+            }
+            Kind::Unary(op, condition) if op == "duty" => condition.assumes(true),
+            Kind::If(test, yes, no) if test.every() => {
+                // If it fails for the few elements, it fails for all of them. So the side where it fails may say nothing.
+                let (clause, holds, fails) = match &test.kind {
+                    Kind::Unary(op, clause) if op == "!" => (&**clause, no, yes),
+                    _ => (&**test, yes, no),
+                };
+                clause.clause()?;
+                let nothing = if shown { matches!(fails.kind, Kind::Lit(1)) } else { fails.quiet() };
+                ensure!(nothing, "a condition on every element decides about more than what may be assumed");
+                holds.assumes(shown)
+            }
+            _ => self.inner().into_iter().try_for_each(|e| e.assumes(shown)),
+        }
+    }
+
+    /// Refuse a statement about every element where a weaker one would not make the whole weaker.
+    pub fn clause(&self) -> Result<()> {
+        self.clone().each(&mut |_, of, holds| {
+            ensure!(!of.every() && !holds.every(), "unsupported place of a condition on every element");
+            Ok(Expr::truth(true))
+        })?;
+        Ok(())
+    }
+
     /// Whether nothing in it can trap, whatever the values are.
     pub fn quiet(&self) -> bool {
         let here = match &self.kind {

@@ -1504,6 +1504,9 @@ fn admits(c: &Circuit, pre: &Eval, clause: &Expr, env: &mut Env, inputs: usize) 
 
 /// Also give the number of large products.
 fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize)> {
+    f.pre.iter().try_for_each(Expr::clause)?;
+    f.post.iter().try_for_each(|post| post.assumes(true))?;
+    f.body.assumes(false)?;
     let mut all = vec![];
     for (name, ty) in &f.params {
         inputs(ty, name.clone(), &[], &mut all);
@@ -3678,5 +3681,49 @@ fn an_empty_promise_about_every_element_is_none() {
             model(&format!("fn f(mut v: [u32], a: u32) -> u32 requires v.len() == 2 && within(v, 10) ensures {{ r => {clause} }} {{ keep(mut v, a)\n v[1] }}"))
                 .unwrap();
         assert!(!found.claims.iter().any(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_err())), "{clause}");
+    }
+}
+
+#[test]
+fn a_condition_on_every_element_is_only_assumed() {
+    let list = Expr { ty: Ty::Seq(Rc::new(Ty::Word(32))), kind: Kind::Var(0) };
+    let every = || {
+        let small = Expr::var(9, Ty::Word(32)).binary("<", Expr { ty: Ty::Word(32), kind: Kind::Lit(10) }).unwrap();
+        Expr { ty: Ty::Word(1), kind: Kind::Every(9, Box::new(list.clone()), Box::new(small)) }
+    };
+    let not = |e: Expr| Expr { ty: Ty::Word(1), kind: Kind::Unary("!".into(), Box::new(e)) };
+    let (yes, no) = (|| Expr::truth(true), || Expr::truth(false));
+    let flag = || Expr::var(1, Ty::Word(1));
+    // Assumed: what follows may use it, and nothing is said where it fails.
+    for e in [Expr::choose(every(), flag(), yes()).unwrap(), Expr::choose(not(every()), yes(), flag()).unwrap()] {
+        e.assumes(true).unwrap();
+        Expr::assert(e, flag()).assumes(false).unwrap();
+    }
+    let shown = [
+        every(),
+        not(every()),
+        every().binary("&&", flag()).unwrap(),
+        Expr { ty: Ty::Word(1), kind: Kind::Unary("duty".into(), Box::new(every())) },
+        Expr::bind(5, every(), Expr::var(5, Ty::Word(1))),
+        Expr::choose(flag(), every(), yes()).unwrap(),
+        // These say something where it fails, or the wrong way round.
+        Expr::choose(every(), yes(), flag()).unwrap(),
+        Expr::choose(every(), flag(), no()).unwrap(),
+        Expr::choose(not(every()), flag(), yes()).unwrap(),
+        Expr::choose(not(every()).binary("&&", flag()).unwrap(), yes(), flag()).unwrap(),
+    ];
+    for e in shown {
+        assert!(e.assumes(true).is_err(), "{e:?}");
+        assert!(Expr::assert(e.clone(), flag()).assumes(false).is_err(), "{e:?}");
+        // The same in a whole function: as its clause, and as a step of its body.
+        let known = crate::blood::Known::new();
+        let plain = || crate::blood::settle("f", "fn f(v: [u32], b: bool) -> bool ensures { r => r == b } { b }", &known).unwrap();
+        lower(&plain()).unwrap();
+        let mut f = plain();
+        f.post = Some(e.clone());
+        assert!(lower(&f).is_err());
+        let mut f = plain();
+        f.body = Expr::assert(e, f.body);
+        assert!(lower(&f).is_err());
     }
 }
