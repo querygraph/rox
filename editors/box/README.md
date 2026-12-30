@@ -19,3 +19,14 @@ Use Blood 0.0.25 and a local Docker engine that runs Linux amd64. The combined p
 5. Use **Box → Save AnTT Verdicts for Rox…** for a portable report. An agent can read it with `rox work FILE`. For persistent replay evidence use `box antt build` and `box antt verify` in [the CLI walkthrough](../../box/README.md).
 
 To compare Blood with C++, install clang++ and libclang and run **Box → Try the Blood and C++ Proof**. Lox extracts `FK::under` and both kernels check its agreement with `words.pair`. For your own inputs use **Prove Against an AnTT Specification…** or **Prove Agreement with C++ via Lox…**. Review the specification as carefully as the implementation. Failure of the companion may leave independent Blood questions proved. Changes to any proof input require a fresh check.
+
+## Colors for Blood
+
+[blood.tmLanguage.json](syntaxes/blood.tmLanguage.json) is a small TextMate grammar that was written for Box, under the license of this repository (Apache-2.0). Language ID `blood`, scope name `source.blood`. It only colors text and knows nothing about types. The shared `core/manifest.ts` can't pass languages on yet, so the VSIX with Box alone has no colors. An extension that wants them ships the two files of `syntaxes/` and adds this to `contributes`:
+
+```json
+"languages": [{"id": "blood", "aliases": ["Blood"], "extensions": [".blood"], "configuration": "./syntaxes/blood.language-configuration.json"}],
+"grammars": [{"language": "blood", "scopeName": "source.blood", "path": "./syntaxes/blood.tmLanguage.json"}]
+```
+
+If another extension also registers `blood`, VS Code merges the language and takes one of the grammars.

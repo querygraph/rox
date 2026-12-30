@@ -1,0 +1,134 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Blood",
+  "scopeName": "source.blood",
+  "fileTypes": ["blood"],
+  "patterns": [{"include": "#code"}],
+  "repository": {
+    "code": {
+      "patterns": [
+        {"include": "#comments"},
+        {"include": "#strings"},
+        {"include": "#attributes"},
+        {"include": "#definitions"},
+        {"include": "#contracts"},
+        {"include": "#members"},
+        {"include": "#keywords"},
+        {"include": "#numbers"},
+        {"include": "#types"},
+        {"include": "#calls"},
+        {"include": "#operators"},
+        {"include": "#braces"}
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {"name": "comment.line.documentation.blood", "match": "///.*$"},
+        {"name": "comment.line.double-slash.blood", "match": "//.*$"}
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {"name": "string.quoted.other.raw.blood", "begin": "\\b(b?r)(#+)\"", "end": "\"\\2", "beginCaptures": {"1": {"name": "storage.type.string.blood"}}},
+        {"name": "string.quoted.other.raw.blood", "begin": "\\b(b?r)\"", "end": "\"", "beginCaptures": {"1": {"name": "storage.type.string.blood"}}},
+        {"name": "string.quoted.double.bytes.blood", "begin": "\\b(b)\"", "end": "\"", "beginCaptures": {"1": {"name": "storage.type.string.blood"}}, "patterns": [{"include": "#escapes"}]},
+        {"name": "string.quoted.triple.blood", "begin": "\"\"\"", "end": "\"\"\"", "patterns": [{"include": "#escapes"}, {"include": "#interpolation"}]},
+        {"name": "string.quoted.double.blood", "begin": "\"", "end": "\"", "patterns": [{"include": "#escapes"}, {"include": "#interpolation"}]},
+        {"name": "string.quoted.single.blood", "match": "'(?:(\\\\(?:x[0-9A-Fa-f]{2}|.))|[^'\\\\])'", "captures": {"1": {"name": "constant.character.escape.blood"}}}
+      ]
+    },
+    "escapes": {
+      "name": "constant.character.escape.blood", "match": "\\\\(?:x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]+\\}|.)"
+    },
+    "interpolation": {
+      "patterns": [
+        {"name": "constant.character.escape.blood", "match": "\\$\\$"},
+        {
+          "name": "meta.interpolation.blood", "contentName": "source.blood", "begin": "\\$\\{", "end": "\\}",
+          "beginCaptures": {"0": {"name": "punctuation.definition.template-expression.begin.blood"}},
+          "endCaptures": {"0": {"name": "punctuation.definition.template-expression.end.blood"}},
+          "patterns": [{"include": "#code"}]
+        },
+        {"name": "variable.other.interpolated.blood", "match": "\\$[A-Za-z_][A-Za-z0-9_]*"}
+      ]
+    },
+    "attributes": {
+      "name": "entity.other.attribute-name.blood", "match": "@[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*"
+    },
+    "definitions": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+((?:[A-Za-z_][A-Za-z0-9_]*\\.)*)((?:r#)?[A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {"1": {"name": "storage.type.function.blood"}, "2": {"patterns": [{"include": "#types"}]}, "3": {"name": "entity.name.function.blood"}}
+        },
+        {
+          "match": "\\b(struct|enum|service|layer|trait|bundle)\\s+([A-Z][A-Za-z0-9_]*(?:\\.[A-Z][A-Za-z0-9_]*)*)",
+          "captures": {"1": {"name": "storage.type.blood"}, "2": {"name": "entity.name.type.blood"}}
+        },
+        {
+          "match": "\\b(namespace)\\s+([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)",
+          "captures": {"1": {"name": "keyword.other.blood"}, "2": {"name": "entity.name.namespace.blood"}}
+        },
+        {
+          "match": "\\b(const)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {"1": {"name": "storage.type.blood"}, "2": {"name": "variable.other.constant.blood"}}
+        }
+      ]
+    },
+    "contracts": {
+      "patterns": [
+        {"name": "keyword.other.contract.blood", "match": "(?<![.#\\w])(?:requires|ensures)\\b"},
+        {"comment": "Words with a meaning only here. Elsewhere they are names.", "name": "keyword.other.effect.blood", "match": "(?<![.#\\w])(?:fails|needs)\\b(?=\\s*\\{|\\s+[A-Z])"}
+      ]
+    },
+    "members": {
+      "patterns": [
+        {"comment": "After a dot nothing is a keyword.", "match": "(?<=[\\w)\\]?])\\.([a-z_][A-Za-z0-9_]*)(?=\\s*\\()", "captures": {"1": {"name": "entity.name.function.member.blood"}}},
+        {"match": "(?<=[\\w)\\]?])\\.([a-z_][A-Za-z0-9_]*)", "captures": {"1": {"name": "variable.other.member.blood"}}},
+        {"comment": "A variant whose type is known.", "match": "(?<![\\w)\\]?.])\\.([A-Z][A-Za-z0-9_]*)", "captures": {"1": {"name": "variable.other.enummember.blood"}}},
+        {"comment": "A keyword as a name.", "match": "\\br#[A-Za-z_][A-Za-z0-9_]*", "name": "variable.other.blood"}
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {"name": "keyword.control.blood", "match": "\\b(?:if|else|match|for|while|loop|break|continue|return)\\b"},
+        {"name": "keyword.control.blood", "match": "\\bin\\b(?=\\s+\\S)"},
+        {"name": "keyword.control.blood", "match": "(?<![.#\\w])(?:fail|try|catch|defer|errdefer|provide|assert|scope)\\b(?=\\s*[\\w{(!.\"\\[])(?!\\s*\\()"},
+        {"name": "keyword.control.blood", "match": "(?<![.#\\w])assert\\b(?=\\s*\\()"},
+        {"name": "keyword.operator.word.blood", "match": "\\bis\\b"},
+        {"name": "storage.modifier.blood", "match": "\\b(?:mut|move|priv)\\b"},
+        {"name": "storage.modifier.blood", "match": "(?<![.#\\w])(?:pub|linear|extern|view|dyn)\\b(?=\\s+[A-Za-z_\\[])"},
+        {"name": "storage.type.blood", "match": "\\b(?:let|const|struct|enum|fn|test)\\b"},
+        {"name": "storage.type.blood", "match": "(?<![.#\\w])impl\\b(?=\\s*[<A-Z])"},
+        {"name": "constant.language.blood", "match": "\\b(?:true|false)\\b"},
+        {"name": "variable.language.blood", "match": "\\bself\\b"}
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {"name": "constant.numeric.hex.blood", "match": "\\b0x[0-9A-Fa-f_]+(?:[ui](?:8|16|32|64|128))?\\b"},
+        {"name": "constant.numeric.binary.blood", "match": "\\b0b[01_]+(?:[ui](?:8|16|32|64|128))?\\b"},
+        {"name": "constant.numeric.octal.blood", "match": "\\b0o[0-7_]+(?:[ui](?:8|16|32|64|128))?\\b"},
+        {"name": "constant.numeric.float.blood", "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9_]+)?|[eE][+-]?[0-9_]+)(?:f16|f32|f64)?\\b"},
+        {"name": "constant.numeric.integer.blood", "match": "\\b[0-9][0-9_]*(?:[ui](?:8|16|32|64|128)|f16|f32|f64)?\\b"}
+      ]
+    },
+    "types": {
+      "patterns": [
+        {"name": "support.type.primitive.blood", "match": "(?<![.#\\w])(?:[ui](?:8|16|32|64|128)|f16|f32|f64|bool|str)\\b"},
+        {"name": "variable.other.constant.blood", "match": "\\b[A-Z][A-Z0-9_]+\\b"},
+        {"name": "entity.name.type.blood", "match": "\\b[A-Z][A-Za-z0-9_]*\\b"}
+      ]
+    },
+    "calls": {
+      "name": "entity.name.function.blood", "match": "(?<![.#\\w])[a-z_][A-Za-z0-9_]*(?=\\s*\\()"
+    },
+    "operators": {
+      "name": "keyword.operator.blood", "match": "->|=>|\\?\\?|\\?|\\.\\.|&&|\\|\\||[=!<>]=|<<|>>|[-+*/%&|^]=?|[=<>!~]"
+    },
+    "braces": {
+      "comment": "So that the end of an interpolation isn't taken for the end of a block inside it.",
+      "begin": "\\{", "end": "\\}", "patterns": [{"include": "#code"}]
+    }
+  }
+}

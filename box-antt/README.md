@@ -85,6 +85,18 @@ eight-bit shift traps. The [live test](tests/live.rs) checks the witness
 with both kernels and reproduces `shift_out_of_bounds` in the Blood VM.
 A branch that skips the shift for out-of-range counts can also prove safe.
 
+## A lesson about one contract
+
+In the [ring example](examples/ring/ring.blood), `next` gives the place after `i`
+in a ring. Box proves that the result is a place of the ring. Change
+`i + 1 < size` to `i + 1 <= size`, and it answers with a ring of one place:
+`next(i = 0, size = 1)`. The Blood VM stops there too, at the `ensures`. Box
+cannot read `reserved`, says so and proves nothing about it.
+
+```sh
+"$bx" check examples/ring --only next --only reserved
+```
+
 ## Follow a call and a constant
 
 The [calls example](examples/calls/calls.blood) has functions that use a

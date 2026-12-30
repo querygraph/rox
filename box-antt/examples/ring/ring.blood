@@ -1,0 +1,18 @@
+namespace ring
+
+// The place after `i` in a ring of `size` places.
+pub fn next(i: u32, size: u32) -> u32
+    requires i < size
+    ensures { j => j < size }
+{
+    if i + 1 < size { i + 1 } else { 0 }
+}
+
+// Names that start like this belong to the ring itself.
+pub fn reserved(name: str) -> bool { name.starts_with("ring") }
+
+test "after the last place comes the first" {
+    assert next(6, 8) == 7
+    assert next(7, 8) == 0
+    assert reserved("ring buffer")
+}
