@@ -109,7 +109,7 @@ pub fn compare(before: &str, after: &str) -> Result<Comparison, String> {
     let mut withheld = vec![];
     let mut skip = BTreeSet::new();
     for (side, report, check) in [("before", &before, left.as_ref()), ("after", &after, right.as_ref())] {
-        for (index, message) in crate::companion::repeat_lox(report, check) {
+        for (index, message) in crate::companion::to_repeat(report, check) {
             let f = &report.functions[index];
             // The opposite side cannot gain or lose a proof against a
             // withheld answer. Keep counting other functions normally.

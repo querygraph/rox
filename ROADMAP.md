@@ -351,13 +351,21 @@ establish that the tools produced it. Keep the same cases for both.
   the repair and refused stale headers and missing evidence.
 - [x] Exclude Box `d22f34a`, `48e33f2`, `71d2274` and `3d1f7df`
   from the engine pin. Set aside proofs with a precondition on every
-  element, including those from `1dc8d9e`. The tested candidate
+  element, including those from `1dc8d9e`. The tested baseline
   and pin precede this rule. Builds 9 and 10 contain byte-identical
   Box executables (SHA-256 `c2030f47…`). Checked the grammar,
   language configuration and ring separately against `48e33f2`.
 - [ ] Before counting a result with that rule, check that Box rejects
   any unprocessed condition on every element in a proof obligation.
   Box `1dc8d9e` addresses the separate issue of impossible inputs.
+- [x] Exercise the guard at `2553b7b` and `be8c181`. Both built-in
+  tests passed at both revisions. Three additional internal
+  expressions made the assumption a requirement through a negated
+  conditional or a returned value. The guard accepted all three.
+  Sent the unit test to Rat for Box. These were constructed models.
+  No Blood source example is known.
+- [ ] Repeat the three internal cases after Box reviews the guard.
+  A genuine implication must still allow the assumption.
 - [x] Verify the frozen Lox export. All 132 paths and SHA-256
   digests at `0a48482` matched the supplied list (`63219a8e…`).
   The commit follows `17b8c8d` directly.
@@ -433,6 +441,19 @@ establish that the tools produced it. Keep the same cases for both.
   with two losses, the function and its clause. Bare verdicts gave
   exit 2, no losses and one withheld proof. The refutation at 101
   stayed visible in both forms.
+- [ ] Check the next Lox commit against all four Intel PluPlu cases
+  and repeat `make lox-interop` on Intel macOS and Linux x86-64.
+- [ ] Repeat all four joint cases on both hosts with the next Lox
+  and Box `be8c181`. Generate fresh proofs for the changed theorem
+  texts. Keep `a822677` with `df2b206` as the tested baseline.
+- [ ] Check that Box returns `unknown` with exit 2 for
+  `some(v) && v.len() > 70 && v[0] != v[1]`. Preserve the reason
+  in the Rox CLI and editor even when both kernels accept a term.
+- [x] Read [Box’s two answers for the same input condition](rox/tests/unirox/README.md#box-and-the-existence-of-an-input).
+  With `v.len() > 72`, `2553b7b` put its uncertainty in `given`.
+  Rox withholds that proof. With `be8c181`, the full report and
+  portable export give two unknowns and a reason. Both forms passed
+  the CLI and editor tests with Blood 0.0.25 and 0.0.26.
 - [ ] Review the deliberate mistakes with Rat before adopting a new
   joint pin. Keep C++ limited to the reviewed `FK::under` example.
 - [x] Read Blood 0.0.26 in Box AnTT reports. The reader tests

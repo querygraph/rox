@@ -73,9 +73,11 @@ export function continuous(tools: Tools<Judged>, tool: Command) {
       return
     }
     const open = work.items.map(job => {
-      const repeat = lox && job.why.some(w => w.cause === 'contract to be repeated')
-      const question = job.open.map(q => q.text).join(', ') || job.why[0]?.message
-      const detail = lox && job.given.length ? [question, ...job.given].join(' · ') : question
+      const repeat = (lox || work.tool === 'box-antt') && job.why.find(w => w.cause === 'contract to be repeated')
+      const admission = work.tool === 'box-antt' ? job.why.find(w => w.cause === 'unknown whether an input is admitted')?.message : undefined
+      const question = job.open.map(q => q.text).join(', ')
+      const reason = (repeat && repeat.message) || admission || (!question && job.why[0]?.message)
+      const detail = [reason, question, ...(lox ? job.given : [])].filter(Boolean).join(' · ')
       return {
         label: job.function, description: (repeat ? 'to be repeated' : job.verdict) + ' · ' + job.file + ':' + job.line,
         detail, job
@@ -130,7 +132,7 @@ export function continuous(tools: Tools<Judged>, tool: Command) {
     const done = await run(tool(options(), [op, before, after]), '', signal)
     if (op === 'compare' && done.status === 2 && done.out.trim()) {
       const blocked = JSON.parse(done.out)
-      if (blocked.format === 'rox-compare-1' && blocked.tool === 'lox' && blocked.passed === false && Array.isArray(blocked.withheld) && blocked.withheld.length) {
+      if (blocked.format === 'rox-compare-1' && ['lox', 'box-antt'].includes(blocked.tool) && blocked.passed === false && Array.isArray(blocked.withheld) && blocked.withheld.length) {
         const messages = blocked.withheld.map((w: {side: string, message: string}) => w.side + ' · ' + w.message)
         throw Error(messages.join('\n'))
       }

@@ -1,0 +1,13 @@
+namespace words
+
+pub fn some(xs: Vec<u32>) -> bool {
+    for x in xs { if x == 0 { return false } }
+    true
+}
+
+pub fn at72(v: Vec<u32>) -> u32
+    requires some(v) && v.len() > 72 && v[0] != v[1]
+    ensures { r => r == v[72] }
+{
+    v[72]
+}

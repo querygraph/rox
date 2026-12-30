@@ -42,9 +42,14 @@ Thanks to [Prakalp Choubey](https://x.com/ChoubeyPrakalp) for asking how to revi
   For Lox, the picker names the version when recorded and shows each
   condition as written. **Proved under conditions** lists assumptions
   even if the report has no open work. Choose the function for the
-  full conditions and questions. **To be repeated** means the inline rule came
+  full conditions and questions. For Lox, **to be repeated** means the inline rule came
   from an old or unidentified Lox. Recheck the source before using it
   as a baseline. The report on disk stays unchanged.
+  For Box, the picker shows **unknown** and explains when Box could
+  establish neither that some input meets the precondition nor that
+  none does. If an older report put that warning in the assumptions
+  of a proved claim, the picker says **to be repeated**. Selecting it
+  opens the original assumptions and the reason for another check.
 - **Compare Saved Verdicts** takes the independent baseline first. **Check Replay against Saved Den History** takes the Rat replay receipt first. Both open the CLI result, including any losses. The history command applies no age cutoff.
 - **Verify Saved Rattle Package** runs `rat prove --locked --json` from the nearest enclosing `rat.toml` in the workspace of the active `.rt` file. Save local changes first. With `rox.fresh` it also passes `--fresh`. Look for this action above the editor or in its context menu. A failed proof points to the saved source only when the package digest matches and Rat names a file in it. Editing clears the diagnostics. Run it again after editing. A package result cannot certify an individual buffer.
 

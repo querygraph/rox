@@ -136,6 +136,15 @@ different rule reader. Even with no open work, a C++ proof can rely
 on assumptions. See `scope.proved_under` in `rox work` or **proved
 under conditions** in the editor for the function and its premises.
 
+A conditional theorem can hold even if no input meets its precondition.
+When Box cannot establish whether any input qualifies, `rox work` keeps
+the answer **unknown** with Box’s reason, even if both kernels checked
+the term. Some older Box reports list the same uncertainty under
+`given` and label the term proved. Rox marks those proofs **to be
+repeated**. Comparing against one returns exit 2 and lists the affected
+side under `withheld`. See the [two reports for the same Blood
+source](rox/tests/unirox/README.md#box-and-the-existence-of-an-input).
+
 Use a source build for these commands. They are outside the 0.2.1 release. The [editor commands](editors/vscode/README.md#review-and-replay-in-a-source-build) use the same readers.
 
 Keep a separately reviewed baseline outside the candidate checkout. A check with open questions can still provide a report. Preserve its exit code for your proof policy.

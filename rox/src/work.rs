@@ -43,7 +43,7 @@ pub fn work(text: &str) -> Result<Value, String> {
     let (mut report, check) = read(text)?;
     let mut jobs = vec![];
     crate::compare::entries(&report)?;
-    for (i, message) in crate::companion::repeat_lox(&report, check.as_ref()) {
+    for (i, message) in crate::companion::to_repeat(&report, check.as_ref()) {
         let f = &mut report.functions[i];
         if matches!(f.verdict, Verdict::Proved | Verdict::Partial) {
             f.verdict = Verdict::Unknown;

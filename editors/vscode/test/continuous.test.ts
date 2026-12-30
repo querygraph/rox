@@ -79,6 +79,52 @@ test('archived Lox rules show the version, repeat request and complete condition
   }
 })
 
+test('Box explains an unknown precondition even with checked terms', {skip: !process.env.ROX_PROGRAM}, async t => {
+  const captured = fileURLToPath(new URL('../../../rox/tests/box/unknown.json', import.meta.url))
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'rox-unknown-'))
+  t.after(() => fs.rmSync(temp, {recursive: true, force: true}))
+  const portable = path.join(temp, 'verdicts.json')
+  const commands = new Map<string, () => Promise<void>>()
+  const errors: string[] = []
+  const choices: {description: string, detail: string, job: {preserve: unknown[]}}[] = []
+  let file = captured
+  adapter.commands({
+    register: (name: string, run: () => Promise<void>) => commands.set(name, run),
+    options: () => ({cwd: process.cwd(), executable: process.env.ROX_PROGRAM, extension: process.cwd()}),
+    window: {
+      showOpenDialog: () => [{scheme: 'file', fsPath: file}],
+      showQuickPick: (items: typeof choices) => { choices.push(...items) },
+      showErrorMessage: (message: string) => errors.push(message)
+    }
+  } as unknown as Tools<Judged>)
+  for (const source of [captured, process.env.ROX_TEST_BOX_UNKNOWN]) {
+    if (!source) continue
+    const report = JSON.parse(fs.readFileSync(source, 'utf8'))
+    const row = report.verdicts.functions[0]
+    fs.writeFileSync(portable, JSON.stringify(report.verdicts))
+    for (const name of [source, portable]) {
+      file = name
+      await commands.get('reviewReport')!()
+      assert.deepEqual(errors, [])
+      assert.equal(choices.length, 1)
+      const item = choices.shift()!
+      assert.match(item.description, /^unknown ·/)
+      assert.deepEqual(item.job.preserve, [])
+      assert.ok(item.detail.startsWith(row.why[0].message))
+      assert.match(item.detail, /found no input that meets it/)
+      assert.ok(item.detail.includes(row.asked[0].text))
+    }
+  }
+  file = path.join(path.dirname(captured), 'legacy.json')
+  await commands.get('reviewReport')!()
+  assert.deepEqual(errors, [])
+  assert.match(choices[0].description, /^to be repeated ·/)
+  assert.match(choices[0].detail, /whether any input meets the precondition/)
+  assert.deepEqual(choices[0].job.preserve, [])
+  await commands.get('compareReports')!()
+  assert.match(errors.shift() || '', /Box .*to be repeated/)
+})
+
 test('package checks separate blocked, failed, stopped and successful runs', () => {
   for (const [result, exit] of [['blocked', 1], ['failed', 1], ['unfinished', 2], ['proved', 0]] as const) {
     const item = {name: 'pkg', version: '1.0.0', result, proved: result === 'proved', cached: false}

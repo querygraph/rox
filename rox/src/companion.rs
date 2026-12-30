@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 const LAYER: &str = "sha256:3dd03629a8f8903a0cfb1ab12579dc3ad9ed61d02e6adc1a16690d1c9fa6e80f";
 const SAFETY: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate";
+const LOOP_SAFETY: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap at any turn of a loop or depth of a call, including in the exit predicate";
 /// The same question about code that calls a function with a contract.
 const OBLIGED: &str = ", and meet the contract of each called function";
 pub(crate) const SITES: &str = "the checks that Blood lists in it can't fail";
@@ -41,7 +42,16 @@ fn antt(detail: &Value, f: &Function) -> bool {
     }
     let claims = &detail["claims"];
     let answers = f.asked.iter().map(|q| q.verdict).collect::<Vec<_>>();
-    if !answers.is_empty() && (f.given.is_empty() || !matches!(f.asked[0].text.strip_prefix(SAFETY), Some("" | OBLIGED))) {
+    let safety = f.asked.first().map(|q| q.text.strip_suffix(OBLIGED).unwrap_or(&q.text));
+    if safety.is_some() && (f.given.is_empty() || !matches!(safety, Some(SAFETY | LOOP_SAFETY))) {
+        return false;
+    }
+    // The kernels can check a conditional theorem even if Box cannot
+    // establish that the precondition admits a single input. In that
+    // case the term is evidence for an unknown answer, never a proof
+    // to preserve. Other unknowns (e.g. an embedded Spec) stay separate.
+    let admission = f.why.iter().find(|why| why.cause == "unknown whether an input is admitted");
+    if admission.is_some_and(|why| why.file != f.file || why.line != f.line || why.message.trim().is_empty() || answers.contains(&Proved)) {
         return false;
     }
     let combined = if answers.contains(&Refuted) {
@@ -68,11 +78,16 @@ fn antt(detail: &Value, f: &Function) -> bool {
     if embedded && !f.asked.last().is_some_and(|q| q.text.starts_with(&exact)) {
         return false;
     }
+    // A loop postcondition promises a property only when the call returns.
+    let post = |text: &str| match safety {
+        Some(LOOP_SAFETY) => text.starts_with("satisfies ensures ") && text.ends_with(" whenever it returns"),
+        _ => text.starts_with("returns and satisfies ensures "),
+    };
     let mut seen = std::collections::BTreeSet::new();
     rows.iter().zip(&f.asked).enumerate().all(|(index, (row, q))| {
         let kind = if index == 0 {
             "safe"
-        } else if index == 1 && q.text.starts_with("returns and satisfies ensures ") {
+        } else if index == 1 && post(&q.text) {
             "post"
         } else if !embedded && index + 1 == answers.len() && q.text.starts_with(&exact) {
             "exact"
@@ -87,7 +102,8 @@ fn antt(detail: &Value, f: &Function) -> bool {
         }
         let prefix = if q.verdict == Refuted { "counter_" } else { "" };
         let goal = format!("{prefix}{kind}_{name}");
-        matches!(q.verdict, Proved | Refuted)
+        let uncertain = q.verdict == Unknown && admission.is_some() && row["counterexample"].as_object().is_some_and(|w| w.is_empty());
+        (matches!(q.verdict, Proved | Refuted) || uncertain)
             && row["verdict"] == q.verdict.word()
             && row["theorem"] == format!("boxproof.checked_{goal}")
             && row["type"] == format!("boxproof.Goals.Goal_{goal}")
@@ -172,22 +188,31 @@ fn companion_spec(f: &Function, detail: Option<&Value>) -> bool {
     !name.is_empty() && detail.is_none_or(|d| d["export"] == name && d["rule"]["contract"]["rules"] == json!([question.text]))
 }
 
-/// Apply only after validating the original evidence. Older Lox could
-/// read a different type in an inline rule than the program declared.
-pub(crate) fn repeat_lox(report: &Verdicts, check: Option<&Value>) -> Vec<(usize, String)> {
-    if report.tool != "lox" || lox_version(check).is_some_and(|(version, _)| version >= [0, 1, 1]) {
-        return vec![];
-    }
-    let label = lox_label(check);
+/// Apply only after validating the original evidence. Keep the original
+/// report intact so the reason for withholding an answer can be reviewed.
+pub(crate) fn to_repeat(report: &Verdicts, check: Option<&Value>) -> Vec<(usize, String)> {
+    // Before Box be8c181 this warning appeared in given while the
+    // corresponding checked terms could still say proved.
+    const WARNING: &str = "a clause about every element: Box found no input that meets it, and no proof that there is none.";
+    let lox = match report.tool.as_str() {
+        "box-antt" => None,
+        "lox" if lox_version(check).is_none_or(|(version, _)| version < [0, 1, 1]) => Some(lox_label(check)),
+        _ => return vec![],
+    };
     let mut repeat = vec![];
     for (i, f) in report.functions.iter().enumerate() {
         if f.verdict != Verdict::Proved && !f.asked.iter().any(|q| q.verdict == Verdict::Proved) {
             continue;
         }
-        if companion_spec(f, check.map(|c| &c["functions"][i])) {
-            continue;
+        if let Some(label) = &lox {
+            // Older Lox could read a different type in an inline rule
+            // than the program declared.
+            if !companion_spec(f, check.map(|c| &c["functions"][i])) {
+                repeat.push((i, format!("{label}. Inline contract for {} is to be repeated with Lox 0.1.1 or newer.", f.function)));
+            }
+        } else if f.given.iter().any(|g| g.starts_with(WARNING)) {
+            repeat.push((i, format!("Box could not establish whether any input meets the precondition. The check for {} is to be repeated.", f.function)));
         }
-        repeat.push((i, format!("{label}. Inline contract for {} is to be repeated with Lox 0.1.1 or newer.", f.function)));
     }
     repeat
 }

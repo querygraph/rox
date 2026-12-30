@@ -1,0 +1,83 @@
+{
+  "format": "box-antt-1",
+  "selection": "named Blood definitions",
+  "version": "0.1.0",
+  "blood": {
+    "version": "blood 0.0.25 (store vintage #e480e909)",
+    "compiler_sha256": "d4dd10e4aed24924af6d2d028fe69f70fb2fc3083005407e8e700685a54efa68",
+    "head": "7229dcfb592efce74e3840e66821b9f2496756dd95ee07d4b989bfda69831d56",
+    "roots": "38700802ed04ba9a58b64041ed12900f4ea729062ff5b48d5054825d16afa56f",
+    "bindings": "9b3328aec3cace24a48dfd74c4a2dd10e610bd343856b4334b51a0f9388c7131"
+  },
+  "sources": {
+    "package.blood": "e171a7dbbdfadc322a93203d0ff8901812c7152495d40761abac41dc47968aa4",
+    "words.blood": "78946b7ec8a11904a4532fd2a7d8d19e0362d2fbfd421790645a80234d1b89ab"
+  },
+  "checker": {
+    "image_layer": "sha256:3dd03629a8f8903a0cfb1ab12579dc3ad9ed61d02e6adc1a16690d1c9fa6e80f",
+    "binaries": [
+      "61008ed2c260628a2a73fdce1643d9cdcaeb02d94f9e0acd66c128da80c577f8",
+      "388fc89b22a125f72d275cb5bb737d1a2d8ff206ea02c2fe69ac8119aa8a3be7"
+    ],
+    "kernels": [
+      "new",
+      "proved"
+    ]
+  },
+  "definitions": {
+    "words.at72": {
+      "binding": "e2feeba54c6ba2626fad67019744fd9b995e0759e98f47988fd502ac47a89ce6",
+      "claims": [
+        {
+          "theorem": "boxproof.checked_safe_at72",
+          "type": "boxproof.Goals.Goal_safe_at72",
+          "verdict": "proved",
+          "counterexample": {},
+          "nodes": 397,
+          "steps": 386
+        },
+        {
+          "theorem": "boxproof.checked_post_at72",
+          "type": "boxproof.Goals.Goal_post_at72",
+          "verdict": "proved",
+          "counterexample": {},
+          "nodes": 471,
+          "steps": 465
+        }
+      ],
+      "project": "words.at72"
+    }
+  },
+  "verdicts": {
+    "format": "verdicts-1",
+    "tool": "box-antt",
+    "unit": "words",
+    "functions": [
+      {
+        "file": "words.blood",
+        "function": "words.at72",
+        "line": 8,
+        "verdict": "proved",
+        "given": [
+          "pub fn at72(v: Vec < u32 >) -> u32",
+          "requires some(v) && v.len() > 72 && v [ 0 ] != v [ 1 ]",
+          "words.at72: Box assumes the clause about every element for those that the code reads. Who has to keep it proves it for an element at any index. That this covers all of them is a rule of Box",
+          "words.some: pub fn some(xs: Vec < u32 >) -> bool { for x in xs { if x == 0 { return false } } true }",
+          "a clause about every element: Box found no input that meets it, and no proof that there is none. If there is none, the claims say nothing",
+          "a slice or Vec has fewer than 2^48 elements"
+        ],
+        "asked": [
+          {
+            "text": "entry is defined and admitted inputs cause no arithmetic or shift trap at any turn of a loop or depth of a call, including in the exit predicate",
+            "verdict": "proved"
+          },
+          {
+            "text": "satisfies ensures { r => r == v [ 72 ] } whenever it returns",
+            "verdict": "proved"
+          }
+        ],
+        "why": []
+      }
+    ]
+  }
+}
