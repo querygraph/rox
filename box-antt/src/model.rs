@@ -450,6 +450,15 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
         Kind::Binary(op, x, y) => {
             let a = eval(c, lib, x, env)?;
             let b = eval(c, lib, y, env)?;
+            if op == "same" {
+                // Of two sequences only the same steps tell. Then nothing about them is left to prove.
+                let value = if a.value.alike(&b.value) {
+                    Value::yes()
+                } else {
+                    Tree::same(c, &x.ty, &a.value, &b.value).unwrap_or_else(|_| Value::bit("(W.off)".into(), OFF))
+                };
+                return Ok(word(Eval { value, safe: conj(c, a.safe, b.safe) }));
+            }
             if !matches!(x.ty, Ty::Word(_)) {
                 let same = Tree::same(c, &x.ty, &a.value, &b.value)?;
                 let value = if op == "==" { same } else { Value::bit(format!("(W.inv1 {})", same.text), c.inv(same.wire())) };
@@ -1125,7 +1134,7 @@ pub fn proved(model: &Model) -> bool {
 }
 
 pub fn sure(model: &Model) -> Option<bool> {
-    if model.claims.iter().any(|c| c.cert.as_ref().is_err_and(|e| e.is::<Weak>())) {
+    if model.claims.iter().any(|c| c.cert.as_ref().is_err_and(|e| e.is::<Weak>() || e.is::<crate::circuit::Wrong>())) {
         return Some(false);
     }
     model.claims.iter().all(|c| c.cert.is_ok()).then_some(true)
@@ -1195,7 +1204,7 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
     for (input, kept) in all.into_iter().zip(kept) {
         numbers.push(kept.then_some(live.len()));
         if kept {
-            ensure!(live.len() < 128, "the function reads too many words of its parameters");
+            ensure!(live.len() < 256, "the function reads too many words of its parameters");
             live.push(input);
         }
     }
@@ -1253,6 +1262,9 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
         claims.push(Claim { id, text, cert, results: None, returned: vec![] });
     };
     let safe = c.certify(total.wire(), n).or_else(|why| {
+        if why.is::<crate::circuit::Wrong>() {
+            return Err(why);
+        }
         // Without a clause or a loop nothing depends on the path, so one would be no smaller.
         let none = Expr::truth(true);
         let post = match &f.post {
@@ -1317,6 +1329,9 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
             c.certify(ok.wire(), n)
         };
         let cert = cert.or_else(|whole| {
+            if whole.is::<crate::circuit::Wrong>() {
+                return Err(whole);
+            }
             let wire = if shown { c.known(format!("checked_safe_{name}{params}")) } else { total.wire() };
             let safe = Some(Value::bit(format!("(Code.safe_{name}{params})"), wire));
             let paths = Paths { post: f.post.as_ref().unwrap(), pre: &pre, safe, inputs: n, leaves: 0, slots, out: f.out, deep: false };
@@ -2071,8 +2086,10 @@ fn calls_around_loops() {
     assert_eq!(check("(n:u8)->u8 { trap(n) }"), [false]);
     assert_eq!(check("(n:u8)->u8 requires n < 5 { trap(n) }"), [true]);
     assert_eq!(check("(n:u8)->u8 ensures { r => r >= 9 && r < 255 } { let p = P { x: n, y: 3 }\n if p.fill() && p.x < 255 { return p.x }\n 9 }"), good);
-    // Another field could have changed too, since the clause doesn't say.
-    assert_eq!(check("(n:u8)->u8 ensures { r => r == 3 } { let p = P { x: n, y: 3 }\n let b = p.fill()\n p.y }"), [true, false]);
+    // The other field stays, since the function writes only `x`.
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == 3 } { let p = P { x: n, y: 3 }\n let b = p.fill()\n p.y }"), good);
+    // Of what it writes, only the clause is known.
+    assert_eq!(check("(n:u8)->u8 ensures { r => r == 9 || r == n } { let p = P { x: n, y: 3 }\n let b = p.fill()\n p.x }"), [true, false]);
     assert_eq!(check("(n:u8)->u8 fails { Bad } ensures { r => r == n } { let a = until(n)?\n a }"), good);
     assert_eq!(check("(n:u8)->u8 ensures { r => r == n || r == 77 } { until(n) ?? 77 }"), good);
     // In a loop, on each turn.
@@ -2947,7 +2964,111 @@ fn calls_apart() {
     assert!(found == ["refuted"] && notes.is_empty(), "{found:?} {notes:?}");
 }
 
+/// Each written part once made the text of the whole value twice as long.
+#[test]
+fn many_written_parts_stay_small() {
+    let fields = |say: &dyn Fn(usize) -> String, by: &str| (0..40).map(say).collect::<Vec<_>>().join(by);
+    let known = crate::blood::Known::from([
+        ("K".to_owned(), Ok(format!("pub struct K {{ {}, z: u32 }}", fields(&|i| format!("a{i}: u32"), ", ")))),
+        ("fill".to_owned(), Ok(format!("fn fill(mut k: K, n: u32) {{ for i in 0..n {{ {} }} }}", fields(&|i| format!("k.a{i} = i"), "\n ")))),
+    ]);
+    let ask = move || {
+        let f = crate::blood::read(
+            "f",
+            "fn f(mut k: K, n: u32) -> u32 requires k.z == 5 ensures { r => r == 5 } { for i in 0..n { fill(mut k, i) }\n k.z }",
+            &known,
+        );
+        sure(&lower(&f.unwrap()).unwrap())
+    };
+    // The program has a large stack too.
+    assert_eq!(std::thread::Builder::new().stack_size(1 << 28).spawn(ask).unwrap().join().unwrap(), Some(true));
+}
+
 /// What the second round of guesses is for.
+/// Only the written parts of a value are open in a loop. Whatever way a write takes, the claims after it have to notice.
+#[test]
+fn a_loop_opens_only_what_it_writes() {
+    let known = [
+        ("In", "@derive(Copy, Eq)\npub struct In { x: u32, y: u32 }"),
+        ("K", "pub struct K { a: u32, b: u32, v: Vec<u32>, w: Vec<u32>, i: In }"),
+        ("K.both", "fn K.both(mut k: K) { k.a = 1\n k.b = 9 }"),
+        ("K.deep", "fn K.deep(mut k: K) { k.a = 1\n inner(mut k.i) }"),
+        ("inner", "fn inner(mut i: In) { i.y = 9 }"),
+        ("K.maybe", "fn K.maybe(mut k: K, t: bool) -> bool { if t { return false }\n k.b = 9\n true }"),
+        ("K.turned", "fn K.turned(mut k: K, n: u32) { for i in 0..n { k.b = 9 } }"),
+        ("K.partly", "fn K.partly(mut k: K, n: u32) { for i in 0..n { if i == 3 { return }\n k.a = i } }"),
+        ("K.late", "fn K.late(mut k: K, n: u32) { for i in 0..n { if i == 3 { k.b = 9\n return }\n k.a = i } }"),
+        ("K.far", "fn K.far(mut k: K, n: u32) { k.partly(n)\n k.late(n) }"),
+        ("down", "fn down(mut k: K, n: u32) -> u32 { if n == 0 { return 0 }\n k.a = n\n down(mut k, n - 1) }"),
+        ("worse", "fn worse(mut k: K, n: u32) -> u32 { if n == 0 { k.b = 9\n return 0 }\n k.a = n\n worse(mut k, n - 1) }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let check = |body: &str| {
+        let text = format!(
+            "fn f(mut k: K, n: u32) -> u32 requires k.b == 5 && k.i.y == 5 && k.v.len() == 5 && k.w.len() == 5 && k.w[0] == 5 ensures {{ r => r == 5 }} {{ {body} }}"
+        );
+        let mut known = known.clone();
+        let f = loop {
+            match crate::blood::read("f", &text, &known) {
+                Ok(f) => break f,
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    // No claim is no wrong claim.
+                    Err(e) => return (false, format!("{e:#}")),
+                },
+            }
+        };
+        (lower(&f).ok().and_then(|m| sure(&m)) == Some(true), f.loops.join("\n"))
+    };
+    for good in [
+        "for i in 0..n { k.a = i }\n k.b",
+        "for i in 0..n { k.i.x = i }\n k.i.y",
+        "for i in 0..n { if k.v.len() > 0 { k.v[0] = i } }\n k.w[0]",
+        "for i in 0..n { k.v.push(i) }\n k.w[0]",
+        "for i in 0..n { for j in 0..n { k.a = j } }\n k.b",
+        "for i in 0..n { inner(mut k.i) }\n k.b",
+        "k.turned(n)\n k.a = 3\n k.i.y",
+        "for i in 0..n { k.turned(i) }\n k.w[0]",
+        "k.partly(n)\n k.b",
+        "for i in 0..n { k.a = i\n k.partly(i) }\n k.w[0]",
+        "k.a = down(mut k, n)\n k.b",
+        "for i in 0..n { let t = k.a\n k.a = k.b\n k.b = k.a }\n k.w[0]",
+        "for i in 0..n { if i == 3 { continue }\n k.a = i\n if i == 7 { break } }\n k.b",
+    ] {
+        let (sure, loops) = check(good);
+        assert!(sure && loops.contains("writes only"), "{good}\n{loops}");
+    }
+    for bad in [
+        "for i in 0..n { k.a = i\n k.b = 9 }\n k.b",
+        "for i in 0..n { k.a = i\n if i == 3 { k.b = 9\n continue } }\n k.b",
+        "for i in 0..n { if i == 3 { k.b = 9\n break }\n k.a = i }\n k.b",
+        "for i in 0..n { k.a = i\n for j in 0..n { k.b = j } }\n k.b",
+        "for i in 0..n { k.a = i\n k.both() }\n k.b",
+        "for i in 0..n { k.b = k.a\n k.a = 9 }\n k.b",
+        "for i in 0..n { k.a = i\n k.deep() }\n k.i.y",
+        "for i in 0..n { k.i.x = i\n k.i = In { x: 1, y: 9 } }\n k.i.y",
+        "for i in 0..n { k.i.x = i\n inner(mut k.i) }\n k.i.y",
+        "for i in 0..n { k.a = i\n if k.maybe(i == 2) { continue } }\n k.b",
+        "for i in 0..n { k.a = i\n if i > 3 && k.maybe(false) { continue } }\n k.b",
+        "for i in 0..n { k.a = i\n k.turned(i) }\n k.b",
+        "k.turned(n)\n k.b",
+        "k.late(n)\n k.b",
+        "k.far(n)\n k.b",
+        "k.a = worse(mut k, n)\n k.b",
+        "for i in 0..n { k.partly(i)\n if k.a == 3 { k.b = 9 } }\n k.b",
+        "for i in 0..n { k.a = i\n k = K { a: 1, b: 9, v: [], w: [], i: k.i } }\n k.b",
+        "for i in 0..n { k.v[0] = i\n k.w[0] = 9 }\n k.w[0]",
+        "for i in 0..n { k.v[0] = i\n k.w = [9] }\n k.w[0]",
+        "for i in 0..n { k.a = i\n for x in mut k.w { x = 9 } }\n k.w[0]",
+        "let i = 0u32\n while i < n { k.a = i\n i += 1\n if i == 3 { k.b = 9 } }\n k.b",
+        "loop { k.a = 1\n k.b = 9\n if n > 3 { break } }\n k.b",
+    ] {
+        // Some of these forms can be unsupported, but none may be proved.
+        let (sure, loops) = check(bad);
+        assert!(!sure, "{bad}\n{loops}");
+    }
+}
+
 #[test]
 fn more_guesses_about_loops() {
     let known = crate::blood::Known::from([("word".to_owned(), Ok("fn word(b: [u8], i: u64) -> u8 requires i < b.len() { b[i] }".to_owned()))]);

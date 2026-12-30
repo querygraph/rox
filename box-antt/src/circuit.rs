@@ -5,7 +5,7 @@
 //! subgraphs, or deciding that a goal is true) need to be trusted by the kernels.
 use anyhow::{Result, ensure};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write;
 use std::hash::{Hash, Hasher};
 
@@ -50,6 +50,27 @@ struct Order {
     apart: bool,
 }
 
+/// Some input makes the goal false, so there is no proof. It can give two elements at one index, so it is no counterexample.
+#[derive(Debug)]
+pub struct Wrong;
+
+impl std::fmt::Display for Wrong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the claim fails for some values")
+    }
+}
+impl std::error::Error for Wrong {}
+
+type Known = HashMap<u16, (u64, u64)>;
+
+/// Another function has other inputs.
+pub fn forget() {
+    PAST.with_borrow_mut(VecDeque::clear);
+}
+
+/// How often to try 64 inputs at once.
+const TRIALS: u64 = 12;
+
 /// Reads have the numbers after those of the plain inputs.
 const READS: usize = 1 << 12;
 
@@ -73,6 +94,8 @@ thread_local! {
     static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
     /// The searches that needed more bindings than they had, by the gates below the goal and the order.
     static VAIN: RefCell<HashMap<(u128, Order), usize>> = RefCell::new(HashMap::new());
+    /// The latest inputs that made a goal false, as the known bits of each word and their values.
+    static PAST: RefCell<VecDeque<Known>> = const { RefCell::new(VecDeque::new()) };
     static QUICK: Cell<bool> = const { Cell::new(false) };
     static SEEK: Cell<usize> = const { Cell::new(COUNTER) };
 }
@@ -335,6 +358,79 @@ impl Circuit {
         self.sel(y, e, x)
     }
 
+    /// Whether one of a few hundred inputs makes the goal false. Most wrong guesses fail here, long before a diagram shows it.
+    fn fails(&self, root: Id) -> Result<bool> {
+        let used = self.used(root);
+        spend(used.iter().filter(|u| **u).count() / 16)?;
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let past = PAST.with_borrow(|p| p.iter().cloned().collect::<Vec<_>>());
+        let mut values = vec![0u64; self.gates.len() + 2];
+        values[ON] = u64::MAX;
+        for trial in 0..=TRIALS {
+            // What refuted one guess often refutes the next.
+            let again = trial == 0;
+            if again && past.is_empty() {
+                continue;
+            }
+            // Lengths, counts and indexes matter most where they are close to each other or to an end of their range.
+            let near: [u64; 64] = std::array::from_fn(|_| next() >> (next() % 64));
+            let mut words: HashMap<u16, [u64; 64]> = HashMap::new();
+            for (i, gate) in self.gates.iter().enumerate().filter(|(i, _)| used[i + 2]) {
+                values[i + 2] = match *gate {
+                    Gate::Known(_) => u64::MAX,
+                    Gate::Select([b, l, h]) => values[b] & values[h] | !values[b] & values[l],
+                    Gate::Input(x) => {
+                        let lanes = words.entry(x.arg).or_insert_with(|| {
+                            std::array::from_fn(|lane| {
+                                let r = next();
+                                if again {
+                                    let (bits, word) = past[lane % past.len()].get(&x.arg).copied().unwrap_or_default();
+                                    return word | if lane < 32 { 0 } else { r & !bits };
+                                }
+                                match r % 8 {
+                                    0 => 0,
+                                    1 => (r >> 8) % 4,
+                                    2 => (r >> 8) % 40,
+                                    3 | 4 => near[lane],
+                                    5 => near[lane].wrapping_add((r >> 8) % 5).wrapping_sub(2),
+                                    6 => u64::MAX.wrapping_sub((r >> 8) % 4),
+                                    _ => next(),
+                                }
+                            })
+                        });
+                        lanes.iter().enumerate().fold(0, |all, (lane, w)| all | ((w >> x.bit) & 1) << lane)
+                    }
+                };
+            }
+            if values[root] != u64::MAX {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Which gates this one depends on.
+    fn used(&self, root: Id) -> Vec<bool> {
+        let mut used = vec![false; self.gates.len() + 2];
+        used[root] = true;
+        for (i, g) in self.gates.iter().enumerate().rev() {
+            if used[i + 2]
+                && let Gate::Select(a) = g
+            {
+                for x in a {
+                    used[*x] = true;
+                }
+            }
+        }
+        used
+    }
+
     /// Produce a proof term of `Same goal on`, or exhibit a falsifying input.
     pub fn certify(&self, root: Id, nargs: usize) -> Result<Certificate> {
         self.certify_within(root, nargs, PROOF)
@@ -345,6 +441,10 @@ impl Circuit {
     }
 
     fn certify_within(&self, root: Id, nargs: usize, budget: usize) -> Result<Certificate> {
+        // In a report a counterexample has to follow, but a search only asks whether there is a proof.
+        if SEEK.get() != COUNTER {
+            ensure!(!self.fails(root)?, Wrong);
+        }
         let found = self.certify_free(root, nargs, budget);
         let Err(why) = found else { return found };
         // Without work left this search would find nothing.
@@ -431,17 +531,7 @@ impl Circuit {
     }
 
     fn search(&self, root: Id, nargs: usize, order: Order, budget: usize) -> Result<Certificate> {
-        let mut used = vec![false; self.gates.len() + 2];
-        used[root] = true;
-        for (i, g) in self.gates.iter().enumerate().rev() {
-            if used[i + 2]
-                && let Gate::Select(a) = g
-            {
-                for x in a {
-                    used[*x] = true;
-                }
-            }
-        }
+        let used = self.used(root);
         let key = (self.shape(root, &used), order);
         ensure!(VAIN.with_borrow(|v| v.get(&key).is_none_or(|had| budget > *had)), "the decision diagram exceeded the proof budget");
         let mut out = Diagram {
@@ -495,6 +585,16 @@ impl Circuit {
                 chosen.insert((input.arg, input.bit), l == ON);
                 pos = if l == ON { h } else { l };
             }
+            PAST.with_borrow_mut(|p| {
+                let mut known = Known::new();
+                for (&(arg, bit), &on) in &chosen {
+                    let word = known.entry(arg).or_default();
+                    word.0 |= 1 << bit;
+                    word.1 |= u64::from(on) << bit;
+                }
+                p.push_front(known);
+                p.truncate(32);
+            });
             let (values, found) = self.settle(root, &chosen, nargs).ok_or(Unrelated)?;
             tables = found;
             Err(values)

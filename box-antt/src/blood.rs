@@ -5,12 +5,15 @@
 use crate::expr::{At, BOOL, Enum, Expr, Field, IS, Kind, PREFIX, Struct, TAG, Ty, prec, run, signed};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
 
 #[derive(Debug)]
 pub struct Function {
+    /// The called functions whose loops are in it.
+    pub inner: BTreeSet<String>,
     pub name: String,
     pub signature: String,
     pub params: Vec<(String, Ty)>,
@@ -496,7 +499,12 @@ struct Reader<'a, 's> {
     /// In a function with a loop each path ends in the truth of the clause, over the result in this slot.
     check: Option<Rc<(usize, Option<Expr>)>>,
     /// Which names each loop changes, with their types.
-    changed: BTreeMap<usize, BTreeMap<usize, Ty>>,
+    /// For each loop the names that its turns change, with the parts of them that get written.
+    changed: BTreeMap<usize, BTreeMap<usize, Written>>,
+    /// The slots of the parameters, and what calls take into account that this function writes. Each return shows that the rest is as before.
+    keeps: Option<(Vec<usize>, Parts)>,
+    /// Every part of a name that was written so far. It can have too many, since a loop is read several times.
+    wrote: Vec<(usize, Vec<usize>)>,
     /// The types that the arms of a sink have, by the place of the value.
     sunk: BTreeMap<usize, Ty>,
     /// The sinks where an arm has only a literal, so that its type has to come from another one.
@@ -527,6 +535,9 @@ enum Step {
     /// This has to hold.
     Assert(Expr),
 }
+
+/// The type of a name, and which parts of it get written.
+type Written = (Ty, Vec<Vec<usize>>);
 
 /// A local by its place in the names, and the way to a part of it.
 type Spot = (usize, Vec<At>);
@@ -606,6 +617,8 @@ struct Read {
     post: Option<Expr>,
     body: Expr,
     meaning: Vec<String>,
+    /// The parts of its parameters that the body writes.
+    wrote: Vec<(usize, Vec<usize>)>,
 }
 
 /// What a name outside the function stands for.
@@ -648,6 +661,8 @@ impl<'a, 's> Reader<'a, 's> {
             steps: vec![],
             check: None,
             changed: BTreeMap::new(),
+            wrote: vec![],
+            keeps: None,
             sunk: BTreeMap::new(),
             untyped: BTreeSet::new(),
             tests: vec![],
@@ -1150,7 +1165,7 @@ impl<'a, 's> Reader<'a, 's> {
     fn leave(&mut self, way: &Way, outcome: Expr) -> Result<Expr> {
         let defers = self.frames.first().map(|f| f.defers.clone()).unwrap_or_default();
         if defers.is_empty() {
-            return Ok(self.left(way, outcome));
+            return self.left(way, outcome);
         }
         let (mark, pos, names) = (self.steps.len(), self.pos, self.names.clone());
         let slot = self.slot();
@@ -1166,7 +1181,7 @@ impl<'a, 's> Reader<'a, 's> {
             self.names.extend(later);
         }
         self.ret = ret;
-        let all = self.left(way, place);
+        let all = self.left(way, place)?;
         (self.pos, self.names) = (pos, names);
         self.flush(mark, all)
     }
@@ -1194,10 +1209,17 @@ impl<'a, 's> Reader<'a, 's> {
         Ok(())
     }
 
-    fn left(&self, way: &Way, outcome: Expr) -> Expr {
+    fn left(&self, way: &Way, outcome: Expr) -> Result<Expr> {
         let all = self.whole_result(way, outcome);
-        let Some(check) = &self.check else { return all };
-        Expr::bind(check.0, all, check.1.clone().unwrap_or(Expr::truth(true)))
+        let Some(check) = &self.check else { return Ok(all) };
+        let mut then = check.1.clone().unwrap_or(Expr::truth(true));
+        if let Some((slots, parts)) = &self.keeps {
+            for &i in &way.muts {
+                let now = &self.names[i].value;
+                then = unchanged(now, &Expr::var(slots[i], now.ty.clone()), &of_one(parts, i), then)?;
+            }
+        }
+        Ok(Expr::bind(check.0, all, then))
     }
 
     fn whole_result(&self, way: &Way, outcome: Expr) -> Expr {
@@ -1363,9 +1385,41 @@ impl<'a, 's> Reader<'a, 's> {
         self.names[*index].value.clone().along(path)
     }
 
+    /// A copy of the name stands for the value, so the value is written only once.
+    fn named_value(&mut self, value: Expr) -> Expr {
+        let (slot, ty) = (self.slot(), value.ty.clone());
+        self.steps.push(Step::Let(slot, value));
+        Expr::var(slot, ty)
+    }
+
     /// Give a local, or a part of it, another value from here on.
-    fn change(&mut self, (index, path): &Spot, value: Expr) -> Result<()> {
+    fn change(&mut self, spot: &Spot, value: Expr) -> Result<()> {
+        self.replace(spot, value, &[vec![]])
+    }
+
+    /// The same, where only these parts of the new value can differ from the old one.
+    fn replace(&mut self, (index, path): &Spot, value: Expr, parts: &[Vec<usize>]) -> Result<()> {
         ensure!(*index >= self.fence, "unsupported assignment to {} inside an expression", self.names[*index].text);
+        let mut whole = vec![];
+        let mut ty = self.names[*index].value.ty.clone();
+        let mut ends = false;
+        for at in path {
+            let At::Part(i) = at else {
+                ends = true;
+                break;
+            };
+            if !matches!(ty, Ty::Struct(_) | Ty::Tuple(_)) {
+                ends = true;
+                break;
+            }
+            whole.push(*i);
+            ty = ty.parts()[*i].clone();
+        }
+        if ends {
+            self.wrote.push((*index, whole));
+        } else {
+            self.wrote.extend(parts.iter().map(|part| (*index, [&whole[..], part].concat())));
+        }
         let value = self.names[*index].value.clone().with(path, value)?;
         let slot = self.slot();
         self.names[*index].value = Expr::var(slot, value.ty.clone());
@@ -2681,7 +2735,7 @@ impl<'a, 's> Reader<'a, 's> {
     /// Put a function in the place of its call. A receiver is the first argument.
     fn call(&mut self, name: &str, text: &'a str, receiver: Option<(Expr, Option<Spot>)>) -> Result<Expr> {
         self.called(name, text, receiver).map_err(|e| {
-            let retry = e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>();
+            let retry = e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>() || e.is::<Wider>();
             if retry || e.is::<Within>() { e } else { anyhow::Error::new(Within(format!("{e:#}, in {name}"))) }
         })
     }
@@ -2693,6 +2747,11 @@ impl<'a, 's> Reader<'a, 's> {
         }
         ensure!(self.shared.open.len() < 24, "calls are nested too deeply");
         self.shared.promise = inner.is_some();
+        if inner == Some(0) && writes(name).is_none() {
+            // Then its returns have to show what the inner calls take from it.
+            WRITES.with_borrow_mut(|w| w.insert(name.to_owned(), vec![]));
+            bail!(Wider(name.to_owned()));
+        }
         // A clause has to know the value, so a call in one is read whole.
         if self.shared.apart && inner.is_none() && self.check.is_some() {
             self.shared.around.insert(name.to_owned());
@@ -2778,7 +2837,7 @@ impl<'a, 's> Reader<'a, 's> {
         let all = Expr::var(slot, value.ty.clone());
         self.steps.push(Step::Let(slot, value));
         for (i, spot) in changed.iter().enumerate() {
-            self.change(spot, all.clone().part(i + 1)?)?;
+            self.replace(spot, all.clone().part(i + 1)?, &of_one(&read.wrote, read.way.muts[i]))?;
         }
         all.part(0)
     }
@@ -2820,7 +2879,35 @@ impl<'a, 's> Reader<'a, 's> {
         self.steps.extend(read.pre.into_iter().chain(body).map(Step::Assert));
         let open = self.fresh(format!("the result of {}", read.short), &read.way.full);
         let all = Expr::var(read.out, read.way.full.clone());
-        self.steps.push(Step::Let(read.out, Expr::var(open, read.way.full.clone())));
+        let result = Expr::var(open, read.way.full.clone());
+        let mut value = result.clone();
+        let mut closed = false;
+        for (k, &i) in read.way.muts.iter().enumerate() {
+            let parts = of_one(&read.wrote, i);
+            closed |= !parts.iter().any(Vec::is_empty);
+            let new = result.clone().part(k + 1)?;
+            let mut last = Expr::var(read.slots[i], new.ty.clone());
+            for part in &parts {
+                let way = part.iter().map(|&i| At::Part(i)).collect::<Vec<_>>();
+                last = last.with(&way, through(&new, part)?)?;
+                last = self.named_value(last);
+            }
+            value = value.with(&[At::Part(k + 1)], last)?;
+            value = self.named_value(value);
+        }
+        if closed {
+            let parts = read.wrote.iter().map(|(i, part)| {
+                let (text, ty) = &read.params[*i];
+                let names =
+                    part.iter().fold((format!("`{text}"), ty.clone()), |(text, ty), &i| (format!("{text}.{}", part_name_of(&ty, i)), ty.parts()[i].clone()));
+                names.0 + "`"
+            });
+            let parts = parts.collect::<Vec<_>>();
+            let parts = if parts.is_empty() { "nothing".into() } else { parts.join(", ") };
+            let note = format!("{name}: of its `mut` parameters it writes only {parts}. Box compares the rest at each return, and keeps it at each call");
+            self.shared.loops.insert((name.to_owned(), usize::MAX - 1), (note, BTreeMap::new()));
+        }
+        self.steps.push(Step::Let(read.out, value));
         if let Some(post) = read.post {
             let not = Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(post)) };
             self.steps.push(Step::Leave(not, Expr::truth(true)));
@@ -2829,7 +2916,7 @@ impl<'a, 's> Reader<'a, 's> {
             return Ok(all);
         }
         for (i, spot) in changed.iter().enumerate() {
-            self.change(spot, all.clone().part(i + 1)?)?;
+            self.replace(spot, all.clone().part(i + 1)?, &of_one(&read.wrote, read.way.muts[i]))?;
         }
         all.part(0)
     }
@@ -3223,14 +3310,15 @@ impl<'a, 's> Reader<'a, 's> {
         let (pos, names, frames, steps, tests) = (self.pos, self.names.clone(), self.frames.clone(), self.steps.len(), self.tests.clone());
         let (ret, fence, open, depth) = (self.ret.clone(), self.fence, self.shared.open.len(), self.shared.depth);
         match self.choice() {
-            Err(e) if ret.is_some() && !(e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>()) => {
+            Err(e) if ret.is_some() && !(e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>() || e.is::<Wider>()) => {
                 (self.pos, self.names, self.frames, self.tests) = (pos, names, frames, tests);
                 (self.ret, self.fence, self.shared.depth) = (ret, fence, depth);
                 self.steps.truncate(steps);
                 self.shared.open.truncate(open);
                 // The first reason says more, if this fails too.
-                self.guarded()
-                    .map_err(|other| if other.is::<Needs>() || other.is::<Changed>() || other.is::<Around>() || other.is::<Again>() { other } else { e })
+                self.guarded().map_err(|other| {
+                    if other.is::<Needs>() || other.is::<Changed>() || other.is::<Around>() || other.is::<Again>() || other.is::<Wider>() { other } else { e }
+                })
             }
             other => other,
         }
@@ -3308,7 +3396,7 @@ impl<'a, 's> Reader<'a, 's> {
         let tests = self.tests.clone();
         match self.whole() {
             Ok(value) => Ok(Some(value)),
-            Err(e) if e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>() => Err(e),
+            Err(e) if e.is::<Needs>() || e.is::<Changed>() || e.is::<Around>() || e.is::<Again>() || e.is::<Wider>() => Err(e),
             Err(_) => {
                 (self.pos, self.names, self.frames, self.tests) = (pos, names, frames, tests);
                 (self.ret, self.fence, self.shared.depth) = (ret, fence, depth);
@@ -3669,15 +3757,21 @@ struct Turn {
     /// How many names there are outside of the body, and their values at the start of the turn.
     names: Vec<Expr>,
     after: usize,
+    /// How much was written before the turn.
+    start: usize,
     heads: Vec<Head>,
     guesses: Vec<(usize, Guess)>,
     /// The number of the head that counts the turns.
     counter: Option<usize>,
+    /// Names of which turns change only a part, as a whole at the start of the turn: the slot, the name and the value.
+    wholes: Vec<(usize, usize, Expr)>,
 }
 
 /// A value that turns change: before the loop, and at the start of any turn.
 struct Head {
     name: Option<usize>,
+    /// The part of the name. The rest of it stays as it is, and each turn has to show that.
+    part: Vec<usize>,
     text: String,
     first: Expr,
     slot: usize,
@@ -3732,6 +3826,37 @@ impl std::fmt::Display for Again {
 
 impl std::error::Error for Again {}
 
+/// A function with a loop writes more of its parameters than its calls took into account.
+#[derive(Debug)]
+struct Wider(String);
+
+impl std::fmt::Display for Wider {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} writes other parts of its parameters", self.0)
+    }
+}
+
+impl std::error::Error for Wider {}
+
+/// Parts of parameters, each with the place of its parameter.
+type Parts = Vec<(usize, Vec<usize>)>;
+
+thread_local! {
+    /// What the functions with loops write, as far as the readings so far have shown. Each reading checks it again.
+    /// Which guesses about its loops hold in a function on its own, by its name and text. For its callers that is a hint.
+    static HINTS: RefCell<BTreeMap<(String, String), BTreeSet<usize>>> = const { RefCell::new(BTreeMap::new()) };
+    static WRITES: RefCell<BTreeMap<String, Parts>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+fn writes(name: &str) -> Option<Parts> {
+    WRITES.with_borrow(|w| w.get(name).cloned())
+}
+
+/// The parts of one parameter.
+fn of_one(all: &Parts, at: usize) -> Vec<Vec<usize>> {
+    apart_from(all.iter().filter(|(i, _)| *i == at).map(|(_, part)| part.clone()))
+}
+
 /// A name turned out to change in the loop at this place.
 #[derive(Debug)]
 struct Changed(usize);
@@ -3758,6 +3883,57 @@ fn words(ty: &Ty, path: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
     }
 }
 
+/// A number for a function, in the numbers of its guesses.
+fn owner(name: &str) -> usize {
+    name.bytes().fold(0xcbf2_9ce4u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)) as usize
+}
+
+/// Each of these parts once, without those inside of another one.
+fn apart_from(parts: impl Iterator<Item = Vec<usize>>) -> Vec<Vec<usize>> {
+    let all = parts.collect::<BTreeSet<_>>();
+    // In this order a part follows those that it is inside of.
+    all.into_iter().fold(vec![], |mut kept: Vec<Vec<usize>>, part| {
+        if !kept.iter().any(|k| part.starts_with(k)) {
+            kept.push(part);
+        }
+        kept
+    })
+}
+
+/// The largest parts of this type that have none of the written ones in them.
+fn others(ty: &Ty, written: &[Vec<usize>], path: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
+    if written.iter().any(|w| path.starts_with(w)) {
+        return;
+    }
+    if !written.iter().any(|w| w.starts_with(path)) {
+        all.push(path.clone());
+        return;
+    }
+    for (i, t) in ty.parts().iter().enumerate() {
+        path.push(i);
+        others(t, written, path, all);
+        path.pop();
+    }
+}
+
+/// This value, if all of `now` outside of the written parts is as it was then.
+fn unchanged(now: &Expr, then: &Expr, written: &[Vec<usize>], value: Expr) -> Result<Expr> {
+    let mut rest = vec![];
+    others(&now.ty, written, &mut vec![], &mut rest);
+    rest.iter().rev().try_fold(value, |value, part| {
+        let [a, b] = [through(now, part)?, through(then, part)?].map(Box::new);
+        Ok(Expr::assert(Expr { ty: BOOL, kind: Kind::Binary("same".into(), a, b) }, value))
+    })
+}
+
+fn part_name_of(ty: &Ty, i: usize) -> String {
+    if let Ty::Struct(s) = ty { s.fields[i].name.clone() } else { i.to_string() }
+}
+
+fn through(e: &Expr, path: &[usize]) -> Result<Expr> {
+    path.iter().try_fold(e.clone(), |e, &i| e.part(i))
+}
+
 impl Turn {
     fn holds(&self, guess: &Guess, state: &[Expr]) -> Result<Expr> {
         let part = |e: &Expr, path: &[usize]| path.iter().try_fold(e.clone(), |e, &i| e.part(i));
@@ -3770,12 +3946,29 @@ impl Turn {
         }
     }
 
+    /// A part of a value that a loop opens only in parts, as the open part or the one before the loop.
+    fn reduced(&self, e: &Expr) -> Option<Expr> {
+        let Kind::Field(of, i) = &e.kind else { return None };
+        let of = match &of.kind {
+            Kind::Var(slot) => self.wholes.iter().find(|w| w.0 == *slot)?.2.clone(),
+            _ => self.reduced(of)?,
+        };
+        match of.kind {
+            Kind::Tuple(mut items) => Some(items.swap_remove(*i)),
+            _ => of.part(*i).ok(),
+        }
+    }
+
     /// This expression in another state. Nothing if it needs a value from inside the turn.
     fn now(&self, e: &Expr, state: &[Expr]) -> Option<Expr> {
         let kind = match &e.kind {
             Kind::Var(slot) => {
                 if let Some(k) = self.heads.iter().position(|h| h.slot == *slot) {
                     return Some(state[k].clone());
+                }
+                // Only parts of such a value are asked for.
+                if self.wholes.iter().any(|w| w.0 == *slot) {
+                    return None;
                 }
                 let last = self.heads.iter().map(|h| h.slot).max();
                 if last.is_some_and(|last| *slot > last) {
@@ -3784,7 +3977,10 @@ impl Turn {
                 Kind::Var(*slot)
             }
             Kind::Lit(n) => Kind::Lit(*n),
-            Kind::Field(e, i) => Kind::Field(Box::new(self.now(e, state)?), *i),
+            Kind::Field(inner, i) => match self.reduced(e) {
+                Some(e) => return self.now(&e, state),
+                None => Kind::Field(Box::new(self.now(inner, state)?), *i),
+            },
             Kind::Len(e) => Kind::Len(Box::new(self.now(e, state)?)),
             Kind::Unary(op, e) => Kind::Unary(op.clone(), Box::new(self.now(e, state)?)),
             _ => return None,
@@ -3885,16 +4081,45 @@ impl<'a> Reader<'a, '_> {
         ensure!(done == after || word == "for", "unsupported else after a {word}");
         let next = self.goes_on(done);
         let number = self.ts[..at].iter().filter(|t| matches!(**t, "while" | "for" | "loop")).count() + 1;
-        let mut heads = vec![];
+        let start = self.wrote.len();
+        let (mut heads, mut wholes, mut few) = (vec![], vec![], vec![]);
         let old = self.names.iter().map(|n| n.says.clone()).collect::<Vec<_>>();
-        for (name, ty) in self.changed.get(&at).cloned().unwrap_or_default() {
+        for (name, (ty, parts)) in self.changed.get(&at).cloned().unwrap_or_default() {
             let first = self.names[name].value.clone().resolve(&ty)?;
             let text = self.names[name].text.to_owned();
+            if !parts.iter().any(Vec::is_empty) && first.place() {
+                let mut whole = first.clone();
+                for part in parts {
+                    let first = through(&first, &part)?;
+                    let mut text = text.clone();
+                    let mut of = ty.clone();
+                    for &i in &part {
+                        text = format!("{text}.{}", part_name_of(&of, i));
+                        of = of.parts()[i].clone();
+                    }
+                    let slot = self.fresh(format!("{text} in loop {number}"), &of);
+                    let way = part.iter().map(|&i| At::Part(i)).collect::<Vec<_>>();
+                    whole = whole.with(&way, Expr::var(slot, of))?;
+                    let (at, value) = (self.slot(), whole);
+                    whole = Expr::var(at, ty.clone());
+                    self.steps.push(Step::Let(at, value.clone()));
+                    wholes.push((at, name, value));
+                    few.push(text.clone());
+                    heads.push(Head { name: Some(name), part, text, first, slot });
+                }
+                // The name gets a slot of its own also if no part is open.
+                let slot = self.slot();
+                self.names[name].value = Expr::var(slot, ty);
+                self.names[name].says = old[name].as_ref().map(|says| format!("{TURN}{says}"));
+                self.steps.push(Step::Let(slot, whole.clone()));
+                wholes.push((slot, name, whole));
+                continue;
+            }
             let slot = self.fresh(format!("{text} in loop {number}"), &ty);
             self.names[name].value = Expr::var(slot, ty);
             // What the first turn needs is always needed.
             self.names[name].says = old[name].as_ref().map(|says| format!("{TURN}{says}"));
-            heads.push(Head { name: Some(name), text, first, slot });
+            heads.push(Head { name: Some(name), part: vec![], text, first, slot });
         }
         let mut counter = None;
         let mut turn = None;
@@ -3905,13 +4130,13 @@ impl<'a> Reader<'a, '_> {
             // The last value of a closed range can have no next one, so that count stays out of the invariant.
             if !closed {
                 counter = Some(heads.len());
-                heads.push(Head { name: None, text, first: from.clone(), slot });
+                heads.push(Head { name: None, part: vec![], text, first: from.clone(), slot });
             }
         }
         let head = heads.iter().map(|h| Expr::var(h.slot, h.first.ty.clone())).collect::<Vec<_>>();
         let first = heads.iter().map(|h| h.first.clone()).collect::<Vec<_>>();
         let names = self.names.iter().map(|n| n.value.clone()).collect();
-        let mut this = Turn { at, names, after: done, heads, guesses: vec![], counter };
+        let mut this = Turn { at, names, after: done, heads, guesses: vec![], counter, wholes, start };
 
         let mark = self.steps.len();
         let test = match word {
@@ -3935,7 +4160,10 @@ impl<'a> Reader<'a, '_> {
             }
         }
         self.guess(&mut this, [test.clone().map(|t| (t, true)), exit.map(|t| (t, false))], &range);
-        let header = spelling(&self.ts[at..self.pos]);
+        let mut header = spelling(&self.ts[at..self.pos]);
+        if !few.is_empty() {
+            header = format!("{header}`, which writes only `{}", few.join("`, `"));
+        }
         let note = this.guesses.iter().map(|(id, g)| (*id, self.tell(&this, g))).collect();
         let owner = self.shared.open.last().cloned().unwrap_or_default();
         let of = if self.shared.open.len() > 1 { format!(" of {owner}") } else { String::new() };
@@ -4047,17 +4275,24 @@ impl<'a> Reader<'a, '_> {
                 (Kind::Var(_), _) | (_, Kind::Var(_)) => false,
                 _ => true,
             };
-            if !same && !turn.heads.iter().any(|h| h.name == Some(i)) {
+            if same {
+                continue;
+            }
+            let known = turn.wholes.iter().any(|w| w.1 == i) || turn.heads.iter().any(|h| h.name == Some(i));
+            let wrote = apart_from(self.wrote[turn.start..].iter().filter(|(name, _)| *name == i).map(|(_, part)| part.clone()));
+            let open = |part: &Vec<usize>| turn.heads.iter().any(|h| h.name == Some(i) && part.starts_with(&h.part));
+            if !known || !wrote.iter().all(open) {
                 let ty = now.value.ty.clone();
                 ensure!(!ty.open(), "the literal in {} needs a type", now.text);
-                self.changed.entry(turn.at).or_default().insert(i, ty);
+                let parts = &mut self.changed.entry(turn.at).or_default().entry(i).or_insert((ty, vec![])).1;
+                *parts = apart_from(std::mem::take(parts).into_iter().chain(wrote));
                 bail!(Changed(turn.at));
             }
         }
         let mut state = vec![];
         for (k, h) in turn.heads.iter().enumerate() {
             state.push(match h.name {
-                Some(name) => self.names[name].value.clone(),
+                Some(name) => through(&self.names[name].value, &h.part)?,
                 None => {
                     ensure!(turn.counter == Some(k), "a head without a name");
                     Expr::var(h.slot, h.first.ty.clone()).binary("+", Expr::number(1))?
@@ -4067,6 +4302,15 @@ impl<'a> Reader<'a, '_> {
         let mut value = Expr::truth(true);
         for (id, guess) in turn.guesses.iter().rev().filter(|(id, _)| self.shared.active.contains(id)) {
             value = self.oblige(*id, turn.holds(guess, &state)?, value);
+        }
+        // The record of what is written only says where to look. This is what shows that nothing else changed.
+        for (at, (slot, name, _)) in turn.wholes.iter().enumerate() {
+            if turn.wholes[at + 1..].iter().any(|w| w.1 == *name) {
+                continue;
+            }
+            let now = &self.names[*name].value;
+            let written = turn.heads.iter().filter(|h| h.name == Some(*name)).map(|h| h.part.clone()).collect::<Vec<_>>();
+            value = unchanged(now, &Expr::var(*slot, now.ty.clone()), &written, value)?;
         }
         Ok(value)
     }
@@ -4161,14 +4405,18 @@ impl<'a> Reader<'a, '_> {
             let same = |e: &&Expr| e.ty == h.first.ty && matches!(e.kind, Kind::Var(slot) if turn.heads.iter().all(|h| h.slot != slot));
             later.extend(turn.names.iter().filter(same).rev().take(4).map(|e| Guess::Bound(state[k].clone(), e.clone())));
         }
+        // A large state has more parts than there is room for. Counts, bounds and lengths matter most.
+        if all.len() > 48 {
+            all.sort_by_key(|g| matches!(g, Guess::Since(..)));
+        }
         let most = if self.shared.more { 64 } else { 48 };
         all.truncate(48);
         if self.shared.more {
             all.extend(later);
         }
         // The same loop has the same numbers each time that the text is read.
-        let owner = self.shared.open.last().map_or(0, |n| n.bytes().fold(0xcbf2_9ce4u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)));
-        let first = ((owner as usize) << 17) + turn.at * 64;
+        let owner = self.shared.open.last().map_or(0, |n| owner(n));
+        let first = (owner << 17) + turn.at * 64;
         turn.guesses = all.into_iter().take(most).enumerate().map(|(i, g)| (first + i, g)).collect();
     }
 
@@ -4182,20 +4430,17 @@ impl<'a> Reader<'a, '_> {
                     head.or(named.map(|n| n.text.to_owned())).unwrap_or_else(|| "the end of the range".into())
                 }
                 Kind::Lit(n) => n.to_string(),
-                Kind::Field(x, i) => format!("{}.{}", show(r, turn, x), part(&x.ty, *i)),
+                Kind::Field(x, i) => format!("{}.{}", show(r, turn, x), part_name_of(&x.ty, *i)),
                 Kind::Len(x) => format!("{}.len()", show(r, turn, x)),
                 Kind::Unary(_, x) => show(r, turn, x),
                 _ => "?".into(),
             }
         }
-        fn part(ty: &Ty, i: usize) -> String {
-            if let Ty::Struct(s) = ty { s.fields[i].name.clone() } else { i.to_string() }
-        }
         match guess {
             Guess::Since(k, path, _) | Guess::Length(k, path, _) | Guess::Pace(k, path, _) => {
                 let (mut text, mut ty) = (turn.heads[*k].text.clone(), turn.heads[*k].first.ty.clone());
                 for &i in path {
-                    text = format!("{text}.{}", part(&ty, i));
+                    text = format!("{text}.{}", part_name_of(&ty, i));
                     ty = ty.parts()[i].clone();
                 }
                 match guess {
@@ -4335,24 +4580,54 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     if promise {
         let short = short.rsplit('.').next().unwrap_or(&short).to_owned();
         let body = Expr::truth(true);
-        return Ok(Read { short, signature, params, slots, out, way, looped: true, requires, ensures, pre, post, body, meaning });
+        return Ok(Read {
+            short,
+            signature,
+            params,
+            slots,
+            out,
+            way,
+            looped: true,
+            requires,
+            ensures,
+            pre,
+            post,
+            body,
+            meaning,
+            wrote: writes(name).unwrap_or_default(),
+        });
     }
     if looped {
         r.check = Some(Rc::new((out, post.clone())));
         want = BOOL;
+        let known = writes(name);
+        if known.is_some() || r.shared.open.len() > 1 {
+            r.keeps = Some((slots.clone(), known.unwrap_or_default()));
+        }
     }
     r.wrap = wrap;
     let body = r.region()?.resolve(&want)?;
     ensure!(r.pos == r.ts.len(), "trailing tokens after {name}");
+    if let Some((_, known)) = &r.keeps {
+        let all = r.wrote.iter().filter(|(i, _)| way.muts.contains(i)).cloned().collect::<Parts>();
+        if !all.iter().all(|(i, part)| known.iter().any(|(j, k)| i == j && part.starts_with(k))) {
+            let all = known.iter().cloned().chain(all).collect::<Parts>();
+            let all = way.muts.iter().flat_map(|&i| of_one(&all, i).into_iter().map(move |part| (i, part))).collect();
+            WRITES.with_borrow_mut(|w| w.insert(name.to_owned(), all));
+            bail!(Wider(name.to_owned()));
+        }
+        r.wrote = known.clone();
+    }
     let whole = format!("{name}: {}", spelling(&r.ts[head..]));
     r.shared.used.insert(name.to_owned(), whole);
     let short = short.rsplit('.').next().unwrap_or(&short).to_owned();
-    Ok(Read { short, signature, params, slots, out, way, looped, requires, ensures, pre, post, body, meaning })
+    Ok(Read { short, signature, params, slots, out, way, looped, requires, ensures, pre, post, body, meaning, wrote: r.wrote })
 }
 
 /// Read a function, with every definition of the package that it refers to.
 /// The error is `Needs` as long as `known` lacks one of them.
 pub fn read(name: &str, text: &str, known: &Known) -> Result<Function> {
+    WRITES.with_borrow_mut(BTreeMap::clear);
     let plain = attempt(name, text, known, Mode::default(), &BTreeSet::new(), None);
     if plain.as_ref().is_err_and(|e| !e.is::<Needs>()) {
         match apart(name, text, known) {
@@ -4397,24 +4672,71 @@ pub fn search(name: &str, text: &str, known: &Known) -> Result<Function> {
 
 /// First with the usual guesses, and with more of them only if those give no proof.
 fn guessed(name: &str, text: &str, known: &Known, apart: bool) -> Result<Function> {
-    let first = rounds(name, text, known, Mode { apart, more: false })?;
+    crate::circuit::forget();
+    WRITES.with_borrow_mut(BTreeMap::clear);
+    let first = rounds(name, text, known, Mode { apart, more: false }, 8)?.0;
     let sure = |f: &Function| crate::circuit::glance(|| crate::model::lower(f)).map(|m| crate::model::sure(&m) == Some(true));
     // One without a model gets none by a guess.
     if !first.loops.iter().any(|l| l.contains("before each turn")) || sure(&first).unwrap_or(true) {
         return Ok(first);
     }
-    let second = rounds(name, text, known, Mode { apart, more: true })?;
+    let second = rounds(name, text, known, Mode { apart, more: true }, 8)?.0;
     Ok(if sure(&second).unwrap_or(false) { second } else { first })
 }
 
-fn rounds(name: &str, text: &str, known: &Known, mode: Mode) -> Result<Function> {
+/// How much work the loops of a called function may take. It is no part of the limit of the caller, so the order of the functions changes nothing.
+const HINT: usize = 1_000_000;
+
+/// The guesses that hold in this function without its callers.
+fn hints(name: &str, known: &Known, most: usize) -> Result<BTreeSet<usize>> {
+    let Some(Ok(text)) = known.get(name) else { return Ok(BTreeSet::new()) };
+    let key = (name.to_owned(), text.clone());
+    if let Some(found) = HINTS.with_borrow(|h| h.get(&key).cloned()) {
+        return Ok(found);
+    }
+    // One that leads back here finds nothing yet.
+    HINTS.with_borrow_mut(|h| h.insert(key.clone(), BTreeSet::new()));
+    let find = |more| crate::circuit::limited(HINT, || rounds(name, text, known, Mode { apart: true, more }, most)).0;
+    let sure = |f: &Function| crate::circuit::glance(|| crate::model::lower(f)).is_ok_and(|m| crate::model::sure(&m) == Some(true));
+    let found = match find(false) {
+        Ok((f, _)) if !f.loops.is_empty() && !sure(&f) => find(true),
+        other => other,
+    };
+    let found = match found {
+        Ok((_, held)) => held,
+        Err(e) if e.is::<Needs>() => {
+            HINTS.with_borrow_mut(|h| h.remove(&key));
+            return Err(e);
+        }
+        Err(_) => BTreeSet::new(),
+    };
+    HINTS.with_borrow_mut(|h| h.insert(key, found.clone()));
+    Ok(found)
+}
+
+fn rounds(name: &str, text: &str, known: &Known, mode: Mode, most: usize) -> Result<(Function, BTreeSet<usize>)> {
     let (plain, mut active) = attempt(name, text, known, mode, &BTreeSet::new(), None)?;
     // Guesses only add to a model. So a function that has none yet gets none by them.
     if plain.loops.is_empty() || crate::circuit::glance(|| crate::model::lower(&plain)).map_or(true, |m| crate::model::sure(&m) == Some(true)) {
-        return Ok(plain);
+        return Ok((plain, BTreeSet::new()));
+    }
+    let mut good = BTreeSet::new();
+    if most > 0 {
+        for inner in &plain.inner {
+            good.extend(hints(inner, known, most - 1)?.intersection(&active));
+        }
+        crate::circuit::forget();
+    }
+    // What a called function has shown on its own needs no other search when its code is checked for any arguments.
+    let settled: BTreeSet<usize> = if mode.apart { plain.inner.iter().map(|n| owner(n)).collect() } else { BTreeSet::new() };
+    active.retain(|g| good.contains(g) || !settled.contains(&(g >> 17)));
+    if !good.is_empty() {
+        let f = attempt(name, text, known, mode, &good, None)?.0;
+        if crate::circuit::glance(|| crate::model::lower(&f)).is_ok_and(|m| crate::model::sure(&m) == Some(true)) {
+            return Ok((f, good));
+        }
     }
     // Start with no guess, and add each one that holds with those before it. That keeps the proofs small.
-    let mut good = BTreeSet::new();
     loop {
         let before = good.len();
         for &guess in &active {
@@ -4434,7 +4756,7 @@ fn rounds(name: &str, text: &str, known: &Known, mode: Mode) -> Result<Function>
     }
     let f = attempt(name, text, known, mode, &good, None)?.0;
     if crate::circuit::glance(|| crate::model::lower(&f)).is_ok_and(|m| crate::model::sure(&m) == Some(true)) {
-        return Ok(f);
+        return Ok((f, good));
     }
     // Some guesses hold only together. Drop each guess that fails, until all that are left support one another.
     let mut tries = 0;
@@ -4443,7 +4765,7 @@ fn rounds(name: &str, text: &str, known: &Known, mode: Mode) -> Result<Function>
         for &guess in &active {
             tries += 1;
             if tries > TRIES {
-                return Ok(plain);
+                return Ok((plain, BTreeSet::new()));
             }
             match crate::model::holds(&attempt(name, text, known, mode, &active, Some(guess))?.0) {
                 Some(true) => drop(kept.insert(guess)),
@@ -4460,7 +4782,8 @@ fn rounds(name: &str, text: &str, known: &Known, mode: Mode) -> Result<Function>
         }
         active = kept;
     }
-    Ok(attempt(name, text, known, mode, &active, None)?.0)
+    let f = attempt(name, text, known, mode, &active, None)?.0;
+    Ok((f, active))
 }
 
 /// How to read a function: apart from the code that it calls, and with more guesses.
@@ -4483,6 +4806,8 @@ fn attempt(name: &str, text: &str, known: &Known, mode: Mode, active: &BTreeSet<
                 around.insert(name.clone());
                 ensure!(again.insert(name.clone()), "{name} calls itself");
             }
+            // Each such reading adds a part, and there are only so many.
+            Err(e) if e.is::<Wider>() => {}
             Err(e) if e.is::<Around>() => {
                 let Around(name) = e.downcast()?;
                 ensure!(around.insert(name.clone()), "{name} needs another form");
@@ -4530,11 +4855,12 @@ fn with(
     let mut ret = if let Ty::Word(w) = way.full { w } else { 0 };
     let Shared { edges, obliged, filled, fresh, loops, slots: next, wants, place, .. } = shared;
     let wants = merged(wants);
+    let inner = loops.iter().filter(|((of, at), _)| *at < usize::MAX - 1 && of != name).map(|((of, _), _)| of.clone()).collect::<BTreeSet<_>>();
     let guesses = loops.values().flat_map(|(_, g)| g.keys().copied()).collect();
     let loops = loops
         .into_iter()
         .map(|((_, at), (header, guesses))| {
-            if at == usize::MAX {
+            if at >= usize::MAX - 1 {
                 return header;
             }
             let held = guesses.into_iter().filter(|(id, _)| active.contains(id)).map(|(_, text)| text).collect::<Vec<_>>();
@@ -4573,6 +4899,7 @@ fn with(
         loops,
         wants,
         place,
+        inner,
     };
     Ok((f, guesses))
 }

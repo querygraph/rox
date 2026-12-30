@@ -178,7 +178,7 @@ A condition holds only for the path that needs it, as in
 `i >= 4 || i < r.ids.len()`. Callers get what their callees need, in
 their own words. Without `--only` it takes the whole package.
 
-Box takes a call of a function with a loop by its contract alone. So this
+Of the result of a function with a loop Box knows only the contract. So this
 command also proposes an `ensures` for such a function, if it has none and
 Box can prove that the result is a valid index or at most a parameter:
 `ensures { r => r < s.slots.len() }`. Its callers can then rely on it.
@@ -395,10 +395,15 @@ only if safety is proved too.
   the contract holds "whenever it returns". A state that breaks a turn may
   not be reachable, so it leaves the claim `open` and refutes nothing. A
   function with a loop can't be compared with a companion yet.
+- A loop leaves open only the parts that it writes, such as `k.far` of a large
+  `k`. Box compares the rest at the end of each turn, on every path. The
+  report names the written parts. That what no turn changes stays as it was
+  belongs to the same rule of Box, outside of the kernels.
 - The caller of a function with a loop proves what that function needs for
   these arguments: its `requires`, its invariants and its clause. Of the
-  result it knows only the `ensures`. So a function without one tells its
-  callers nothing.
+  result, and of what the function writes to its `mut` parameters, it knows
+  only the `ensures`. The parts that the function doesn't write keep their
+  values. Box compares them at each return, and the report names the others.
 - A function that calls itself, directly or not, is proved for any arguments,
   with the inner call taken by its contract. That this is sound at every depth
   is again a rule of Box, listed with the assumptions. It claims neither that
