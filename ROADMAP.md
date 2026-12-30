@@ -391,7 +391,11 @@ establish that the tools produced it. Keep the same cases for both.
   in the reader and editor. Both CLIs and the editor command test
   showed the same condition in the proved and refuted Spec examples.
   The review test invalidates an approval when the condition changes.
-- [ ] Repeat the condition check in the installed private editor.
+- [x] Repeat the condition check in the installed private editor.
+  In the Intel build 10 candidate, **Review Open Claims from a
+  Report…** preserved the complete condition on `parameter 1` for
+  the proved and refuted reports. It marked the original inline
+  `limit` result **to be repeated**.
 - [ ] Repeat Lox’s `make lox-interop` independently once the 0.1.1
   commit is available. Keep these results separate from `0a48482`.
 - [x] Read Blood 0.0.26 in Box AnTT reports. The reader tests
@@ -405,9 +409,12 @@ establish that the tools produced it. Keep the same cases for both.
   `lost: 0` and an entry in `withheld` for each unversioned inline
   proof. The editor test displayed **to be repeated** for the
   original and kept the refutation of the edit visible.
-- [ ] Preserve build 9 and assemble a private Intel Mac build 10
+- [x] Preserve build 9 and assemble a private Intel Mac build 10
   with a separate interactive lesson for each of Rust, OxCaml, Blood
   and C++. Keep C++ limited to the reviewed `FK::under` example.
+  With the bundled Rat `c800fa4` and Vox `31b8f1a`, the four
+  original claims proved. Replay refused each altered input. Each
+  edit gave its expected failure and each repaired proof replayed.
 - [ ] Verify each lesson in a clean profile. Open a working copy,
   prove the original, see a counterexample, repair it and replay.
   Check the walkthrough step completions against those actions.

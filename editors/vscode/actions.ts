@@ -28,6 +28,7 @@ export function actions(filename: string, commands: Item[]) {
   } else if (filename.endsWith('.rt')) {
     group(path.basename(filename), ['rox.verifyRattle'])
   }
+  group('Lessons', ['rox.openLessons', 'rox.checkLessonSetup', 'rox.showLessonExamples'])
   group('Project claims · rox.toml', ['rox.checkProject', 'rox.proveProject', 'rox.replayProject', 'rox.selectClaims',
     ...(filename && path.basename(filename) !== 'rox.toml' ? ['rox.selectFileClaims', 'rox.compareProjectFile'] : []),
     'rox.reviewProjectClaim', 'rox.showProjectEvidence', 'rox.exportProjectReviews'])

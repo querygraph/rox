@@ -1,0 +1,19 @@
+{
+  "name": "OxCaml lesson",
+  "scopeName": "source.ocaml",
+  "patterns": [
+    {"include": "#comment"},
+    {"name": "string.quoted.double.ocaml", "begin": "\"", "end": "\"", "patterns": [
+      {"name": "constant.character.escape.ocaml", "match": "\\\\."}
+    ]},
+    {"name": "entity.other.attribute-name.ocaml", "match": "\\[@{1,3}[a-zA-Z_][\\w.]*"},
+    {"name": "constant.numeric.ocaml", "match": "\\b[0-9][0-9_]*\\b"},
+    {"name": "constant.language.ocaml", "match": "\\b(true|false)\\b"},
+    {"match": "\\b(let|and)\\s+(rec\\s+)?([a-z_][\\w']*)", "captures": {
+      "1": {"name": "keyword.control.ocaml"}, "2": {"name": "keyword.control.ocaml"}, "3": {"name": "entity.name.function.ocaml"}
+    }},
+    {"name": "keyword.control.ocaml", "match": "\\b(and|as|do|done|else|end|exception|for|fun|function|if|in|let|match|module|of|open|rec|struct|then|type|val|when|while|with)\\b"},
+    {"name": "keyword.operator.ocaml", "match": "[=<>+*/|:!&^-]+"}
+  ],
+  "repository": {"comment": {"name": "comment.block.ocaml", "begin": "\\(\\*", "end": "\\*\\)", "patterns": [{"include": "#comment"}]}}
+}

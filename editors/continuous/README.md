@@ -2,6 +2,76 @@
 
 The shared preview uses `querygraph.rox`. It brings together Rox for Rust, Vox for OxCaml, Box for Blood, Lox for C++ and Rat’s Packages view. Install the VSIX for your platform in a clean profile. An existing standalone adapter can take precedence. Run **Rox → Continuous Proving…** from a trusted folder. The actions follow the active file.
 
+## Learn in VS Code
+
+**Private build 10, Intel Mac.** Open an empty local folder in a clean
+profile. Install the VSIX, trust only the folder you prepared, then run
+**Rox → Check Lesson Setup**. This command checks the local tools without
+installing anything. Choose a language, or run **Rox → Open Lessons…**
+to open a [VS Code walkthrough](https://code.visualstudio.com/api/ux-guidelines/walkthroughs).
+**Rox → Show Four Examples** arranges four disposable source copies in
+a grid. Use a separate window for that view.
+
+Each of the [four projects](../../examples/lessons/) has one claim.
+Choose **Read the question** and follow the first link. Continue
+with the buttons beside the source. A [walkthrough step](https://github.com/microsoft/vscode-docs/blob/main/api/references/contribution-points.md#contributeswalkthroughs)
+listens for the success of its own action. Seeing the counterexample
+earns one of those ticks. A lesson never approves a statement.
+
+The editor works with a draft in a temporary directory. An edit clears
+the displayed result and cancels any pending check. An unexpected edit
+is left alone. The program that can run under `rustc` is restricted by
+digest to the exact built-in Rust example. The other counterexamples
+come from Vox's model and the two AnTT kernels used by Box. In the
+Blood lesson, try `reserved` after replay to see the third outcome,
+an unsupported definition.
+
+The lesson setup expects an existing Rattle image and local Docker,
+an installed Rust compiler, the 5.4.0+ox switch in the default opam
+root, the local Blood 0.0.25 image named by the packaged launcher,
+and Intel LLVM in `/usr/local/opt/llvm`. The lesson supplies the paths
+to Rat and the four tools for each check. Other projects still use
+the machine's engine configuration. This build includes no Blood
+image. Its launcher can only use the corresponding prepared image.
+
+The small OCaml grammar is for these examples. Box supplied the
+Blood grammar, language configuration and ring example in `48e33f2`
+under Apache-2.0. The older stand-alone Blood commands work on a
+saved project. The lesson checks an unsaved snapshot.
+
+### Rebuild the private lesson package
+
+[build-lessons.ts](build-lessons.ts) starts with the exact ninth
+VSIX. Its digest is checked before extraction. Point `TOOLS` at an
+isolated folder containing the following inputs. Keep `OUTPUT` new.
+
+| File | Intel build input |
+| --- | --- |
+| `rox` and `ftlc-project` | This revision, `cargo build --manifest-path rox/Cargo.toml --release --locked --bin rox --example ftlc-project` |
+| `rat` | Rat `c800fa4`, `cargo build --release --locked --bin rat` |
+| `vox` | Vox `31b8f1a`, OxCaml 5.4.0+ox, Dune release profile, unsigned executable with debug information stripped |
+| `box-blood` and `box-blood.image` | The prepared Blood 0.0.25 launcher from Box `217f3d8` and its local image ID |
+
+Use a path-remapped Rust build. For the Intel tool builds use Rust
+1.100.1, one code generation unit and an isolated target folder.
+For Vox use the [release Dune command](../../rox/tests/unirox/README.md#oxcaml-on-linux-x86-64).
+Two compiler-library defaults embed the opam prefix. Packaging uses
+the same generic `/opt/oxcaml` prefix as build 9. The commands use the
+existing source checkouts, tools and project dependencies.
+
+```sh
+node --no-warnings --test --test-concurrency=1 editors/continuous/test/lessons.test.ts
+node --no-warnings editors/continuous/build-lessons.ts "$NINTH" "$TOOLS" "$OUTPUT"
+ROX_TEST_LESSONS=1 node --no-warnings editors/vscode/test/installed/try.ts \
+  "$OUTPUT/rox-0.3.0-unirox.10-darwin-x64.vsix"
+```
+
+The last command runs all four checks with the installed extension.
+It also checks that the edited document is dirty, the disk copy is
+unchanged and the diagnostic goes away on repair. For the manual
+check return to the Welcome tab after replay. All six steps of
+that language should be checked. Check each language separately.
+
 ## Follow a claim
 
 **Current C++ limit.** The steps below describe prior test runs.
@@ -29,7 +99,7 @@ C++ Proof** action.
 can compare two `ensures` clauses side by side. See [Review a statement](../../UNIROX.md#review-a-statement)
 for both the statement diff and **Compare File with Project Approval…**.
 
-The private Intel Mac client builds use the preview.5 assembly
+Private Intel Mac client builds 1 through 9 use the preview.5 assembly
 recipe and its Grotto core, bundled Rat and Vox, with Box `47a0d58` and
 Lox `9555ea1` plus the [Intel FTLC change](lox-intel.patch). The adapter
 tests used that same core in isolated checkouts. Blood 0.0.25 was external.

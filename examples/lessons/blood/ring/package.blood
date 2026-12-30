@@ -1,0 +1,6 @@
+/// A ring buffer, for the lesson about contracts.
+Package {
+    name: "ring"
+    version: "0.0.1"
+    caps: []
+}

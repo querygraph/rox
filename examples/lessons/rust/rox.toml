@@ -1,0 +1,14 @@
+format = "rox-project-1"
+
+[[unit]]
+name = "share"
+engine = "rox"
+source = "src/lib.rs"
+symbol = "share"
+target = "x86_64-linux"
+
+[[claim]]
+name = "share_safe"
+owner = "rox"
+kind = "safety"
+units = ["share"]

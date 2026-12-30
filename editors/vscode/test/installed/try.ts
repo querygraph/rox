@@ -2,6 +2,7 @@
 // Use the VS Code CLI to install into a disposable profile, then start one real editor at a time.
 // Set BOX_LIVE_BLOOD to an absolute path for the live Blood 0.0.25 check.
 // Set ROX_TEST_JOINT=1 for a dedicated live Lox and Box proof run in the installed extension.
+// Set ROX_TEST_LESSONS=1 for the four live walkthroughs in the Intel preview.
 // Set ROX_TEST_PROJECT to the mixed, Rust, OxCaml or conditional Blood example.
 // Use ROX_LIVE_RAT for an external Rat with claims, ROX_TEST_RAT only for the test double.
 // The optional compiled host lets a release tester run the same checks without installing TypeScript.
@@ -19,7 +20,9 @@ if (!process.argv[2] || process.argv.length > 4) throw Error('Name the combined 
 const vsix = path.resolve(process.argv[2])
 const host = process.argv[3] && path.resolve(process.argv[3])
 const joint = process.env.ROX_TEST_JOINT === '1'
+const lessons = process.env.ROX_TEST_LESSONS === '1'
 const fixture = process.env.ROX_TEST_PROJECT
+if (lessons && (joint || fixture || host)) throw Error('Run lessons separately with their own compiled test.')
 if (joint && fixture) throw Error('Use separate profiles for the language and project tests.')
 if (fixture && process.env.ROX_TEST_RAT && (process.env.ROX_LIVE_RAT || process.env.ROX_TEST_CASE !== 'editor'))
   throw Error('The client test needs only ROX_TEST_RAT and ROX_TEST_CASE=editor.')
@@ -42,9 +45,9 @@ try {
     fs.copyFileSync(host, path.join(tests, 'host.js'))
   } else {
     const {compile} = await import('../../../core/dev/compile.ts')
-    compile(joint ? path.resolve(import.meta.dirname, '../../../continuous') : import.meta.dirname, tests)
+    compile(joint || lessons ? path.resolve(import.meta.dirname, '../../../continuous') : import.meta.dirname, tests)
   }
-  for (const name of fixture ? ['project-driver'] : joint ? ['joint-driver'] : ['test-driver', 'vox']) {
+  for (const name of fixture ? ['project-driver'] : joint ? ['joint-driver'] : lessons ? ['lesson-driver'] : ['test-driver', 'vox']) {
     const driver = path.join(temp, 'driver-' + name), project = path.join(temp, 'workspace-' + name)
     for (const dir of [driver, project]) fs.mkdirSync(dir)
     fs.writeFileSync(path.join(driver, 'package.json'), JSON.stringify({
@@ -70,10 +73,11 @@ try {
       const success = path.join(fixture ? temp : project, 'success')
       fs.rmSync(success, {force: true})
       const output = execFileSync(editor, [...words, '--disable-workspace-trust', '--disable-gpu', '--skip-welcome', '--skip-release-notes',
-        '--extensionDevelopmentPath=' + driver, '--extensionTestsPath=' + path.join(tests, 'host.js'), project],
-      {timeout: fixture || joint ? 900_000 : 300_000, maxBuffer: 1 << 25, encoding: 'utf8',
+        '--extensionDevelopmentPath=' + driver, '--extensionTestsPath=' + path.join(tests, lessons ? 'test/installed-lessons.js' : 'host.js'), project],
+      {timeout: lessons ? 1800_000 : fixture || joint ? 900_000 : 300_000, maxBuffer: 1 << 25, encoding: 'utf8',
         env: {...process.env, ROX_TEST_PASS: pass, ROX_TEST_RECEIPT: success}})
       if (!fs.existsSync(success)) throw Error(output.slice(-3000))
+      if (lessons) console.log(fs.readFileSync(success, 'utf8'))
       const mode = fixture ? (process.env.ROX_TEST_RAT ? ' using simulated Rat records' : ' using Rat') : ''
       console.log('Installed build passed with ' + name + ' (' + pass + ')' + mode)
     }

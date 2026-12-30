@@ -1,0 +1,72 @@
+// Run inside the installed private VSIX, in a fresh profile with an empty folder.
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import * as vscode from 'vscode'
+import {changed, command, ids, lessons, walkthroughs} from '../lessons.ts'
+import type {Step} from '../lessons.ts'
+
+async function until(test: () => boolean) {
+  for (let i = 0; !test() && i < 100; i++) await new Promise(done => setTimeout(done, 50))
+  assert(test())
+}
+
+export async function run() {
+  const extension = vscode.extensions.getExtension('querygraph.rox')
+  assert(extension && vscode.workspace.isTrusted)
+  assert.deepEqual((await extension.activate()).failed, [])
+  assert.deepEqual(extension.packageJSON.contributes.walkthroughs, walkthroughs())
+  const log: string[] = []
+  for (const id of ids) {
+    const l = lessons[id]
+    async function act(step: Step) {
+      const start = Date.now()
+      const value = await vscode.commands.executeCommand<any>(command(id, step))
+      log.push([id, step, value?.verdict || value, (Date.now() - start) + 'ms'].join(' '))
+      return value
+    }
+    assert.equal(await act('open'), id)
+    const editor = vscode.window.activeTextEditor!
+    const doc = editor.document
+    assert.equal(doc.languageId, id === 'oxcaml' ? 'ocaml' : id)
+    assert.ok(doc.fileName.endsWith('/draft/' + l.file))
+    const saved = () => fs.readFile(doc.fileName, 'utf8')
+    const original = await saved()
+    const marked = () => vscode.languages.getDiagnostics(doc.uri).some(d => d.source === l.engine)
+    assert.equal(doc.getText(), original)
+    assert.equal(doc.isDirty, false)
+    if (id === 'rust') {
+      // A user edit must never get replaced or executed by a command link.
+      assert(await editor.edit(e => e.insert(new vscode.Position(0, 0), '// user edit\n')))
+      assert.equal(await act('prove'), undefined)
+      assert.equal(doc.getText(), '// user edit\n' + original)
+      assert(await editor.edit(e => e.delete(new vscode.Range(0, 0, 1, 0))))
+    }
+    const proved = await act('prove')
+    assert.equal(proved?.verdict, 'proved', id + ' original proof')
+    assert.equal(await act('change'), 'change')
+    assert.equal(doc.getText(), changed(l, original))
+    assert(doc.isDirty)
+    assert.equal(await saved(), original)
+    const failure = await act('witness')
+    assert.equal(failure?.verdict, id === 'rust' ? 'panic' : 'refuted', id + ' witness')
+    assert(failure.facts.length >= 2)
+    log.push(JSON.stringify(failure.facts))
+    await until(marked)
+    assert.equal(await act('repair'), 'repair')
+    assert.equal(doc.getText(), original)
+    await until(() => !marked())
+    assert.equal(await saved(), original)
+    const again = await act('replay')
+    assert.equal(again?.verdict, 'proved', id + ' replay')
+    assert.equal(again.statement, proved.statement)
+    assert.deepEqual(again.given, proved.given)
+    if (id === 'blood') {
+      const extra = await vscode.commands.executeCommand<any>('rox.lesson.blood.reserved')
+      assert.equal(extra?.verdict, 'unknown')
+      assert.match(extra.explanation, /starts_with/)
+      log.push('reserved · ' + extra.explanation)
+    }
+    assert.equal(await saved(), original)
+  }
+  await fs.writeFile(process.env.ROX_TEST_RECEIPT!, log.join('\n') + '\n', {flag: 'wx'})
+}

@@ -1,0 +1,13 @@
+format = "rox-project-1"
+
+[[unit]]
+name = "next"
+engine = "box"
+source = "ring/ring.blood"
+symbol = "ring.next"
+
+[[claim]]
+name = "next_in_bounds"
+owner = "box"
+kind = "postcondition"
+units = ["next"]
