@@ -775,9 +775,16 @@ pub fn last(mut s: Rows, i: u32) -> u32 requires linked(s) && i.to_u64() < s.row
 }
 pub fn put(mut v: Vec<u32>, w: [u8], i: u64) -> u8 requires i < v.len() && within(v, w.len()) && w.len() > 7 { v[i] = 7; pick(v, w, i) }
 pub fn set(mut v: Vec<u32>, i: u64, n: u32) requires n < 10 && within(v, 10) && i < v.len() ensures { _ => within(v, 10) } { v[i] = n }
+pub enum Node { App(u32, u32), Leaf(u32) }
+pub struct Own { base: u32, nodes: Vec<Node>, rows: Vec<Node> }
+pub fn there(k: Own, t: u32) -> bool { if t < k.base { t.to_u64() < k.rows.len() } else { t.wrapping_sub(k.base).to_u64() < k.nodes.len() } }
+pub fn rows(k: Own) -> bool { for n in k.rows { if n is .App(f, _) && !there(k, f) { return false } }; true }
+pub fn nodes(k: Own) -> bool { for n in k.nodes { if n is .App(f, _) && !there(k, f) { return false } }; true }
+pub fn at(k: Own, t: u32) -> Node { if t < k.base { k.rows[t.to_u64()] } else { k.nodes[(t - k.base).to_u64()] } }
+pub fn head(k: Own, t: u32) -> u32 requires rows(k) && nodes(k) && there(k, t) { let h = t; while at(k, h) is .App(f, _) { h = f }; h }
 pub fn keep(mut v: Vec<u32>, w: [u8], i: u64) -> u8 requires w.len() == 10 && within(v, 10) && i < v.len() { set(mut v, i, 4); if i < v.len() { w[v[i].to_u64()] } else { 0 } }
 ";
-    let names = ["words.pick", "words.last", "words.put", "words.set", "words.keep"];
+    let names = ["words.pick", "words.last", "words.put", "words.set", "words.keep", "words.head"];
     fs::write(package.join("words.blood"), source).unwrap();
     let report = build(&package, &tmp.path().join("good"), &names, 0);
     for row in report["verdicts"]["functions"].as_array().unwrap() {
@@ -803,6 +810,6 @@ test \"every element but one\" { assert pick([1, 7], [3, 4], 0) == 4 }
     fs::write(package.join("words.blood"), source.replace(" && w.len() > 7", "").replace("requires n < 10 && within", "requires n < 11 && within")).unwrap();
     let report = build(&package, &tmp.path().join("bad"), &names, 1);
     let verdicts = report["verdicts"]["functions"].as_array().unwrap().iter().map(|r| r["verdict"].as_str().unwrap()).collect::<Vec<_>>();
-    // In the order of the names: keep, last, pick, put, set. `set` is safe, but breaks its promise.
-    assert_eq!(verdicts, ["open", "proved", "proved", "open", "partial"]);
+    // In the order of the names: head, keep, last, pick, put, set. `set` is safe, but breaks its promise.
+    assert_eq!(verdicts, ["proved", "open", "proved", "proved", "open", "partial"]);
 }

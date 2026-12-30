@@ -97,14 +97,20 @@ fn eq(c: &mut Circuit, x: &[Id], y: &[Id]) -> Id {
 }
 
 fn cmp(c: &mut Circuit, a: &Value, b: &Value, tie: bool) -> Value {
+    if tie {
+        // Then a proof has one comparison for `a <= b` and `b < a`.
+        let less = cmp(c, b, a, false);
+        return Value::bit(format!("(W.inv1 {})", less.text), c.inv(less.wire()));
+    }
     c.meet(&a.bits, &b.bits);
-    let mut rest = if tie { ON } else { OFF };
+    let mut rest = OFF;
     for (&x, &y) in a.bits.iter().zip(&b.bits) {
         let l = c.sel(y, rest, ON);
         let h = c.sel(y, OFF, rest);
         rest = c.sel(x, l, h);
     }
-    Value::bit(format!("(W.cmp{} {} {} W.{})", a.width(), a.text, b.text, if tie { "on" } else { "off" }), rest)
+    c.compared(rest);
+    Value::bit(format!("(W.cmp{} {} {} W.off)", a.width(), a.text, b.text), rest)
 }
 
 fn arithmetic(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Eval {
@@ -125,8 +131,12 @@ fn arithmetic(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Eval {
     let text = format!("(W.{name}{w} {} {})", a.text, b.text);
     let safe = if op.starts_with("wrapping_") {
         Value::yes()
+    } else if sub {
+        // Code often tests just this before it subtracts.
+        cmp(c, b, a, true)
     } else {
-        Value::bit(format!("(W.{name}Ok{w} {} {})", a.text, b.text), if sub { carry } else { c.inv(carry) })
+        c.compared(carry);
+        Value::bit(format!("(W.{name}Ok{w} {} {})", a.text, b.text), c.inv(carry))
     };
     Eval { value: Value::new(text, bits), safe }
 }
@@ -250,6 +260,10 @@ fn operation(c: &mut Circuit, op: &str, a: &Value, b: &Value) -> Result<Eval> {
         "==" | "!=" => {
             let s = format!("(W.eq{w} {} {})", a.text, b.text);
             let id = eq(c, &a.bits, &b.bits);
+            // Which variant an enum has takes few bits, and there one answer excludes the others.
+            if w >= 16 {
+                c.compared(id);
+            }
             if op == "==" { Value::bit(s, id) } else { Value::bit(format!("(W.inv1 {s})"), c.inv(id)) }
         }
         "<" | "<=" => cmp(c, a, b, op == "<="),
@@ -683,6 +697,8 @@ struct Paths<'a> {
     deep: bool,
     /// Whether to prove each thing that has to hold on its own, and the rest with it given.
     single: bool,
+    /// Whether the claim is just that the expression is true.
+    bare: bool,
 }
 
 /// What is left to do with the value of an expression, innermost last.
@@ -705,7 +721,8 @@ fn held(v: Value) -> Value {
 /// The two sides of a test, with the test itself evaluated elsewhere.
 fn sides(c: &mut Circuit, on: &Value, a: &Outcome, b: &Outcome) -> Result<Outcome> {
     let value = match (&a.value, &b.value) {
-        (Tree::Word(x), Tree::Word(y)) => Tree::Word(choose(c, on, x, y)),
+        // A part of a larger value is chosen like this too, so the same expression has the same text there.
+        (Tree::Word(x), Tree::Word(y)) if x.text != y.text => Tree::Word(choose(c, on, x, y)),
         (x, y) => Tree::choose(c, on, x, y)?,
     };
     let safe = if a.safe.text == "W.on" && b.safe.text == "W.on" { Value::yes() } else { choose(c, on, &a.safe, &b.safe) };
@@ -719,6 +736,9 @@ const JOINED: usize = 128_000;
 impl Paths<'_> {
     /// The claim about the function, if this is what its body gives.
     fn claim(&self, c: &mut Circuit, lib: &mut Library, all: Outcome, env: &Env) -> Result<Value> {
+        if self.bare {
+            return Ok(conj(c, all.safe, all.value.word()?.clone()));
+        }
         // The clause sees the parameters and then the result.
         let result = all.value.change_words(&mut held);
         let mut scope = env[..self.slots].to_vec();
@@ -819,7 +839,8 @@ impl Paths<'_> {
             }
             Kind::Assert(condition, body) => {
                 let test = duty(c, lib, condition, env)?;
-                if !self.single || test.wire() <= ON {
+                let fact = if self.deep && test.wire() > ON { self.fact(c, lib, condition, &test, env) } else { None };
+                if fact.is_none() && !self.single || test.wire() <= ON {
                     rest.push(Rest::Also(test));
                     return self.prove(c, lib, body, env, rest, path);
                 }
@@ -829,6 +850,20 @@ impl Paths<'_> {
                 let value = eval(c, lib, body, env)?;
                 let either = under(&self.complete(c, lib, value.clone(), env, &open)?.text, path);
                 ensure!(either.len() < TOO_LONG, "the proof is too large");
+                if let Some((fact, steps, nodes)) = fact {
+                    rest.push(Rest::Also(Value::bit("(W.on)".into(), ON)));
+                    let p = self.prove(c, lib, body, env, rest, path)?;
+                    ensure!(p.steps + steps <= JOINED, "the proof is too large");
+                    let on = "(W.same {a = W.on})";
+                    // As the test is on, both sides of it are.
+                    let answer = p.answer.map(|p| {
+                        format!(
+                            "  let fact{choice} = (\n{fact}) in\n  W.byTest {} (λ {choice}. {either})\n    (W.progress fact{choice} {on} (\n{p}) {on})\n    (W.progress fact{choice} W.same {on} {on})\n",
+                            test.text
+                        )
+                    });
+                    return Ok(Certificate { nodes: p.nodes + nodes, steps: p.steps + steps, answer, tables: p.tables });
+                }
                 // Where it fails, nothing after it matters.
                 let mut fails = rest.clone();
                 fails.push(Rest::Also(Value::bit("(W.off)".into(), OFF)));
@@ -892,13 +927,36 @@ impl Paths<'_> {
         }
     }
 
+    /// A proof that this condition holds here, by the paths inside it. Code that is checked for any arguments is such a condition.
+    fn fact(&self, c: &mut Circuit, lib: &mut Library, condition: &Expr, test: &Value, env: &Env) -> Option<(String, usize, usize)> {
+        if !matches!(condition.kind, Kind::Let(..) | Kind::If(..) | Kind::Assert(..)) {
+            return None;
+        }
+        let mut found = None;
+        for deep in [false, true] {
+            let mut paths = Paths { post: self.post, pre: self.pre, safe: None, bare: true, leaves: 0, deep, single: false, ..*self };
+            let mut env = env.clone();
+            let open = if deep { condition.opened() } else { condition.clone() };
+            // It has to be the very term that the claim has.
+            let all = eval(c, lib, &open, &mut env).and_then(|now| paths.claim(c, lib, now, &env)).ok()?;
+            if all.wire() != test.wire() {
+                return None;
+            }
+            if let Ok(Certificate { answer: Ok(text), steps, nodes, .. }) = paths.prove(c, lib, &open, &mut env, vec![], &mut vec![]) {
+                found = Some((text, steps, nodes));
+                break;
+            }
+        }
+        found
+    }
+
     /// Try whole values first, and then the paths inside them.
     fn run(mut self, c: &mut Circuit, lib: &mut Library, body: &Expr, env: &Env) -> Result<Certificate> {
         let mut env = env[..self.slots].to_vec();
         let mut found = self.prove(c, lib, body, &mut env, vec![], &mut vec![]);
         if found.is_err() {
             (self.deep, self.leaves) = (true, 0);
-            found = self.prove(c, lib, body, &mut env, vec![], &mut vec![]);
+            found = self.prove(c, lib, &body.opened(), &mut env, vec![], &mut vec![]);
         }
         // In a guess the claims are few, and this would take most of the work.
         if found.is_err() && !crate::circuit::guessing() {
@@ -1367,7 +1425,9 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
     if f.pre.is_some() && !crate::circuit::guessing() {
         let live = c.and(pre.safe.wire(), pre.value.wire());
         let none = c.inv(live);
-        ensure!(crate::circuit::seek(|| c.certify(none, n))?.answer.is_err(), "the precondition admits no input");
+        // An example is often easy to find where the whole diagram is large.
+        let admits = c.example(none, n)? || crate::circuit::seek(|| c.certify(none, n))?.answer.is_err();
+        ensure!(admits, "the precondition admits no input");
     }
     // Whether the precondition admits an input depends on each product in it.
     c.opaque = opaque;
@@ -1425,7 +1485,7 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
             None if !f.loops.is_empty() => &none,
             None => return c.certify_path(total.wire(), n).map_err(|_| why),
         };
-        let paths = Paths { post, pre: &pre, safe: None, inputs: n, leaves: 0, slots, out: f.out, deep: false, single: false };
+        let paths = Paths { post, pre: &pre, safe: None, inputs: n, leaves: 0, slots, out: f.out, deep: false, single: false, bare: false };
         paths.run(&mut c, &mut lib, &f.body, &env).or_else(|e| if f.loops.is_empty() { c.certify_path(total.wire(), n) } else { Err(e) }).map_err(|_| why)
     });
     let safe = settled(f, safe);
@@ -1487,7 +1547,8 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
             }
             let wire = if shown { c.known(format!("checked_safe_{name}{params}")) } else { total.wire() };
             let safe = Some(Value::bit(format!("(Code.safe_{name}{params})"), wire));
-            let paths = Paths { post: f.post.as_ref().unwrap(), pre: &pre, safe, inputs: n, leaves: 0, slots, out: f.out, deep: false, single: false };
+            let paths =
+                Paths { post: f.post.as_ref().unwrap(), pre: &pre, safe, inputs: n, leaves: 0, slots, out: f.out, deep: false, single: false, bare: false };
             paths.run(&mut c, &mut lib, &f.body, &env).or_else(|e| if f.loops.is_empty() { c.certify_path(ok.wire(), n) } else { Err(e) }).map_err(|_| whole)
         });
         let text = if f.loops.is_empty() { format!("returns and satisfies {}", f.ensures) } else { format!("satisfies {} whenever it returns", f.ensures) };
@@ -3138,6 +3199,43 @@ fn many_written_parts_stay_small() {
 }
 
 /// Blood wants a function instead of a closure in a clause. One that looks at each element is a condition on all of them.
+/// A chain through two tables, as in a proof checker with terms of its own. The proof needs that the tests in the code and in the
+/// clauses are the same, and nothing about the numbers in them.
+#[test]
+fn a_chain_through_two_tables() {
+    let known = |also: &str| {
+        let known = [
+            ("N", "@derive(Copy)\npub enum N { App(u32, u32), Leaf(u32) }".to_owned()),
+            ("S", "pub struct S { rows: Vec<N> }".into()),
+            ("K", "pub struct K { base: u32, nodes: Vec<N> }".into()),
+            ("K.there", "fn K.there(k: K, s: S, t: u32) -> bool { if t < k.base { t.to_u64() < s.rows.len() } else { t.wrapping_sub(k.base).to_u64() < k.nodes.len() } }".into()),
+            ("S.wired", "fn S.wired(s: S, k: K) -> bool { for n in s.rows { if n is .App(f, _) && !k.there(s, f) { return false } }\n true }".into()),
+            ("K.wired", format!("fn K.wired(k: K, s: S) -> bool {{ for n in k.nodes {{ if n is .App(f, _) && !k.there(s, f){also} {{ return false }} }}\n true }}")),
+            ("K.at", "fn K.at(k: K, s: S, t: u32) -> N { if t < k.base { s.rows[t.to_u64()] } else { k.nodes[(t - k.base).to_u64()] } }".into()),
+        ];
+        known.into_iter().map(|(n, t)| (n.to_string(), Ok(t))).collect::<crate::blood::Known>()
+    };
+    let check = |also: &str, asks: &str, next: &str| {
+        let mut known = known(also);
+        let text = format!("fn f(k: K, s: S, t: u32) -> u32 requires {asks} {{ let h = t\n while k.at(s, h) is .App(f, a) {{ h = {next} }}\n h }}");
+        let f = loop {
+            match crate::blood::settle("f", &text, &known) {
+                Ok(f) => break f,
+                Err(e) => drop(known.insert(e.downcast::<crate::blood::Needs>().unwrap().0, Err("missing".into()))),
+            }
+        };
+        sure(&lower(&f).unwrap()) == Some(true)
+    };
+    let all = "s.wired(k) && k.wired(s) && k.there(s, t)";
+    assert!(check("", all, "f"));
+    // The other part of an application may lead anywhere, and so may each of the three without its condition.
+    assert!(!check("", all, "a"));
+    assert!(!check("", "k.wired(s) && k.there(s, t)", "f"));
+    assert!(!check("", "s.wired(k) && k.there(s, t)", "f"));
+    assert!(!check("", "s.wired(k) && k.wired(s)", "f"));
+    assert!(!check(" && f > 9", all, "f"));
+}
+
 #[test]
 fn conditions_on_every_element() {
     let known = [

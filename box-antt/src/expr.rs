@@ -332,8 +332,34 @@ impl Expr {
                 let [c, a, b] = [c, a, b].map(|e| Box::new(e.within(slot, whole)));
                 Expr { ty: self.ty, kind: Kind::If(c, a, b) }
             }
+            Kind::Let(i, a, b) => Expr { ty: self.ty, kind: Kind::Let(i, Box::new(a.within(slot, whole)), Box::new(b.within(slot, whole))) },
             kind => Expr { ty: self.ty, kind },
         }
+    }
+
+    /// The same value with each choice on the outside, as far as the values of locals go. `(if c { a } else { b }).x` hides a path.
+    pub fn opened(&self) -> Self {
+        let kind = match &self.kind {
+            Kind::Let(slot, init, body) => Kind::Let(*slot, Box::new(init.clone().lifted().opened()), Box::new(body.opened())),
+            Kind::If(c, a, b) => Kind::If(c.clone(), Box::new(a.opened()), Box::new(b.opened())),
+            Kind::Assert(c, body) => Kind::Assert(c.clone(), Box::new(body.opened())),
+            kind => kind.clone(),
+        };
+        Self { ty: self.ty.clone(), kind }
+    }
+
+    fn lifted(self) -> Self {
+        let ty = self.ty;
+        let Kind::Field(of, i) = self.kind else { return Self { ty, kind: self.kind } };
+        let field = |of: Self| Box::new(Self { ty: ty.clone(), kind: Kind::Field(Box::new(of), i) }.lifted());
+        let of = of.lifted();
+        let kind = match of.kind {
+            Kind::If(c, a, b) => Kind::If(c, field(*a), field(*b)),
+            Kind::Let(slot, init, body) => Kind::Let(slot, init, field(*body)),
+            Kind::Assert(c, body) => Kind::Assert(c, field(*body)),
+            kind => Kind::Field(Box::new(Self { ty: of.ty, kind }), i),
+        };
+        Self { ty, kind }
     }
 
     pub fn at(self, index: Self) -> Result<Self> {
@@ -379,8 +405,20 @@ impl Expr {
     pub fn quiet(&self) -> bool {
         let here = match &self.kind {
             Kind::Unary(op, _) => op != "-",
-            Kind::Binary(op, ..) => !matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "<<" | ">>"),
-            Kind::Var(_) | Kind::Lit(_) | Kind::Field(..) | Kind::Len(_) | Kind::If(..) | Kind::Let(..) | Kind::Tuple(_) => true,
+            Kind::Binary(op, a, b) if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "<<" | ">>") => match (&a.kind, &b.kind, &self.ty) {
+                (_, Kind::Lit(n), _) if matches!(op.as_str(), "/" | "%") => *n > 0,
+                (_, Kind::Lit(n), Ty::Word(w)) if matches!(op.as_str(), "<<" | ">>") => *n < u64::from(*w),
+                (Kind::Lit(x), Kind::Lit(y), Ty::Word(w)) => {
+                    let sum = match op.as_str() {
+                        "+" => x.checked_add(*y),
+                        "-" => x.checked_sub(*y),
+                        _ => x.checked_mul(*y),
+                    };
+                    sum.is_some_and(|n| n <= u64::MAX >> (64 - *w))
+                }
+                _ => false,
+            },
+            Kind::Binary(..) | Kind::Var(_) | Kind::Lit(_) | Kind::Field(..) | Kind::Len(_) | Kind::If(..) | Kind::Let(..) | Kind::Tuple(_) => true,
             _ => false,
         };
         here && self.inner().into_iter().all(Expr::quiet)

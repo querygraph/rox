@@ -42,12 +42,27 @@ impl std::fmt::Display for Unrelated {
 }
 impl std::error::Error for Unrelated {}
 
+/// Results of comparisons, and bits, for which the goal is not shown. They may well be impossible together.
+#[derive(Debug)]
+struct Case(HashMap<(u16, u8), bool>);
+
+impl std::fmt::Display for Case {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the results of the comparisons alone don't show it")
+    }
+}
+impl std::error::Error for Case {}
+
 /// The order in which a diagram tests the bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Order {
     high: bool,
     /// One group of words after another. The states of words that never meet would multiply otherwise.
     apart: bool,
+    /// Take the result of each comparison as one bit that can be anything.
+    cut: bool,
+    /// The goal is a lemma about a few of the comparisons, so these count with all their bits.
+    open: bool,
 }
 
 /// Some input makes the goal false, so there is no proof. It can give two elements at one index, so it is no counterexample.
@@ -73,6 +88,16 @@ const TRIALS: u64 = 12;
 
 /// Reads have the numbers after those of the plain inputs.
 const READS: usize = 1 << 12;
+/// From here on an input stands for the result of a comparison.
+const CUT: u16 = 1 << 15;
+/// The most bindings for a guess of a proof that only looks at the results of comparisons. It is tried first.
+const BRIEF: usize = 6_000;
+/// How many lemmas about its comparisons one proof can use, and the most bindings for the proof of each.
+const LEMMAS: usize = 16;
+const LEMMA: usize = 3_000;
+/// How many proofs to try for sets of one to four parts of a case, and how many times 64 inputs choose these sets.
+const TRIES: usize = 6;
+const SAMPLES: u64 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Gate {
@@ -163,6 +188,10 @@ pub struct Circuit {
     from: Vec<Option<u16>>,
     groups: HashMap<u16, u16>,
     pub reads: Vec<Read>,
+    /// The results of comparisons.
+    cuts: Vec<Id>,
+    /// Those that the present lemma is about.
+    open: Vec<Id>,
     facts: Vec<String>,
     /// The local names around the present expression, with their types and values.
     pub locals: Vec<(String, u8, String)>,
@@ -252,6 +281,9 @@ impl Circuit {
     }
 
     fn name(&self, x: Input) -> String {
+        if x.arg >= CUT {
+            return format!("c{}", self.cuts[usize::from(x.arg - CUT)]);
+        }
         let whole = match usize::from(x.arg).checked_sub(READS) {
             Some(at) => format!("({})", self.reads[at].text),
             None => format!("x{}", x.arg),
@@ -350,6 +382,13 @@ impl Circuit {
         }
     }
 
+    /// This is the result of a comparison. Many proofs only need that it is the same one elsewhere.
+    pub fn compared(&mut self, i: Id) {
+        if i > ON && matches!(self.gates[i - 2], Gate::Select(_)) && self.cuts.len() < usize::from(CUT) && !self.cuts.contains(&i) {
+            self.cuts.push(i);
+        }
+    }
+
     pub fn inv(&mut self, x: Id) -> Id {
         self.sel(x, ON, OFF)
     }
@@ -370,7 +409,34 @@ impl Circuit {
 
     /// Whether one of a few hundred inputs makes the goal false. Most wrong guesses fail here, long before a diagram shows it.
     fn fails(&self, root: Id) -> Result<bool> {
-        let used = self.used(root);
+        Ok(self.refute(root, TRIALS)?.is_some())
+    }
+
+    /// Whether an input makes the goal false, by trying some. It counts only if it can exist, with one element at each index.
+    pub fn example(&self, root: Id, nargs: usize) -> Result<bool> {
+        let found = self.refute(root, 100 * TRIALS)?;
+        Ok(found.is_some_and(|chosen| self.settle(root, &chosen, nargs).is_some()))
+    }
+
+    /// The bits of an input that makes the goal false.
+    fn refute(&self, root: Id, trials: u64) -> Result<Option<HashMap<(u16, u8), bool>>> {
+        let mut found = None;
+        self.sample(&self.used(root), trials, |values, words| {
+            if values[root] == u64::MAX {
+                return false;
+            }
+            let lane = (!values[root]).trailing_zeros();
+            let bits = words.iter().flat_map(|(arg, w)| (0..64).map(move |bit| ((*arg, bit), (w[lane as usize] >> bit) & 1 == 1)));
+            let live =
+                self.gates.iter().filter_map(|g| if let Gate::Input(x) = g { Some((x.arg, x.bit)) } else { None }).collect::<std::collections::HashSet<_>>();
+            found = Some(bits.filter(|(at, _)| live.contains(at)).collect());
+            true
+        })?;
+        Ok(found)
+    }
+
+    /// Give the gates values for some inputs, 64 at a time, until there are enough.
+    fn sample(&self, used: &[bool], trials: u64, mut enough: impl FnMut(&[u64], &HashMap<u16, [u64; 64]>) -> bool) -> Result<()> {
         spend(used.iter().filter(|u| **u).count() / 16)?;
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
         let mut next = || {
@@ -382,7 +448,7 @@ impl Circuit {
         let past = PAST.with_borrow(|p| p.iter().cloned().collect::<Vec<_>>());
         let mut values = vec![0u64; self.gates.len() + 2];
         values[ON] = u64::MAX;
-        for trial in 0..=TRIALS {
+        for trial in 0..=trials {
             // What refuted one guess often refutes the next.
             let again = trial == 0;
             if again && past.is_empty() {
@@ -418,11 +484,11 @@ impl Circuit {
                     }
                 };
             }
-            if values[root] != u64::MAX {
-                return Ok(true);
+            if enough(&values, &words) {
+                break;
             }
         }
-        Ok(false)
+        Ok(())
     }
 
     /// Which gates this one depends on.
@@ -439,6 +505,35 @@ impl Circuit {
             }
         }
         used
+    }
+
+    /// The gates that the goal depends on if each comparison counts as an input, and those that the comparisons depend on.
+    fn above(&self, root: Id, open: bool, leaf: &mut [Option<Input>]) -> (Vec<bool>, Vec<bool>) {
+        // A fact is known by its proof only, so nothing says what it is a fact about.
+        let mut facts = vec![false; leaf.len()];
+        for (i, g) in self.gates.iter().enumerate() {
+            facts[i + 2] = match g {
+                Gate::Select(a) => a.iter().any(|x| facts[*x]),
+                Gate::Known(_) => true,
+                Gate::Input(_) => false,
+            };
+        }
+        for (k, &i) in self.cuts.iter().enumerate().filter(|(_, i)| **i != root && !facts[**i] && !(open && self.open.contains(i))) {
+            leaf[i] = Some(Input { bit: 0, arg: CUT + k as u16, width: 1, tag: true });
+        }
+        let (mut used, mut inside) = (vec![false; leaf.len()], vec![false; leaf.len()]);
+        used[root] = true;
+        for (i, g) in self.gates.iter().enumerate().rev() {
+            let n = i + 2;
+            inside[n] |= used[n] && leaf[n].is_some();
+            if let Gate::Select(a) = g {
+                for x in a {
+                    used[*x] |= used[n] && leaf[n].is_none();
+                    inside[*x] |= inside[n];
+                }
+            }
+        }
+        (used, inside)
     }
 
     /// Produce a proof term of `Same goal on`, or exhibit a falsifying input.
@@ -482,7 +577,7 @@ impl Circuit {
             let conflict = related.and(together, differs);
             goal = related.or(goal, conflict);
         }
-        match [true, false].into_iter().find_map(|high| related.search(goal, nargs, Order { high, apart: false }, SEEK.get()).ok()) {
+        match [true, false].into_iter().find_map(|high| related.search(goal, nargs, Order { high, apart: false, cut: false, open: false }, SEEK.get()).ok()) {
             Some(found) if found.answer.is_err() => Ok(found),
             // A proof of this goal says nothing about the one that was asked.
             _ => Err(why),
@@ -490,6 +585,12 @@ impl Circuit {
     }
 
     fn certify_free(&self, root: Id, nargs: usize, budget: usize) -> Result<Certificate> {
+        if self.cuts.len() > 1 {
+            if let Ok(found) = self.compare(root, nargs, if QUICK.get() { budget.min(BRIEF) } else { budget }) {
+                return Ok(found);
+            }
+            spend(1)?;
+        }
         match self.certify_order(root, nargs, false, budget) {
             // Most guesses are wrong, and a second look at each would take all the work there is.
             Err(why) if !QUICK.get() && self.several() => {
@@ -500,6 +601,164 @@ impl Circuit {
         }
     }
 
+    /// Prove the goal from the results of comparisons. Where they leave a case that cannot be, such as `a < b`, `b < c` and not `a < c`,
+    /// a lemma rules it out. The proof of the lemma looks at the bits, but only at those of these comparisons.
+    fn compare(&self, root: Id, nargs: usize, budget: usize) -> Result<Certificate> {
+        let mut c = self.clone();
+        let (mut goals, mut lemmas) = (vec![root], vec![]);
+        loop {
+            let goal = goals[goals.len() - 1];
+            let case = match c.search(goal, nargs, Order { high: true, apart: false, cut: true, open: false }, budget) {
+                Ok(found) => return Ok(c.combine(&goals, lemmas, found)),
+                Err(why) => why.downcast::<Case>()?.0,
+            };
+            ensure!(lemmas.len() < LEMMAS, "the proof needs too many facts about its comparisons");
+            // Such a bit has a proof but no term here, and a lemma needs the goal as a term.
+            let used = c.used(root);
+            ensure!(!c.gates.iter().enumerate().any(|(i, g)| used[i + 2] && matches!(g, Gate::Known(_))), Unrelated);
+            let (lemma, proof) = c.exclude(&case, nargs)?;
+            let steps = lemmas.iter().map(|(_, p): &(Id, Certificate)| p.steps).sum::<usize>() + proof.steps;
+            ensure!(steps <= PATH, "the proof is too large");
+            goals.push(c.sel(lemma, ON, goal));
+            lemmas.push((lemma, proof));
+        }
+    }
+
+    /// A goal that says that a few parts of this case cannot be together, and its proof.
+    fn exclude(&mut self, case: &HashMap<(u16, u8), bool>, nargs: usize) -> Result<(Id, Certificate)> {
+        // Each comparison is a part, and so is each bit, or a whole word if the case has much of it.
+        let mut words = BTreeMap::<_, Vec<_>>::new();
+        for (&(arg, bit), &on) in case {
+            let id = if arg >= CUT {
+                self.cuts[usize::from(arg - CUT)]
+            } else {
+                let here = |g: &Gate| matches!(g, Gate::Input(x) if (x.arg, x.bit) == (arg, bit));
+                self.gates.iter().position(here).ok_or(Unrelated)? + 2
+            };
+            words.entry(arg).or_default().push((id, on));
+        }
+        let mut parts =
+            words.into_values().flat_map(|bits| if bits.len() > 4 { vec![bits] } else { bits.into_iter().map(|b| vec![b]).collect() }).collect::<Vec<_>>();
+        parts.iter_mut().for_each(|bits| bits.sort_unstable());
+        parts.sort_unstable();
+        let mut used = vec![false; self.gates.len() + 2];
+        for (id, _) in parts.iter().flatten() {
+            used.iter_mut().zip(self.used(*id)).for_each(|(all, one)| *all |= one);
+        }
+        // For which of some inputs each part is as in the case.
+        let mut held = vec![vec![]; parts.len()];
+        self.sample(&used, SAMPLES, |values, _| {
+            for (bits, held) in parts.iter().zip(&mut held) {
+                held.push(bits.iter().fold(u64::MAX, |all, (id, on)| all & if *on { values[*id] } else { !values[*id] }));
+            }
+            false
+        })?;
+        let meet = |a: &[u64], b: &[u64]| a.iter().zip(b).map(|(a, b)| a & b).collect::<Vec<_>>();
+        let count = |a: &[u64]| a.iter().map(|a| a.count_ones()).sum::<u32>();
+        // Sets of parts that no input had together, though it had all but one of them. The more inputs had those, the more this says.
+        let mut sets = vec![(vec![], vec![u64::MAX; held.first().map_or(0, Vec::len)])];
+        let (mut tries, mut hard) = (0, vec![]);
+        for _ in 0..4 {
+            let (mut never, mut larger) = (vec![], vec![]);
+            for (set, had) in &sets {
+                for (i, one) in held.iter().enumerate().skip(set.last().map_or(0, |last| last + 1)) {
+                    let both = meet(had, one);
+                    let set = set.iter().copied().chain([i]).collect::<Vec<_>>();
+                    if count(&both) > 0 {
+                        larger.push((set, both));
+                        continue;
+                    }
+                    let without = |out: usize| set.iter().filter(|i| **i != out).fold(vec![u64::MAX; one.len()], |all, i| meet(&all, &held[*i]));
+                    let least = set.iter().map(|out| count(&without(*out))).min().unwrap_or(0);
+                    if least > 0 {
+                        never.push((least, set));
+                    }
+                }
+            }
+            never.sort_by(|a, b| b.cmp(a));
+            for (_, set) in never.iter().take(TRIES) {
+                tries += 1;
+                spend(tries)?;
+                let few = set.iter().flat_map(|i| parts[*i].iter().copied()).collect::<Vec<_>>();
+                if let Ok(found) = self.never(&few, nargs, LEMMA) {
+                    return Ok(found);
+                }
+            }
+            hard.extend(never.into_iter().take(1));
+            sets = larger;
+        }
+        // Some facts take many steps, such as that the middle of a range is in it.
+        for (_, set) in hard {
+            let few = set.iter().flat_map(|i| parts[*i].iter().copied()).collect::<Vec<_>>();
+            if let Ok(found) = self.never(&few, nargs, PROOF) {
+                return Ok(found);
+            }
+        }
+        Err(Unrelated.into())
+    }
+
+    fn never(&mut self, parts: &[(Id, bool)], nargs: usize, budget: usize) -> Result<(Id, Certificate)> {
+        let goal = parts.iter().fold(OFF, |any, &(id, on)| {
+            let other = if on { self.inv(id) } else { id };
+            self.or(any, other)
+        });
+        ensure!(goal > ON, Wrong);
+        // What they compare can depend on other comparisons, such as which table an element is from. Their results are enough for most lemmas.
+        let below = parts.iter().map(|(id, _)| (*id, self.used(*id))).collect::<Vec<_>>();
+        self.open = parts.iter().map(|(id, _)| *id).filter(|id| !below.iter().any(|(other, used)| other != id && used[*id])).collect();
+        let used = self.used(goal);
+        if self.cuts.iter().any(|id| used[*id] && !self.open.contains(id)) {
+            for high in [true, false] {
+                if let Ok(proof) = self.search(goal, nargs, Order { high, apart: false, cut: true, open: true }, budget) {
+                    return Ok((goal, proof));
+                }
+            }
+        }
+        for high in [true, false] {
+            if let Ok(proof) = self.search(goal, nargs, Order { high, apart: false, cut: false, open: false }, budget) {
+                ensure!(proof.answer.is_ok(), Wrong);
+                return Ok((goal, proof));
+            }
+        }
+        Err(Unrelated.into())
+    }
+
+    /// Each goal but the first is the one before it if a lemma holds. So with the lemmas, the last shows the first.
+    fn combine(&self, goals: &[Id], lemmas: Vec<(Id, Certificate)>, last: Certificate) -> Certificate {
+        if lemmas.is_empty() || SEEK.get() != COUNTER {
+            return last;
+        }
+        let Certificate { mut nodes, mut steps, answer, tables } = last;
+        let answer = answer.map(|mut proof| {
+            let used = self.used(goals[goals.len() - 1]);
+            let mut script = String::new();
+            for (i, gate) in self.gates.iter().enumerate().filter(|(i, _)| used[i + 2]) {
+                if let Gate::Select(args) = *gate {
+                    let [b, l, h] = args.map(|j| self.show(j));
+                    script.push_str(&format!("  let c{} = sel {b} {l} {h} in\n", i + 2));
+                }
+            }
+            for (i, (lemma, shown)) in lemmas.into_iter().enumerate().rev() {
+                (nodes, steps) = (nodes + shown.nodes, steps + shown.steps);
+                let (lemma, goal, shown) = (self.show(lemma), self.show(goals[i]), shown.answer.unwrap_or_default());
+                proof = format!(
+                    "  Word.byTest {lemma} (λ _. {goal})\n    (\n{proof})\n    (progress (\n{shown}) (same {{a = {goal}}}) (same {{a = on}}) (same {{a = on}}))"
+                );
+            }
+            script + &proof
+        });
+        Certificate { nodes, steps, answer, tables }
+    }
+
+    /// The name of a gate, where a proof has defined those that select.
+    fn show(&self, i: Id) -> String {
+        match i.checked_sub(2).map(|j| &self.gates[j]) {
+            Some(Gate::Input(x)) => self.name(*x),
+            Some(Gate::Select(_)) => format!("c{i}"),
+            Some(Gate::Known(_)) | None => term(i),
+        }
+    }
+
     fn several(&self) -> bool {
         let mut groups = self.gates.iter().filter_map(|g| if let Gate::Input(x) = g { Some(self.group(x.arg)) } else { None });
         groups.next().is_some_and(|first| groups.any(|g| g != first))
@@ -507,11 +766,11 @@ impl Circuit {
 
     /// Start with the high bits, and try the low ones too if that proof is large.
     fn certify_order(&self, root: Id, nargs: usize, apart: bool, budget: usize) -> Result<Certificate> {
-        let high = self.search(root, nargs, Order { high: true, apart }, budget);
+        let high = self.search(root, nargs, Order { high: true, apart, cut: false, open: false }, budget);
         if high.as_ref().is_ok_and(|h| h.steps <= 250 || h.answer.is_err()) {
             return high;
         }
-        let low = self.search(root, nargs, Order { high: false, apart }, budget);
+        let low = self.search(root, nargs, Order { high: false, apart, cut: false, open: false }, budget);
         match (high, low) {
             (Ok(a), Ok(b)) if b.steps < a.steps => Ok(b),
             (Ok(a), _) => Ok(a),
@@ -541,7 +800,7 @@ impl Circuit {
     }
 
     fn search(&self, root: Id, nargs: usize, order: Order, budget: usize) -> Result<Certificate> {
-        let used = self.used(root);
+        let mut used = self.used(root);
         let key = (self.shape(root, &used), order);
         ensure!(VAIN.with_borrow(|v| v.get(&key).is_none_or(|had| budget > *had)), "the decision diagram exceeded the proof budget");
         let mut out = Diagram {
@@ -554,15 +813,39 @@ impl Circuit {
             budget,
             order,
             quiet: SEEK.get() != COUNTER,
+            places: HashMap::new(),
         };
         let mut ids = vec![OFF; self.gates.len() + 2];
         ids[ON] = ON;
+        let mut leaf = vec![None; if order.cut { used.len() } else { 0 }];
+        if order.cut {
+            let inside;
+            (used, inside) = self.above(root, order.open, &mut leaf);
+            for (i, gate) in self.gates.iter().enumerate() {
+                if let Some(x) = leaf[i + 2].or(if let Gate::Input(x) = gate { Some(*x) } else { None }) {
+                    out.places.entry(x.arg).or_insert(i);
+                }
+            }
+            // What is below a comparison needs no proof, but the kernels have to see what it says.
+            for (i, gate) in self.gates.iter().enumerate().filter(|(i, _)| inside[i + 2]) {
+                if let Gate::Select([b, l, h]) = *gate
+                    && !out.quiet
+                {
+                    let line = format!("  let c{} = sel {} {} {} in\n", i + 2, self.show(b), self.show(l), self.show(h));
+                    out.script.push_str(&line);
+                }
+            }
+        }
         for (i, gate) in self.gates.iter().enumerate() {
             let n = i + 2;
             if !used[n] {
                 continue;
             }
-            let (id, proof) = match *gate {
+            let gate = match leaf.get(n) {
+                Some(Some(x)) => Gate::Input(*x),
+                _ => *gate,
+            };
+            let (id, proof) = match gate {
                 Gate::Known(fact) => (ON, self.facts[usize::from(fact)].clone()),
                 Gate::Input(input) => (out.node(input, [OFF, ON]), out.text(|| format!("ident {}", self.name(input)))),
                 Gate::Select(args) => {
@@ -594,6 +877,10 @@ impl Circuit {
                 let (input, [l, h]) = out.nodes[pos - 2];
                 chosen.insert((input.arg, input.bit), l == ON);
                 pos = if l == ON { h } else { l };
+            }
+            if order.cut {
+                // Two comparisons can depend on each other, so this shows nothing.
+                return Err(Case(chosen).into());
             }
             PAST.with_borrow_mut(|p| {
                 let mut known = Known::new();
@@ -651,6 +938,8 @@ struct Diagram<'a> {
     order: Order,
     /// Nobody will read the proof, so it stays unwritten.
     quiet: bool,
+    /// Where the circuit first has each word or comparison.
+    places: HashMap<u16, usize>,
 }
 
 impl Diagram<'_> {
@@ -687,9 +976,13 @@ impl Diagram<'_> {
         i.checked_sub(2).map(|j| self.nodes[j].0)
     }
 
-    fn rank(&self, x: &Input) -> (bool, u16, u8, u16) {
+    fn rank(&self, x: &Input) -> (usize, u16, u8, u16) {
+        if self.order.cut && !self.order.open {
+            // What was built together belongs together, such as the tag of an element and the condition for that variant.
+            return (self.places[&x.arg], 0, rats_layout::order(x.bit, true), x.arg);
+        }
         let group = if self.order.apart { self.circuit.group(x.arg) } else { 0 };
-        (!x.tag, group, rats_layout::order(x.bit, self.order.high), x.arg)
+        (if x.arg >= CUT { 0 } else { 1 + usize::from(!x.tag) }, group, rats_layout::order(x.bit, self.order.high), x.arg)
     }
 
     fn expand(&self, i: Id, x: Input) -> ([Id; 2], String) {
@@ -786,7 +1079,7 @@ fn diagrams_match_exhaustive_four_bit_tables() {
         }
         for &(id, table) in entries.iter().rev().take(4) {
             for (high, apart) in [(true, false), (false, false), (true, true), (false, true)] {
-                let answer = c.search(id, 4, Order { high, apart }, PROOF).unwrap().answer;
+                let answer = c.search(id, 4, Order { high, apart, cut: false, open: false }, PROOF).unwrap().answer;
                 match answer {
                     Ok(_) => assert_eq!(table, u16::MAX),
                     Err(vs) => {
@@ -797,5 +1090,32 @@ fn diagrams_match_exhaustive_four_bit_tables() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_lemma_rules_out_what_comparisons_cannot_be_together() {
+    // Three words, the last of them a choice by a comparison, as with an element from one of two tables.
+    let less = |c: &mut Circuit, a: &[Id], b: &[Id]| {
+        let less = a.iter().zip(b).fold(OFF, |rest, (&x, &y)| {
+            let (l, h) = (c.sel(y, rest, ON), c.sel(y, OFF, rest));
+            c.sel(x, l, h)
+        });
+        c.compared(less);
+        less
+    };
+    for chain in [true, false] {
+        let mut c = Circuit::default();
+        let [a, b, x, y, t, base] = [0, 1, 2, 3, 4, 5].map(|arg| c.input(arg, 64));
+        let first = less(&mut c, &t, &base);
+        let name = x.iter().zip(&y).map(|(x, y)| c.sel(first, *x, *y)).collect::<Vec<_>>();
+        // name < a, and not b < a, so name < b. Without the second there is a counterexample.
+        let (near, over, far) = (less(&mut c, &name, &a), less(&mut c, &b, &a), less(&mut c, &name, &b));
+        let given = if chain { c.or(over, far) } else { far };
+        let goal = c.sel(near, ON, given);
+        let found = c.compare(goal, 6, PROOF);
+        assert_eq!(found.is_ok(), chain);
+        let found = c.certify(goal, 6).unwrap();
+        assert_eq!(found.answer.is_ok_and(|text| text.contains("byTest")), chain);
     }
 }

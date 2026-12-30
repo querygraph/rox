@@ -507,6 +507,8 @@ struct Reader<'a, 's> {
     keeps: Option<(Vec<usize>, Parts)>,
     /// The parts of the `requires`, of which each holds.
     given: Vec<Expr>,
+    /// Locals that start as another value, as in `let h = t`.
+    starts: Vec<(usize, Expr)>,
     /// This is a `requires`.
     asks: bool,
     /// Every part of a name that was written so far. It can have too many, since a loop is read several times.
@@ -671,6 +673,7 @@ impl<'a, 's> Reader<'a, 's> {
             keeps: None,
             asks: false,
             given: vec![],
+            starts: vec![],
             sunk: BTreeMap::new(),
             untyped: BTreeSet::new(),
             tests: vec![],
@@ -3606,6 +3609,9 @@ impl<'a, 's> Reader<'a, 's> {
             let ty = annotation.unwrap_or_else(|| init.ty.clone());
             let init = self.fit(init, &ty)?;
             let slot = self.bind(name, ty)?;
+            if init.place() {
+                self.starts.push((slot, init.clone()));
+            }
             self.names.last_mut().context("a name")?.says = says;
             self.eat(";");
             return Ok(Expr::bind(slot, init, self.run()?));
@@ -4077,6 +4083,8 @@ impl Turn {
             Kind::Len(e) => Kind::Len(Box::new(self.now(e, state)?)),
             Kind::Unary(op, e) => Kind::Unary(op.clone(), Box::new(self.now(e, state)?)),
             Kind::Binary(op, a, b) if e.quiet() => Kind::Binary(op.clone(), Box::new(self.now(a, state)?), Box::new(self.now(b, state)?)),
+            Kind::If(c, a, b) => Kind::If(Box::new(self.now(c, state)?), Box::new(self.now(a, state)?), Box::new(self.now(b, state)?)),
+            Kind::Let(slot, a, b) => Kind::Let(*slot, Box::new(self.now(a, state)?), Box::new(self.now(b, state)?)),
             _ => return None,
         };
         Some(Expr { ty: e.ty.clone(), kind })
@@ -4469,21 +4477,32 @@ impl<'a> Reader<'a, '_> {
         let mut later = vec![];
         // An index in the condition has to fit in each turn.
         let mut open = tests.iter().flatten().map(|(e, _)| e).collect::<Vec<_>>();
+        let (mut inner, mut fit) = (vec![], vec![]);
         while let Some(e) = open.pop() {
             open.extend(e.inner());
+            if let Kind::Let(slot, ..) = e.kind {
+                inner.push(slot);
+            }
             if let Kind::Index(of, at) = &e.kind
                 && let (Some(_), Some(_), Ok(fits)) = (turn.now(of, &state), turn.now(at, &state), (**at).clone().binary("<", (**of).clone().len()))
             {
-                all.push(Guess::Holds(fits));
+                fit.push(fits);
             }
         }
+        // A value that only an expression has a name for is unknown between two turns.
+        fit.retain(|e| !inner.iter().any(|slot| e.names(*slot)));
+        let mut seen = std::collections::HashSet::new();
+        fit.retain(|e| seen.insert(format!("{e:?}")));
+        all.extend(fit.into_iter().map(Guess::Holds));
         // So does what the function asks of the value that a name starts from.
         for (k, h) in turn.heads.iter().enumerate().filter(|(_, h)| matches!(h.first.ty, Ty::Word(2..))) {
             let mut first = &h.first;
-            while let Kind::Var(slot) = &first.kind
-                && let Some(Step::Let(_, init)) = self.steps.iter().find(|s| matches!(s, Step::Let(at, _) if at == slot))
-            {
-                first = init;
+            while let Kind::Var(slot) = &first.kind {
+                let step = self.steps.iter().find(|s| matches!(s, Step::Let(at, _) if at == slot));
+                first = match (step, self.starts.iter().find(|s| s.0 == *slot)) {
+                    (Some(Step::Let(_, init)), _) | (_, Some((_, init))) => init,
+                    _ => break,
+                };
             }
             let Kind::Var(slot) = first.kind else { continue };
             for e in self.given.iter().filter(|e| e.names(slot)) {
