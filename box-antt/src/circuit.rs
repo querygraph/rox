@@ -172,6 +172,11 @@ pub struct Circuit {
     /// The elements that the code reads: the sequence by its numbers, and the index. First they are collected, then used.
     pub meeting: Option<Vec<Met>>,
     pub items: Vec<Met>,
+    /// How many of them a clause has used.
+    pub used: usize,
+    /// The clauses about every element that hold at the present place, the outermost first,
+    /// each with the number of values that were known there.
+    pub clauses: Vec<(std::rc::Rc<crate::expr::Expr>, usize)>,
 }
 
 type Met = (Vec<Option<usize>>, crate::model::Value);

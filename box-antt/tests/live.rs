@@ -774,8 +774,10 @@ pub fn last(mut s: Rows, i: u32) -> u32 requires linked(s) && i.to_u64() < s.row
     h
 }
 pub fn put(mut v: Vec<u32>, w: [u8], i: u64) -> u8 requires i < v.len() && within(v, w.len()) && w.len() > 7 { v[i] = 7; pick(v, w, i) }
+pub fn set(mut v: Vec<u32>, i: u64, n: u32) requires n < 10 && within(v, 10) && i < v.len() ensures { _ => within(v, 10) } { v[i] = n }
+pub fn keep(mut v: Vec<u32>, w: [u8], i: u64) -> u8 requires w.len() == 10 && within(v, 10) && i < v.len() { set(mut v, i, 4); if i < v.len() { w[v[i].to_u64()] } else { 0 } }
 ";
-    let names = ["words.pick", "words.last", "words.put"];
+    let names = ["words.pick", "words.last", "words.put", "words.set", "words.keep"];
     fs::write(package.join("words.blood"), source).unwrap();
     let report = build(&package, &tmp.path().join("good"), &names, 0);
     for row in report["verdicts"]["functions"].as_array().unwrap() {
@@ -798,8 +800,9 @@ test \"every element but one\" { assert pick([1, 7], [3, 4], 0) == 4 }
     assert!(stops.clone().count() == 2 && stops.clone().all(|(broken, passed)| broken != passed), "{answer}");
     fs::remove_file(package.join("test.blood")).unwrap();
     // An element that may not fit.
-    fs::write(package.join("words.blood"), source.replace(" && w.len() > 7", "")).unwrap();
+    fs::write(package.join("words.blood"), source.replace(" && w.len() > 7", "").replace("requires n < 10 && within", "requires n < 11 && within")).unwrap();
     let report = build(&package, &tmp.path().join("bad"), &names, 1);
     let verdicts = report["verdicts"]["functions"].as_array().unwrap().iter().map(|r| r["verdict"].as_str().unwrap()).collect::<Vec<_>>();
-    assert_eq!(verdicts, ["proved", "proved", "open"]);
+    // In the order of the names: keep, last, pick, put, set. `set` is safe, but breaks its promise.
+    assert_eq!(verdicts, ["open", "proved", "proved", "open", "partial"]);
 }

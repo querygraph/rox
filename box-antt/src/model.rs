@@ -432,6 +432,7 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
             let (_, value) = env.iter().rev().find(|(slot, _)| slot == i).context("a local without a value")?;
             Outcome { value: value.clone(), safe: Value::yes() }
         }
+        Kind::Unary(op, x) if op == "duty" => Outcome { value: Tree::Word(duty(c, lib, x, env)?), safe: Value::yes() },
         Kind::Unary(op, x) => {
             let Outcome { value, safe } = eval(c, lib, x, env)?;
             let (a, w) = (value.word()?.clone(), e.word()?);
@@ -487,8 +488,8 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
         }
         Kind::If(t, x, y) => {
             let test = eval(c, lib, t, env)?;
-            let a = eval(c, lib, x, env)?;
-            let b = eval(c, lib, y, env)?;
+            let a = c.given(t, true, env.len(), |c| eval(c, lib, x, env))?;
+            let b = c.given(t, false, env.len(), |c| eval(c, lib, y, env))?;
             let both = sides(c, test.value.word()?, &a, &b)?;
             Outcome { value: both.value, safe: conj(c, test.safe, both.safe) }
         }
@@ -522,9 +523,8 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
             Outcome { value, safe: conj(c, a.safe, safe) }
         }
         Kind::Assert(condition, body) => {
-            let a = eval(c, lib, condition, env)?;
+            let holds = duty(c, lib, condition, env)?;
             let b = eval(c, lib, body, env)?;
-            let holds = conj(c, a.safe, a.value.word()?.clone());
             Outcome { value: b.value, safe: conj(c, holds, b.safe) }
         }
         Kind::Tuple(items) => {
@@ -585,6 +585,8 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
         Kind::Every(slot, of, holds) => {
             // It holds for all elements, so also for those that the code reads. More than these no proof needs.
             let of = eval(c, lib, of, env)?.value;
+            // The elements that it looks at itself are not among those that the code reads.
+            let meeting = c.meeting.take();
             let mut all = Value::yes();
             if let Tree::Seq { numbers, index, .. } = &of
                 && index.is_empty()
@@ -593,6 +595,7 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
                 let first = (numbers.clone(), Value::lit(64, 0));
                 let items = c.items.clone();
                 for (_, at) in std::iter::once(&first).filter(|_| items.is_empty()).chain(&items).filter(|(of, _)| of == numbers) {
+                    c.used += 1;
                     let item = of.item(c, at)?;
                     env.push((*slot, item));
                     let one = eval(c, lib, holds, env);
@@ -602,6 +605,7 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
                     all = conj(c, all, one);
                 }
             }
+            c.meeting = meeting;
             Outcome { value: Tree::Word(all), safe: Value::yes() }
         }
         Kind::List(_) => bail!("a list has no type"),
@@ -648,6 +652,21 @@ fn whole(c: &mut Circuit, pre: &Eval, body: Value, post: Value) -> Value {
     conj(c, pre.safe.clone(), guarded)
 }
 
+/// Both sides of a test as one proof.
+fn join(choice: &str, either: &str, test: &Value, p: Certificate, q: Certificate) -> Result<Certificate> {
+    let (answer, tables) = match (p.answer, q.answer) {
+        (Ok(t), Ok(e)) => {
+            let text = format!("  Word.byTest {} (λ {choice}. {either})\n    (\n{t})\n    (\n{e})", test.text);
+            // A search without the text has to stop at the same place, so this counts steps.
+            ensure!(p.steps + q.steps <= JOINED, "the proof is too large");
+            (Ok(text), Tables::new())
+        }
+        (Err(v), _) => (Err(v), p.tables),
+        (_, Err(v)) => (Err(v), q.tables),
+    };
+    Ok(Certificate { nodes: p.nodes + q.nodes, steps: p.steps + q.steps, answer, tables })
+}
+
 /// A proof of a claim on each path through the body, for when one diagram of all paths is too large.
 struct Paths<'a> {
     post: &'a Expr,
@@ -662,13 +681,16 @@ struct Paths<'a> {
     slots: usize,
     /// Whether to follow the paths inside a value too, such as those of a call.
     deep: bool,
+    /// Whether to prove each thing that has to hold on its own, and the rest with it given.
+    single: bool,
 }
 
 /// What is left to do with the value of an expression, innermost last.
 #[derive(Clone)]
 enum Rest<'a> {
     /// It goes in a slot for this body.
-    Bind(usize, &'a Expr),
+    /// With how many clauses about every element hold there.
+    Bind(usize, &'a Expr, usize),
     /// This has to hold as well.
     Also(Value),
     /// It is one side of a test, the first or the second. These are both, as the whole term has them.
@@ -692,7 +714,7 @@ fn sides(c: &mut Circuit, on: &Value, a: &Outcome, b: &Outcome) -> Result<Outcom
 
 const MAX_PATHS: usize = 48;
 /// The most steps of the proofs of all paths together. The kernels took a minute for 43,000 steps.
-const JOINED: usize = 64_000;
+const JOINED: usize = 128_000;
 
 impl Paths<'_> {
     /// The claim about the function, if this is what its body gives.
@@ -715,7 +737,10 @@ impl Paths<'_> {
         let Outcome { mut value, mut safe } = now;
         while let Some(step) = rest.pop() {
             match step {
-                Rest::Bind(slot, body) => return (Outcome { value, safe }, Some((slot, body))),
+                Rest::Bind(slot, body, clauses) => {
+                    c.clauses.truncate(clauses);
+                    return (Outcome { value, safe }, Some((slot, body)));
+                }
                 Rest::Also(first) => safe = conj(c, first, safe),
                 Rest::Side(whole, yes) => {
                     let (a, b) = &*whole;
@@ -733,12 +758,13 @@ impl Paths<'_> {
 
     /// The claim if the present expression has this value.
     fn complete<'e>(&self, c: &mut Circuit, lib: &mut Library, now: Outcome, env: &mut Env, rest: &[Rest<'e>]) -> Result<Value> {
-        let (depth, mut rest) = (env.len(), rest.to_vec());
+        let (depth, mut rest, clauses) = (env.len(), rest.to_vec(), c.clauses.clone());
         let mut now = now;
         loop {
             let (value, next) = Self::next(c, now, &mut rest);
             let Some((slot, body)) = next else {
                 env.truncate(depth);
+                c.clauses = clauses;
                 return self.claim(c, lib, value, env);
             };
             env.push((slot, value.value));
@@ -756,9 +782,10 @@ impl Paths<'_> {
         rest: Vec<Rest<'e>>,
         path: &mut Vec<(Value, bool)>,
     ) -> Result<Certificate> {
-        let depth = env.len();
+        let (depth, clauses) = (env.len(), c.clauses.clone());
         let proof = self.step(c, lib, e, env, rest, path);
         env.truncate(depth);
+        c.clauses = clauses;
         proof
     }
 
@@ -780,7 +807,7 @@ impl Paths<'_> {
         };
         match &e.kind {
             Kind::Let(slot, init, body) if self.deep => {
-                rest.push(Rest::Bind(*slot, body));
+                rest.push(Rest::Bind(*slot, body, c.clauses.len()));
                 self.prove(c, lib, init, env, rest, path)
             }
             Kind::Let(slot, init, body) => {
@@ -791,22 +818,44 @@ impl Paths<'_> {
                 self.prove(c, lib, body, env, rest, path)
             }
             Kind::Assert(condition, body) => {
-                let a = eval(c, lib, condition, env)?;
-                let holds = conj(c, a.safe, a.value.word()?.clone());
-                rest.push(Rest::Also(holds));
-                self.prove(c, lib, body, env, rest, path)
+                let test = duty(c, lib, condition, env)?;
+                if !self.single || test.wire() <= ON {
+                    rest.push(Rest::Also(test));
+                    return self.prove(c, lib, body, env, rest, path);
+                }
+                let choice = format!("choice{}", path.len());
+                let mut open = rest.clone();
+                open.push(Rest::Also(Value::bit(choice.clone(), test.wire())));
+                let value = eval(c, lib, body, env)?;
+                let either = under(&self.complete(c, lib, value.clone(), env, &open)?.text, path);
+                ensure!(either.len() < TOO_LONG, "the proof is too large");
+                // Where it fails, nothing after it matters.
+                let mut fails = rest.clone();
+                fails.push(Rest::Also(Value::bit("(W.off)".into(), OFF)));
+                self.leaves += 1;
+                ensure!(self.leaves <= MAX_PATHS, "the function has too many paths for a proof of each");
+                let formula = self.complete(c, lib, value, env, &fails)?.wire();
+                let formula = c.sel(test.wire(), formula, ON);
+                let goal = path.iter().fold(formula, |f, (test, yes)| if *yes { c.sel(test.wire(), ON, f) } else { c.sel(test.wire(), f, ON) });
+                let q = c.certify_path(goal, self.inputs)?;
+                rest.push(Rest::Also(Value::bit("(W.on)".into(), ON)));
+                path.push((test.clone(), true));
+                let p = self.prove(c, lib, body, env, rest, path);
+                path.pop();
+                join(&choice, &either, &test, p?, q)
             }
             Kind::If(test, left, right) => {
-                let test = eval(c, lib, test, env)?;
+                let asked = test;
+                let test = eval(c, lib, asked, env)?;
                 rest.push(Rest::Also(test.safe));
                 let test = test.value.word()?.clone();
-                let a = eval(c, lib, left, env)?;
-                let b = eval(c, lib, right, env)?;
+                let a = c.given(asked, true, env.len(), |c| eval(c, lib, left, env))?;
+                let b = c.given(asked, false, env.len(), |c| eval(c, lib, right, env))?;
                 if test.wire() <= ON {
                     // The kernels compute the test too, so the other side is not there for them.
                     let yes = test.wire() == ON;
                     rest.push(Rest::Side(Rc::new((a, b)), yes));
-                    return self.prove(c, lib, if yes { left } else { right }, env, rest, path);
+                    return c.given(asked, yes, env.len(), |c| self.prove(c, lib, if yes { left } else { right }, env, rest, path));
                 }
                 let choice = format!("choice{}", path.len());
                 let open = Value::bit(choice.clone(), test.wire());
@@ -819,22 +868,12 @@ impl Paths<'_> {
                     let mut rest = rest.clone();
                     rest.push(Rest::Side(whole.clone(), yes));
                     path.push((test.clone(), yes));
-                    let proof = self.prove(c, lib, side, env, rest, path);
+                    let proof = c.given(asked, yes, env.len(), |c| self.prove(c, lib, side, env, rest, path));
                     path.pop();
                     proofs.push(proof?);
                 }
                 let (Some(q), Some(p)) = (proofs.pop(), proofs.pop()) else { bail!("missing branch") };
-                let (answer, tables) = match (p.answer, q.answer) {
-                    (Ok(t), Ok(e)) => {
-                        let text = format!("  Word.byTest {} (λ {choice}. {either})\n    (\n{t})\n    (\n{e})", test.text);
-                        // A search without the text has to stop at the same place, so this counts steps.
-                        ensure!(p.steps + q.steps <= JOINED, "the proof is too large");
-                        (Ok(text), Tables::new())
-                    }
-                    (Err(v), _) => (Err(v), p.tables),
-                    (_, Err(v)) => (Err(v), q.tables),
-                };
-                Ok(Certificate { nodes: p.nodes + q.nodes, steps: p.steps + q.steps, answer, tables })
+                join(&choice, &either, &test, p, q)
             }
             _ => {
                 let value = eval(c, lib, e, env)?;
@@ -859,6 +898,11 @@ impl Paths<'_> {
         let mut found = self.prove(c, lib, body, &mut env, vec![], &mut vec![]);
         if found.is_err() {
             (self.deep, self.leaves) = (true, 0);
+            found = self.prove(c, lib, body, &mut env, vec![], &mut vec![]);
+        }
+        // In a guess the claims are few, and this would take most of the work.
+        if found.is_err() && !crate::circuit::guessing() {
+            (self.deep, self.single, self.leaves) = (false, true, 0);
             found = self.prove(c, lib, body, &mut env, vec![], &mut vec![]);
         }
         let proof = found?;
@@ -1007,6 +1051,58 @@ impl Circuit {
     }
 }
 
+impl Circuit {
+    /// Do this where the test came out like this. If it is a clause about every element, that holds there.
+    fn given<T>(&mut self, test: &Expr, yes: bool, known: usize, act: impl FnOnce(&mut Self) -> T) -> T {
+        let clause = match &test.kind {
+            Kind::Unary(op, clause) if op == "!" && !yes => clause,
+            _ if yes => test,
+            _ => return act(self),
+        };
+        if self.items.is_empty() || !clause.every() {
+            return act(self);
+        }
+        self.clauses.push((Rc::new(clause.clone()), known));
+        let done = act(self);
+        self.clauses.pop();
+        done
+    }
+}
+
+/// What has to hold, under the clause for just the elements that it reads. The claim assumes the clause anyway,
+/// but with all of its elements in each diagram the diagrams get large.
+fn duty(c: &mut Circuit, lib: &mut Library, condition: &Expr, env: &mut Env) -> Result<Value> {
+    if c.clauses.is_empty() {
+        let a = eval(c, lib, condition, env)?;
+        return Ok(conj(c, a.safe, a.value.word()?.clone()));
+    }
+    let outer = c.meeting.replace(vec![]);
+    let a = eval(c, lib, condition, env);
+    let met = c.meeting.take().unwrap_or_default();
+    c.meeting = outer;
+    let a = a?;
+    let holds = conj(c, a.safe, a.value.word()?.clone());
+    if met.is_empty() {
+        return Ok(holds);
+    }
+    let all = std::mem::replace(&mut c.items, met);
+    let mut holds = Ok(holds);
+    for (clause, known) in c.clauses.clone().iter().rev() {
+        // It speaks of the values that its names had there. If one of them is another by now, it says nothing here.
+        let (then, since) = env.split_at(*known);
+        if since.iter().any(|(slot, _)| then.iter().any(|(old, _)| old == slot)) {
+            continue;
+        }
+        let before = c.used;
+        let given = eval(c, lib, clause, env);
+        if c.used > before {
+            holds = holds.and_then(|holds| Ok(implies(c, given?.value.word()?, holds)));
+        }
+    }
+    c.items = all;
+    holds
+}
+
 /// Find out which elements the function reads, for the conditions on every element in its clauses.
 fn meet(c: &mut Circuit, lib: &mut Library, f: &Function, env: &mut Env) -> Result<()> {
     if !f.pre.as_ref().is_some_and(Expr::every) && !f.body.every() {
@@ -1018,6 +1114,7 @@ fn meet(c: &mut Circuit, lib: &mut Library, f: &Function, env: &mut Env) -> Resu
     read?;
     ensure!(found.len() <= 64, "the function reads too many elements");
     c.items = found;
+    c.clauses = f.pre.clone().filter(Expr::every).map(|pre| (Rc::new(pre), env.len())).into_iter().collect();
     Ok(())
 }
 
@@ -1328,7 +1425,7 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
             None if !f.loops.is_empty() => &none,
             None => return c.certify_path(total.wire(), n).map_err(|_| why),
         };
-        let paths = Paths { post, pre: &pre, safe: None, inputs: n, leaves: 0, slots, out: f.out, deep: false };
+        let paths = Paths { post, pre: &pre, safe: None, inputs: n, leaves: 0, slots, out: f.out, deep: false, single: false };
         paths.run(&mut c, &mut lib, &f.body, &env).or_else(|e| if f.loops.is_empty() { c.certify_path(total.wire(), n) } else { Err(e) }).map_err(|_| why)
     });
     let safe = settled(f, safe);
@@ -1390,7 +1487,7 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
             }
             let wire = if shown { c.known(format!("checked_safe_{name}{params}")) } else { total.wire() };
             let safe = Some(Value::bit(format!("(Code.safe_{name}{params})"), wire));
-            let paths = Paths { post: f.post.as_ref().unwrap(), pre: &pre, safe, inputs: n, leaves: 0, slots, out: f.out, deep: false };
+            let paths = Paths { post: f.post.as_ref().unwrap(), pre: &pre, safe, inputs: n, leaves: 0, slots, out: f.out, deep: false, single: false };
             paths.run(&mut c, &mut lib, &f.body, &env).or_else(|e| if f.loops.is_empty() { c.certify_path(ok.wire(), n) } else { Err(e) }).map_err(|_| whole)
         });
         let text = if f.loops.is_empty() { format!("returns and satisfies {}", f.ensures) } else { format!("satisfies {} whenever it returns", f.ensures) };
@@ -3055,6 +3152,17 @@ fn conditions_on_every_element() {
         ("pick", "fn pick(v: [u32], w: [u8], i: u64) -> u8 requires i < v.len() && within(v, w.len()) { w[v[i].to_u64()] }"),
         ("sum", "fn sum(xs: [u32]) -> bool { let n: u32 = 0\n for x in xs { if x > n { return false } }\n true }"),
         ("traps", "fn traps(xs: [u32], n: u32) -> bool { for x in xs { if x + 1 > n { return false } }\n true }"),
+        ("small", "fn small(n: u32) -> Vec<u32> ensures { r => r.len() == 2 && within(r, 10) } { [3, n & 7] }"),
+        ("large", "fn large(n: u32) -> Vec<u32> ensures { r => r.len() == 2 && within(r, 10) } { [3, n & 15] }"),
+        ("set", "fn set(mut xs: Vec<u32>, i: u64, n: u32) requires n < 10 && within(xs, 10) && i < xs.len() ensures { _ => within(xs, 10) } { xs[i] = n }"),
+        (
+            "early",
+            "fn early(mut xs: Vec<u32>, i: u64, n: u32) requires within(xs, 10) && i < xs.len() ensures { _ => within(xs, 10) } { xs[i] = 3\n if n > 9 { xs[i] = n\n return }\n xs[i] = 4 }",
+        ),
+        (
+            "walk",
+            "fn walk(s: S, i: u32) -> u32 requires linked(s) && i.to_u64() < s.rows.len() { if s.rows[i.to_u64()].tag == 1 { walk(s, s.rows[i.to_u64()].next) } else { i } }",
+        ),
         ("some", "fn some(xs: [u32], n: u64) -> bool { for x in xs { if x.to_u64() >= n { return true } }\n false }"),
     ];
     let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
@@ -3086,6 +3194,11 @@ fn conditions_on_every_element() {
         // An element that fits stands in the place of another one.
         "(mut v:Vec<u32>, w:[u8], i:u64)->u8 requires i < v.len() && within(v, w.len()) && w.len() > 7 { v[i] = 7\n pick(v, w, i) }",
         "(w:[u8])->u8 requires w.len() > 7 { let v: Vec<u32> = [7, 3]\n pick(v, w, 1) }",
+        // What a call promises of each element of its result, or of what it changed.
+        "(n:u32, w:[u8])->u8 requires w.len() == 10 { let v = small(n)\n w[v[1].to_u64()] }",
+        "(n:u32, w:[u8])->u8 requires w.len() == 10 { let v = small(n)\n pick(v, w, 0) }",
+        "(mut v:Vec<u32>, w:[u8], i:u64)->u8 requires w.len() == 10 && within(v, 10) && i < v.len() { set(mut v, i, 4)\n if i < v.len() { w[v[i].to_u64()] } else { 0 } }",
+        "(s:S, i:u32)->u32 requires linked(s) && i.to_u64() < s.rows.len() { walk(s, i) }",
     ] {
         let (sure, loops) = check(good).unwrap_or_else(|e| panic!("{good}: {e}"));
         assert!(sure && loops.contains("every element"), "{good}\n{loops}");
@@ -3108,6 +3221,11 @@ fn conditions_on_every_element() {
         "(w:[u8])->u8 requires w.len() > 3 { let v: Vec<u32> = [7, 3]\n pick(v, w, 1) }",
         "(s:S, i:u32)->u32 requires i.to_u64() < s.rows.len() { s.next(i) }",
         "(mut s:S, i:u32)->u32 requires linked(s) && i.to_u64() < s.rows.len() { s.rows[0].next = 9\n s.next(i) }",
+        "(n:u32, w:[u8])->u8 requires w.len() == 10 { let v = large(n)\n w[v[1].to_u64()] }",
+        "(n:u32, w:[u8])->u8 requires w.len() == 9 { let v = small(n)\n w[v[1].to_u64()] }",
+        "(mut v:Vec<u32>, w:[u8], i:u64, n:u32)->u8 requires w.len() == 10 && within(v, 10) && i < v.len() { early(mut v, i, n)\n if i < v.len() { w[v[i].to_u64()] } else { 0 } }",
+        "(s:S, i:u32)->u32 requires i.to_u64() < s.rows.len() { walk(s, i) }",
+        "(v:Vec<u32>)->Vec<u32> ensures { r => within(r, 10) } { v }",
         // No input meets it.
         "(v:[u32])->u32 requires v.len() > 0 && within(v, 0) { v[0] / 0 }",
         // As a value it isn't known.

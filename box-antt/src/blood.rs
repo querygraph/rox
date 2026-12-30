@@ -1143,7 +1143,9 @@ impl<'a, 's> Reader<'a, 's> {
             let any = self.fresh(format!("any index for {name}"), &Ty::Word(64));
             let at = Expr::var(any, Ty::Word(64));
             let inside = at.clone().binary("<", of.clone().len())?;
-            Expr::choose(inside, Expr::bind(slot, of.at(at)?, holds), Expr::truth(true))
+            let holds = Expr::choose(inside, Expr::bind(slot, of.at(at)?, holds), Expr::truth(true))?;
+            // The model gives it just the elements that it needs from the clauses that hold here.
+            Ok(Expr { ty: BOOL, kind: Kind::Unary("duty".into(), Box::new(holds)) })
         })
     }
 
@@ -4660,18 +4662,6 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
             _ => {}
         }
     }
-    if pre.as_ref().is_some_and(Expr::every) {
-        // This also refuses it where the condition would have to be false.
-        pre.clone().context("a clause")?.each(&mut |_, _, _| Ok(Expr::truth(true)))?;
-        // Callers can prove it for any element only apart from the code.
-        if !r.shared.around.contains(name) {
-            bail!(Around(name.to_owned()));
-        }
-        let note = format!(
-            "{name}: Box assumes the clause about every element for those that the code reads. Callers prove it for an element at any index. That this covers all of them is a rule of Box"
-        );
-        r.shared.loops.insert((name.to_owned(), usize::MAX), (note, BTreeMap::new()));
-    }
     let requires = spelling(&r.ts[start..r.pos]);
     if r.shared.open.len() == 1 {
         let offset = |at: usize| r.ts.get(at).map_or(text.len(), |t| t.as_ptr() as usize - text.as_ptr() as usize);
@@ -4708,7 +4698,9 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
             r.name(result, value)?;
         }
         r.need("=>")?;
+        r.asks = true;
         let e = r.sometimes(Reader::whole)?.resolve(&BOOL)?;
+        r.asks = false;
         r.need("}")?;
         r.names = names;
         // A failure promises nothing.
@@ -4716,6 +4708,20 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     } else {
         None
     };
+    if pre.iter().chain(&post).any(Expr::every) {
+        for clause in pre.iter().chain(&post) {
+            // This refuses it where the condition would have to be false.
+            clause.clone().each(&mut |_, _, _| Ok(Expr::truth(true)))?;
+        }
+        // It is proved for any element, apart from the code.
+        if !r.shared.around.contains(name) {
+            bail!(Around(name.to_owned()));
+        }
+        let note = format!(
+            "{name}: Box assumes the clause about every element for those that the code reads. Who has to keep it proves it for an element at any index. That this covers all of them is a rule of Box"
+        );
+        r.shared.loops.insert((name.to_owned(), usize::MAX - 2), (note, BTreeMap::new()));
+    }
     let ensures = spelling(&r.ts[start..r.pos]);
     let meaning = r.shared.used.values().cloned().collect();
     r.ret = Some(way.clone());
@@ -4743,7 +4749,9 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
         });
     }
     if looped {
-        r.check = Some(Rc::new((out, post.clone())));
+        r.check = Some(Rc::new((out, None)));
+        let kept = post.clone().map(|post| r.asked(name, post)).transpose()?;
+        r.check = Some(Rc::new((out, kept)));
         want = BOOL;
         let known = writes(name);
         if known.is_some() || r.shared.open.len() > 1 {
@@ -5007,12 +5015,12 @@ fn with(
     let mut ret = if let Ty::Word(w) = way.full { w } else { 0 };
     let Shared { edges, obliged, filled, fresh, loops, slots: next, wants, place, .. } = shared;
     let wants = merged(wants);
-    let inner = loops.iter().filter(|((of, at), _)| *at < usize::MAX - 1 && of != name).map(|((of, _), _)| of.clone()).collect::<BTreeSet<_>>();
+    let inner = loops.iter().filter(|((of, at), _)| *at < usize::MAX - 2 && of != name).map(|((of, _), _)| of.clone()).collect::<BTreeSet<_>>();
     let guesses = loops.values().flat_map(|(_, g)| g.keys().copied()).collect();
     let loops = loops
         .into_iter()
         .map(|((_, at), (header, guesses))| {
-            if at >= usize::MAX - 1 {
+            if at >= usize::MAX - 2 {
                 return header;
             }
             let held = guesses.into_iter().filter(|(id, _)| active.contains(id)).map(|(_, text)| text).collect::<Vec<_>>();
