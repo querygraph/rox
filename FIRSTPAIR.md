@@ -10,6 +10,31 @@ Rox owns [the guide](GUIDE.md), [its programs](examples/guide/), [the cover and 
 
 ## Build
 
+### Private four-language edition
+
+Keep the published files in `docs/book/dist` untouched. For the private
+EPUB use the same builder with a temporary copy of the manifest. Its
+EPUB-only mode skips PDF metadata processing. The standard Pandoc title
+page replaces the optional imprint step. Neither of those Python steps
+runs. The illustrated cover remains the original Rust cover. The title
+page identifies the expanded edition.
+
+```sh
+work=$(mktemp -d)
+sed 's/"imprint": {.*}/"titlePage": true/' book.build.json > "$work/book.build.json"
+"$HOME/src/firstpair/publishing/scripts/build-library-book.sh" \
+  --repo-root "$PWD" --config "$work/book.build.json" --epub-only \
+  --dist "$work/edition"
+unzip -tq "$work/edition/rox.epub"
+```
+
+Use only the screenshots made from the private build in an isolated
+VS Code window. The guide tests check the listings and screenshot
+paths. The [walkthroughs](editors/continuous/README.md#learn-in-vs-code)
+use the same [four projects](examples/lessons/).
+
+### Released Rust edition
+
 ```sh
 cargo test --manifest-path rox/Cargo.toml            # the listings are those in examples/guide
 cargo run --manifest-path rox/Cargo.toml --example guide   # what Rox prints is what the guide shows
@@ -19,6 +44,9 @@ cargo run --manifest-path rox/Cargo.toml --example guide   # what Rox prints is 
 The second needs the prover. The version is the one in `rox/Cargo.toml`. Generated files in `docs/book/build` and `docs/book/dist` stay out of Git.
 
 ## Publish
+
+The commands below describe the earlier Rust edition. The expanded
+guide and its screenshots are private.
 
 Commit and push Rox, build from that commit, and then run this in `~/src/firstpair`:
 

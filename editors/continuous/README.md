@@ -116,6 +116,13 @@ The [language test](host.ts) uses the real compilers and both AnTT kernels.
 | `0.3.0-unirox.7` | `c2b9605` | Eight controlled sessions passed. The editor withheld an unsupported C++ source with the same function name. The private adapters hold standalone Lox verification and limit the direct Box bridge to the reviewed packing example. |
 | `0.3.0-unirox.8` | Adapter from `67a9165`, CLI from `c2b9605` | Eight controlled sessions passed. Six live sessions passed across the mixed, Rust and OxCaml projects. Both kernels checked the edited proof after reopening. The separate Vox, Blood and bridge tests passed with standalone C++ withheld. |
 | `0.3.0-unirox.9` | Adapter from `473f15b`, CLI from `c2b9605` | A delayed folder notification canceled the first live precondition check in build 8. This build checks the saved file and parent folders separately from the unsaved text. Eight controlled sessions passed across all four projects. Live conditional Blood, Rust and OxCaml passed first and reopened sessions. |
+| `0.3.0-unirox.10` | `807a23f`, Rat `c800fa4` and Vox `31b8f1a` | All four installed lessons and all 24 native walkthrough steps passed. The price list edit passed both kernels. The editor showed the changed review and the CLI rejected it against the original export. |
+
+Assembling build 10 twice from the same source and native inputs
+gave SHA-256 `31afe9fcf60b1b2cc36a2361d5b0d9b722b2e2ece08667a9a65896a0e514bfc9`.
+It keeps build 9's Box and Lox pins and uses the corrected local
+Blood 0.0.25 launcher. The [expanded guide](../../GUIDE.md#four-lessons-in-vs-code)
+shows the installed lessons and the [review exercise](../../GUIDE.md#look-at-both-versions).
 
 Reassembling builds 2 through 9 from the saved adapter sources and native
 programs reproduced their exact bytes. The SHA-256 of the ninth package is

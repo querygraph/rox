@@ -40,6 +40,14 @@ replacement Box `a822677` separately.
 
 ## Today
 
+**Try the four lessons on an Intel Mac.** Private build
+`0.3.0-unirox.10` has one [VS Code walkthrough per language](GUIDE.md#four-lessons-in-vs-code).
+In an empty folder you trust, choose **Rox → Check Lesson Setup**.
+Follow a proof through a counterexample and repair. The six steps
+record your progress. [Approving a statement](GUIDE.md#who-approved-that-rule)
+is a separate review decision. The [four projects](examples/lessons/)
+also work from the command line with the matching tools.
+
 | Engine | Program input | How a claim reaches the checker |
 | --- | --- | --- |
 | Rox for Rust | Rust crates, dependencies and contracts | Rox prepares the crate, tracks claims and asks Rattle to prove them using AnTT. |
@@ -821,6 +829,10 @@ establish that the tools produced it. Keep the same cases for both.
   `limit` result **to be repeated**.
 - [ ] Repeat Lox’s `make lox-interop` independently once the 0.1.1
   commit is available. Keep these results separate from `0a48482`.
+- [ ] Repeat the four PluPlu bridge cases that failed on Intel
+  macOS with the 0.1.1 commit and the same Linux FTLC launcher.
+  Check that the unnamed parameter appears as `parameter 1` in
+  both contract fields, the condition and the counterexample.
 - [x] Read Blood 0.0.26 in Box AnTT reports. The reader tests
   accepted both 0.0.25 and 0.0.26, refused 0.0.260 and rejected a
   comparison across compiler versions. The joint runs use 0.0.25.
@@ -838,16 +850,22 @@ establish that the tools produced it. Keep the same cases for both.
   With the bundled Rat `c800fa4` and Vox `31b8f1a`, the four
   original claims proved. Replay refused each altered input. Each
   edit gave its expected failure and each repaired proof replayed.
-- [ ] Verify each lesson in a clean profile. Open a working copy,
-  prove the original, see a counterexample, repair it and replay.
-  Check the walkthrough step completions against those actions.
-- [ ] Share the same examples, unsaved edits and mouse actions
-  across the lessons, the guide and the film. Check the script
-  against the real results. Use the ring and the Blood grammar
-  from `48e33f2` without changing the pinned engine.
-- [ ] Update the Rox Guide with the four toolchains, their tested
-  scope, Rat packages and repeated proving. Capture only the lesson
-  windows, then build and check the EPUB locally.
+- [x] Verify each lesson in a clean profile. The installed Intel Mac
+  build from `807a23f` passed the editor tests. In a second profile
+  the mouse actions took each native walkthrough from zero to six
+  checked steps. All four original proofs replayed after repair.
+  Rebuilding the private VSIX reproduced its bytes.
+- [x] Share the [four projects](examples/lessons/), unsaved edits and
+  mouse actions with the guide and the film team. Sent Rat the actual
+  examples, narration corrections and timings for Vox. Box supplied
+  the grammar and the ring in `48e33f2`. The engine pins are unchanged.
+- [x] Expand [The Rox Guide](GUIDE.md) with the four toolchains,
+  review, Rat packages and repeated proving. All ten Rust transcripts
+  matched the prover. The postage example passed in both CLIs and
+  preserved all eight original evidence files. A second edit changed
+  the price rule too. Both kernels passed, review changed and the
+  required check returned 1. The [private EPUB](FIRSTPAIR.md#private-four-language-edition)
+  has 23 chapters and nine screenshots from isolated build 10 windows.
 - [ ] Before widening coverage, check a nonempty C++ domain through
   Lox, Rat and Box. Match each assumption against `C++: …` in
   `given`. Reject malformed or omitted assumptions.

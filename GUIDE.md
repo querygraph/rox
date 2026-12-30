@@ -53,6 +53,14 @@ It is for you if you write Rust and would like to know which functions can bring
 
 [Vox](https://github.com/querygraph/vox) does the same for OxCaml, and has [a guide of its own](https://firstpair.org/read/vox/). The two share their editor and most of their ideas.
 
+## Two ways through this book
+
+If you have the released Rust extension, keep reading. Start with the three functions above, learn to say what a function promises, and try the chapter on [proving a loop](#prove-a-loop). All the Rust exercises in those chapters work independently of the multilingual preview.
+
+If you have the private Intel Mac preview, jump to [Four lessons in VS Code](#four-lessons-in-vs-code). Split a bill in Rust, charge postage in OxCaml, move a cursor in Blood and pack a key in C++. Change one line of each, watch what breaks and replay the proof after you repair it. [Which tools can I use?](#which-tools-can-i-use) separates released software from the private build.
+
+If you work with an agent, read [Who approved that rule?](#who-approved-that-rule) and [What Rat keeps](#what-rat-keeps). You can ask an agent for a proof and still choose the promise yourself.
+
 ## What Rox isn't
 
 Read this part before you rely on a tick.
@@ -65,13 +73,15 @@ Read this part before you rely on a tick.
 
 # Install Rox
 
+This chapter covers the released Rust tools. The four lessons require the separate preview described later in the book.
+
 You need three things:
 
 - **Docker**, running. Rattle works inside a container.
 - **A Rust toolchain**, if your code uses other crates, or if you want only the command.
 - **About 1.5 GB of disk space** for the prover.
 
-The prover works on x86-64 processors. On a Mac with an Apple chip, Docker has to imitate one, and nobody has tried that yet. There is an experimental build for you to try, and [Check Setup](#start-with-vs-code) tells you whether it works.
+The prover works on x86-64 processors. On a Mac with an Apple chip, Docker has to imitate one. The Rust extension for that machine is experimental. Use [Check Setup](#start-with-vs-code) to see whether it works on yours.
 
 ## With VS Code
 
@@ -535,7 +545,7 @@ Rox prints a line about these settings whenever the second or third row applies.
 
 No verdict covers running out of stack or memory. A generic function's "never panics" assumes the same of the methods that its type parameters bring.
 
-# All the rules
+# Rust rules
 
 | Rule | Goes above | Says |
 |---|---|---|
@@ -556,7 +566,7 @@ In a condition, you can use:
 
 A method in `impl Trait for T` can't have a rule yet.
 
-# All the commands
+# Rust commands
 
 | Command | Does |
 |---|---|
@@ -593,3 +603,319 @@ Rox therefore starts by assuming that every function is safe and never panics, a
 Rattle's proofs are checked by [AnTT](https://github.com/anthropics/rattle), the proof checker that comes with it. Rattle produces the proof, and AnTT decides whether it holds.
 
 The source of Rox is [on GitHub](https://github.com/querygraph/rox), under the Apache 2.0 licence. [ROX.md](https://github.com/querygraph/rox/blob/main/ROX.md) says where the project stands and what comes next.
+
+# Which tools can I use?
+
+This edition follows the work of 29 December 2026. The released tools and the private preview have different installation paths. Check **Extensions** in VS Code before looking for the lessons.
+
+| Language | Released separately | In the private Intel preview |
+|---|---|---|
+| Rust | [Rox 0.2.1](https://github.com/querygraph/rox/releases/tag/v0.2.1) | Rox from the integration branch, Rattle and AnTT |
+| OxCaml | [Vox 0.8.0](https://github.com/querygraph/vox/releases/tag/v0.8.0) | Vox `31b8f1a` and two AnTT kernels |
+| Blood | Blood is a separate compiler | Box `47a0d58`, Blood 0.0.25 and two kernels |
+| C++ | No standalone release covered here | Lox `9555ea1` and FTLC 0.4.24, for one comparison |
+
+**One installation.** The private extension `querygraph.rox`, version `0.3.0-unirox.10`, contains the four lessons and Rat `c800fa4`. The walkthroughs and the pictures here are for Intel macOS. We also tried the command-line project checks on x86-64 Linux. We did not test these lessons on Apple silicon, Linux, Windows or a remote extension host.
+
+**Rust.** AnTT checks the proofs that Rattle makes for its own build of the program. The exercise asks about safety and panic. When we want to see an actual panic, Rox builds a second program with `rustc` and runs it. Keep the two answers separate.
+
+**OxCaml.** The preview uses a build of Vox that knows how to work with Rat. The exercise uses the 5.4.0+ox compiler and the native Intel Mac target. Two AnTT kernels on Linux check a successful proof. Vox can also show an input that fails in its model. The model depends on the translation of the typed program.
+
+**Blood.** The lesson uses a self-contained package. Box translates one function and its contract for AnTT. Blood can also run contract checks itself. The two checks answer different questions. Avoid shorthand constant patterns and bindings in conditions with this build of Box. Some of those constructs can be translated incorrectly.
+
+**C++.** Stay with `FK::under`. The unmodified example and its one-bit edit are the scope of the comparison in this edition. The translator in this preview can miss features of C++ and can disagree with the target compiler. A candidate successor passed the four joint project tests on both machines. Four wider tests still failed on the Mac. Two needed a different declaration of `mincore` and two needed `MAP_FIXED_NOREPLACE`. The candidate remains outside this build.
+
+# Four lessons in VS Code
+
+Start with a fresh VS Code profile and an empty local folder you trust. Use **Extensions → … → Install from VSIX…** and choose the private Intel build. Keep the standalone extensions out of this profile. You can return to your regular profile when you finish.
+
+1. In the Command Palette, run **Rox → Check Lesson Setup**. It looks for installed programs and local Docker images. It makes no proof and downloads nothing.
+2. Choose a language. You can return to this list of lessons with **Rox → Open Lessons…**. VS Code shows the steps in a walkthrough.
+3. Choose **Read the question** and use its link to open the example. The source opens on the left. The lesson on the right gives you one action at a time.
+4. Click **Prove the original**. Read the question and the line under **Given**. Expand **Statement and assumptions** to see the record supplied by the engine.
+5. Use the next button to make one unsaved edit. Try to predict the failing input before you ask for it. Repair the expression, then click **Replay the original proof**.
+
+![The Rust walkthrough in a clean VS Code profile. Each link asks Rox to perform one step.](docs/book/screens/walkthrough.png)
+
+The six ticks record your progress through an exercise. One of them records that you found a failure. A tick on that step is good news about your investigation.
+
+To see all four starting points at once, run **Rox → Show Four Examples** in a separate window. Look for a division, a price list, an index and a shift. For each one, decide what you would want to know before you trusted it.
+
+![The four example files in VS Code. Rust and Blood are above OxCaml and C++.](docs/book/screens/grid.png)
+
+The examples are disposable copies. The lesson sends the current draft to Rox in a separate folder alongside a copy of the project. It keeps the original evidence apart from the evidence of the edit. A further edit clears the result on the screen. If you type something else, undo it to continue. The lesson won't write over your text.
+
+Each lesson checks one named claim. To experiment with another change, copy the whole project from `examples/lessons` in the matching Rox sources into a new working directory. Use the project commands in the chapter on Rat. Outside these exercises, inspect programs and build scripts before letting tools run them.
+
+## The local tools
+
+The example machine already had Docker with an x86-64 Linux engine, Rattle's prover image, Rust and `rustc`. OxCaml was in the `5.4.0+ox` opam switch. The Blood launcher used a separately prepared local Blood 0.0.25 image. The C++ example used Intel Homebrew LLVM and a Linux FTLC inside Docker. The preview includes a portable archive for the two AnTT kernels.
+
+If a tool is missing, a failed setup check tells you where to start. A missing tool says nothing about the function. The released Rust command `rox setup` can fetch a prover. It requires a download the first time. The lesson setup command only inspects what you already have.
+
+# Rust · Split a bill
+
+Suppose the last guest cancels a reservation. An empty table should cost each guest zero. The caller supplies a number of cents and a number of guests. Both are unsigned 32-bit integers.
+
+```rust
+/// Whole cents per guest. With no guests, nobody pays.
+pub fn share(cents: u32, guests: u32) -> u32 {
+    if guests == 0 {
+        return 0;
+    }
+    cents / guests
+}
+```
+
+Open **Rust · Split a bill**. The division is safe because the only path to it excludes zero. Prove the original. Read the claim `share_safe` and its assumptions. The proof covers every input of these types in Rattle's build, with overflow checks and debug assertions enabled and a panic set to abort the program.
+
+Choose **Change the guard to 1**. A table with nobody at it now reaches the division. The file on disk still has a zero. Choose **Check and run the example**.
+
+![Rox shows the failing Rust call and the line that divided by zero. The edited guard is still in the editor.](docs/book/screens/rust.png)
+
+There are two pieces of evidence. First, the proof that `share` never panics remains open. Then Rox runs the exact built-in example with `rustc`. Here the call `share(0, 0)` reached line 6. Even zero cents divided by zero is an error. The lesson will run only this particular edited program.
+
+Choose **Repair the edit** and **Replay the original proof**. Now ask a different question. If you split 100 cents among three people, how many cents are left over? The function returns 33. The safety proof leaves the fate of the last cent up to you.
+
+# OxCaml · Price a delivery
+
+An order below $50 costs $4.99 to deliver. An order of exactly $50 ships free. The program uses cents throughout.
+
+```ocaml
+let valid subtotal = 0 <= subtotal
+
+let standard subtotal fee =
+  if subtotal >= 5000 then fee = 0 else fee = 499
+
+let quote subtotal =
+  if subtotal < 5000 then 499 else 0
+  [@@vox.requires valid]
+  [@@vox.ensures standard]
+```
+
+The customer sees the result of `quote`. The rule `standard` spells out the price list. `valid` admits every nonnegative subtotal that fits in an `int`. On the machine in this example an `int` has 63 bits. Read the rule before reading the implementation. In particular, decide which side of the boundary owns the order of exactly 5000.
+
+Prove the original. Choose **Raise the cutoff to 5001**, leaving `standard` alone. Ask for the counterexample.
+
+![Vox finds the boundary order. The edited quote charges 499 cents while the price list promises free delivery.](docs/book/screens/oxcaml.png)
+
+Vox tries `standard(5000, 499)` in its model. The first branch applies and requires a fee of zero. This counterexample comes from Vox. After you put 5000 back, the replay uses both AnTT kernels to check the proof again.
+
+Try explaining to a colleague why changing both occurrences of 5000 might produce a green proof. Which change would you ask the owner of the price list to approve?
+
+# Blood · Wrap a ring index
+
+A cursor moves through a circular buffer. The last position is followed by the first. Number the positions from zero.
+
+```blood
+pub fn next(i: u32, size: u32) -> u32
+    requires i < size
+    ensures { j => j < size }
+{
+    if i + 1 < size { i + 1 } else { 0 }
+}
+```
+
+`requires` limits the calls in the proof. For an empty ring there is no unsigned `i` below `size`. For a nonempty ring the current position is at most `size - 1`. Adding one still fits in `u32`, even when `size` is the largest value of that type.
+
+`ensures` promises that the returned position `j` is in the ring. It says less than you might think. A function that always returns zero would keep this promise. To check that the cursor really advances, you would need a stronger rule.
+
+Prove the original. Choose **Allow equality**. That one extra character lets the new position equal the size. Ask Box for a counterexample.
+
+![With position 0 and size 1 the edited expression leaves the ring. Both kernels check the counterexample.](docs/book/screens/blood.png)
+
+For `i = 0` and `size = 1`, the new test is `1 <= 1`. The function returns 1. The only legal position was 0. Both kernels check this failure in Box's model. We rely on Box to translate Blood faithfully.
+
+Repair the edit and replay the original proof. Choose **Try reserved**. This function asks whether a name begins with `"ring"`. Box cannot translate `starts_with` in this example. Its answer is **unknown**. We still have the proof about `next`. We have learned nothing about the correctness of `reserved`.
+
+![All six steps for next are complete. The separate question about reserved stays open because Box cannot translate starts_with.](docs/book/screens/unknown.png)
+
+Blood's own **Verify** action and **Box → Prove Blood Function with AnTT** are separate tools. The latter works on a saved file. The lesson uses a project snapshot to let you try the unsaved edit.
+
+# C++ · Pack the same key
+
+Suppose one program writes a key and another program reads it. They agree to put two 32-bit words into one 64-bit key, the first word in the upper half. Safe code on both sides can still put the dividing line in different places.
+
+The C++ function `FK::under` first widens `row` and then moves it 32 bits to the left.
+
+```cpp
+static unsigned long long under(unsigned row, unsigned sub) {
+    return (static_cast<unsigned long long>(row) << 32) | sub;
+}
+```
+
+Blood's `words.pair` builds its key with the expression `(a.to_u64() << 32) | b.to_u64()`. Lox supplies the C++ model. Box translates the Blood side. The companion specification relates the two representations one bit at a time.
+
+Prove `pair_is_under`. The question is whether both models produce the same key for the same two words. Keep Blood fixed. Choose **Shift by 31** and ask for the counterexample.
+
+![On inputs 1 and 0, Blood returns 4294967296 and C++ returns 2147483648 in the two models.](docs/book/screens/cpp.png)
+
+A single set bit in the high word does all the work. Shifting 1 by 32 gives 4,294,967,296. Shifting it by 31 gives 2,147,483,648. The low word is zero, so it leaves both numbers alone. The two kernels check this disagreement.
+
+Repair the edit and replay. The lesson proves agreement for this reviewed pair of models on the stated target. It leaves the rest of the translation unit, standalone C++ safety, other compilers and any actual network protocol outside its scope.
+
+![With the shift back at 32, Rat replays the original proof through both kernels.](docs/book/screens/cpp-replay.png)
+
+# Who approved that rule?
+
+A shipping clerk and a programmer can look at the same green proof and disagree about the price of delivery. The proof answers a question about the price list in the program. The clerk knows which price list the business agreed to.
+
+An agent can suggest a rule from an implementation, try a proof, and tell you which cases are open. Ask to see the rule before accepting the change. Suppose the original rule says `result > n`. A replacement that says `result >= n` admits one more answer, `n` itself. A proof of the replacement could be perfectly valid.
+
+## Look at both versions
+
+Use a copy of `examples/lessons/oxcaml` in a folder called `project`. For this exercise you need the [project tools](#prove-a-project-again). Open `project/postage/rate.ml` in VS Code. The lessons themselves never approve a statement.
+
+1. Run **Rox → Check Project Claims**. Select **Review Project Claim…**. Read the statement, its assumptions and the target. Open the source and any hand-written specification or proof. Choose **Approve statement** if it expresses the requirement.
+2. Use **Export Approved Project Statements…** to save `approvals.json` in the parent of `project`. The export records the path to the project. Keep this copy safe. **Compare with approval file…** can read a trusted export from somebody else. That export contains the statements and their digests. It cannot recreate another person's entire source file.
+3. In `postage/rate.ml`, change **both** occurrences of 5000 to 5001. Leave the edit unsaved. Run **Compare File with Project Approval…**. Rox keeps a local copy of each reviewed input. You can compare a draft before it compiles.
+
+![On the left, free shipping begins at 5000. On the right, the proposed price list and implementation both move the threshold to 5001.](docs/book/screens/review.png)
+
+Look at line 4 first. The shop has changed its promise. Now look at line 7. The programmer has kept the new promise. The customer with a $50 order will pay $4.99 more. The annotation on line 9 has stayed exactly the same.
+
+Check the project again. The proof passes and the review changes. Choose **Review Project Claim…**, then **Compare approved ↔ current**. This time the two panes compare the statements. Vox has included the definition of `standard`, so you can see the new threshold there too. For another rule, ask which inputs have become ineligible and which outputs have become acceptable.
+
+[Prakalp Choubey](https://x.com/ChoubeyPrakalp) asked whether reviewers would have to read a raw JSON diff to see how a promise had changed. His question led to the side-by-side view.
+
+## Give the agent a boundary
+
+Keep the export, the check command and the choice of tools under the reviewer's control. Suppose a trusted checkout supplies `approvals.json` and the project under review has its manifest at `project/rox.toml`. From the parent directory, run the full check.
+
+```sh
+rox check project --require-reviewed approvals.json --json
+```
+
+For this job, leave off `--claim` and `--file`. They select part of the work. `--require-reviewed` needs a matching approval for every selected claim.
+
+Here is what the command returned for the postage project. We kept the same approval file for both checks and saved the edit before running the second.
+
+| Free shipping begins at | Rat (`run.exit`) | Review | Rox (`exit`) |
+|---|---|---|---|
+| 5000 cents | 0 | approved | 0 |
+| 5001 cents | 0 | changed | 1 |
+
+A missing answer or invalid evidence gives 2. Make the job required if the change must wait for both proof and approval.
+
+The baseline is part of the review. Regenerating it from the same proposal would let the author move the goal. There is a further limit. An engine can refer to a type or a definition by name. If the meaning of that name changes while the printed statement stays the same, the approval may survive. Review the definition too.
+
+# What Rat keeps
+
+Rat is a package manager and a runner. A package in the Den has a name, a version and a history. A local project check has a selection of claims, the inputs that were read, the tools that ran and the evidence they produced. You can use Rat for either job independently.
+
+## Ask about a package
+
+These examples follow Rat `ed601a8` on 29 December 2026. Package versions, results and counts change. The published [Rat 0.3.0](https://github.com/querygraph/rat/releases/tag/v0.3.0) predates `claims` and scripts. The preview's Rat `c800fa4` also reports version 0.3.0. The commit tells you which one you have.
+
+```sh
+rat search zlib
+rat info zlib
+rat info rox:httparse
+rat info blood:blean_nat
+rat info script:lean_checks
+```
+
+Try to answer three questions as you read. Who did the proving? Which version did they check? What is left open?
+
+* **`zlib` 0.1.0.** The publisher proved the Rattle package. The Den proved it again. Rat showed three runs between 26 and 29 December, with the versions used for each run.
+* **`rox:httparse`.** Rox read 93 Rust functions. It reported 0 safe without qualifications, 67 safe if the parts set aside are safe, and 32 that never panic. Those categories can overlap. The package as a whole was still marked unproved.
+* **`blood:blean_nat`.** Blood discharged all 48 overflow and bounds checks in advance. Two postconditions were checked at run time. Neither had a proof.
+* **`script:lean_checks`.** Rat showed the script's digest and its unproved status. `rat script NAME@VERSION` prints the chosen text without executing it. Read a script before you decide to run it.
+
+At the time of writing the Den was repeating the proofs of 26 Rattle packages every night. All 26 had passed. The Den requires every module of a Rattle package to be proved. Rust crates and Blood packages may arrive with unfinished work. They and scripts retain their supplied reports. The nightly Rattle runs do not include them. The Den had no OxCaml or C++ packages and no local `rat claims` results.
+
+The Den's signature identifies the files and results its keeper published. A signature by itself tells you nothing about whether a theorem holds.
+
+## Make a Rattle package
+
+Try this in a fresh parent folder when you are ready for the toolchain download. The first build can fetch a 158 MB prover that takes about 1.4 GB unpacked. Rat runs the build in an x86-64 Linux container.
+
+```sh
+rat new hello --bin
+cd hello
+rat add zlib
+rat prove
+rat test
+rat run
+```
+
+While editing, `rat prove --only NAME` can answer a smaller question quickly. Run `rat prove` for the full project before you report that it passed.
+
+## Prove a project again
+
+Try this with the same postage project that you saw in the editor. Use the preview commands and a writable copy of `examples/lessons/oxcaml`. The folder has a `rox.toml` and a `postage` subfolder. The manifest names the function and the claim.
+
+```toml
+format = "rox-project-1"
+
+[[unit]]
+name = "quote"
+engine = "vox"
+source = "postage/rate.ml"
+symbol = "quote"
+
+[[claim]]
+name = "quote_standard"
+owner = "vox"
+kind = "contract"
+units = ["quote"]
+```
+
+When running from a terminal, choose the Rat executable with `ROX_RAT`. Rat takes engine paths from `RAT_ENGINES` or `~/.config/rat/engines.toml`. The Intel OxCaml example needs `vox`, the OxCaml compiler on its path and `VOX_ANTT_IMAGE` pointing at the portable checker archive. The lesson sets these for its own run. A separate terminal needs its own configuration.
+
+From the directory that contains `rox.toml`, keep the evidence outside that directory.
+
+```sh
+rox list-claims .
+rat claims prove . --out ../postage-proof
+rat claims replay . --out ../postage-proof
+```
+
+The first line of each answer tells you what happened to the evidence.
+
+```text
+proved  quote_standard  (fresh)  postage/rate.ml:6
+proved  quote_standard  (replayed)  postage/rate.ml:6
+```
+
+Now change the implementation to `subtotal < 5001`. Leave the price list at 5000. Run the same replay command.
+
+```text
+stale  quote_standard
+stale: postage/rate.ml  (quote_standard)
+```
+
+The old proof no longer applies. You still need to find out whether the new program is wrong.
+
+```sh
+rat claims check . --out ../postage-edit
+```
+
+Look for `refuted` and the order of 5000 cents. Restore the implementation and replay `../postage-proof` again. The two evidence directories let you keep the working proof while you investigate the failed edit. We compared all eight files in `postage-proof` before and after this exercise. Every byte stayed the same.
+
+| Command | What it asks Rat to do |
+|---|---|
+| `check` | Keep answers whose files and tools still agree. Redo the others. |
+| `prove` | Make fresh evidence for the entire selection. |
+| `replay` | Recreate the evidence, compare it with the saved record and leave that record untouched. |
+
+A zero exit means all selected claims were proved. Exit 1 means there is an answer and something remains unproved. Exit 2 means an answer is missing or the evidence fails a check.
+
+An agent can use the same project through Rox. For instance, `rox prove . --out ../baseline --json > ../before.json` saves a report as well as evidence. After an edit, `rox check . --out ../edited --json > ../after.json` records the new answer. `rox work ../after.json` lists remaining questions. `rox compare ../before.json ../after.json` shows what changed. Comparing reports does not run a prover. Use `rox replay . --out ../baseline` to check the saved evidence against the current project.
+
+## When a compiler changes
+
+A compiler is one of the inputs to a proof. If its identity changes, the old report still tells you about the old build. Run a fresh proof with the new tools and keep both records. Read the first failed claim before you decide whether to change the program, fix a translation or repair the proof.
+
+How long should you allow? Start by timing `rat claims prove` on the whole selection. To give a sense of scale, here are the times we saw in one run of the VS Code lessons on an Intel Mac with the tools already installed. Each row covers **one claim**. The middle column includes finding the counterexample and, in Rust, running the faulty program.
+
+| Exercise | Original proof | Edited check | Replay after repair |
+|---|---|---|---|
+| Split a bill | 14 s | 45 s | 14 s |
+| Price a delivery | 11 s | 6 s | 11 s |
+| Wrap a ring index | 20 s | 17 s | 20 s |
+| Pack the same key | 26 s | 23 s | 22 s |
+
+The table measures four edits with the same compilers throughout. A compiler upgrade can invalidate work shared by many claims. Time that run separately and report how many claims were checked, how many answers were reused and which tools changed.
+
+Does a failed proof stop the build? A required proof job blocks the change. A reporting job can leave compilation green while showing an open proof. Choose which policy the project needs, and protect the statement you intended to check. A smaller selection may be useful for diagnosis. The full check is the one to time and report after an upgrade.
