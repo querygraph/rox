@@ -755,3 +755,51 @@ fn names_mean_what_they_mean_in_the_vm() {
     }
     assert!(decided >= bodies.len() - 3, "only {decided} of {}", bodies.len());
 }
+
+/// A clause can call a function that looks at each element. The code relies on it, and callers have to keep it.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn a_clause_about_every_element_holds_in_both_kernels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    let source = "namespace words
+pub struct Row { next: u32, tag: u8 }
+pub struct Rows { rows: Vec<Row>, hits: u32 }
+pub fn linked(s: Rows) -> bool { for r in s.rows { if r.tag == 1 && r.next.to_u64() >= s.rows.len() { return false } }; true }
+pub fn within(xs: [u32], n: u64) -> bool { for x in xs { if x.to_u64() >= n { return false } }; true }
+pub fn pick(v: [u32], w: [u8], i: u64) -> u8 requires i < v.len() && within(v, w.len()) { w[v[i].to_u64()] }
+pub fn last(mut s: Rows, i: u32) -> u32 requires linked(s) && i.to_u64() < s.rows.len() {
+    let h = i
+    while s.rows[h.to_u64()].tag == 1 { h = s.rows[h.to_u64()].next; s.hits = s.hits.wrapping_add(1) }
+    h
+}
+pub fn put(mut v: Vec<u32>, w: [u8], i: u64) -> u8 requires i < v.len() && within(v, w.len()) && w.len() > 7 { v[i] = 7; pick(v, w, i) }
+";
+    let names = ["words.pick", "words.last", "words.put"];
+    fs::write(package.join("words.blood"), source).unwrap();
+    let report = build(&package, &tmp.path().join("good"), &names, 0);
+    for row in report["verdicts"]["functions"].as_array().unwrap() {
+        assert_eq!(row["verdict"], "proved");
+        assert!(row["given"].to_string().contains("clause about every element"), "{row}");
+    }
+    // The VM looks at each element too, and stops at the call that breaks the clause.
+    fs::write(
+        package.join("test.blood"),
+        "namespace words
+test \"every element fits\" { assert pick([1, 0], [3, 4], 0) == 4 }
+test \"every element but one\" { assert pick([1, 7], [3, 4], 0) == 4 }
+",
+    )
+    .unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let answer = execute(blood().current_dir(&package).arg("--db").arg(store.path()).args(["--json", "test", "--engine", "vm", "-k", "every"]), 1);
+    let answer: Value = serde_json::from_slice(&answer.stdout).unwrap();
+    let stops = answer["choices"].as_array().unwrap().iter().map(|c| (c["name"].to_string().contains("but one"), c["observation"]["stop"] == "Complete"));
+    assert!(stops.clone().count() == 2 && stops.clone().all(|(broken, passed)| broken != passed), "{answer}");
+    fs::remove_file(package.join("test.blood")).unwrap();
+    // An element that may not fit.
+    fs::write(package.join("words.blood"), source.replace(" && w.len() > 7", "")).unwrap();
+    let report = build(&package, &tmp.path().join("bad"), &names, 1);
+    let verdicts = report["verdicts"]["functions"].as_array().unwrap().iter().map(|r| r["verdict"].as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(verdicts, ["proved", "proved", "open"]);
+}

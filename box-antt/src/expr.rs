@@ -202,6 +202,8 @@ pub enum Kind {
     Put(Box<Expr>, Box<Expr>, Box<Expr>),
     /// The same elements with another length. Those beyond the old length are only there to be written.
     Sized(Box<Expr>, Box<Expr>),
+    /// The last holds for each element of the sequence in the slot. Only a clause has it, and there it is an assumption.
+    Every(usize, Box<Expr>, Box<Expr>),
     /// The elements as written, before their type is known.
     List(Vec<Expr>),
     /// A variant before its enum is known, with its fields as written.
@@ -341,6 +343,62 @@ impl Expr {
 
     pub fn len(self) -> Self {
         Expr { ty: Ty::Word(64), kind: Kind::Len(Box::new(self)) }
+    }
+
+    /// The parts of an expression.
+    pub fn inner(&self) -> Vec<&Expr> {
+        match &self.kind {
+            Kind::Var(_) | Kind::Lit(_) => vec![],
+            Kind::Unary(_, a) | Kind::Field(a, _) | Kind::Len(a) => vec![a],
+            Kind::Binary(_, a, b)
+            | Kind::Let(_, a, b)
+            | Kind::Assert(a, b)
+            | Kind::Index(a, b)
+            | Kind::Fill(a, b)
+            | Kind::Sized(a, b)
+            | Kind::Every(_, a, b) => {
+                vec![a, b]
+            }
+            Kind::If(a, b, c) | Kind::Put(a, b, c) => vec![a, b, c],
+            Kind::Tuple(all) | Kind::List(all) => all.iter().collect(),
+            Kind::Open(_, all) => all.iter().map(|(_, e)| e).collect(),
+        }
+    }
+
+    /// Whether it uses this slot.
+    pub fn names(&self, slot: usize) -> bool {
+        matches!(self.kind, Kind::Var(s) if s == slot) || self.inner().into_iter().any(|e| e.names(slot))
+    }
+
+    /// Whether it speaks of every element of a sequence.
+    pub fn every(&self) -> bool {
+        matches!(self.kind, Kind::Every(..)) || self.inner().into_iter().any(Expr::every)
+    }
+
+    /// Whether nothing in it can trap, whatever the values are.
+    pub fn quiet(&self) -> bool {
+        let here = match &self.kind {
+            Kind::Unary(op, _) => op != "-",
+            Kind::Binary(op, ..) => !matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "<<" | ">>"),
+            Kind::Var(_) | Kind::Lit(_) | Kind::Field(..) | Kind::Len(_) | Kind::If(..) | Kind::Let(..) | Kind::Tuple(_) => true,
+            _ => false,
+        };
+        here && self.inner().into_iter().all(Expr::quiet)
+    }
+
+    /// Replace each statement about every element. It has to stand where a weaker one makes the whole weaker.
+    pub fn each(self, f: &mut dyn FnMut(usize, Expr, Expr) -> Result<Expr>) -> Result<Self> {
+        if !self.every() {
+            return Ok(self);
+        }
+        let ty = self.ty;
+        let kind = match self.kind {
+            Kind::Every(slot, of, holds) => return f(slot, *of, *holds),
+            Kind::Binary(op, a, b) if op == "&&" || op == "||" => Kind::Binary(op, Box::new(a.each(f)?), Box::new(b.each(f)?)),
+            Kind::Let(slot, init, body) if !init.every() => Kind::Let(slot, init, Box::new(body.each(f)?)),
+            _ => bail!("unsupported place of a condition on every element"),
+        };
+        Ok(Expr { ty, kind })
     }
 
     /// Whether this only names a value that is there already.

@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{fmt::Write, rc::Rc};
 
 #[derive(Clone)]
-struct Value {
+pub struct Value {
     text: String,
     bits: Vec<Id>,
     /// Which value this is. Copies share it, and so do equal literals.
@@ -582,6 +582,28 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
             }
             Outcome { value: Tree::Sized(Box::new(base), n.value.word()?.clone()), safe }
         }
+        Kind::Every(slot, of, holds) => {
+            // It holds for all elements, so also for those that the code reads. More than these no proof needs.
+            let of = eval(c, lib, of, env)?.value;
+            let mut all = Value::yes();
+            if let Tree::Seq { numbers, index, .. } = &of
+                && index.is_empty()
+            {
+                // Before the code was read, one element stands for the question whether any input meets the clause.
+                let first = (numbers.clone(), Value::lit(64, 0));
+                let items = c.items.clone();
+                for (_, at) in std::iter::once(&first).filter(|_| items.is_empty()).chain(&items).filter(|(of, _)| of == numbers) {
+                    let item = of.item(c, at)?;
+                    env.push((*slot, item));
+                    let one = eval(c, lib, holds, env);
+                    env.pop();
+                    let inside = of.inside(c, at)?;
+                    let one = implies(c, &inside, one?.value.word()?.clone());
+                    all = conj(c, all, one);
+                }
+            }
+            Outcome { value: Tree::Word(all), safe: Value::yes() }
+        }
         Kind::List(_) => bail!("a list has no type"),
         Kind::Open(name, _) => bail!("variant {name} has no type"),
     };
@@ -971,6 +993,34 @@ fn closed(c: &Circuit, inner: String) -> String {
     all.replace("W.", "Word.").replace("(value", "(Code.value")
 }
 
+impl Circuit {
+    /// Note that the code reads this element, for the conditions on every element.
+    fn met(&mut self, of: &[Option<usize>], at: &Value) {
+        if let Some(met) = &mut self.meeting
+            && !met.iter().any(|(o, a): &(Vec<Option<usize>>, Value)| o == of && a.bits == at.bits)
+        {
+            let text = self.locals.iter().rev().fold(at.text.clone(), |all, (name, w, init)| {
+                if names(&all, name) { format!("(let {name} : W.{} = {init} in {all})", word::ty(*w)) } else { all }
+            });
+            met.push((of.to_vec(), Value { text, bits: at.bits.clone(), origin: at.origin.clone() }));
+        }
+    }
+}
+
+/// Find out which elements the function reads, for the conditions on every element in its clauses.
+fn meet(c: &mut Circuit, lib: &mut Library, f: &Function, env: &mut Env) -> Result<()> {
+    if !f.pre.as_ref().is_some_and(Expr::every) && !f.body.every() {
+        return Ok(());
+    }
+    c.meeting = Some(vec![]);
+    let read = eval(c, lib, &f.body, env);
+    let found = c.meeting.take().unwrap_or_default();
+    read?;
+    ensure!(found.len() <= 64, "the function reads too many elements");
+    c.items = found;
+    Ok(())
+}
+
 /// One word of a parameter, or of an element at these indexes.
 fn leaf(c: &mut Circuit, number: Option<usize>, w: u8, tag: bool, index: &[Value]) -> Result<Value> {
     let Some(i) = number else { return Ok(Value::new(UNREAD.into(), vec![OFF; w.into()])) };
@@ -1052,6 +1102,9 @@ impl Tree {
     fn item(&self, c: &mut Circuit, at: &Value) -> Result<Tree> {
         Ok(match self {
             Tree::Seq { element, numbers, index } => {
+                if index.is_empty() {
+                    c.met(numbers, at);
+                }
                 let mut index = index.clone();
                 index.push(at.clone());
                 build(c, element, &mut &numbers[1..], &index)?
@@ -1089,6 +1142,7 @@ fn reads(f: &Function, all: &[Input]) -> Result<Vec<bool>> {
     let mut c = Circuit::default();
     let mut lib = Library::default();
     let mut env = parameters(&mut c, f, &(0..all.len()).map(Some).collect::<Vec<_>>())?;
+    meet(&mut c, &mut lib, f, &mut env)?;
     let mut texts = vec![];
     let mut note = |r: &Outcome| {
         texts.push(r.safe.text.clone());
@@ -1220,6 +1274,8 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
     }
     // Whether the precondition admits an input depends on each product in it.
     c.opaque = opaque;
+    meet(&mut c, &mut lib, f, &mut env)?;
+    let pre = if f.pre.as_ref().is_some_and(Expr::every) { bit(eval(&mut c, &mut lib, f.pre.as_ref().unwrap(), &mut env)?)? } else { pre };
     let result = eval(&mut c, &mut lib, &f.body, &mut env)?;
     let mut given = vec![];
     if returning {
@@ -2982,6 +3038,83 @@ fn many_written_parts_stay_small() {
     };
     // The program has a large stack too.
     assert_eq!(std::thread::Builder::new().stack_size(1 << 28).spawn(ask).unwrap().join().unwrap(), Some(true));
+}
+
+/// Blood wants a function instead of a closure in a clause. One that looks at each element is a condition on all of them.
+#[test]
+fn conditions_on_every_element() {
+    let known = [
+        ("within", "fn within(xs: [u32], n: u64) -> bool { for x in xs { if x.to_u64() >= n { return false } }\n true }"),
+        ("Row", "pub struct Row { next: u32, tag: u8 }"),
+        ("S", "pub struct S { rows: Vec<Row>, hits: u32 }"),
+        ("linked", "fn linked(s: S) -> bool { for r in s.rows { if r.tag == 1 && r.next.to_u64() >= s.rows.len() { return false } }\n true }"),
+        (
+            "S.next",
+            "fn S.next(s: S, i: u32) -> u32 requires linked(s) && i.to_u64() < s.rows.len() { if s.rows[i.to_u64()].tag == 1 { s.rows[i.to_u64()].next } else { i } }",
+        ),
+        ("pick", "fn pick(v: [u32], w: [u8], i: u64) -> u8 requires i < v.len() && within(v, w.len()) { w[v[i].to_u64()] }"),
+        ("sum", "fn sum(xs: [u32]) -> bool { let n: u32 = 0\n for x in xs { if x > n { return false } }\n true }"),
+        ("traps", "fn traps(xs: [u32], n: u32) -> bool { for x in xs { if x + 1 > n { return false } }\n true }"),
+        ("some", "fn some(xs: [u32], n: u64) -> bool { for x in xs { if x.to_u64() >= n { return true } }\n false }"),
+    ];
+    let known: crate::blood::Known = known.iter().map(|(n, t)| (n.to_string(), Ok(t.to_string()))).collect();
+    let check = |s: &str| {
+        let mut known = known.clone();
+        let f = loop {
+            match crate::blood::settle("f", &format!("fn f{s}"), &known) {
+                Ok(f) => break f,
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => return Err(format!("{e:#}")),
+                },
+            }
+        };
+        let model = lower(&f).map_err(|e| format!("{e:#}"))?;
+        let why = model.claims.iter().filter_map(|c| c.cert.as_ref().err()).map(|e| format!("{e:#}")).collect::<Vec<_>>().join("; ");
+        Ok((sure(&model) == Some(true), format!("{}\n{why}", f.loops.join("\n"))))
+    };
+    for good in [
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && within(v, w.len()) { w[v[i].to_u64()] }",
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && (i > 3 || within(v, w.len())) { if i > 3 { 0 } else { w[v[i].to_u64()] } }",
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && within(v, w.len()) { pick(v, w, i) }",
+        // Two steps along the elements.
+        "(s:S, i:u32)->u32 requires linked(s) && i.to_u64() < s.rows.len() { let j = s.next(i)\n j }",
+        "(v:[u32], w:[u8])->u8 requires within(v, w.len()) { let t: u8 = 0\n for x in v { t = t ^ w[x.to_u64()] }\n t }",
+        "(s:S, i:u32)->u32 requires linked(s) && i.to_u64() < s.rows.len() { let h = i\n while s.rows[h.to_u64()].tag == 1 { h = s.rows[h.to_u64()].next }\n h }",
+        // The loop changes another part.
+        "(mut s:S, i:u32)->u32 requires linked(s) && i.to_u64() < s.rows.len() { let h = i\n while s.rows[h.to_u64()].tag == 1 { h = s.rows[h.to_u64()].next\n s.hits = s.hits.wrapping_add(1) }\n h }",
+        // An element that fits stands in the place of another one.
+        "(mut v:Vec<u32>, w:[u8], i:u64)->u8 requires i < v.len() && within(v, w.len()) && w.len() > 7 { v[i] = 7\n pick(v, w, i) }",
+        "(w:[u8])->u8 requires w.len() > 7 { let v: Vec<u32> = [7, 3]\n pick(v, w, 1) }",
+    ] {
+        let (sure, loops) = check(good).unwrap_or_else(|e| panic!("{good}: {e}"));
+        assert!(sure && loops.contains("every element"), "{good}\n{loops}");
+    }
+    for bad in [
+        "(v:[u32], w:[u8], i:u64)->u8 requires within(v, w.len()) { w[v[i].to_u64()] }",
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && within(v, w.len() + 1) { w[v[i].to_u64()] }",
+        "(v:[u32], w:[u8], u:[u8], i:u64)->u8 requires i < v.len() && within(v, w.len()) { u[v[i].to_u64()] }",
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && (i > 3 || within(v, w.len())) { w[v[i].to_u64()] }",
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && !within(v, w.len()) { w[v[i].to_u64()] }",
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && within(v, w.len()) == false { w[v[i].to_u64()] }",
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && some(v, w.len()) { w[v[i].to_u64()] }",
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && sum(v) { w[v[i].to_u64()] }",
+        "(v:[u32], n:u32, i:u64)->u32 requires i < v.len() && traps(v, n) { v[i] + 1 }",
+        // The caller has to show it for each element.
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() { pick(v, w, i) }",
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() && v[i].to_u64() < w.len() { pick(v, w, i) }",
+        "(mut v:Vec<u32>, w:[u8], i:u64)->u8 requires i < v.len() && within(v, w.len()) { v[i] = 7\n pick(v, w, i) }",
+        "(mut v:Vec<u32>, w:[u8], i:u64)->u8 requires i < v.len() && within(v, w.len()) { v.push(7)\n pick(v, w, i) }",
+        "(w:[u8])->u8 requires w.len() > 3 { let v: Vec<u32> = [7, 3]\n pick(v, w, 1) }",
+        "(s:S, i:u32)->u32 requires i.to_u64() < s.rows.len() { s.next(i) }",
+        "(mut s:S, i:u32)->u32 requires linked(s) && i.to_u64() < s.rows.len() { s.rows[0].next = 9\n s.next(i) }",
+        // No input meets it.
+        "(v:[u32])->u32 requires v.len() > 0 && within(v, 0) { v[0] / 0 }",
+        // As a value it isn't known.
+        "(v:[u32], w:[u8], i:u64)->u8 requires i < v.len() { if within(v, w.len()) { return 0 }\n w[v[i].to_u64()] }",
+    ] {
+        assert!(!check(bad).is_ok_and(|(sure, _)| sure), "{bad}");
+    }
 }
 
 /// What the second round of guesses is for.

@@ -404,6 +404,13 @@ only if safety is proved too.
   result, and of what the function writes to its `mut` parameters, it knows
   only the `ensures`. The parts that the function doesn't write keep their
   values. Box compares them at each return, and the report names the others.
+- A `requires` can speak of every element of a sequence. Blood takes no closure
+  there, so it calls a function whose body is
+  `for x in xs { if .. { return false } } true`. Box assumes the condition for
+  each element that the code reads, and the caller proves it for an element at
+  any index. That this covers all of them is a rule of Box, listed with the
+  assumptions. The condition may not trap, and it can stand under `&&` and
+  `||` but not under `!`.
 - A function that calls itself, directly or not, is proved for any arguments,
   with the inner call taken by its contract. That this is sound at every depth
   is again a rule of Box, listed with the assumptions. It claims neither that

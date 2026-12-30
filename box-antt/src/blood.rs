@@ -414,6 +414,8 @@ struct Shared<'a> {
     more: bool,
     /// Read only what the next function promises.
     promise: bool,
+    /// The next function stands in a `requires`, where one that looks at each element is a condition on all of them.
+    every: bool,
     /// The guesses in use.
     active: BTreeSet<usize>,
     /// Ask only for this guess, to see whether it holds.
@@ -503,6 +505,10 @@ struct Reader<'a, 's> {
     changed: BTreeMap<usize, BTreeMap<usize, Written>>,
     /// The slots of the parameters, and what calls take into account that this function writes. Each return shows that the rest is as before.
     keeps: Option<(Vec<usize>, Parts)>,
+    /// The parts of the `requires`, of which each holds.
+    given: Vec<Expr>,
+    /// This is a `requires`.
+    asks: bool,
     /// Every part of a name that was written so far. It can have too many, since a loop is read several times.
     wrote: Vec<(usize, Vec<usize>)>,
     /// The types that the arms of a sink have, by the place of the value.
@@ -663,6 +669,8 @@ impl<'a, 's> Reader<'a, 's> {
             changed: BTreeMap::new(),
             wrote: vec![],
             keeps: None,
+            asks: false,
+            given: vec![],
             sunk: BTreeMap::new(),
             untyped: BTreeSet::new(),
             tests: vec![],
@@ -1063,6 +1071,80 @@ impl<'a, 's> Reader<'a, 's> {
             Err(e) if e.is::<Needs>() => Err(e),
             _ => Ok(None),
         }
+    }
+
+    /// The body `{ for x in xs { if .. { return false } } true }`, as a condition on every element. Nothing if it is another one.
+    fn condition(&mut self, way: &Way) -> Result<Option<Expr>> {
+        let from = (self.pos, self.names.len(), self.check.take());
+        let found = self.conditions(way);
+        if !matches!(found, Ok(Some(_))) {
+            self.names.truncate(from.1);
+            (self.pos, self.check) = (from.0, from.2);
+        }
+        found
+    }
+
+    fn conditions(&mut self, way: &Way) -> Result<Option<Expr>> {
+        if way.ret != BOOL || way.outcome.is_some() || !(self.eat("{") && self.eat("for")) || !is_name(self.peek()) || self.ahead(1) != "in" {
+            return Ok(None);
+        }
+        let name = self.ident()?;
+        self.need("in")?;
+        let of = self.sometimes(Reader::whole)?;
+        let Some(element) = of.ty.element().cloned() else { return Ok(None) };
+        if !of.place() || !self.eat("{") {
+            return Ok(None);
+        }
+        let slot = self.slot();
+        self.name(name, Expr::var(slot, (*element).clone()))?;
+        let mut all = Expr::truth(true);
+        while self.eat("if") {
+            let test = self.sometimes(Reader::whole)?.resolve(&BOOL)?;
+            for t in ["{", "return", "false"] {
+                if !self.eat(t) {
+                    return Ok(None);
+                }
+            }
+            self.eat(";");
+            if !self.eat("}") {
+                return Ok(None);
+            }
+            self.eat(";");
+            all = all.binary("&&", Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(test)) })?;
+        }
+        if !self.eat("}") {
+            return Ok(None);
+        }
+        self.eat(";");
+        self.names.pop();
+        if !(self.eat("true")
+            && {
+                self.eat(";");
+                true
+            }
+            && self.eat("}")
+            && self.pos == self.ts.len())
+        {
+            return Ok(None);
+        }
+        ensure!(all.quiet(), "unsupported condition on every element: it could trap");
+        Ok(Some(Expr { ty: BOOL, kind: Kind::Every(slot, Box::new(of), Box::new(all)) }))
+    }
+
+    /// Ask for a condition on every element at any index.
+    fn asked(&mut self, name: &str, clause: Expr) -> Result<Expr> {
+        if !clause.every() {
+            return Ok(clause);
+        }
+        if self.check.is_none() {
+            bail!(Around(self.shared.open.last().cloned().unwrap_or_default()));
+        }
+        clause.each(&mut |slot, of, holds| {
+            let any = self.fresh(format!("any index for {name}"), &Ty::Word(64));
+            let at = Expr::var(any, Ty::Word(64));
+            let inside = at.clone().binary("<", of.clone().len())?;
+            Expr::choose(inside, Expr::bind(slot, of.at(at)?, holds), Expr::truth(true))
+        })
     }
 
     /// Read something that may not run. An effect in it would count even if it doesn't.
@@ -2747,6 +2829,7 @@ impl<'a, 's> Reader<'a, 's> {
         }
         ensure!(self.shared.open.len() < 24, "calls are nested too deeply");
         self.shared.promise = inner.is_some();
+        self.shared.every = self.asks && inner.is_none();
         if inner == Some(0) && writes(name).is_none() {
             // Then its returns have to show what the inner calls take from it.
             WRITES.with_borrow_mut(|w| w.insert(name.to_owned(), vec![]));
@@ -2819,6 +2902,10 @@ impl<'a, 's> Reader<'a, 's> {
             self.shared.wants.push(Want { tests, text });
         }
         self.shared.obliged |= read.pre.is_some() || read.post.is_some();
+        if read.pre.as_ref().is_some_and(Expr::every) && inner.is_none() && !self.shared.again.contains(name) {
+            // Its code can use the condition only for arguments of its own.
+            bail!(Again(name.to_owned()));
+        }
         if read.looped {
             return self.around(name, read, given, &changed, inner.is_some());
         }
@@ -2876,7 +2963,8 @@ impl<'a, 's> Reader<'a, 's> {
         for (slot, value) in read.slots.iter().zip(given) {
             self.steps.push(Step::Let(*slot, value));
         }
-        self.steps.extend(read.pre.into_iter().chain(body).map(Step::Assert));
+        let pre = read.pre.map(|pre| self.asked(name, pre)).transpose()?;
+        self.steps.extend(pre.into_iter().chain(body).map(Step::Assert));
         let open = self.fresh(format!("the result of {}", read.short), &read.way.full);
         let all = Expr::var(read.out, read.way.full.clone());
         let result = Expr::var(open, read.way.full.clone());
@@ -3786,6 +3874,8 @@ enum Guess {
     /// The first is at most the second.
     Bound(Expr, Expr),
     Against(usize, &'static str, usize),
+    /// Something else that can't trap.
+    Holds(Expr),
     /// A sequence has as many elements as the count of turns says.
     Pace(usize, Vec<usize>, usize),
 }
@@ -3941,6 +4031,7 @@ impl Turn {
             Guess::Since(k, path, op) => part(&state[*k], path)?.binary(op, part(&self.heads[*k].first, path)?),
             Guess::Length(k, path, op) => part(&state[*k], path)?.len().binary(op, part(&self.heads[*k].first, path)?.len()),
             Guess::Bound(a, b) => self.now(a, state).context("a guess")?.binary("<=", self.now(b, state).context("a guess")?),
+            Guess::Holds(e) => self.now(e, state).context("a guess"),
             Guess::Against(k, op, other) => state[*k].clone().binary(op, state[*other].clone()),
             Guess::Pace(k, path, other) => part(&state[*k], path)?.len().binary("==", state[*other].clone()),
         }
@@ -3983,6 +4074,7 @@ impl Turn {
             },
             Kind::Len(e) => Kind::Len(Box::new(self.now(e, state)?)),
             Kind::Unary(op, e) => Kind::Unary(op.clone(), Box::new(self.now(e, state)?)),
+            Kind::Binary(op, a, b) if e.quiet() => Kind::Binary(op.clone(), Box::new(self.now(a, state)?), Box::new(self.now(b, state)?)),
             _ => return None,
         };
         Some(Expr { ty: e.ty.clone(), kind })
@@ -4372,8 +4464,31 @@ impl<'a> Reader<'a, '_> {
                 }
             }
         }
-        let mut open = tests.iter().flatten().map(|(e, goes)| (e, *goes)).collect::<Vec<_>>();
         let mut later = vec![];
+        // An index in the condition has to fit in each turn.
+        let mut open = tests.iter().flatten().map(|(e, _)| e).collect::<Vec<_>>();
+        while let Some(e) = open.pop() {
+            open.extend(e.inner());
+            if let Kind::Index(of, at) = &e.kind
+                && let (Some(_), Some(_), Ok(fits)) = (turn.now(of, &state), turn.now(at, &state), (**at).clone().binary("<", (**of).clone().len()))
+            {
+                all.push(Guess::Holds(fits));
+            }
+        }
+        // So does what the function asks of the value that a name starts from.
+        for (k, h) in turn.heads.iter().enumerate().filter(|(_, h)| matches!(h.first.ty, Ty::Word(2..))) {
+            let mut first = &h.first;
+            while let Kind::Var(slot) = &first.kind
+                && let Some(Step::Let(_, init)) = self.steps.iter().find(|s| matches!(s, Step::Let(at, _) if at == slot))
+            {
+                first = init;
+            }
+            let Kind::Var(slot) = first.kind else { continue };
+            for e in self.given.iter().filter(|e| e.names(slot)) {
+                later.push(Guess::Holds(e.clone().within(slot, &state[k])));
+            }
+        }
+        let mut open = tests.iter().flatten().map(|(e, goes)| (e, *goes)).collect::<Vec<_>>();
         while let Some((e, goes)) = open.pop() {
             let Kind::Binary(op, a, b) = &e.kind else { continue };
             let sides = match (op.as_str(), goes) {
@@ -4433,6 +4548,7 @@ impl<'a> Reader<'a, '_> {
                 Kind::Field(x, i) => format!("{}.{}", show(r, turn, x), part_name_of(&x.ty, *i)),
                 Kind::Len(x) => format!("{}.len()", show(r, turn, x)),
                 Kind::Unary(_, x) => show(r, turn, x),
+                Kind::Binary(op, a, b) => format!("{} {op} {}", show(r, turn, a), show(r, turn, b)),
                 _ => "?".into(),
             }
         }
@@ -4451,6 +4567,7 @@ impl<'a> Reader<'a, '_> {
                 }
             }
             Guess::Bound(a, b) => format!("{} <= {}", show(self, turn, a), show(self, turn, b)),
+            Guess::Holds(e) => show(self, turn, e),
             Guess::Against(k, op, j) => format!("{} {op} {}", turn.heads[*k].text, turn.heads[*j].text),
         }
     }
@@ -4459,6 +4576,7 @@ impl<'a> Reader<'a, '_> {
 fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<Read> {
     // The clauses can call functions too, and those are read whole.
     let promise = std::mem::take(&mut shared.promise);
+    let every = std::mem::take(&mut shared.every);
     let mut r = Reader::open(shared, name, text)?;
     let mut wrap = false;
     while r.eat("@") {
@@ -4527,7 +4645,33 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let way = Rc::new(Way { ret, outcome, muts, full });
     let signature = spelling(&r.ts[head..r.pos]);
     let start = r.pos;
-    let pre = if r.eat("requires") { Some(r.sometimes(Reader::whole)?.resolve(&BOOL)?) } else { None };
+    let pre = if r.eat("requires") {
+        r.asks = true;
+        Some(r.sometimes(Reader::whole)?.resolve(&BOOL)?)
+    } else {
+        None
+    };
+    r.asks = false;
+    let mut open = pre.iter().collect::<Vec<_>>();
+    while let Some(e) = open.pop() {
+        match &e.kind {
+            Kind::Binary(op, a, b) if op == "&&" => open.extend([&**a, &**b]),
+            _ if e.quiet() => r.given.push(e.clone()),
+            _ => {}
+        }
+    }
+    if pre.as_ref().is_some_and(Expr::every) {
+        // This also refuses it where the condition would have to be false.
+        pre.clone().context("a clause")?.each(&mut |_, _, _| Ok(Expr::truth(true)))?;
+        // Callers can prove it for any element only apart from the code.
+        if !r.shared.around.contains(name) {
+            bail!(Around(name.to_owned()));
+        }
+        let note = format!(
+            "{name}: Box assumes the clause about every element for those that the code reads. Callers prove it for an element at any index. That this covers all of them is a rule of Box"
+        );
+        r.shared.loops.insert((name.to_owned(), usize::MAX), (note, BTreeMap::new()));
+    }
     let requires = spelling(&r.ts[start..r.pos]);
     if r.shared.open.len() == 1 {
         let offset = |at: usize| r.ts.get(at).map_or(text.len(), |t| t.as_ptr() as usize - text.as_ptr() as usize);
@@ -4575,7 +4719,8 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let ensures = spelling(&r.ts[start..r.pos]);
     let meaning = r.shared.used.values().cloned().collect();
     r.ret = Some(way.clone());
-    let looped = r.ts[r.pos..].iter().any(|t| matches!(*t, "while" | "for" | "loop")) || r.shared.around.contains(name);
+    let looped_apart = pre.is_some() || post.is_some() || !way.muts.is_empty();
+    let mut looped = r.ts[r.pos..].iter().any(|t| matches!(*t, "while" | "for" | "loop")) || r.shared.around.contains(name);
     let mut want = way.full.clone();
     if promise {
         let short = short.rsplit('.').next().unwrap_or(&short).to_owned();
@@ -4606,7 +4751,13 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
         }
     }
     r.wrap = wrap;
-    let body = r.region()?.resolve(&want)?;
+    let body = match if every && !looped_apart { r.condition(&way)? } else { None } {
+        Some(all) => {
+            looped = false;
+            all
+        }
+        None => r.region()?.resolve(&want)?,
+    };
     ensure!(r.pos == r.ts.len(), "trailing tokens after {name}");
     if let Some((_, known)) = &r.keeps {
         let all = r.wrote.iter().filter(|(i, _)| way.muts.contains(i)).cloned().collect::<Parts>();
@@ -4846,6 +4997,7 @@ fn with(
         around: around.clone(),
         again: again.clone(),
         promise: false,
+        every: false,
         apart: mode.apart,
         more: mode.more,
     };

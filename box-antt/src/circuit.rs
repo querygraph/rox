@@ -84,7 +84,7 @@ enum Gate {
 
 /// The most bindings of a proof. A proof of one path, or of everything as the last thing to try, can have more.
 const PROOF: usize = 12_000;
-const PATH: usize = 30_000;
+const PATH: usize = 48_000;
 /// The most bindings of a search for a counterexample alone, and of one that nobody will see.
 const COUNTER: usize = 400_000;
 const GLANCE: usize = 20_000;
@@ -169,7 +169,12 @@ pub struct Circuit {
     /// Take the result of a large multiplication for any word, as if it were read from somewhere.
     pub opaque: bool,
     pub products: usize,
+    /// The elements that the code reads: the sequence by its numbers, and the index. First they are collected, then used.
+    pub meeting: Option<Vec<Met>>,
+    pub items: Vec<Met>,
 }
+
+type Met = (Vec<Option<usize>>, crate::model::Value);
 
 impl Circuit {
     fn add(&mut self, gate: Gate) -> Id {
