@@ -38,12 +38,15 @@ the wrong value in either case. The packing example uses neither
 form. The [joint tests](rox/tests/unirox/README.md) cover the
 replacement Box `a822677` separately.
 
-**Later Box reports.** Keep `d22f34a`, `71d2274` and `3d1f7df` out
-of the joint pin. From `d22f34a` until a verified fix, set aside any
-proof whose `given` includes a condition on every element. For
+**Later Box reports.** Repeat any proof with a condition on every
+element from `d22f34a`, `48e33f2`, `71d2274` or `3d1f7df`. For
 example, if `none(v)` requires every element to be zero, no vector
 can satisfy `none(v) && v.len() == 2 && v[0] != v[1]`. A proof
 under those assumptions says nothing about a call that can occur.
+Box `1dc8d9e` fixes that case. Keep all results using this rule
+on hold until Box also rejects any proof obligation that still
+contains an unprocessed condition on every element.
+
 Build 10 takes only the Blood grammar, language configuration and
 ring example from `48e33f2` in that interval. Its Box executable
 is the same one as in build 9.
@@ -790,12 +793,15 @@ establish that the tools produced it. Keep the same cases for both.
   The edit from 32 to 31 changed only Code among the four Lox files.
   Both kernels checked the disagreement at 1, 0. Replay accepted
   the repair and refused stale headers and missing evidence.
-- [x] Exclude Box `d22f34a`, `71d2274` and `3d1f7df` from the pin.
-  From `d22f34a` through the last affected revision, set aside proofs
-  with a precondition on every element. The tested candidate
+- [x] Exclude Box `d22f34a`, `48e33f2`, `71d2274` and `3d1f7df`
+  from the engine pin. Set aside proofs with a precondition on every
+  element, including those from `1dc8d9e`. The tested candidate
   and pin precede this rule. Builds 9 and 10 contain byte-identical
   Box executables (SHA-256 `c2030f47…`). Checked the grammar,
   language configuration and ring separately against `48e33f2`.
+- [ ] Before counting a result with that rule, check that Box rejects
+  any unprocessed condition on every element in a proof obligation.
+  Box `1dc8d9e` addresses the separate issue of impossible inputs.
 - [x] Verify the frozen Lox export. All 132 paths and SHA-256
   digests at `0a48482` matched the supplied list (`63219a8e…`).
   The commit follows `17b8c8d` directly.
