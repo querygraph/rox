@@ -420,10 +420,20 @@ impl Circuit {
         Ok(found.and_then(|chosen| self.settle(root, &chosen, nargs)))
     }
 
+    /// Whether some input makes the goal false where all elements of each sequence are the same. Such an input always exists.
+    pub fn uniform(&self, root: Id) -> Result<bool> {
+        let mut found = false;
+        self.sample(&self.used(root), 100 * TRIALS, true, |values, _| {
+            found = values[root] != u64::MAX;
+            found
+        })?;
+        Ok(found)
+    }
+
     /// The bits of an input that makes the goal false.
     fn refute(&self, root: Id, trials: u64) -> Result<Option<HashMap<(u16, u8), bool>>> {
         let mut found = None;
-        self.sample(&self.used(root), trials, |values, words| {
+        self.sample(&self.used(root), trials, false, |values, words| {
             if values[root] == u64::MAX {
                 return false;
             }
@@ -437,8 +447,8 @@ impl Circuit {
         Ok(found)
     }
 
-    /// Give the gates values for some inputs, 64 at a time, until there are enough.
-    fn sample(&self, used: &[bool], trials: u64, mut enough: impl FnMut(&[u64], &HashMap<u16, [u64; 64]>) -> bool) -> Result<()> {
+    /// Give the gates values for some inputs, 64 at a time, until there are enough. With `uniform` a sequence has one value for all its elements.
+    fn sample(&self, used: &[bool], trials: u64, uniform: bool, mut enough: impl FnMut(&[u64], &HashMap<u16, [u64; 64]>) -> bool) -> Result<()> {
         spend(used.iter().filter(|u| **u).count() / 16)?;
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
         let mut next = || {
@@ -447,13 +457,16 @@ impl Circuit {
             seed ^= seed << 17;
             seed
         };
+        // The first read of the same word of the same sequence.
+        let one = self.reads.iter().map(|r| self.reads.iter().position(|first| first.of == r.of).unwrap_or(0)).collect::<Vec<_>>();
+        let place = |arg: u16| usize::from(arg).checked_sub(READS).filter(|_| uniform).map_or(arg, |at| (READS + one[at]) as u16);
         let past = PAST.with_borrow(|p| p.iter().cloned().collect::<Vec<_>>());
         let mut values = vec![0u64; self.gates.len() + 2];
         values[ON] = u64::MAX;
         for trial in 0..=trials {
             // What refuted one guess often refutes the next.
             let again = trial == 0;
-            if again && past.is_empty() {
+            if again && (past.is_empty() || uniform) {
                 continue;
             }
             // Lengths, counts and indexes matter most where they are close to each other or to an end of their range.
@@ -464,7 +477,7 @@ impl Circuit {
                     Gate::Known(_) => u64::MAX,
                     Gate::Select([b, l, h]) => values[b] & values[h] | !values[b] & values[l],
                     Gate::Input(x) => {
-                        let lanes = words.entry(x.arg).or_insert_with(|| {
+                        let lanes = words.entry(place(x.arg)).or_insert_with(|| {
                             std::array::from_fn(|lane| {
                                 let r = next();
                                 if again {
@@ -649,7 +662,7 @@ impl Circuit {
         }
         // For which of some inputs each part is as in the case.
         let mut held = vec![vec![]; parts.len()];
-        self.sample(&used, SAMPLES, |values, _| {
+        self.sample(&used, SAMPLES, false, |values, _| {
             for (bits, held) in parts.iter().zip(&mut held) {
                 held.push(bits.iter().fold(u64::MAX, |all, (id, on)| all & if *on { values[*id] } else { !values[*id] }));
             }

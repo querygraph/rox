@@ -1392,6 +1392,9 @@ pub fn proved(model: &Model) -> bool {
 }
 
 pub fn sure(model: &Model) -> Option<bool> {
+    if model.unsure.is_some() {
+        return None;
+    }
     if model.claims.iter().any(|c| c.cert.as_ref().is_err_and(|e| e.is::<Weak>() || e.is::<crate::circuit::Wrong>())) {
         return Some(false);
     }
@@ -1476,6 +1479,13 @@ fn admits(c: &Circuit, pre: &Eval, clause: &Expr, env: &mut Env, inputs: usize) 
         let Outcome { value, safe } = eval(c, &mut lib, clause, env)?;
         Ok(Eval { value: value.word()?.clone(), safe })
     };
+    // If all elements are the same, the clause holds for all if it holds for one.
+    let now = state(&mut c, items.clone())?;
+    let live = c.and(now.safe.wire(), now.value.wire());
+    let none = c.inv(live);
+    if c.uniform(none)? {
+        return Ok(None);
+    }
     for _ in 0..8 {
         let now = state(&mut c, items.clone())?;
         // The clause holds for more elements than these, so if these admit no input, it doesn't either.
@@ -1499,7 +1509,7 @@ fn admits(c: &Circuit, pre: &Eval, clause: &Expr, env: &mut Env, inputs: usize) 
         }
         items.extend(all);
     }
-    Ok(Some("a clause about every element: Box found no input that meets it, and no proof that there is none. If there is none, the claims say nothing".into()))
+    Ok(Some("a clause about every element: Box found no input that meets it, and no proof that there is none. The kernels accept the proofs, but if there is no such input, they say nothing".into()))
 }
 
 /// Also give the number of large products.
@@ -3673,8 +3683,11 @@ fn an_empty_promise_about_every_element_is_none() {
         assert!(found.unsure.is_none(), "{clause}");
         assert_eq!(sure(&found), Some(true));
     }
-    // Too long to look at each element, and none of them can be zero.
-    assert!(model("fn f(v: [u32], k: u64) -> u32 requires some(v) && v.len() > 70 { 7 }").unwrap().unsure.is_some());
+    // The elements can all be the same, however many there are.
+    assert!(model("fn f(v: [u32], k: u64) -> u32 requires some(v) && v.len() > 70 { 7 }").unwrap().unsure.is_none());
+    // Too long to look at each element, none of them can be zero, and they can't all be the same.
+    let long = model("fn f(v: [u32], k: u64) -> u32 requires some(v) && v.len() > 70 && v[0] != v[1] { 7 }").unwrap();
+    assert!(long.unsure.is_some() && sure(&long).is_none());
     // The clause of a called function is assumed for some elements only, so an example that breaks it refutes nothing.
     for clause in ["r < 5", "r != 11", "r == v[0]"] {
         let found =

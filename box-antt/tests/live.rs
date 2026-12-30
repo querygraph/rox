@@ -781,6 +781,8 @@ pub fn there(k: Own, t: u32) -> bool { if t < k.base { t.to_u64() < k.rows.len()
 pub fn rows(k: Own) -> bool { for n in k.rows { if n is .App(f, _) && !there(k, f) { return false } }; true }
 pub fn nodes(k: Own) -> bool { for n in k.nodes { if n is .App(f, _) && !there(k, f) { return false } }; true }
 pub fn at(k: Own, t: u32) -> Node { if t < k.base { k.rows[t.to_u64()] } else { k.nodes[(t - k.base).to_u64()] } }
+pub fn some(xs: Vec<u32>) -> bool { for x in xs { if x == 0 { return false } }; true }
+pub fn long(v: Vec<u32>) -> u32 requires some(v) && v.len() > 70 && v[0] != v[1] { v[70] }
 pub fn head(k: Own, t: u32) -> u32 requires rows(k) && nodes(k) && there(k, t) { let h = t; while at(k, h) is .App(f, _) { h = f }; h }
 pub fn keep(mut v: Vec<u32>, w: [u8], i: u64) -> u8 requires w.len() == 10 && within(v, 10) && i < v.len() { set(mut v, i, 4); if i < v.len() { w[v[i].to_u64()] } else { 0 } }
 ";
@@ -791,6 +793,11 @@ pub fn keep(mut v: Vec<u32>, w: [u8], i: u64) -> u8 requires w.len() == 10 && wi
         assert_eq!(row["verdict"], "proved");
         assert!(row["given"].to_string().contains("clause about every element"), "{row}");
     }
+    // Box can't tell whether any input is admitted here, so its proofs may say nothing.
+    let report = build(&package, &tmp.path().join("unsure"), &["words.long"], 2);
+    let row = &report["verdicts"]["functions"][0];
+    assert_eq!(row["verdict"], "unknown");
+    assert!(row["why"].to_string().contains("found no input that meets it"), "{row}");
     // The VM looks at each element too, and stops at the call that breaks the clause.
     fs::write(
         package.join("test.blood"),

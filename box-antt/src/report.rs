@@ -76,7 +76,6 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     row.given.extend(f.loops.iter().cloned());
     // A constant or function in a clause is part of what the clause says.
     row.given.extend(f.meaning.iter().cloned());
-    row.given.extend(m.unsure.iter().cloned());
     if f.filled || m.inputs.iter().any(|i| i.length) {
         row.given.push(model::LENGTHS.into());
     }
@@ -97,6 +96,8 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
                 let mut witness = BTreeMap::new();
                 let mut results_at = None;
                 let verdict = match &c.answer {
+                    // An empty promise is nothing to rely on, and nobody reads that in a note.
+                    Ok(_) if m.unsure.is_some() => Verdict::Unknown,
                     Ok(_) => Verdict::Proved,
                     Err(vs) => {
                         id = format!("counter_{id}");
@@ -140,6 +141,9 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
             ensure!(replay.contains(&format!("\"boxproof.Cpp.{}\" : ", cpp.name)), "companion did not use the extracted Lox function");
         }
         tools::write(dir, "kernels.log", replay)?;
+    }
+    if let Some(why) = &m.unsure {
+        row.why.push(reason(d, "unknown whether an input is admitted", why.clone()));
     }
     row.verdict = combine(&row);
     Ok((row, json!(results)))
