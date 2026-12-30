@@ -288,9 +288,10 @@ contents”. With an inline rule Lox requires a named parameter.
 
 The wider runs on both hosts passed all 18 unit, 14 admission and
 three closed kernel cases. The five other suites passed 38/38 on
-each host. The six fresh reports from the `rox` test in `tests/rats.rs`
-each proved 49 rules, with 21 checks each for safety, absence of
-panic and termination. They used Rats `bead621` and Rattle `3237c1496`.
+each host. On each host the `rox` test in `tests/rats.rs` produced
+six fresh reports. Together they proved 49 rules and checked safety,
+absence of panic and termination for 21 functions. They used Rats
+`bead621` and Rattle `3237c1496`.
 
 | Suite | Linux x86-64 | Intel macOS | Intel elapsed |
 | --- | --- | --- | --- |
@@ -343,6 +344,107 @@ With the revised reader both old tests stop at the first comparison.
 They expect exit 1 for a loss against an unversioned inline proof.
 Rox withholds that proof, reports zero losses and returns 2. The
 affected functions are `Counter::advance` and `limit`.
+
+#### Lox 0.1.1 on Intel macOS
+
+At `df2b206` both small cases above and the control return 0. With
+the same FTLC launcher and PluPlu `72dc8cb`, four bridge tests
+still stop in Clang before a proof of the selected code. Each
+reports an undeclared `POSIX_FADV_DONTNEED` from `src/reader.cpp`
+line 3262. Line 3274 also uses `POSIX_FADV_WILLNEED`.
+
+Save this example as `fadv.cpp` and run
+`lox model fadv.cpp --only keep --json` on the Intel Mac.
+
+```cpp
+#include <fcntl.h>
+#ifdef __linux__
+int advise(int fd) {
+    return posix_fadvise(fd, (off_t)0, (off_t)1, POSIX_FADV_DONTNEED);
+}
+#endif
+unsigned keep(unsigned x) { return x; }
+```
+
+Try the same call with `POSIX_FADV_WILLNEED`, then with `4`.
+All three return 2 at this revision. The literal exposes the missing
+function declaration. Removing `advise` while keeping the header
+gives a model for `keep` with exit 0. FTLC 0.4.24 on x86-64 Linux
+compiled these checks against its own `<fcntl.h>`.
+
+```cpp
+static_assert(POSIX_FADV_DONTNEED == 4);
+static_assert(POSIX_FADV_WILLNEED == 3);
+static_assert(sizeof(off_t) == 8);
+int (*check_fadvise)(int, off_t, off_t, int) = &posix_fadvise;
+```
+
+Linux x86-64 accepted all three examples and the control. The four
+affected Intel tests are `actual_reader_and_fast_kernel_preconditions`,
+`reader_links_round_trip_with_a_six_bit_mark`,
+`pluplu_helpers_match_their_compiled_code` and
+`two_kernels_and_native_round_trip`. Their status is independent
+of the packing example.
+
+The type behind `off_t` matters. With `<fcntl.h>`, FTLC accepts
+`static_assert(__is_same(off_t, long));`. On this Mac, Clang with
+Lox's `apple.h` accepts `long long` instead. Both are eight bytes.
+Save the overload test below as `off-type.cpp`. On both hosts,
+`lox assess off-type.cpp --only keep --json` returns 2 because
+`off_t` comes from a system header.
+
+```cpp
+#include <fcntl.h>
+constexpr unsigned choose(long) { return 3u; }
+constexpr unsigned choose(long long) { return 4u; }
+//@ returns 3u
+unsigned keep() { return choose(off_t{}); }
+```
+
+We also checked the full `reader.cpp` after preprocessing with FTLC.
+Defining both flags for Clang exposed two calls to the undeclared
+`posix_fadvise`. Adding `extern "C" int posix_fadvise(int, long, long, int);`
+in a temporary header cleared the syntax errors. FTLC confirmed the
+function pointer type. This only tests parsing. On Linux,
+`lox model fadv.cpp --only advise --json` returns 2 because the
+call has no definition.
+
+#### Rox with Lox `df2b206` and Box `a822677`
+
+With Lox `df2b206` and the revised Rox reader, `make lox-interop`
+passed 2/2 on Intel macOS (56.92 s) and Linux x86-64 (27.61 s).
+Repeating the separate `Spec` example above gave `parameter 1` in
+both `parameters[0]` and `types[0].path`. The condition was unchanged.
+The refutation read “Failed for parameter 1 = 0. Got 1, expected 2”.
+The editor tests exercised both sets of reports. For each example
+the two hosts agreed on the contract and digest. Both digests
+changed from `0a48482`, so review the new contracts before approval.
+
+Both hosts also assessed the original `volume.cpp` inputs from
+the archived `limit` example. Changing the returned cap to 99
+refuted the rule at 101. With the full 0.1.1 reports, `rox compare`
+returned 1 and counted two losses, one for the function and one
+for its `ensures` clause. With only `verdicts-1`, it returned 2,
+withheld the unversioned proof and counted zero losses. `rox work`
+kept the refutation visible in both formats.
+
+With Box `a822677`, Rat `c800fa4`, FTLC 0.4.24 and Blood 0.0.25
+through the same launcher, all four joint cases passed on Intel
+macOS (908.64 s) and Linux x86-64 (818.91 s). The original and
+edited `FK::under` models matched the corresponding `0a48482` files
+on both hosts. The binding has two unsigned 32-bit inputs, an
+unsigned result, no instances and an empty domain list. Changing
+the shift to 31 refuted the equality at 1, 0 on both hosts. The
+other three claims were reused. Both repairs replayed. The PluPlu
+failures still block a change to the joint pin.
+
+The `rox` test in `tests/rats.rs` passed on Intel macOS (191.03 s)
+and Linux x86-64 (183.02 s). Three reports per host covered
+flow, layout and script in Rats. Three more covered definedness,
+lifetime and synchronization in Lox. Each host proved 49 rules
+across 21 functions.
+All 12 reports recorded fresh proofs and zero cache hits. Sources,
+functions and verdicts matched across hosts and against `0a48482`.
 
 ### Cases
 

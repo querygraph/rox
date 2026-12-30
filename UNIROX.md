@@ -827,9 +827,10 @@ establish that the tools produced it. Keep the same cases for both.
   cases. Linux passed all 11 PluPlu bridge cases.
   Intel passed seven. See the [two small reproductions](rox/tests/unirox/README.md#lox-0a48482-with-box-a822677).
 - [ ] Resolve the four Mac bridge failures with Lox. Recheck
-  `mincore` and `MAP_FIXED_NOREPLACE`, including the control, and
-  repeat the suite before adopting another joint pin. Retain Box
-  `47a0d58`, Lox `9555ea1` and the `FK::under` restriction.
+  `posix_fadvise`, its two flags and the control alongside
+  `mincore` and `MAP_FIXED_NOREPLACE`. Repeat the suite before
+  adopting another joint pin. Retain Box `47a0d58`, Lox `9555ea1`
+  and the `FK::under` restriction.
 - [x] Run the `rox` test in Lox’s `tests/rats.rs` on both hosts.
   With Rats `bead621` and Rattle `3237c1496`, the six fresh reports
   agreed on the sources, functions and verdicts. Each run proved 49
@@ -849,12 +850,35 @@ establish that the tools produced it. Keep the same cases for both.
   Report…** preserved the complete condition on `parameter 1` for
   the proved and refuted reports. It marked the original inline
   `limit` result **to be repeated**.
-- [ ] Repeat Lox’s `make lox-interop` independently once the 0.1.1
-  commit is available. Keep these results separate from `0a48482`.
-- [ ] Repeat the four PluPlu bridge cases that failed on Intel
-  macOS with the 0.1.1 commit and the same Linux FTLC launcher.
-  Check that the unnamed parameter appears as `parameter 1` in
-  both contract fields, the condition and the counterexample.
+- [x] Repeat the four PluPlu bridge cases on Intel macOS at
+  `df2b206`. Both smaller cases for `mincore` and `MAP_FIXED_NOREPLACE`
+  now pass. All four bridge tests still fail in `reader.cpp`.
+  The [three new examples](rox/tests/unirox/README.md#lox-011-on-intel-macos)
+  separately expose the two Linux flags and `posix_fadvise`.
+- [x] Repeat `make lox-interop` with `df2b206` and Rox’s revised
+  reader. Both cases passed on Intel macOS (56.92 s) and Linux
+  x86-64 (27.61 s). Both hosts named `parameter 1` in both fields,
+  the condition and the counterexample. Contract digests matched
+  across hosts and changed from `0a48482`. Both sets of reports
+  passed the editor command tests.
+- [x] Run the four joint cases with `df2b206` and Box `a822677`.
+  Intel macOS passed 4/4 in 908.64 s and Linux x86-64 passed
+  4/4 in 818.91 s. All four model files and the `FK::under` binding
+  matched across hosts and against `0a48482` for both shifts. Only
+  the equality failed on the edit. Both kernels checked the same
+  counterexample. The repair replayed on both hosts.
+- [x] Run the missing Rattle test in `df2b206` with Rox. It passed
+  on Intel macOS (191.03 s) and Linux x86-64 (183.02 s). All six
+  reports per host were fresh with zero cache hits. Sources,
+  functions and verdicts agreed with `0a48482` for all 21 functions
+  and 49 rules.
+- [x] Repeat both archived `limit` examples at the original source
+  digests with `df2b206` on both hosts. Full reports gave exit 1
+  with two losses, the function and its clause. Bare verdicts gave
+  exit 2, no losses and one withheld proof. The refutation at 101
+  stayed visible in both forms.
+- [ ] Review the deliberate mistakes with Rat before adopting a new
+  joint pin. Keep C++ limited to the reviewed `FK::under` example.
 - [x] Read Blood 0.0.26 in Box AnTT reports. The reader tests
   accepted both 0.0.25 and 0.0.26, refused 0.0.260 and rejected a
   comparison across compiler versions. The joint runs use 0.0.25.
