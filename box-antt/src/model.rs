@@ -501,14 +501,15 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
             word(Eval { value, safe: conj(c, both, safe) })
         }
         Kind::If(t, x, y) => {
-            let test = eval(c, lib, t, env)?;
+            let (test, read) = reading(c, lib, t, env)?;
             let a = c.given(t, true, env.len(), |c| eval(c, lib, x, env))?;
             let b = c.given(t, false, env.len(), |c| eval(c, lib, y, env))?;
             let both = sides(c, test.value.word()?, &a, &b)?;
-            Outcome { value: both.value, safe: conj(c, test.safe, both.safe) }
+            let safe = read.iter().fold(both.safe, |safe, given| implies(c, given, safe));
+            Outcome { value: both.value, safe: conj(c, test.safe, safe) }
         }
         Kind::Let(slot, init, body) => {
-            let a = eval(c, lib, init, env)?;
+            let (a, read) = reading(c, lib, init, env)?;
             let name = format!("v{}", env.len());
             // Each word of a larger value has a name of its own.
             let mut bound = vec![];
@@ -534,6 +535,7 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
             let keep = single && matches!(b.value, Tree::Word(_));
             let value = b.value.change(&mut |v| if keep || bound.iter().any(|(name, ..)| names(&v.text, name)) { wrap(v) } else { v });
             let safe = if b.safe.text == "W.on" { b.safe } else { wrap(b.safe) };
+            let safe = read.iter().fold(safe, |safe, given| implies(c, given, safe));
             Outcome { value, safe: conj(c, a.safe, safe) }
         }
         Kind::Assert(condition, body) => {
@@ -606,6 +608,9 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
                 && index.is_empty()
             {
                 // Before the code was read, one element stands for the question whether any input meets the clause.
+                if !c.about.contains(numbers) {
+                    c.about.push(numbers.clone());
+                }
                 let first = (numbers.clone(), Value::lit(64, 0));
                 let items = c.items.clone();
                 for (_, at) in std::iter::once(&first).filter(|_| items.is_empty()).chain(&items).filter(|(of, _)| of == numbers) {
@@ -643,6 +648,8 @@ pub struct Model {
     pub proof: Option<String>,
     pub foreign: Option<crate::lox::Foreign>,
     pub extra: &'static str,
+    /// What the report has to say if Box can't tell whether any input is admitted.
+    pub unsure: Option<String>,
     pub inputs: Vec<Input>,
 }
 
@@ -706,12 +713,18 @@ struct Paths<'a> {
 enum Rest<'a> {
     /// It goes in a slot for this body.
     /// With how many clauses about every element hold there.
-    Bind(usize, &'a Expr, usize),
+    /// With what may be assumed after it, for the elements that the expression reads.
+    Bind(usize, &'a Expr, usize, Vec<Value>),
     /// This has to hold as well.
     Also(Value),
+    /// The rest may assume this.
+    Given(Value),
     /// It is one side of a test, the first or the second. These are both, as the whole term has them.
     Side(Rc<(Outcome, Outcome)>, bool),
 }
+
+/// The slot of a value, the expression that comes after it, and what that may assume.
+type Next<'e> = (usize, &'e Expr, Vec<Value>);
 
 /// A constant that the whole term has only behind a test. No rule may fold it away, since the kernels compare the two terms.
 fn held(v: Value) -> Value {
@@ -753,14 +766,15 @@ impl Paths<'_> {
     }
 
     /// Do what is left up to the next body, and give that body.
-    fn next<'e>(c: &mut Circuit, now: Outcome, rest: &mut Vec<Rest<'e>>) -> (Outcome, Option<(usize, &'e Expr)>) {
+    fn next<'e>(c: &mut Circuit, now: Outcome, rest: &mut Vec<Rest<'e>>) -> (Outcome, Option<Next<'e>>) {
         let Outcome { mut value, mut safe } = now;
         while let Some(step) = rest.pop() {
             match step {
-                Rest::Bind(slot, body, clauses) => {
+                Rest::Bind(slot, body, clauses, read) => {
                     c.clauses.truncate(clauses);
-                    return (Outcome { value, safe }, Some((slot, body)));
+                    return (Outcome { value, safe }, Some((slot, body, read)));
                 }
+                Rest::Given(given) => safe = implies(c, &given, safe),
                 Rest::Also(first) => safe = conj(c, first, safe),
                 Rest::Side(whole, yes) => {
                     let (a, b) = &*whole;
@@ -782,13 +796,14 @@ impl Paths<'_> {
         let mut now = now;
         loop {
             let (value, next) = Self::next(c, now, &mut rest);
-            let Some((slot, body)) = next else {
+            let Some((slot, body, read)) = next else {
                 env.truncate(depth);
                 c.clauses = clauses;
                 return self.claim(c, lib, value, env);
             };
             env.push((slot, value.value));
             rest.push(Rest::Also(value.safe));
+            rest.extend(read.into_iter().rev().map(Rest::Given));
             now = eval(c, lib, body, env)?;
         }
     }
@@ -827,14 +842,16 @@ impl Paths<'_> {
         };
         match &e.kind {
             Kind::Let(slot, init, body) if self.deep => {
-                rest.push(Rest::Bind(*slot, body, c.clauses.len()));
+                let read = if c.clauses.is_empty() { vec![] } else { reading(c, lib, init, env)?.1 };
+                rest.push(Rest::Bind(*slot, body, c.clauses.len(), read));
                 self.prove(c, lib, init, env, rest, path)
             }
             Kind::Let(slot, init, body) => {
                 // Without a name of its own, the value stays the same term for the kernels.
-                let init = eval(c, lib, init, env)?;
+                let (init, read) = reading(c, lib, init, env)?;
                 env.push((*slot, init.value));
                 rest.push(Rest::Also(init.safe));
+                rest.extend(read.into_iter().rev().map(Rest::Given));
                 self.prove(c, lib, body, env, rest, path)
             }
             Kind::Assert(condition, body) => {
@@ -881,8 +898,9 @@ impl Paths<'_> {
             }
             Kind::If(test, left, right) => {
                 let asked = test;
-                let test = eval(c, lib, asked, env)?;
+                let (test, read) = reading(c, lib, asked, env)?;
                 rest.push(Rest::Also(test.safe));
+                rest.extend(read.into_iter().rev().map(Rest::Given));
                 let test = test.value.word()?.clone();
                 let a = c.given(asked, true, env.len(), |c| eval(c, lib, left, env))?;
                 let b = c.given(asked, false, env.len(), |c| eval(c, lib, right, env))?;
@@ -913,9 +931,10 @@ impl Paths<'_> {
             _ => {
                 let value = eval(c, lib, e, env)?;
                 let (value, next) = Self::next(c, value, &mut rest);
-                if let Some((slot, body)) = next {
+                if let Some((slot, body, read)) = next {
                     env.push((slot, value.value));
                     rest.push(Rest::Also(value.safe));
+                    rest.extend(read.into_iter().rev().map(Rest::Given));
                     return self.prove(c, lib, body, env, rest, path);
                 }
                 self.leaves += 1;
@@ -1140,11 +1159,38 @@ fn duty(c: &mut Circuit, lib: &mut Library, condition: &Expr, env: &mut Env) -> 
     c.meeting = outer;
     let a = a?;
     let holds = conj(c, a.safe, a.value.word()?.clone());
-    if met.is_empty() {
-        return Ok(holds);
+    Ok(instances(c, lib, met, env)?.into_iter().fold(holds, |holds, given| implies(c, &given, holds)))
+}
+
+/// Evaluate this, and give what the clauses say about the elements that it reads. What comes after it may assume that.
+/// The clauses hold for the whole function, but only here is it known which element this is, such as on one path.
+fn reading(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<(Outcome, Vec<Value>)> {
+    if c.clauses.is_empty() {
+        return Ok((eval(c, lib, e, env)?, vec![]));
     }
-    let all = std::mem::replace(&mut c.items, met);
-    let mut holds = Ok(holds);
+    let outer = c.meeting.replace(vec![]);
+    let a = eval(c, lib, e, env);
+    let met = c.meeting.take().unwrap_or_default();
+    c.meeting = outer;
+    if let Some(outer) = &mut c.meeting {
+        for (of, at) in &met {
+            if !outer.iter().any(|(o, a)| o == of && a.bits == at.bits) {
+                outer.push((of.clone(), at.clone()));
+            }
+        }
+    }
+    let a = a?;
+    Ok((a, instances(c, lib, met, env)?))
+}
+
+/// What the clauses about every element that hold here say about these elements.
+fn instances(c: &mut Circuit, lib: &mut Library, met: Vec<(Vec<Option<usize>>, Value)>, env: &mut Env) -> Result<Vec<Value>> {
+    let mut all = vec![];
+    if met.is_empty() {
+        return Ok(all);
+    }
+    let items = std::mem::replace(&mut c.items, met);
+    let mut failed = None;
     for (clause, known) in c.clauses.clone().iter().rev() {
         // It speaks of the values that its names had there. If one of them is another by now, it says nothing here.
         let (then, since) = env.split_at(*known);
@@ -1154,11 +1200,14 @@ fn duty(c: &mut Circuit, lib: &mut Library, condition: &Expr, env: &mut Env) -> 
         let before = c.used;
         let given = eval(c, lib, clause, env);
         if c.used > before {
-            holds = holds.and_then(|holds| Ok(implies(c, given?.value.word()?, holds)));
+            match given.and_then(|given| Ok(given.value.word()?.clone())) {
+                Ok(given) => all.push(given),
+                Err(why) => failed = Some(why),
+            }
         }
     }
-    c.items = all;
-    holds
+    c.items = items;
+    failed.map_or(Ok(all), Err)
 }
 
 /// Find out which elements the function reads, for the conditions on every element in its clauses.
@@ -1397,6 +1446,62 @@ pub fn lower_with(f: &Function, returning: bool) -> Result<Model> {
     Ok(lower_as(f, returning, false)?.0)
 }
 
+/// Fail if no input meets the precondition. Give a note if Box can't tell, which only happens with a clause about every element.
+fn admits(c: &Circuit, pre: &Eval, clause: &Expr, env: &mut Env, inputs: usize) -> Result<Option<String>> {
+    // An example is often easy to find where the whole diagram is large.
+    let look = |c: &mut Circuit, pre: &Eval| -> Result<Option<(Vec<u64>, Tables)>> {
+        let live = c.and(pre.safe.wire(), pre.value.wire());
+        let none = c.inv(live);
+        if let Some(found) = c.example(none, inputs)? {
+            return Ok(Some(found));
+        }
+        let shown = crate::circuit::seek(|| c.certify(none, inputs))?;
+        Ok(shown.answer.err().map(|values| (values, shown.tables)))
+    };
+    let mut c = c.clone();
+    if !clause.every() {
+        ensure!(look(&mut c, pre)?.is_some(), "the precondition admits no input");
+        return Ok(None);
+    }
+    let mut lib = Library::default();
+    c.meeting = Some(vec![]);
+    let read = eval(&mut c, &mut lib, clause, env);
+    let mut items = c.meeting.take().unwrap_or_default();
+    read?;
+    let about = c.about.clone();
+    let lit = |i: u64| about.iter().map(move |of| (of.clone(), Value::lit(64, i)));
+    items.extend(lit(0));
+    let mut state = |c: &mut Circuit, items: Vec<_>| -> Result<Eval> {
+        c.items = items;
+        let Outcome { value, safe } = eval(c, &mut lib, clause, env)?;
+        Ok(Eval { value: value.word()?.clone(), safe })
+    };
+    for _ in 0..8 {
+        let now = state(&mut c, items.clone())?;
+        // The clause holds for more elements than these, so if these admit no input, it doesn't either.
+        let found = look(&mut c, &now);
+        if found.as_ref().is_err_and(|e| e.is::<crate::circuit::Unrelated>()) {
+            break;
+        }
+        let Some((values, tables)) = found? else { bail!("the precondition admits no input") };
+        // All other elements of this example are zero, so one of them stands for the rest.
+        let mut places = tables.keys().filter_map(|(_, at)| at.first().copied()).collect::<std::collections::BTreeSet<_>>();
+        let other = (0..).find(|i| !places.contains(i)).unwrap_or_default();
+        places.insert(other);
+        if places.len() > 64 {
+            break;
+        }
+        let all = places.iter().flat_map(|i| lit(*i)).collect::<Vec<_>>();
+        let whole = state(&mut c, all.clone())?;
+        let on = c.values(&values, &tables);
+        if on[whole.safe.wire()] && on[whole.value.wire()] {
+            return Ok(None);
+        }
+        items.extend(all);
+    }
+    Ok(Some("a clause about every element: Box found no input that meets it, and no proof that there is none. If there is none, the claims say nothing".into()))
+}
+
 /// Also give the number of large products.
 fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize)> {
     let mut all = vec![];
@@ -1420,14 +1525,13 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
     let mut env = parameters(&mut c, f, &numbers)?;
     let (slots, n) = (env.len(), live.len());
     let bit = |r: Outcome| -> Result<Eval> { Ok(Eval { value: r.value.word()?.clone(), safe: r.safe }) };
+    let mut unsure = None;
     let pre = if let Some(p) = &f.pre { bit(eval(&mut c, &mut lib, p, &mut env)?)? } else { Eval::pure(Value::yes()) };
     // Don't offer an apparently green guarantee to a caller who cannot exist. The last model is no guess, so it gets asked.
-    if f.pre.is_some() && !crate::circuit::guessing() {
-        let live = c.and(pre.safe.wire(), pre.value.wire());
-        let none = c.inv(live);
-        // An example is often easy to find where the whole diagram is large.
-        let admits = c.example(none, n)? || crate::circuit::seek(|| c.certify(none, n))?.answer.is_err();
-        ensure!(admits, "the precondition admits no input");
+    if let Some(clause) = &f.pre
+        && !crate::circuit::guessing()
+    {
+        unsure = admits(&c, &pre, clause, &mut env, n)?;
     }
     // Whether the precondition admits an input depends on each product in it.
     c.opaque = opaque;
@@ -1575,7 +1679,7 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
         claims.last_mut().context("a claim")?.returned = returned;
     }
     ensure!(!code.contains(UNREAD) && code.len() < 4 * TOO_LONG, "the model is incomplete or too large");
-    Ok((Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", inputs: live }, c.products))
+    Ok((Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", unsure, inputs: live }, c.products))
 }
 
 fn describe(inputs: &[Input], values: &[u64], tables: &Tables) -> Vec<(String, String)> {
@@ -3538,4 +3642,41 @@ fn products_that_a_proof_need_not_know() {
     // A checked product still traps.
     assert_eq!(check("(a:u32)->u32 { a * 7 }"), [Some(false)]);
     assert_eq!(check("(a:u32)->u32 requires a < 9 { a * 7 }"), [Some(true)]);
+}
+
+#[test]
+fn an_empty_promise_about_every_element_is_none() {
+    let known = [
+        ("none", "fn none(xs: [u32]) -> bool { for x in xs { if x >= 1 { return false } }\n true }"),
+        ("some", "fn some(xs: [u32]) -> bool { for x in xs { if x == 0 { return false } }\n true }"),
+        ("within", "fn within(xs: [u32], n: u64) -> bool { for x in xs { if x.to_u64() >= n { return false } }\n true }"),
+        ("keep", "fn keep(mut v: [u32], a: u32) requires v.len() == 2 && within(v, 10) ensures { _ => within(v, 10) } { v[0] = a % 10 }"),
+    ];
+    let known = known.map(|(name, text)| (name.to_string(), Ok(text.to_string()))).into_iter().collect::<crate::blood::Known>();
+    let model = |text: &str| lower(&crate::blood::settle("f", text, &known).unwrap());
+    // No element is 1 or more, and the clause itself reads other elements than the first.
+    for clause in [
+        "none(v) && v.len() == 2 && v[0] != v[1]",
+        "none(v) && k < v.len() && v[k] == 3",
+        "none(v) && some(v) && k < v.len()",
+        "none(v) && some(v) && v.len() > 7",
+    ] {
+        let found = model(&format!("fn f(v: [u32], k: u64) -> u32 requires {clause} {{ 7 }}"));
+        assert!(found.is_err_and(|e| e.to_string().contains("admits no input")), "{clause}");
+    }
+    // The other elements of an example are zero, which `some` refuses. So Box has to find more of it.
+    for clause in ["none(v) && v.len() == 2", "some(v)", "some(v) && v.len() == 3", "within(v, k) && v.len() == 2 && v[0] != v[1]"] {
+        let found = model(&format!("fn f(v: [u32], k: u64) -> u32 requires {clause} {{ 7 }}")).unwrap();
+        assert!(found.unsure.is_none(), "{clause}");
+        assert_eq!(sure(&found), Some(true));
+    }
+    // Too long to look at each element, and none of them can be zero.
+    assert!(model("fn f(v: [u32], k: u64) -> u32 requires some(v) && v.len() > 70 { 7 }").unwrap().unsure.is_some());
+    // The clause of a called function is assumed for some elements only, so an example that breaks it refutes nothing.
+    for clause in ["r < 5", "r != 11", "r == v[0]"] {
+        let found =
+            model(&format!("fn f(mut v: [u32], a: u32) -> u32 requires v.len() == 2 && within(v, 10) ensures {{ r => {clause} }} {{ keep(mut v, a)\n v[1] }}"))
+                .unwrap();
+        assert!(!found.claims.iter().any(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_err())), "{clause}");
+    }
 }

@@ -33,7 +33,7 @@ pub struct Read {
 }
 
 #[derive(Debug)]
-struct Unrelated;
+pub struct Unrelated;
 
 impl std::fmt::Display for Unrelated {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -200,6 +200,8 @@ pub struct Circuit {
     pub products: usize,
     /// The elements that the code reads: the sequence by its numbers, and the index. First they are collected, then used.
     pub meeting: Option<Vec<Met>>,
+    /// The sequences with a condition on every element.
+    pub about: Vec<Vec<Option<usize>>>,
     pub items: Vec<Met>,
     /// How many of them a clause has used.
     pub used: usize,
@@ -413,9 +415,9 @@ impl Circuit {
     }
 
     /// Whether an input makes the goal false, by trying some. It counts only if it can exist, with one element at each index.
-    pub fn example(&self, root: Id, nargs: usize) -> Result<bool> {
+    pub fn example(&self, root: Id, nargs: usize) -> Result<Option<(Vec<u64>, Tables)>> {
         let found = self.refute(root, 100 * TRIALS)?;
-        Ok(found.is_some_and(|chosen| self.settle(root, &chosen, nargs).is_some()))
+        Ok(found.and_then(|chosen| self.settle(root, &chosen, nargs)))
     }
 
     /// The bits of an input that makes the goal false.
@@ -817,6 +819,7 @@ impl Circuit {
         };
         let mut ids = vec![OFF; self.gates.len() + 2];
         ids[ON] = ON;
+        let mut named = false;
         let mut leaf = vec![None; if order.cut { used.len() } else { 0 }];
         if order.cut {
             let inside;
@@ -826,8 +829,11 @@ impl Circuit {
                     out.places.entry(x.arg).or_insert(i);
                 }
             }
-            // What is below a comparison needs no proof, but the kernels have to see what it says.
-            for (i, gate) in self.gates.iter().enumerate().filter(|(i, _)| inside[i + 2]) {
+            // A bit that is known by a theorem has no term here, and so nothing above it has one.
+            named = !self.gates.iter().enumerate().any(|(i, g)| used[i + 2] && matches!(g, Gate::Known(_)));
+            // What is below a comparison needs no proof, but the kernels have to see what it says. The gates above it have names as well,
+            // since the checker would write out in full each term that it has to find itself.
+            for (i, gate) in self.gates.iter().enumerate().filter(|(i, _)| inside[i + 2] || named && used[i + 2]) {
                 if let Gate::Select([b, l, h]) = *gate
                     && !out.quiet
                 {
@@ -856,7 +862,11 @@ impl Circuit {
                     let (result, step) = found?;
                     let show = || {
                         let [p, q, s] = args.map(gate_proof);
-                        format!("progress {p} {q} {s} {step}")
+                        if !named {
+                            return format!("progress {p} {q} {s} {step}");
+                        }
+                        let [c, l, h] = args.map(|j| self.show(j));
+                        format!("progress {{c = {c}}} {{l = {l}}} {{h = {h}}} {p} {q} {s} {step}")
                     };
                     (result, out.text(show))
                 }
