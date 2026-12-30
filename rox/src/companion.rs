@@ -105,6 +105,19 @@ fn lox(detail: &Value, f: &Function) -> bool {
     {
         return false;
     }
+    // Lox lists explicit preconditions first, followed by the conditions
+    // imposed by the C++ types. Don't lose a condition from both views.
+    let contract = &detail["rule"]["contract"];
+    if let Some(domain) = contract.get("domain") {
+        let (Some(domain), Some(rules)) = (domain.as_array(), contract["rules"].as_array()) else { return false };
+        if !rules.iter().all(Value::is_string) || !domain.iter().all(|s| s.as_str().is_some_and(|s| !s.trim().is_empty())) {
+            return false;
+        }
+        let requires = rules.iter().filter_map(Value::as_str).filter(|r| r.starts_with("requires "));
+        if !requires.chain(domain.iter().filter_map(Value::as_str)).eq(f.given.iter().map(String::as_str)) {
+            return false;
+        }
+    }
     if f.verdict != Verdict::Proved {
         return f.why.len() == 1 && detail["message"] == f.why[0].message && f.why[0].file == f.file && f.why[0].line == f.line;
     }
@@ -116,6 +129,67 @@ fn lox(detail: &Value, f: &Function) -> bool {
         && proof["kernels"] == json!(["new", "proved"])
         && proof["tools"] == json!(KERNELS)
         && ["src/Code.antt", "src/Goals.antt", "src/Lib.antt", "src/Spec.antt", "src/Word.antt", "kernels.log"].iter().all(|file| hash(&proof["sha256"][file]))
+}
+
+// `compiler` is the FTLC executable, not the version of the reader of
+// inline C++ contracts. Portable projections do not identify that reader.
+fn lox_version(check: Option<&Value>) -> Option<([u64; 3], Option<&str>)> {
+    let producer = check?.get("lox")?;
+    let version = producer.get("version")?.as_str()?;
+    let mut parts = version.split('.');
+    let mut number = [0; 3];
+    for part in &mut number {
+        let word = parts.next()?;
+        if word.len() > 1 && word.starts_with('0') || !word.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *part = word.parse().ok()?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    let commit = match producer.get("commit")? {
+        Value::Null => None,
+        Value::String(id) if id.len() == 40 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) => Some(id.as_str()),
+        _ => return None,
+    };
+    Some((number, commit))
+}
+
+pub(crate) fn lox_label(check: Option<&Value>) -> String {
+    match lox_version(check) {
+        Some(([a, b, c], Some(commit))) => format!("Lox {a}.{b}.{c} ({commit})"),
+        Some(([a, b, c], None)) => format!("Lox {a}.{b}.{c} (commit unknown)"),
+        None => "Lox version unknown".into(),
+    }
+}
+
+// Lox generates this single question for a separately authored Spec.
+// Inline rules, including a safety-only rule, use its C++ contract reader.
+fn companion_spec(f: &Function, detail: Option<&Value>) -> bool {
+    let [question] = f.asked.as_slice() else { return false };
+    let Some(name) = question.text.strip_prefix("equals Spec.").and_then(|s| s.strip_suffix(" on every input")) else { return false };
+    !name.is_empty() && detail.is_none_or(|d| d["export"] == name && d["rule"]["contract"]["rules"] == json!([question.text]))
+}
+
+/// Apply only after validating the original evidence. Older Lox could
+/// read a different type in an inline rule than the program declared.
+pub(crate) fn repeat_lox(report: &Verdicts, check: Option<&Value>) -> Vec<(usize, String)> {
+    if report.tool != "lox" || lox_version(check).is_some_and(|(version, _)| version >= [0, 1, 1]) {
+        return vec![];
+    }
+    let label = lox_label(check);
+    let mut repeat = vec![];
+    for (i, f) in report.functions.iter().enumerate() {
+        if f.verdict != Verdict::Proved && !f.asked.iter().any(|q| q.verdict == Verdict::Proved) {
+            continue;
+        }
+        if companion_spec(f, check.map(|c| &c["functions"][i])) {
+            continue;
+        }
+        repeat.push((i, format!("{label}. Inline contract for {} is to be repeated with Lox 0.1.1 or newer.", f.function)));
+    }
+    repeat
 }
 
 pub(crate) fn read(c: &Value) -> Result<Verdicts, String> {
@@ -130,7 +204,7 @@ pub(crate) fn read(c: &Value) -> Result<Verdicts, String> {
         Some("box-antt-1") if report.tool == "box-antt" => {
             c["version"] == "0.1.0"
                 && c["selection"] == "named Blood definitions"
-                && blood["version"].as_str().is_some_and(|v| v.split_ascii_whitespace().take(2).eq(["blood", "0.0.25"]))
+                && blood["version"].as_str().is_some_and(|v| ["0.0.25", "0.0.26"].iter().any(|known| v.split_ascii_whitespace().take(2).eq(["blood", known])))
                 && ["compiler_sha256", "head", "bindings", "roots"].iter().all(|k| hash(&blood[k]))
                 && c["checker"] == json!({"kernels":["new","proved"],"image_layer":LAYER,"binaries":KERNELS})
                 && c["definitions"].as_object().is_some_and(|m| m.len() == count)

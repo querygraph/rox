@@ -1530,9 +1530,9 @@ impl Check {
     fn ruled_package(&mut self, calm: bool) -> (Package, Copies) {
         let (mut files, mut given, mut copies) = (BTreeMap::new(), vec![], vec![]);
         let is_plain: Vec<bool> = (0..self.files.len()).map(|file| self.plain.contains(&file) || !calm && !self.file_has_rule(file, &OF_SAFETY)).collect();
-        for file in 0..self.files.len() {
+        for (file, &plain) in is_plain.iter().enumerate() {
             let name = self.files[file].name.clone();
-            if is_plain[file] {
+            if plain {
                 let place = match self.of.places.iter().find(|(of, _)| *of == name) {
                     Some((_, place)) => place.replace(".rt", ".rs"),
                     None => name,
@@ -1571,7 +1571,7 @@ impl Check {
             files.insert(target.clone(), string(&copy.text));
             copies.push((format!("src/{target}"), (file, copy)));
         }
-        let root_is_plain = (0..self.files.len()).any(|file| is_plain[file] && self.files[file].name == self.of.root);
+        let root_is_plain = is_plain.iter().zip(&self.files).any(|(&plain, file)| plain && file.name == self.of.root);
         let invariants = self.invariants(&given);
         (self.package(if root_is_plain { &self.of.root } else { "lib.rt" }, files, invariants), copies)
     }

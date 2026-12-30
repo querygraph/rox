@@ -49,6 +49,12 @@ fn approval_binds_the_specification_and_reported_definitions_but_leaves_the_proo
         clause
     };
     assert_ne!(identity(&with_definition("Key = u16"), changed), identity(&with_definition("Key = u32"), record(b"spec", b"proof", b"Key = u32")));
+    let reference = |n| {
+        let clause = with_definition(&format!("C++: parameter {n} denotes a live, initialized object with stable contents"));
+        identity(&clause, record(b"spec", b"proof", b"Key = u32"))
+    };
+    assert_ne!(reference(1), original);
+    assert_ne!(reference(1), reference(2));
 }
 
 #[test]

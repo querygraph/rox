@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Comparison {
     pub format: &'static str,
     pub tool: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lox: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub withheld: Vec<Withheld>,
     pub before_unit: Option<String>,
     pub after_unit: Option<String>,
     pub passed: bool,
@@ -24,6 +28,20 @@ pub struct Comparison {
     /// Portable reports omit the text of caller-facing promises.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<Vec<PromiseChange>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Withheld {
+    pub side: &'static str,
+    pub file: String,
+    pub function: String,
+    pub message: String,
+}
+
+impl Comparison {
+    pub fn exit(&self) -> u8 {
+        if self.withheld.is_empty() { u8::from(!self.passed) } else { 2 }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -85,6 +103,30 @@ fn promises(check: &serde_json::Value, report: &Verdicts) -> BTreeMap<(String, S
 pub fn compare(before: &str, after: &str) -> Result<Comparison, String> {
     let (before, left) = crate::work::read(before).map_err(|why| format!("Baseline: {why}"))?;
     let (after, right) = crate::work::read(after).map_err(|why| format!("Current report: {why}"))?;
+    if before.tool != after.tool {
+        return Err(format!("Different tools: {} and {}.", before.tool, after.tool));
+    }
+    let mut withheld = vec![];
+    let mut skip = BTreeSet::new();
+    for (side, report, check) in [("before", &before, left.as_ref()), ("after", &after, right.as_ref())] {
+        for (index, message) in crate::companion::repeat_lox(report, check) {
+            let f = &report.functions[index];
+            // The opposite side cannot gain or lose a proof against a
+            // withheld answer. Keep counting other functions normally.
+            skip.insert((f.file.as_str(), f.function.as_str()));
+            withheld.push(Withheld { side, file: f.file.clone(), function: f.function.clone(), message });
+        }
+    }
+    let lox = if before.tool == "lox" {
+        let a = crate::companion::lox_label(left.as_ref());
+        let b = crate::companion::lox_label(right.as_ref());
+        if a != b && withheld.is_empty() {
+            return Err(format!("Different Lox producers. Baseline {a}. Current report {b}."));
+        }
+        Some(if a == b { a } else { format!("{a} → {b}") })
+    } else {
+        None
+    };
     let review = match (left, right) {
         (Some(a), Some(b)) => {
             if a["format"] != b["format"] {
@@ -121,6 +163,7 @@ pub fn compare(before: &str, after: &str) -> Result<Comparison, String> {
             let keys: BTreeSet<_> = earlier.keys().chain(later.keys()).collect();
             Some(
                 keys.into_iter()
+                    .filter(|(file, function)| !skip.contains(&(file.as_str(), function.as_str())))
                     .filter(|key| earlier.get(*key) != later.get(*key))
                     .map(|key| PromiseChange {
                         file: key.0.clone(),
@@ -134,14 +177,14 @@ pub fn compare(before: &str, after: &str) -> Result<Comparison, String> {
         (None, None) => None,
         _ => return Err("Compare two check reports or two portable reports".into()),
     };
-    if before.tool != after.tool {
-        return Err(format!("Different tools: {} and {}.", before.tool, after.tool));
+    let mut base = entries(&before).map_err(|why| format!("Baseline: {why}"))?;
+    let mut now = entries(&after).map_err(|why| format!("Current report: {why}"))?;
+    for all in [&mut base, &mut now] {
+        all.retain(|&(file, function, _), _| !skip.contains(&(file, function)));
     }
-    let base = entries(&before).map_err(|why| format!("Baseline: {why}"))?;
-    let now = entries(&after).map_err(|why| format!("Current report: {why}"))?;
     let count = |entries: &Entries<'_>| entries.values().filter(|(v, _)| *v == Verdict::Proved).count();
     let (proved_before, proved_after) = (count(&base), count(&now));
-    if proved_before == 0 {
+    if proved_before == 0 && withheld.is_empty() {
         return Err("The baseline has no proved function or claim.".into());
     }
 
@@ -176,9 +219,11 @@ pub fn compare(before: &str, after: &str) -> Result<Comparison, String> {
     Ok(Comparison {
         format: "rox-compare-1",
         tool: before.tool,
+        lox,
         before_unit: before.unit,
         after_unit: after.unit,
-        passed: lost == 0 && review.as_ref().is_none_or(Vec::is_empty),
+        passed: withheld.is_empty() && lost == 0 && review.as_ref().is_none_or(Vec::is_empty),
+        withheld,
         review,
         proved_before,
         proved_after,

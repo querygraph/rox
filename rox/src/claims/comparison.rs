@@ -91,6 +91,8 @@ pub(crate) fn compare(before: &Value, after: &Value) -> Result<Comparison, Strin
     Ok(Comparison {
         format: "rox-compare-1",
         tool: "unirox".into(),
+        lox: None,
+        withheld: vec![],
         before_unit: Some("rox.toml".into()),
         after_unit: Some("rox.toml".into()),
         passed: lost == 0 && review.is_empty(),

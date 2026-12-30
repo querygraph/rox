@@ -1,6 +1,6 @@
 //! A portable work list. Keep the original evidence for review and comparison.
 use crate::rules::sha256;
-use grotto_verdicts::{Verdict, Verdicts};
+use grotto_verdicts::{Verdict, Verdicts, Why};
 use serde_json::{Value, json};
 
 /// Recompute portable verdicts from the same selected functions before using a combined report.
@@ -40,9 +40,21 @@ pub(crate) fn read(text: &str) -> Result<(Verdicts, Option<Value>), String> {
 }
 
 pub fn work(text: &str) -> Result<Value, String> {
-    let (report, check) = read(text)?;
+    let (mut report, check) = read(text)?;
     let mut jobs = vec![];
     crate::compare::entries(&report)?;
+    for (i, message) in crate::companion::repeat_lox(&report, check.as_ref()) {
+        let f = &mut report.functions[i];
+        if matches!(f.verdict, Verdict::Proved | Verdict::Partial) {
+            f.verdict = Verdict::Unknown;
+        }
+        for q in &mut f.asked {
+            if q.verdict == Verdict::Proved {
+                q.verdict = Verdict::Unknown;
+            }
+        }
+        f.why.push(Why { cause: "contract to be repeated".into(), message, file: f.file.clone(), line: f.line, waits_for: None });
+    }
     for (index, f) in report.functions.iter().enumerate() {
         if f.verdict == Verdict::Proved {
             continue;
@@ -86,7 +98,7 @@ pub fn work(text: &str) -> Result<Value, String> {
     }
     jobs.sort_by_key(|(priority, file, name, _)| (*priority, *file, *name));
     let items: Vec<_> = jobs.into_iter().map(|(_, _, _, j)| j).collect();
-    let scope = check.as_ref().map(|c| {
+    let mut scope = check.as_ref().map(|c| {
         if c["format"] != "rox-check-1" {
             let mut scope = crate::companion::identity(c);
             scope["sources"] = crate::companion::sources(c).clone();
@@ -102,6 +114,21 @@ pub fn work(text: &str) -> Result<Value, String> {
         "features":c["features"],"cfgs":c["cfgs"],"uses":c["uses"],"workspace":c["workspace"],
         "generated":c["generated"],"sources":c["sources"],"verification":c["verification"]})
     });
+    if report.tool == "lox" {
+        let scope = scope.get_or_insert_with(|| json!({}));
+        scope["lox"] = json!(crate::companion::lox_label(check.as_ref()));
+        // A complete assessment can still depend on a live reference or
+        // a precondition. Keep that context without inventing open work.
+        let conditional: Vec<_> = report
+            .functions
+            .iter()
+            .filter(|f| f.verdict == Verdict::Proved && !f.given.is_empty())
+            .map(|f| json!({"file":f.file,"line":f.line,"function":f.function,"given":f.given,"asked":f.asked}))
+            .collect();
+        if !conditional.is_empty() {
+            scope["proved_under"] = json!(conditional);
+        }
+    }
     Ok(
         json!({"format":"rox-work-1","scope":scope,"tool":report.tool,"unit":report.unit,"report_sha256":sha256(text.as_bytes()),"functions":report.functions.len(),"items":items}),
     )

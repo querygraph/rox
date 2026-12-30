@@ -39,6 +39,12 @@ Thanks to [Prakalp Choubey](https://x.com/ChoubeyPrakalp) for asking how to revi
 
 - **Review Open Claims from the Last Rust Check** lists the selected file's unfinished work. Choose a function to see the source and its job side by side. Edit the Rust file, verify again and review any changed promise separately. Enable `rox.fresh` for a fresh run.
 - **Review Open Claims from a Report** reads a full Rox, Box, Box AnTT or Lox check or a portable `verdicts-1` report. Resolve any refused Rust inputs before creating a work list. **Review Open Claims from the Den** asks Rat for a Rust or OxCaml report, for example `rox:percent-encoding@2.3.2`. Archived jobs have no link to local source.
+  For Lox, the picker names the version when recorded and shows each
+  condition as written. **Proved under conditions** lists assumptions
+  even if the report has no open work. Choose the function for the
+  full conditions and questions. **To be repeated** means the inline rule came
+  from an old or unidentified Lox. Recheck the source before using it
+  as a baseline. The report on disk stays unchanged.
 - **Compare Saved Verdicts** takes the independent baseline first. **Check Replay against Saved Den History** takes the Rat replay receipt first. Both open the CLI result, including any losses. The history command applies no age cutoff.
 - **Verify Saved Rattle Package** runs `rat prove --locked --json` from the nearest enclosing `rat.toml` in the workspace of the active `.rt` file. Save local changes first. With `rox.fresh` it also passes `--fresh`. Look for this action above the editor or in its context menu. A failed proof points to the saved source only when the package digest matches and Rat names a file in it. Editing clears the diagnostics. Run it again after editing. A package result cannot certify an individual buffer.
 

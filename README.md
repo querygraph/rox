@@ -118,6 +118,24 @@ Both commands end with status 0 only if every function is proved, with 2 if ther
 
 `rox work FILE` and `rox compare BASE NOW` accept native `rox-check-1`, `box-check-1`, `box-antt-1` and `lox-assessment-1` reports as well as portable `verdicts-1`. Match the tool, format and selection for comparisons. Native reports let Rox check additional details against the portable answers. These commands read existing evidence. Replay with the originating tool before relying on it. If Rox refuses an input, inspect `refused` and `verdicts_error` in `rox check --json`. Such a run cannot produce a complete portable answer.
 
+**Archived C++ contracts.** Older Lox builds could give a name such as
+`u32` a different meaning in an inline rule and in the program. Rox shows
+**Lox version unknown** when an assessment omits its producer version.
+For an old or unidentified Lox, `rox work` marks an inline proof and its
+questions `unknown` with the reason **to be repeated**. It preserves
+counterexamples and assumptions. `rox compare` returns exit 2 with
+`passed: false` and a reason in `withheld[].message` for each affected
+side. It excludes that function from the gain and loss counts. A bare
+Lox `verdicts-1` export also lacks the producer version.
+
+For an inline proof, keep the full assessment with `lox.version` 0.1.1
+or newer and `lox.commit` identifying the build. A null commit displays
+**commit unknown** and permits local review only. The Den and a new joint
+pin require an identified commit. A separate `Spec` equality uses a
+different rule reader. Even with no open work, a C++ proof can rely
+on assumptions. See `scope.proved_under` in `rox work` or **proved
+under conditions** in the editor for the function and its premises.
+
 Use a source build for these commands. They are outside the 0.2.1 release. The [editor commands](editors/vscode/README.md#review-and-replay-in-a-source-build) use the same readers.
 
 Keep a separately reviewed baseline outside the candidate checkout. A check with open questions can still provide a report. Preserve its exit code for your proof policy.

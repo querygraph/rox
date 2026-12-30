@@ -337,7 +337,7 @@ fn run(options: &Options) -> Result<u8, Unavailable> {
         }
         let compared = crate::compare::compare(&read(base)?, &read(now)?).map_err(Unavailable)?;
         say(serde_json::to_string_pretty(&compared).map_err(|e| Unavailable(e.to_string()))?);
-        return Ok(u8::from(!compared.passed));
+        return Ok(compared.exit());
     }
     let start = Instant::now();
     options.minutes.into_iter().for_each(rattle::allow);

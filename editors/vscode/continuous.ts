@@ -13,8 +13,9 @@ import type {Judged, Report} from './report.ts'
 export const reports = new WeakMap<Result<Judged>, Report>()
 
 type Job = {source?: {file: string, sha256: string}, file: string, line: number, function: string, verdict: string,
-  open: {text: string}[], why: {message: string}[]}
-type Work = {scope: unknown, format: string, unit: string | null, tool: string, report_sha256: string, items: Job[]}
+  given: string[], open: {text: string}[], why: {cause: string, message: string}[]}
+type Conditional = Pick<Job, 'file' | 'line' | 'function' | 'given'> & {asked: {text: string}[]}
+type Work = {scope: {lox?: string, proved_under?: Conditional[]} | null, format: string, unit: string | null, tool: string, report_sha256: string, items: Job[]}
 type Command = (options: Options, args: string[]) => Tool
 
 export function query(name: string) {
@@ -64,13 +65,35 @@ export function continuous(tools: Tools<Judged>, tool: Command) {
     if (done.status !== 0) throw Error(done.err.trim() || 'No work list.')
     const work: Work = JSON.parse(done.out)
     if (work.format !== 'rox-work-1' || !Array.isArray(work.items) || (expected && work.tool !== expected)) throw Error('Unexpected work list.')
-    if (!work.items.length) { await window.showInformationMessage('This report lists no open functions. Build applicability was not checked.'); return }
-    const choice = await window.showQuickPick(work.items.map(job => ({
-      label: job.function, description: job.verdict + ' · ' + job.file + ':' + job.line,
-      detail: job.open.map(q => q.text).join(', ') || job.why[0]?.message, job
-    })), {title: (work.unit || work.tool) + ' · Report only · Check build applicability separately', matchOnDetail: true, matchOnDescription: true})
+    const lox = work.tool === 'lox' ? work.scope?.lox : undefined
+    if (work.tool === 'lox' && !lox) throw Error('Lox version unknown. Use a Rox build that checks archived C++ contracts.')
+    const conditional = lox ? work.scope?.proved_under || [] : []
+    if (!work.items.length && !conditional.length) {
+      await window.showInformationMessage((lox ? lox + '. ' : '') + 'This report lists no open functions. Build applicability was not checked.')
+      return
+    }
+    const open = work.items.map(job => {
+      const repeat = lox && job.why.some(w => w.cause === 'contract to be repeated')
+      const question = job.open.map(q => q.text).join(', ') || job.why[0]?.message
+      const detail = lox && job.given.length ? [question, ...job.given].join(' · ') : question
+      return {
+        label: job.function, description: (repeat ? 'to be repeated' : job.verdict) + ' · ' + job.file + ':' + job.line,
+        detail, job
+      }
+    })
+    const proved = conditional.map(job => ({
+      label: job.function, description: 'proved under conditions · ' + job.file + ':' + job.line,
+      detail: job.given.join(' · '), job, conditional: true
+    }))
+    const choice = await window.showQuickPick([...open, ...proved], {
+      title: (lox || work.unit || work.tool) + ' · Report only · Check build applicability separately', matchOnDetail: true, matchOnDescription: true
+    })
     if (!choice) return
     signal.throwIfAborted()
+    if ('conditional' in choice) {
+      await show({lox, report_sha256: work.report_sha256, proved_under: choice.job})
+      return
+    }
     if (snapshot) {
       const {source, line} = choice.job
       const {workspace, Range} = await import('vscode')
@@ -105,8 +128,16 @@ export function continuous(tools: Tools<Judged>, tool: Command) {
     const after = await select(second)
     if (!after) return
     const done = await run(tool(options(), [op, before, after]), '', signal)
+    if (op === 'compare' && done.status === 2 && done.out.trim()) {
+      const blocked = JSON.parse(done.out)
+      if (blocked.format === 'rox-compare-1' && blocked.tool === 'lox' && blocked.passed === false && Array.isArray(blocked.withheld) && blocked.withheld.length) {
+        const messages = blocked.withheld.map((w: {side: string, message: string}) => w.side + ' · ' + w.message)
+        throw Error(messages.join('\n'))
+      }
+    }
     if (done.status !== 0 && done.status !== 1) throw Error(done.err.trim() || 'No comparison.')
     const result = JSON.parse(done.out)
+    if (op === 'compare' && result.tool === 'lox' && !result.lox) throw Error('Lox version unknown. Use a Rox build that checks archived C++ contracts.')
     const passed = op === 'status' ? result.status === 'proved' : result.passed
     if (result.format !== 'rox-' + op + '-1' || passed !== (done.status === 0)) throw Error('Inconsistent comparison.')
     await show(result)
