@@ -341,9 +341,83 @@ establish that the tools produced it. Keep the same cases for both.
   result, no instances and an empty domain. The extended test ran
   separately on Linux in 50.78 seconds. It also passed on Intel
   with the original pair, whose report omits these fields.
-- [ ] Test the successor to `17b8c8d` with the same compilers.
-  Check the exact types used for overload resolution, the Intel
-  FTLC value of `O_DIRECT`, and the results of compiled helpers.
+- [x] Repeat the four joint cases on Linux x86-64 and Intel macOS
+  with Box `a822677`, Blood 0.0.25 and Lox `9555ea1`. Use the
+  corrected Blood launcher from `217f3d8` for inventory and callers.
+  With Rat `c800fa4`, all four passed in 674.36 s on Linux and
+  647.01 s on Intel macOS. The original models and bindings matched.
+  The edit from 32 to 31 changed only Code among the four Lox files.
+  Both kernels checked the disagreement at 1, 0. Replay accepted
+  the repair and refused stale headers and missing evidence.
+- [x] Verify the frozen Lox export. All 132 paths and SHA-256
+  digests at `0a48482` matched the supplied list (`63219a8e…`).
+  The commit follows `17b8c8d` directly.
+- [x] Repeat the four cases with Lox `0a48482` and Box `a822677`.
+  Linux x86-64 passed 4/4 in 600.18 s and Intel macOS passed 4/4
+  in 726.88 s. Both generated identical AnTT files for the original
+  and identical files for the edit. `FK::under` still has two
+  unsigned 32-bit inputs, an unsigned result, no instances and
+  no additional assumptions. Only this binding is under review.
+- [x] Check the four overloads, the FTLC value of `O_DIRECT` and both
+  `u32` contract refusals on each host. The raw Apple SDK reproduced
+  all four mismatches. With Lox’s prelude the four overloads proved
+  on both hosts. FTLC used 16384 and 14 for `O_DIRECT` and
+  `MADV_HUGEPAGE`. Lox refused contracts using the alias or macro
+  and declined to model these system macros.
+- [x] Run the wider Lox suites on both hosts. Check the original
+  interop expectations with the former Rox, then exercise the new
+  reader on the same Lox. Both hosts passed 18 unit, 14 admission
+  and three closed kernel cases. The earlier Rox passed both
+  interop tests. The current reader withheld the two unversioned
+  baselines as required. Both hosts also passed the three claims,
+  three differential, 27 feature, three integer and two ordering
+  cases. Linux passed all 11 PluPlu bridge cases.
+  Intel passed seven. See the [two small reproductions](rox/tests/unirox/README.md#lox-0a48482-with-box-a822677).
+- [ ] Resolve the four Mac bridge failures with Lox. Recheck
+  `mincore` and `MAP_FIXED_NOREPLACE`, including the control, and
+  repeat the suite before adopting another joint pin. Retain Box
+  `47a0d58`, Lox `9555ea1` and the `FK::under` restriction.
+- [x] Run the `rox` test in Lox’s `tests/rats.rs` on both hosts.
+  With Rats `bead621` and Rattle `3237c1496`, the six fresh reports
+  agreed on the sources, functions and verdicts. Each run proved 49
+  rules and checked safety, absence of panics and termination for
+  21 functions. All reports recorded zero cache hits.
+- [x] Identify Lox in archived assessments. Mark source contracts
+  from an old or unidentified Lox as **to be repeated**. Verify the
+  CLI, comparisons and editor, and rerun both `limit` examples.
+  Lox `0a48482` proved the original with both kernels. The change
+  to 99 failed at 101 on both hosts. The stored reports are unchanged.
+- [x] Preserve the unnamed reference condition for `parameter 1`
+  in the reader and editor. Both CLIs and the editor command test
+  showed the same condition in the proved and refuted Spec examples.
+  The review test invalidates an approval when the condition changes.
+- [ ] Repeat the condition check in the installed private editor.
+- [ ] Repeat Lox’s `make lox-interop` independently once the 0.1.1
+  commit is available. Keep these results separate from `0a48482`.
+- [x] Read Blood 0.0.26 in Box AnTT reports. The reader tests
+  accepted both 0.0.25 and 0.0.26, refused 0.0.260 and rejected a
+  comparison across compiler versions. The joint runs use 0.0.25.
+- [x] Run the full function inventory and caller query for
+  `words.pair` with the Blood 0.0.25 launcher from `217f3d8`
+  (SHA-256 `d4dd10e4…`). Both commands returned 0 on Intel macOS.
+- [x] Check the two archived `limit` reports on Intel macOS and
+  Linux x86-64. Both CLIs returned exit 2 with `passed: false`,
+  `lost: 0` and an entry in `withheld` for each unversioned inline
+  proof. The editor test displayed **to be repeated** for the
+  original and kept the refutation of the edit visible.
+- [ ] Preserve build 9 and assemble a private Intel Mac build 10
+  with a separate interactive lesson for each of Rust, OxCaml, Blood
+  and C++. Keep C++ limited to the reviewed `FK::under` example.
+- [ ] Verify each lesson in a clean profile. Open a working copy,
+  prove the original, see a counterexample, repair it and replay.
+  Check the walkthrough step completions against those actions.
+- [ ] Share the same examples, unsaved edits and mouse actions
+  across the lessons, the guide and the film. Check the script
+  against the real results. Use the ring and the Blood grammar
+  from `48e33f2` without changing the pinned engine.
+- [ ] Update the Rox Guide with the four toolchains, their tested
+  scope, Rat packages and repeated proving. Capture only the lesson
+  windows, then build and check the EPUB locally.
 - [ ] Before widening coverage, check a nonempty C++ domain through
   Lox, Rat and Box. Match each assumption against `C++: …` in
   `given`. Reject malformed or omitted assumptions.

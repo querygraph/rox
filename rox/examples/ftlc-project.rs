@@ -10,7 +10,7 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 const RUNNER: &[u8] = include_bytes!("../../editors/continuous/ftlc-intel.sh");
 const COMPILER: &str = "7244508f1d3121e284c6c90a952976ba20c1e3168bf7337dc977af154bb9aa7c";
@@ -112,6 +112,20 @@ fn run() -> io::Result<ExitCode> {
     let home = env::current_exe()?.parent().unwrap().to_owned();
     let args = env::args().skip(1).collect::<Vec<_>>();
     let words = args.iter().map(String::as_str).collect::<Vec<_>>();
+    if let Some(probe) = probe(&words) {
+        // Lox asks for the macros visible to an inline contract and for
+        // FTLC's choice of overload. Its reader needs the original stderr.
+        let files = match probe {
+            Probe::Macros(source) => inputs(source.parent().ok_or_else(|| io::Error::other("expected a source path"))?, source)?,
+            Probe::Overloads => BTreeMap::new(),
+        };
+        let guest = prepared(&home, files)?;
+        let mut cmd = guest.exec("/", &["/tmp/ftlc"]);
+        if matches!(probe, Probe::Overloads) {
+            cmd.stdin(Stdio::inherit());
+        }
+        return Ok(ExitCode::from(cmd.args(&words).status()?.code().unwrap_or(2) as u8));
+    }
     if !words.contains(&"-I") {
         let runner = home.join("ftlc");
         pinned(&runner, &sha256(RUNNER))?;
@@ -124,11 +138,7 @@ fn run() -> io::Result<ExitCode> {
         _ => return Err(io::Error::other("expected -E or -c and an absolute output")),
     };
     let files = inputs(Path::new(root), Path::new(source))?;
-    let compiler = pinned(&home.join("ftlc-x64-linux"), COMPILER)?;
-    let guest = ftlc_guest()?;
-    let tool = (PathBuf::from("tmp/ftlc"), compiler, 0o755);
-    let sources = files.into_iter().map(|(path, bytes)| (path.strip_prefix("/").unwrap().to_owned(), bytes, 0o444));
-    guest.copy(std::iter::once(tool).chain(sources))?;
+    let guest = prepared(&home, files)?;
     let mut cmd = guest.exec("/", &["/tmp/ftlc"]);
     cmd.args(&words[..6]);
     if let Some(dest) = out {
@@ -144,6 +154,31 @@ fn run() -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Probe<'a> {
+    Macros(&'a Path),
+    Overloads,
+}
+
+fn probe<'a>(words: &[&'a str]) -> Option<Probe<'a>> {
+    match words {
+        ["-std=c++23", "-O3", "-dM", "-E", source] | ["-std=c++23", "-O3", "-dM", "-E", "-x", "c++", source] if Path::new(source).is_absolute() => {
+            Some(Probe::Macros(Path::new(*source)))
+        }
+        ["-std=c++23", "-O3", "--all-warnings", "-Wdeprecated-declarations", "-fsyntax-only", "-x", "c++", "-"] => Some(Probe::Overloads),
+        _ => None,
+    }
+}
+
+fn prepared(home: &Path, files: BTreeMap<PathBuf, Vec<u8>>) -> io::Result<Guest> {
+    let compiler = pinned(&home.join("ftlc-x64-linux"), COMPILER)?;
+    let guest = ftlc_guest()?;
+    let tool = (PathBuf::from("tmp/ftlc"), compiler, 0o755);
+    let sources = files.into_iter().map(|(path, bytes)| (path.strip_prefix("/").unwrap().to_owned(), bytes, 0o444));
+    guest.copy(std::iter::once(tool).chain(sources))?;
+    Ok(guest)
+}
+
 fn main() -> ExitCode {
     run().unwrap_or_else(|error| {
         eprintln!("Lox FTLC: {error}");
@@ -157,6 +192,22 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     struct Project(PathBuf);
+
+    #[test]
+    fn only_the_two_lox_contract_queries_are_forwarded() {
+        let file = "/tmp/project/contract.cpp";
+        let macros = ["-std=c++23", "-O3", "-dM", "-E", file];
+        let warnings = ["-std=c++23", "-O3", "--all-warnings", "-Wdeprecated-declarations", "-fsyntax-only", "-x", "c++", "-"];
+        assert_eq!(probe(&macros), Some(Probe::Macros(Path::new(file))));
+        assert_eq!(probe(&["-std=c++23", "-O3", "-dM", "-E", "-x", "c++", file]), probe(&macros));
+        assert_eq!(probe(&warnings), Some(Probe::Overloads));
+        assert_eq!(probe(&["-std=c++23", "-O3", "-dM", "-E", "relative.cpp"]), None);
+        for args in [macros.as_slice(), warnings.as_slice()] {
+            let mut more = args.to_vec();
+            more.extend(["-o", "/tmp/other"]);
+            assert_eq!(probe(&more), None);
+        }
+    }
 
     impl Project {
         fn new() -> Self {

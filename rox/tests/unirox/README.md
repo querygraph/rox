@@ -179,6 +179,13 @@ with `-I`. Build the [Rust launcher](../../examples/ftlc-project.rs) with
 Keep the checker archive in its original position relative to those
 files. Run `ftlc-project --version` to check the installation.
 
+The project launcher also handles Lox's macro list for an inline
+contract and the warning stream for overload resolution. It passes
+the original compiler diagnostics through, including line and column
+numbers. The preview still restricts file inputs to local quoted
+headers. Full compiler tests need a separate setup that can link
+and run FTLC's Linux executables.
+
 The launcher delegates ordinary calls to the preview runner. For
 `-I` it copies the pinned Linux compiler, translation unit and quoted
 project headers to a disposable local container. The including folder
@@ -244,6 +251,98 @@ binding records unsigned 32-bit inputs `row` and `sub`, an unsigned
 result, no instances and no domain restrictions. The two reports name
 different Clang builds. Compare the report bytes **within** each run
 as they pass from Lox through Rat to Box.
+
+#### Lox `0a48482` with Box `a822677`
+
+The four joint tests ran with Rat `c800fa4`, FTLC 0.4.24 and Blood
+0.0.25. The Blood launcher is `box/dev/linux-blood.sh` from
+`217f3d8` (SHA-256
+`d4dd10e4aed24924af6d2d028fe69f70fb2fc3083005407e8e700685a54efa68`).
+The launcher allowed both the inventory and the caller query.
+
+| Lox | Linux x86-64 | Intel macOS |
+| --- | --- | --- |
+| `9555ea1` | 4/4 in 674.36 s | 4/4 in 647.01 s |
+| `0a48482` | 4/4 in 600.18 s | 4/4 in 726.88 s |
+
+These are elapsed times for a suite that includes edits, refusals
+and repeated checks. The newer Lox generated the same four files as
+`17b8c8d` for the reviewed binding. Changing the C++ shift from 32
+to 31 changed `Code.antt` to `759a6156…`. The other three claims
+were reused. Both kernels checked the disagreement at inputs 1 and
+0, with 4294967296 on the Blood side and 2147483648 on the C++ side.
+After restoring the shift, proving and replay both succeeded.
+
+On the Mac, repeat the overload probe with Lox’s
+`-include src/frontend/apple.h`. The raw SDK still selected 2, 4,
+2, 4. With the prelude Clang selected 1, 3, 1, 3, as FTLC does.
+All four overload results proved on both hosts. The compiled FTLC
+assertions also confirmed `O_DIRECT == 16384` and `MADV_HUGEPAGE == 14`.
+Lox refused to model direct uses of these system macros.
+
+For the reference condition, use `unsigned reference(const unsigned &)
+{ return 1u; }` with a separate `Spec` returning 1, then 2. The first
+proved and the second was refuted. Each report and both Rox readers
+preserved “parameter 1 denotes a live, initialized object with stable
+contents”. With an inline rule Lox requires a named parameter.
+
+The wider runs on both hosts passed all 18 unit, 14 admission and
+three closed kernel cases. The five other suites passed 38/38 on
+each host. The six fresh reports from the `rox` test in `tests/rats.rs`
+each proved 49 rules, with 21 checks each for safety, absence of
+panic and termination. They used Rats `bead621` and Rattle `3237c1496`.
+
+| Suite | Linux x86-64 | Intel macOS | Intel elapsed |
+| --- | --- | --- | --- |
+| Claims | 3/3 | 3/3 | 37.82 s |
+| Differential | 3/3 | 3/3 | 308.30 s |
+| Features | 27/27 | 27/27 | 1116.75 s |
+| Integer | 3/3 | 3/3 | 1.04 s |
+| Order | 2/2 | 2/2 | 3.23 s |
+
+The PluPlu `72dc8cb` bridge passed 11/11 on Linux and 7/11 on
+Intel macOS. The Mac used a test driver that ran FTLC and its linked
+x86-64 programs on Linux and ran Clang and its builds on macOS.
+The Mac failures came from Clang reading Linux code against the
+Mac SDK, before any proof. Two examples isolate the problem.
+
+```cpp
+// mincore.cpp
+#include <sys/mman.h>
+#ifdef __linux__
+int resident(void *p) {
+    unsigned char in[1];
+    return mincore(p, 1, in);
+}
+#endif
+unsigned keep(unsigned x) { return x; }
+```
+
+```cpp
+// noreplace.cpp
+#include <sys/mman.h>
+#ifdef __linux__
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+int flags() { return MAP_FIXED_NOREPLACE; }
+#endif
+unsigned keep(unsigned x) { return x; }
+```
+
+Run `lox model mincore.cpp --only keep --json` and repeat with
+`noreplace.cpp`. Linux accepted both. Intel macOS returned 2 on
+each. In the first example FTLC selected the Linux call, but the
+Mac SDK's third argument is `char *`. In the second FTLC saw the
+system macro and skipped the fallback. The Mac SDK has no such
+macro. Removing the conditional block and keeping the header
+made the control pass on both hosts.
+
+With the earlier Rox reader both hosts passed the two interop tests.
+With the revised reader both old tests stop at the first comparison.
+They expect exit 1 for a loss against an unversioned inline proof.
+Rox withholds that proof, reports zero losses and returns 2. The
+affected functions are `Counter::advance` and `limit`.
 
 ### Cases
 
