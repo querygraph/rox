@@ -192,7 +192,7 @@ Box is one of four engines behind [Rox](README.md), with Rattle for Rust, Vox fo
 
 ## On real code
 
-BLean is an experimental Lean 4 in Blood, with a kernel that checks exports of Lean and Mathlib. Its package has 859 functions and not one `requires`. In a copy of it, both kernels prove that 239 of the functions can't trap on any input that their contract admits.
+BLean is an experimental implementation of Lean 4 in Blood, with a kernel that checks exports of Lean and Mathlib. Its package has 859 functions, the 43 helpers in its test files among them, and not one `requires`. In a copy of it, both kernels prove that 239 of the functions can't trap on any input that their contract admits.
 
 - 140 are proved exactly as they were written.
 - 99 need a `requires`. Box proposed 96 of these clauses itself. Most are for readers such as `s.rows[t.to_u64()]`, which count on their callers for the bound and don't say so. We wrote the other three, which speak about every element of a table.
