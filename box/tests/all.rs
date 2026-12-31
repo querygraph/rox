@@ -714,6 +714,51 @@ Blood lists checks of arithmetic and of bounds, and proves nothing else. It chec
     }
 
     #[test]
+    fn inventory_keeps_every_function_after_character_literals() {
+        let folder = copy_of("pages", "character-inventory");
+        let approvals = folder.join("approved.json");
+        let inventory = |strict: bool| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_box"));
+            cmd.arg("contracts").arg(&folder).arg("--json").env("BOX_BLOOD", "/nowhere/blood");
+            if strict {
+                cmd.arg("--require-reviewed").arg(&approvals);
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(out.status.code(), Some(i32::from(strict)), "{}", text(&out.stderr));
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        for literal in [r#"'\"'"#, r"'\''", r"'\\'", r"'\n'", "'{'", "'}'", "'['", "')'", r#"'"'"#] {
+            let source = r#"namespace pages
+pub fn matches(c: u8) -> bool { c == CHARACTER }
+pub fn after(x: u8) -> u8
+    ensures { r => r == x }
+{ x }
+pub fn last() -> u8 { 0 }
+"#;
+            std::fs::write(folder.join("pages.blood"), source.replace("CHARACTER", literal)).unwrap();
+            let report = inventory(false);
+            let rows = report["functions"].as_array().unwrap();
+            let names: Vec<_> = rows.iter().map(|f| (f["function"].as_str().unwrap(), f["line"].as_u64().unwrap())).collect();
+            assert_eq!(names, [("pages.matches", 2), ("pages.after", 3), ("pages.last", 6)], "{literal}");
+            assert!(rows[0]["promise"].is_null() && rows[2]["promise"].is_null());
+            assert_eq!(rows[1]["promise"]["rules"], json!(["ensures { r => r == x }"]));
+        }
+        std::fs::write(&approvals, r#"{"format":"approved-rules-1","tool":"box","rules":[]}"#).unwrap();
+        assert_eq!(inventory(true)["review"]["missing"], json!([{"file":"pages.blood","function":"pages.after"}]));
+        let source = r#"namespace pages
+pub fn quote(c: u8) -> bool ensures { r => r == (c == '"') } { c == '"' }
+pub fn last() -> u8 { 0 }
+"#;
+        std::fs::write(folder.join("pages.blood"), source).unwrap();
+        let report = inventory(false);
+        let rows = report["functions"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["promise"]["rules"], json!([r#"ensures { r => r == (c == '"') }"#]));
+        assert_eq!(rows[1]["function"], "pages.last");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn it_lists_the_contracts_and_holds_a_package_to_those_that_were_approved() {
         let folder = copy_of("pages", "approved");
         let (at, approvals) = (folder.to_string_lossy().into_owned(), folder.join("box-approvals.json"));

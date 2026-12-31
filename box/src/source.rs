@@ -12,7 +12,7 @@
 enum Kind {
     /// A name, a keyword or a number.
     Word,
-    /// A string, whole.
+    /// A string or character literal, whole.
     Text,
     /// Any other character, and `->` and `=>` as one piece.
     Mark,
@@ -51,6 +51,22 @@ fn raw_string(rest: &str) -> Option<usize> {
     Some(inside.find(&close).map_or(rest.len(), |at| start + at + close.len()))
 }
 
+/// Keep punctuation inside a character out of the surrounding code. Look for
+/// one scalar or one escape and an immediate closing quote, never across lines.
+fn character(rest: &str) -> Option<usize> {
+    let mut chars = rest.strip_prefix('\'')?.chars();
+    let value = match chars.next()? {
+        '\\' => chars.next()?,
+        '\'' => return None,
+        c => c,
+    };
+    if matches!(value, '\r' | '\n') {
+        return None;
+    }
+    let tail = chars.as_str().strip_prefix('\'')?;
+    Some(rest.len() - tail.len())
+}
+
 /// The length of the string that this begins with. In a string, `${` begins code that runs to its `}`, and that code can
 /// have strings of its own. `$$` is a dollar.
 fn string(rest: &str) -> usize {
@@ -75,7 +91,7 @@ fn code_end(source: &str, mut at: usize) -> usize {
     let mut in_word = false;
     while let Some(c) = source[at..].chars().next() {
         let rest = &source[at..];
-        if let Some(length) = raw_string(rest).filter(|_| !in_word) {
+        if let Some(length) = character(rest).or_else(|| raw_string(rest).filter(|_| !in_word)) {
             at += length;
         } else if c == '"' {
             at += string(rest);
@@ -124,7 +140,7 @@ fn tokens(source: &str) -> Vec<Token<'_>> {
         } else if rest.starts_with("//") {
             at += rest.find('\n').unwrap_or(rest.len());
             continue;
-        } else if let Some(length) = raw_string(rest) {
+        } else if let Some(length) = character(rest).or_else(|| raw_string(rest)) {
             (Kind::Text, length)
         } else if first == '"' {
             (Kind::Text, string(rest))
@@ -431,6 +447,20 @@ mod tests {
         assert_eq!(texts(r#"std.r#test.TempDir bar"x""#), ["std", ".", "r#test", ".", "TempDir", "bar", r#""x""#]);
         // A string that nothing closes takes the rest, as for whoever is still writing it.
         assert_eq!(texts("a \"b {\nc"), ["a", "\"b {\nc"]);
+    }
+
+    #[test]
+    fn characters_hide_quotes_and_brackets_even_inside_interpolation() {
+        for literal in [r#"'"'"#, r#"'\"'"#, r"'\''", r"'\\'", r"'\n'", "'{'", "'}'", "'('", "']'", "'é'"] {
+            let source = format!("a {literal} // ignored\nb");
+            assert_eq!(texts(&source), ["a", literal, "b"]);
+            assert_eq!(words(&source), format!("a {literal} b"));
+        }
+        let interpolation = r#""value: ${f('"', '}', '\\')} end""#;
+        assert_eq!(texts(&format!("{interpolation} next")), [interpolation, "next"]);
+        for incomplete in ["'", "'\\", "'x\n'", "'\n'", "'ab'"] {
+            assert_eq!(character(incomplete), None);
+        }
     }
 
     #[test]
