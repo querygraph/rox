@@ -66,15 +66,15 @@ Read `antt/README.md` in the archive or [the companion guide](../box-antt/README
 
 ## Using Linux Blood from an Intel Mac
 
-Blood 0.0.25 has no native Intel Mac archive. With a local x86-64 Docker engine, download `blood-0.0.25-linux-x86_64.tar.gz` from the [release](https://github.com/anomalyco/blood/releases/tag/v0.0.25). From the extracted Box archive or the `box` source directory, run the following once. The archive of 0.0.26 works the same.
+Blood 0.0.25 has no native Intel Mac archive. With a local x86-64 Docker engine, download `blood-0.0.25-linux-x86_64.tar.gz` (140 MB) from the [release](https://github.com/anomalyco/blood/releases/tag/v0.0.25). From the extracted Box archive or the `box` source directory, run the following. The archive of 0.0.26 works the same.
 
 ```sh
-bash dev/linux-blood.sh prepare "$HOME/Downloads/blood-0.0.25-linux-x86_64.tar.gz" "$HOME/.local/box/0.0.25"
-export BOX_BLOOD="$HOME/.local/box/0.0.25/box-blood"
+bash dev/linux-blood.sh prepare "$HOME/Downloads/blood-0.0.25-linux-x86_64.tar.gz"
+export BOX_BLOOD="$HOME/.local/share/rox/blood-0.0.25/box-blood"
 box setup
 ```
 
-The script verifies the archive digest and builds a local image. The prerequisite build downloads Debian and Clang. Each compiler call runs without a network or a mounted project directory and receives a copy of the visible `.blood` files. Use this helper for self-contained packages. Packages with external dependencies or extra input files need their own environment. For VS Code, set `box.blood` to the absolute path of `box-blood`. Keep `box-blood.image` beside it.
+The script verifies the archive digest and builds a local image. The prerequisite build downloads Debian and Clang, and the finished image takes about 1.3 GB in Docker. A second run keeps what is there, renews the launcher, and builds the image again if Docker no longer has it. A second argument names another directory. Every computer gets an image with another ID, so don’t copy `box-blood.image` to another one. Each compiler call runs without a network or a mounted project directory and receives a copy of the visible `.blood` files. Use this helper for self-contained packages. Packages with external dependencies or extra input files need their own environment. For VS Code, set `box.blood` to the absolute path of `box-blood`. Keep `box-blood.image` beside it.
 
 ## Review a change
 

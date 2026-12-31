@@ -1,11 +1,13 @@
 #!/bin/bash
 # A local Blood for Box on an x86-64 Docker host. Build it once from the official archive.
-# bash dev/linux-blood.sh prepare blood-0.0.26-linux-x86_64.tar.gz OUTPUT_DIRECTORY
+# bash dev/linux-blood.sh prepare blood-0.0.25-linux-x86_64.tar.gz [OUTPUT_DIRECTORY]
+# Without a directory it goes to ~/.local/share/rox/blood-VERSION. A second run keeps or repairs what the first one made.
 set -euo pipefail
 
 if [[ "${1:-}" == prepare ]]; then
-  [[ $# == 3 ]] || { echo "Expected an archive and an output directory." >&2; exit 64; }
+  [[ $# == 2 || $# == 3 ]] || { echo "Expected an archive, and perhaps an output directory." >&2; exit 64; }
   archive=$2
+  [[ -f "$archive" ]] || { echo "There is no file $archive." >&2; exit 1; }
   if command -v shasum >/dev/null; then actual=$(shasum -a 256 < "$archive")
   else actual=$(sha256sum < "$archive")
   fi
@@ -14,11 +16,35 @@ if [[ "${1:-}" == prepare ]]; then
     "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  -") version=0.0.26 ;;
     *) echo "Expected the official Linux x86-64 archive of Blood 0.0.25 or 0.0.26." >&2; exit 1 ;;
   esac
-  mkdir -p "$3"
-  out=$(cd "$3" && pwd)
-  [[ ! -e "$out/box-blood" && ! -e "$out/box-blood.image" ]] || { echo "Choose a new output directory." >&2; exit 1; }
+  docker info >/dev/null 2>&1 || { echo "Docker does not answer. Start it, then run this again." >&2; exit 1; }
+  dir=${3:-$HOME/.local/share/rox/blood-$version}
+  mkdir -p "$dir"
+  out=$(cd "$dir" && pwd)
+  if [[ -e "$out/box-blood" || -e "$out/box-blood.image" ]]; then
+    # Replace only what this script wrote.
+    if ! head -2 "$out/box-blood" 2>/dev/null | grep -qF "# A local Blood for Box" ||
+       ! grep -qxE "sha256:[0-9a-f]{64}" "$out/box-blood.image" 2>/dev/null; then
+      echo "$out has other files named box-blood. Move them away or name another directory." >&2; exit 1
+    fi
+    if docker image inspect "$(cat "$out/box-blood.image")" >/dev/null 2>&1; then
+      found=$("$out/box-blood" --version || true)
+      if [[ "$found" != "blood $version "* ]]; then
+        echo "$out has another version: ${found:-none that answers}. Name another directory for $version." >&2; exit 1
+      fi
+      # The launcher may come from an older Box.
+      if ! cmp -s "$0" "$out/box-blood"; then
+        cp "$0" "$out/box-blood.new" && chmod +x "$out/box-blood.new" && mv "$out/box-blood.new" "$out/box-blood"
+        echo "Renewed the launcher."
+      fi
+      echo "$found is ready at $out/box-blood"
+      exit 0
+    fi
+    echo "The image of $out/box-blood is gone from Docker. Building it again."
+  fi
   # Only this prerequisite build needs a network. It receives no archive or project files.
   if [[ -z "${BOX_CLANG_IMAGE:-}" ]]; then
+    echo "Building a local Linux image for Blood $version. Unless Docker has them already, this downloads Debian 13.8 from"
+    echo "Docker Hub and Clang 19 from Debian. The finished image takes about 1.3 GB in Docker. Later calls use no network."
     BOX_CLANG_IMAGE=$(docker build --platform linux/amd64 -q - <<'DOCKER'
 FROM debian:13.8
 RUN apt-get -q update && DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends clang-19 libc6-dev git ca-certificates \
@@ -37,11 +63,11 @@ DOCKER
   id=$(docker commit "$(cat "$temp/container")")
   tag=rox-local-blood:$version-$(echo "$id" | cut -c8-19)
   docker image tag "$id" "$tag"
-  cp "$0" "$temp/box-blood"
+  cat "$0" > "$temp/box-blood"
   chmod +x "$temp/box-blood"
   echo "$id" > "$temp/box-blood.image"
   "$temp/box-blood" --version | grep -F "blood $version "
-  mv "$temp/box-blood.image" "$temp/box-blood" "$out/"
+  mv -f "$temp/box-blood.image" "$temp/box-blood" "$out/"
   echo "Local image $tag"
   echo "Set BOX_BLOOD or box.blood to $out/box-blood"
   exit 0
