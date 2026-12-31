@@ -327,6 +327,10 @@ only if safety is proved too.
   and calls into another package receive no proof. Computation
   resources are bounded. A product of two variables usually exceeds them
   and stays `open`; a product by a constant has a short overflow proof.
+- Box reads byte literals such as `b"hi"` as slices of `u8`. It models
+  the length and indexed bytes. Slice equality still yields an arbitrary
+  Boolean. A literal must contain 1 to 64 printable ASCII bytes without
+  escapes, embedded quotes or dollar signs.
 - `saturating_add` clamps at the maximum of `u8`, `u16`, `u32` or `u64`.
   `saturating_sub` clamps at zero for `u32` and `u64`. Box reads both
   method calls such as `a.saturating_add(b)` and library calls such as

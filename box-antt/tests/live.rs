@@ -1115,3 +1115,47 @@ fn saturating_words_agree_with_the_vm() {
         assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
     }
 }
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn byte_literals_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(
+        package.join("tags.blood"),
+        r#"namespace tags
+        pub fn byte(i: u64) -> u8 requires i < 2 ensures { r => r == 104 || r == 105 } { b"hi"[i] }
+        pub fn wrong(i: u64) -> u8 requires i < 2 ensures { r => r == 104 } { b"hi"[i] }
+        pub fn tag(a: [u8]) -> bool { a == b"hi" }
+        "#,
+    )
+    .unwrap();
+    let report = build(&package, &tmp.path().join("tags"), &["tags.byte", "tags.wrong", "tags.tag"], 1);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    for (name, result) in [("tags.byte", "proved"), ("tags.wrong", "refuted"), ("tags.tag", "proved")] {
+        let row = rows.iter().find(|row| row["function"] == name).unwrap();
+        assert_eq!(row["verdict"], result, "{row}");
+    }
+    assert_eq!(report["definitions"]["tags.wrong"]["claims"][1]["counterexample"]["i"], "1");
+    fs::write(
+        package.join("test.blood"),
+        r#"namespace tags
+        test "read bytes" {
+            assert tag(b"hi")
+            assert !tag(b"ho")
+            assert byte(0) == 104
+            assert byte(1) == 105
+        }
+        test "second byte" { assert wrong(1) == 105 }
+        "#,
+    )
+    .unwrap();
+    for (test, exit, detail) in [("read bytes", 0, ""), ("second byte", 1, "ensures_violation")] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        let observation = &answer["choices"][0]["observation"];
+        assert_eq!(observation["detail"], detail, "{answer}");
+        assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
+    }
+}

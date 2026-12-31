@@ -2596,7 +2596,9 @@ fn shadows_strings_and_popcount() {
     for (x, n) in [(0u64, 0), (1, 1), (0b1011, 3), (u64::MAX, 64), (0x8000_0000_0000_0001, 2)] {
         assert_eq!(check(&format!("()->bool ensures {{ r => r }} {{ let x: u64 = {x}\n x.popcount() == {n} }}")), good, "{x}");
     }
-    for bad in ["(t:T)->str { \"$t\" }", "(x:u8)->str { \"$y\" }", "(x:u8)->str { \"${x x}\" }", "()->[u8] { b\"a\" }"] {
+    assert_eq!(check(r#"()->[u8] { b"a" }"#), [true]);
+    assert_eq!(check(r#"()->u8 ensures { r => r == 97 } { b"a"[0] }"#), good);
+    for bad in ["(t:T)->str { \"$t\" }", "(x:u8)->str { \"$y\" }", "(x:u8)->str { \"${x x}\" }", "()->[u8] { b\"\\n\" }"] {
         assert!(read(bad).is_err(), "{bad}");
     }
 }

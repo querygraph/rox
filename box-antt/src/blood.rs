@@ -181,6 +181,14 @@ fn tokens(mut source: &str) -> Result<(Vec<&str>, Vec<bool>)> {
             let marks = source[len..].bytes().take_while(|c| *c == b'#').count();
             if source.as_bytes().get(len + marks) != Some(&b'"') {
                 len
+            } else if let Some(rest) = source.strip_prefix("b\"") {
+                let end = 2 + rest.find('"').context("unclosed byte string")?;
+                let bytes = &source[2..end];
+                ensure!(
+                    (1..=64).contains(&bytes.len()) && bytes.bytes().all(|b| (32..=126).contains(&b) && !matches!(b, b'\\' | b'$')),
+                    "unsupported byte string"
+                );
+                end + 1
             } else {
                 ensure!(&source[..len] == "r", "unsupported kind of string");
                 let open = len + marks + 1;
@@ -2304,7 +2312,11 @@ impl<'a, 's> Reader<'a, 's> {
             }
             _ if t.as_bytes()[0].is_ascii_digit() => numeral(t)?,
             _ if t.starts_with('\'') => character(t)?,
-            // Nothing reads a string, so it has no parts.
+            _ if t.starts_with("b\"") => {
+                let items = t[2..t.len() - 1].bytes().map(|b| Expr::number(b.into())).collect();
+                Expr::list(items)?.resolve(&Ty::Seq(Rc::new(Ty::Word(8))))?
+            }
+            // Nothing reads a text string, so it has no parts.
             _ if t.starts_with('"') => self.string(t)?,
             _ if t.ends_with(['"', '#']) => text(),
             _ => match self.names.iter().rfind(|n| n.text == t) {
@@ -5276,6 +5288,9 @@ mod tests {
 
     #[test]
     fn literals_and_widths() {
+        for literal in [r#"b"""#, r#"b"é""#, r#"b"\n""#, r#"b"$x""#, r#"x"hi""#] {
+            assert!(tokens(literal).is_err(), "{literal}");
+        }
         let f = |s: &str| parse("f", s).unwrap();
         assert_eq!(value(&f("fn f(n:u32)->u64 { (1 << n) - 1 }"), &[40]), Some((1 << 40) - 1));
         assert_eq!(value(&f("fn f(i:u32, x:u64)->bool { i < x }"), &[7, 1 << 40]), Some(1));
