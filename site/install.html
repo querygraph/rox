@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Generated with editors/continuous/build-site.ts. Source SHA-256 9ae5b9bc8d53c982aa5515c22006951bf5bf3a6b487bf08eefe86ab4f87cc4ab -->
+<!-- Generated with editors/continuous/build-site.ts. Source SHA-256 ea5bfd5a6aab1c772af654de543f79187f583cdf67b4bce3ed948c9b7adc175e -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -73,7 +73,8 @@
 <li>In the Extensions view, choose <strong>… → Install from VSIX…</strong>. Select that file and reload the window. Open a new, empty local folder that you trust. The extension runs compilers in trusted windows.</li>
 <li>From the Command Palette, run <strong>Rox: Check Lesson Setup</strong>. Pick a language. <strong>Setup needed</strong> takes you to the missing tool’s instructions. When several tools are missing, choose one to read about first. If the row says <strong>Local tools found</strong>, select it to open the walkthrough. You can always return to this page with <strong>Rox: Install the Four Toolchains</strong>.</li>
 </ol>
-<p>The check inspects local tools. On Intel Macs, asking Blood for its version starts a short-lived local container. The check never installs a compiler or pulls an image. <strong>Rox: Check Setup</strong> is a different command. It prepares the Rust prover and may download it.</p>
+<p>The check inspects local tools. It asks Rat and Vox for help on their <code>claims</code> commands. On Intel Macs, asking Blood for its version starts a short-lived local container. The check never installs a compiler or pulls an image. <strong>Rox: Check Setup</strong> is a different command. It prepares the Rust prover and may download it.</p>
+<p>If the check says the bundled Rat or Vox cannot run <code>claims</code>, confirm you have the Rox VSIX for your platform and reinstall it in a fresh profile. A standalone program with the same version number can lack that command. If a running proof reaches its time limit, Rox leaves the claim unanswered. Try again when the computer is less busy.</p>
 <h2 id="set-up-docker">Set up Docker</h2>
 <p>All four lessons use a local Docker engine that can run Linux x86-64 images. Start the engine before starting a proof. A remote Docker context cannot be used for the lessons.</p>
 <p><strong>Mac.</strong> Install <a href="https://docs.docker.com/desktop/setup/install/mac-install/">Docker Desktop for your chip</a> if its terms suit you. The download is about 640 MB for Intel or 580 MB for Apple silicon. Start Docker Desktop. On Apple silicon leave x86-64 emulation enabled. An existing local Colima installation also works on Intel. Start it with <code>colima start</code>. On Apple silicon, <a href="https://github.com/abiosoft/colima">Colima</a> with Rosetta is another option. Homebrew installs Lima with Colima. The tools occupy about 119 MB unpacked. Starting Colima makes it the current Docker context.</p>
@@ -88,7 +89,8 @@ docker info --format &#39;{{.ServerVersion}} {{.OSType}}&#39;</code></pre>
 <p>The first command should show a local socket beginning with <code>unix:///</code>. The second should give a version and <code>linux</code>. If you get a permission error, see <a href="https://docs.docker.com/engine/install/linux-postinstall/">Docker’s Linux instructions</a>. Membership in the <code>docker</code> group grants root-level access. If the terminal works but the editor fails, check that both use the same local context and restart VS Code. A remote <code>DOCKER_HOST</code> or <code>DOCKER_CONTEXT</code> can override the context you expected.</p>
 <h2 id="rust-and-rattle">Rust and Rattle</h2>
 <p>The extension includes the Rox command. The lesson uses Rattle to prove the original and <code>rustc</code> to run the edited example. The proof concerns Rattle’s reading of the program. Rattle has known soundness gaps.</p>
-<p>Install <a href="https://rustup.rs/">rustup</a>. These commands use the Rust version used to build Rox. Keep any existing default toolchain if it already works.</p>
+<p>If <code>rustc --version</code> already works, keep your toolchain. The lesson also needs a linker for the small executable that demonstrates the panic. On a Mac install <a href="https://developer.apple.com/documentation/xcode/installing-the-command-line-tools">Apple’s command line tools</a> with <code>xcode-select --install</code> if they are missing. On Debian 13, use <code>sudo apt-get update</code> and <code>sudo apt-get install build-essential curl ca-certificates</code>.</p>
+<p>For a new installation, follow <a href="https://rustup.rs/">rustup’s instructions</a> for your system. Open a new terminal. These commands install the minimal toolchain for Rust 1.100.1, the version used to build the Rox command. On the Intel Mac, <code>rustc</code>, Cargo and the standard library for that machine took 547 MB together.</p>
 <pre class="sh"><code>rustup toolchain install 1.100.1 --profile minimal
 rustup run 1.100.1 rustc --version
 rustc --version</code></pre>
@@ -141,8 +143,8 @@ blood --version</code></pre>
 <p><strong>Check it.</strong> The first words should be <code>blood 0.0.25</code>. Run <strong>Rox: Check Lesson Setup</strong>. If VS Code finds a different compiler, set <code>box.blood</code> to the full, absolute path of the program. The setting takes precedence over the prepared launcher, then a native installation. Write out your home directory in a VS Code setting. A literal <code>~</code> will not expand.</p>
 <h2 id="c-and-lox">C++ and Lox</h2>
 <p>Start with <a href="#blood-and-box">Blood and Box</a>. This exercise checks the supplied <code>FK::under</code> against <code>words.pair</code>. It uses a trusted translation of each function. General C++ verification is outside its scope.</p>
-<p>The extension contains <a href="https://github.com/rysana-os/ftlc/releases/tag/0.4.24">FTLC</a> 0.4.24. Use this compiler for the lesson. On an Intel Mac the bundled Linux x86-64 executable is 27 MB and runs in Docker. Clang reads the source and needs a matching libclang.</p>
-<p><strong>Mac.</strong> Use <code>xcode-select --install</code> to get Apple’s command line tools if you do not have them. The tools take about 2.4 GB on Intel. The Intel Mac reader check used Apple Clang 17. On Apple silicon the extension includes the native 21.8 MB FTLC executable.</p>
+<p>The extension contains <a href="https://github.com/rysana-os/ftlc/releases/tag/0.4.24">FTLC 0.4.24</a>. You can skip the FTLC installer. The bundled Linux x86-64 executable is 27 MB. It runs directly on Linux and in Docker on an Intel Mac. Apple silicon uses a native build. Clang reads the source and needs a matching libclang.</p>
+<p><strong>Mac.</strong> Use <code>xcode-select --install</code> to get Apple’s Command Line Tools if you do not have them. They take about 2.4 GB on Intel. Rox looks there first. Homebrew’s LLVM is optional and can take hours to compile on Intel. If <code>xcrun</code> reports an invalid active developer path, install the tools and repeat the checks below. The Intel Mac reader check used Apple Clang 17. On Apple silicon the extension includes the native 21.8 MB FTLC executable.</p>
 <pre class="sh"><code>/Library/Developer/CommandLineTools/usr/bin/clang++ --version
 ls /Library/Developer/CommandLineTools/usr/lib/libclang.dylib</code></pre>
 <p><strong>Linux x86-64.</strong> On Debian 13 the Clang and libclang 19.1.7 packages require about 60 MB of downloads, plus dependencies. Install both the compiler and the development library.</p>

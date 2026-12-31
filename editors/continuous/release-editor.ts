@@ -16,6 +16,17 @@ export const sha256 = (data: string | Buffer) => createHash('sha256').update(dat
 export const read = (name: string) => fs.readFileSync(name, 'utf8')
 export const metadata = (name: string) => JSON.parse(read(name))
 
+// Cross-builds cannot execute the target OCaml program. Reject standalone
+// builds missing the protocol literals in Vox's command/claims.ml. The
+// installed check and four real lessons still have to run on each host.
+export function checkVoxProtocol(data: Buffer, revision: string) {
+  for (const format of ['engine-request-1', 'engine-claims-1', 'engine-run-1']) {
+    assert.ok(data.includes(format), 'Vox lacks ' + format + '. Supply a build with vox claims.')
+  }
+  assert.match(revision, /^[a-f0-9]{40}$/)
+  assert.ok(data.includes(revision.slice(0, 12)), 'Vox lacks the requested commit stamp.')
+}
+
 export function write(name: string, data: Buffer | string) {
   fs.mkdirSync(path.dirname(name), {recursive: true})
   fs.writeFileSync(name, data, {flag: 'wx'})

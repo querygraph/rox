@@ -29,6 +29,8 @@ export async function run() {
     const tools = bundled(root)
     const cli = execFileSync(tools.rox, ['--version'], {encoding: 'utf8', timeout: 15_000}).trim()
     assert.equal(cli, 'rox ' + record.version)
+    const vox = execFileSync(tools.vox, ['--version'], {encoding: 'utf8', timeout: 15_000}).trim()
+    assert.equal(vox, 'vox ' + record.versions.vox + ' (' + record.revisions.vox.slice(0, 12) + ')')
     const install = await read('INSTALL.md')
     for (const heading of Object.values(sections)) assert.ok(install.includes('\n## ' + heading + '\n'))
     assert.ok(install.includes('/tag/v' + record.version))
@@ -36,6 +38,7 @@ export async function run() {
     const issues = await setup(tools)
     assert.deepEqual(issues, {rust: [], oxcaml: [], blood: [], cpp: []}, JSON.stringify(issues))
     log.push(cli + ' · ' + record.platform + ' · VS Code ' + vscode.version)
+    log.push(vox + ' · vox claims and rat claims available')
     log.push('Setup passed for ' + ids.join(', ') + ' with ' + tools.compiler)
     if (process.env.ROX_TEST_LESSONS === 'setup') {
       await fs.writeFile(process.env.ROX_TEST_RECEIPT!, log.join('\n') + '\n', {flag: 'wx'})

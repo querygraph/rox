@@ -65,7 +65,9 @@ export async function setup(p: Programs, tools = local(p)) {
   }
   const common = (message: string) => add(ids, 'extension', message)
   const included = async (file: string, title: string, targets: readonly Id[], executable = true) => {
-    if (!await tools.available(file, executable)) add(targets, 'extension', 'Reinstall Rox to restore ' + title + '.')
+    const present = await tools.available(file, executable)
+    if (!present) add(targets, 'extension', 'Reinstall Rox to restore ' + title + '.')
+    return present
   }
   if (!['darwin-x64', 'darwin-arm64', 'linux-x64'].includes(tools.system)) {
     common('Choose a Rox package for your computer and VS Code architecture.')
@@ -73,8 +75,16 @@ export async function setup(p: Programs, tools = local(p)) {
   }
   const intel = tools.system === 'darwin-x64'
   await included(p.rox, 'the Rox command', ids)
-  await included(p.rat, 'Rat', ids)
-  await included(p.vox, 'Vox', ['oxcaml'])
+  // A standalone build can report the same version without implementing
+  // the project interface. Ask for the subcommand's help, never a proof.
+  if (await included(p.rat, 'Rat', ids)) {
+    const help = await tools.probe(p.rat, 'claims', '--help')
+    if (!/\brat claims\b/.test(help)) common('The bundled Rat cannot run rat claims. Reinstall Rox.')
+  }
+  if (await included(p.vox, 'Vox', ['oxcaml'])) {
+    const help = await tools.probe(p.vox, 'claims', '--help=plain')
+    if (!/\bvox claims\b/.test(help)) add(['oxcaml'], 'extension', 'The bundled Vox cannot run vox claims. Reinstall Rox.')
+  }
   await included(p.box, 'Box', ['blood', 'cpp'])
   await included(p.lox, 'Lox', ['cpp'])
   await included(p.ftlc, intel ? 'the FTLC launcher' : 'FTLC 0.4.24', ['cpp'])

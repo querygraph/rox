@@ -22,6 +22,8 @@ function machine(system = intel, p = programs) {
     probe: async (exe, ...args) => {
       calls.push([exe, ...args])
       if (absent.has(exe)) return ''
+      if (exe === p.rat) return 'Usage: rat claims [OPTIONS] --out <DIR> <OPERATION> <PROJECT>'
+      if (exe === p.vox) return 'SYNOPSIS\n       vox claims --out=DIR REQUEST.json'
       if (exe === path.join(p.oxbin, 'ocamlopt')) return '5.4.0+ox'
       if (exe === p.blood) return 'blood 0.0.25 (local build)'
       if (exe === p.compiler) return 'Apple clang version 17.0.0'
@@ -42,7 +44,26 @@ test('the four setup checks inspect local tools without starting a proof or pull
   assert.deepEqual(await setup(programs, tools), ready)
   assert.equal(calls.filter(call => call.includes('image')).length, 1) // Rattle only
   assert.deepEqual(calls.filter(([name]) => name === programs.blood), [[preparedBlood(home), '--version']])
-  assert.ok(calls.every(([name]) => ['docker', 'rustc', programs.blood, programs.compiler, path.join(programs.oxbin, 'ocamlopt')].includes(name)))
+  assert.deepEqual(calls.filter(([name]) => name === programs.rat || name === programs.vox), [
+    [programs.rat, 'claims', '--help'], [programs.vox, 'claims', '--help=plain']
+  ])
+  assert.ok(calls.every(([name]) => ['docker', 'rustc', programs.rat, programs.vox, programs.blood, programs.compiler, path.join(programs.oxbin, 'ocamlopt')].includes(name)))
+})
+
+test('a standalone build without project claims is never ready, even at the expected version', async () => {
+  for (const [tool, needs] of [[programs.rat, ids], [programs.vox, ['oxcaml']]] as const) {
+    for (const response of ['', 'vox 0.8.1', 'rat 0.3.0', 'Usage: vox [--help] COMMAND …', 'list claims']) {
+      const {tools} = machine()
+      const probe = tools.probe
+      tools.probe = (exe, ...args) => exe === tool ? Promise.resolve(response) : probe(exe, ...args)
+      const report = await setup(programs, tools)
+      assert.deepEqual(ids.filter(id => report[id].length), needs)
+      for (const id of needs) {
+        assert.deepEqual(report[id].map(issue => issue.section), ['extension'])
+        assert.match(report[id][0].message, /claims.*Reinstall Rox/)
+      }
+    }
+  }
 })
 
 test('a missing tool takes just the affected lessons to its installation section', async () => {
@@ -53,6 +74,7 @@ test('a missing tool takes just the affected lessons to its installation section
     [programs.blood, 'blood', ['blood', 'cpp']],
     [programs.installer, 'extension', ['blood', 'cpp']],
     [programs.antt, 'extension', ['oxcaml', 'blood', 'cpp']],
+    [programs.vox, 'extension', ['oxcaml']],
     [programs.compiler, 'cpp', ['cpp']],
     [path.join(programs.libclang, 'libclang.dylib'), 'cpp', ['cpp']],
     [path.join(path.dirname(programs.ftlc), 'ftlc'), 'extension', ['cpp']],

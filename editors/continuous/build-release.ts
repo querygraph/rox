@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {buildEditor, files, json, metadata, read, root, sha256, version, write} from './release-editor.ts'
+import {buildEditor, checkVoxProtocol, files, json, metadata, read, root, sha256, version, write} from './release-editor.ts'
 
 const [platform, partsArg, inputArg, revision, outArg] = process.argv.slice(2)
 assert.ok(process.argv.length === 7 && ['darwin-x64', 'darwin-arm64', 'linux-x64'].includes(platform),
@@ -16,9 +16,9 @@ const intel = platform === 'darwin-x64', arm = platform === 'darwin-arm64'
 const assets = path.join(input, 'assets')
 const binary = (id: string) => id + '/tool/bin/' + id
 const revisions = metadata(path.join(input, 'revisions.json'))
-const versions = {rox: version, box: '0.1.0', lox: '0.1.1', rat: '0.3.0', vox: '0.8.1'}
+const versions = {rox: version, box: '0.1.0', lox: '0.1.1', rat: '0.3.0', vox: '0.8.0'}
 const names = Object.keys(versions) as (keyof typeof versions)[]
-for (const id of [...names, 'bloodLauncher', 'rats', 'core', 'voxEditor', 'grottoProver', 'boxVerdicts']) {
+for (const id of [...names, 'bloodLauncher', 'loxNotice', 'rats', 'core', 'voxEditor', 'grottoProver', 'boxVerdicts']) {
   assert.match(revisions[id], /^[a-f0-9]{40}$/, 'Missing source revision for ' + id)
 }
 const image = 'vox/tool/vox-antt-linux-amd64.tar.gz'
@@ -71,6 +71,7 @@ try {
     const bytes = fs.readFileSync(path.join(assets, name))
     assert.equal(sha256(bytes), checks.get(name), 'Input changed at ' + name)
     if (executables.includes(name)) architecture(name, bytes)
+    if (name === binary('vox')) checkVoxProtocol(bytes, revisions.vox)
     write(path.join(output, name), bytes)
   }
   const provenance = {

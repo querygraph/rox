@@ -45,7 +45,7 @@ The proof stays open. I ask Rox to run share
 with two zeros. It panics on line six.
 
 00:01:19.120 --> 00:01:27.840
-That was a run, not a proof.
+This was a run, not a proof.
 One failure is enough to show the mistake.
 
 00:01:28.120 --> 00:01:35.840
@@ -128,7 +128,7 @@ Each engine turns its language
 into a mathematical statement.
 
 00:04:12.620 --> 00:04:18.340
-That translation is trusted.
+The translation is trusted.
 The proof itself is checked.
 
 00:04:18.620 --> 00:04:25.840

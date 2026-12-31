@@ -25,6 +25,7 @@ below from the root of the checkout with Node.js 24 or later.
   an unknown directory does not establish where it came from.
 * In `revisions.json`, record the full Git commits of `rox`, `rat`, `box`,
   `lox` and `vox` for the programs, `bloodLauncher` for the Intel installer,
+  `loxNotice` for the C++ licence notice,
   `rats` for the shared Rust code, `core` and `voxEditor` for the two editor
   sources, `grottoProver` for the Grotto revision used by Rox and Rat,
   and `boxVerdicts` for the separate Grotto revision used by Box.
@@ -34,11 +35,19 @@ below from the root of the checkout with Node.js 24 or later.
   both Rats notices, FTLC's two licences, Grotto's licence, Rat's font
   licence and Vox's third-party notices. The `required` array in
   [build-release.ts](build-release.ts) defines the complete list of paths.
+  The Lox executable and the reports use `74461b2`. Take only
+  `editors/NOTICE` from Lox `a792472` for the additional FTLC credits.
 * Supply the same Vox AnTT archive on all platforms. Use the Linux x86-64
   FTLC 0.4.24 executable on Linux and Intel Mac. The Mac needs the two
   launchers as well. On Apple silicon use native FTLC and the
   `aarch64-macos` target in the C++ project. The Linux target in the
   Rust project is independent of this setting.
+* Use [Vox 0.8.0 at 6a2e600f816d](https://github.com/querygraph/vox/commit/6a2e600f816def141a29701d6b679f9a92f3fce0)
+  and its notices. A standalone build can report the same version but
+  lack `vox claims`. The builder checks the commit stamp and the three
+  protocol strings in the OCaml executable. On each target,
+  setup runs `vox claims --help=plain` and `rat claims --help` and checks
+  that each describes the requested command. Neither check runs a prover.
 
 Build Rust executables with `cargo build --release --locked` for the
 selected target and remap source paths. For Intel Mac include
@@ -79,6 +88,23 @@ the VSIX, `contents.json` lists the tools and `rox/sources.json` records
 the program and editor revisions and the staged TypeScript source hashes.
 Build again from the same inputs in a second directory and compare the two
 VSIX files byte for byte.
+
+## Package the four example projects
+
+Run the following from the same checkout. The ZIP contains the editor’s
+source files, installation chapter, instructions, licence and notice.
+The default C++ project targets Linux x86-64. The ZIP includes the
+Apple silicon manifest next to the projects. On that platform, copy
+`cpp-apple-silicon.toml` over `cpp/rox.toml` before using the project.
+
+```sh
+node editors/continuous/build-examples.ts "$OUTPUT"
+(cd "$OUTPUT" && shasum -a 256 -c *-examples.zip.sha256 && unzip -tqq *-examples.zip)
+```
+
+Compare all four extracted projects with `extension/lessons/examples`
+from each VSIX after choosing the matching C++ manifest. Try the terminal
+exercise from the extracted README in a separate folder.
 
 ## Test the installed editor
 

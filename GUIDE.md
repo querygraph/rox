@@ -92,7 +92,9 @@ The C++ exercise compares a C++ model with a Blood model. It needs both tools. T
 4. In the Extensions view, choose **… → Install from VSIX…**. Select that file and reload the window. Open a new, empty local folder that you trust. The extension runs compilers in trusted windows.
 5. From the Command Palette, run **Rox: Check Lesson Setup**. Pick a language. **Setup needed** takes you to the missing tool’s instructions. When several tools are missing, choose one to read about first. If the row says **Local tools found**, select it to open the walkthrough. You can always return to this page with **Rox: Install the Four Toolchains**.
 
-The check inspects local tools. On Intel Macs, asking Blood for its version starts a short-lived local container. The check never installs a compiler or pulls an image. **Rox: Check Setup** is a different command. It prepares the Rust prover and may download it.
+The check inspects local tools. It asks Rat and Vox for help on their `claims` commands. On Intel Macs, asking Blood for its version starts a short-lived local container. The check never installs a compiler or pulls an image. **Rox: Check Setup** is a different command. It prepares the Rust prover and may download it.
+
+If the check says the bundled Rat or Vox cannot run `claims`, confirm you have the Rox VSIX for your platform and reinstall it in a fresh profile. A standalone program with the same version number can lack that command. If a running proof reaches its time limit, Rox leaves the claim unanswered. Try again when the computer is less busy.
 
 ## Set up Docker
 
@@ -125,7 +127,9 @@ The first command should show a local socket beginning with `unix:///`. The seco
 
 The extension includes the Rox command. The lesson uses Rattle to prove the original and `rustc` to run the edited example. The proof concerns Rattle’s reading of the program. Rattle has known soundness gaps.
 
-Install [rustup](https://rustup.rs/). These commands use the Rust version used to build Rox. Keep any existing default toolchain if it already works.
+If `rustc --version` already works, keep your toolchain. The lesson also needs a linker for the small executable that demonstrates the panic. On a Mac install [Apple’s command line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) with `xcode-select --install` if they are missing. On Debian 13, use `sudo apt-get update` and `sudo apt-get install build-essential curl ca-certificates`.
+
+For a new installation, follow [rustup’s instructions](https://rustup.rs/) for your system. Open a new terminal. These commands install the minimal toolchain for Rust 1.100.1, the version used to build the Rox command. On the Intel Mac, `rustc`, Cargo and the standard library for that machine took 547 MB together.
 
 ```sh
 rustup toolchain install 1.100.1 --profile minimal
@@ -233,9 +237,9 @@ blood --version
 
 Start with [Blood and Box](#blood-and-box). This exercise checks the supplied `FK::under` against `words.pair`. It uses a trusted translation of each function. General C++ verification is outside its scope.
 
-The extension contains [FTLC](https://github.com/rysana-os/ftlc/releases/tag/0.4.24) 0.4.24. Use this compiler for the lesson. On an Intel Mac the bundled Linux x86-64 executable is 27 MB and runs in Docker. Clang reads the source and needs a matching libclang.
+The extension contains [FTLC 0.4.24](https://github.com/rysana-os/ftlc/releases/tag/0.4.24). You can skip the FTLC installer. The bundled Linux x86-64 executable is 27 MB. It runs directly on Linux and in Docker on an Intel Mac. Apple silicon uses a native build. Clang reads the source and needs a matching libclang.
 
-**Mac.** Use `xcode-select --install` to get Apple’s command line tools if you do not have them. The tools take about 2.4 GB on Intel. The Intel Mac reader check used Apple Clang 17. On Apple silicon the extension includes the native 21.8 MB FTLC executable.
+**Mac.** Use `xcode-select --install` to get Apple’s Command Line Tools if you do not have them. They take about 2.4 GB on Intel. Rox looks there first. Homebrew’s LLVM is optional and can take hours to compile on Intel. If `xcrun` reports an invalid active developer path, install the tools and repeat the checks below. The Intel Mac reader check used Apple Clang 17. On Apple silicon the extension includes the native 21.8 MB FTLC executable.
 
 ```sh
 /Library/Developer/CommandLineTools/usr/bin/clang++ --version
