@@ -1530,7 +1530,8 @@ fn admits(c: &Circuit, pre: &Eval, clause: &Expr, env: &mut Env, inputs: usize) 
 fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize)> {
     f.pre.iter().try_for_each(Expr::clause)?;
     f.post.iter().try_for_each(|post| post.assumes(true))?;
-    f.body.assumes(false)?;
+    // With a loop or such a clause the body gives the truth of what has to be shown, and otherwise the result.
+    f.body.assumes(!f.loops.is_empty())?;
     let mut all = vec![];
     for (name, ty) in &f.params {
         inputs(ty, name.clone(), &[], &mut all);
@@ -3812,4 +3813,44 @@ fn a_call_whose_clause_reads_an_element_itself() {
     assert_eq!(found("low(xs) && there(ys, xs[0])", knows).unwrap(), Some(true));
     // This caller would be safe. But Box also checks `g` for any arguments, and there this clause can trap.
     assert_ne!(found("there(ys, xs[0]) && low(xs)", knows).ok().flatten(), Some(true));
+}
+
+/// Found by Rox: under a negation, or in a value that is used, a side that asks for nothing says something.
+#[test]
+fn a_condition_on_every_element_decides_no_value() {
+    let list = Expr { ty: Ty::Seq(Rc::new(Ty::Word(32))), kind: Kind::Var(0) };
+    let every = || {
+        let small = Expr::var(9, Ty::Word(32)).binary("<", Expr { ty: Ty::Word(32), kind: Kind::Lit(10) }).unwrap();
+        Expr { ty: Ty::Word(1), kind: Kind::Every(9, Box::new(list.clone()), Box::new(small)) }
+    };
+    let not = |e: Expr| Expr { ty: Ty::Word(1), kind: Kind::Unary("!".into(), Box::new(e)) };
+    let (yes, no) = (|| Expr::truth(true), || Expr::truth(false));
+    let through_not = || not(Expr::choose(every(), no(), yes()).unwrap());
+    let known = crate::blood::Known::new();
+    let source = "fn f(v: [u32], b: bool) -> bool requires v.len() == 2 && v[0] < 10 ensures { r => r } { true }";
+    let plain = || crate::blood::settle("f", source, &known).unwrap();
+    lower(&plain()).unwrap();
+    let mut direct = plain();
+    direct.post = Some(every());
+    assert!(lower(&direct).is_err());
+    let mut post = plain();
+    post.post = Some(through_not());
+    let mut assertion = plain();
+    assertion.body = Expr::assert(through_not(), assertion.body);
+    let mut result = plain();
+    result.body = Expr::choose(every(), yes(), no()).unwrap();
+    let mut looped = plain();
+    looped.body = result.body.clone();
+    looped.loops.push("any".into());
+    // Control where the obligation says nothing when the assumption fails.
+    let mut implication = plain();
+    implication.post = Some(Expr::choose(every(), Expr::var(1, Ty::Word(1)), yes()).unwrap());
+    lower(&implication).unwrap();
+    let mut accepted = vec![];
+    for (name, f) in [("post", post), ("assertion", assertion), ("result", result), ("looped", looped)] {
+        if lower(&f).is_ok() {
+            accepted.push(name);
+        }
+    }
+    assert!(accepted.is_empty(), "every should be refused in {accepted:?}");
 }

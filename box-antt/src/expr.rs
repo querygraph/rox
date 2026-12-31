@@ -402,27 +402,42 @@ impl Expr {
     }
 
     /// Refuse a statement about every element unless it is only assumed. The model gives it for a few elements, which would be
-    /// too little where it has to be shown. `shown` says that this expression is a condition that has to hold.
+    /// too little where it has to be shown. `shown` says that this expression is a condition that has to hold. Otherwise its value
+    /// is used in some way, and then nothing in the value may rest on such a statement.
     pub fn assumes(&self, shown: bool) -> Result<()> {
         match &self.kind {
             Kind::Every(..) => bail!("a condition on every element stands where Box can only assume it"),
             Kind::Assert(condition, body) => {
+                // Whatever becomes of the value, the condition has to hold.
                 condition.assumes(true)?;
                 body.assumes(shown)
             }
-            Kind::Unary(op, condition) if op == "duty" => condition.assumes(true),
+            Kind::Let(_, init, body) => {
+                init.assumes(false)?;
+                body.assumes(shown)
+            }
+            // Where one side is true more often, so is the whole. That isn't so under `!`, in a comparison or in a test.
+            Kind::Unary(op, condition) if op == "duty" && shown => condition.assumes(true),
+            Kind::Binary(op, a, b) if (op == "&&" || op == "||") && shown => {
+                a.assumes(true)?;
+                b.assumes(true)
+            }
             Kind::If(test, yes, no) if test.every() => {
-                // If it fails for the few elements, it fails for all of them. So the side where it fails may say nothing.
+                // If it fails for the few elements, it fails for all of them. So the side where it fails may ask for nothing.
                 let (clause, holds, fails) = match &test.kind {
                     Kind::Unary(op, clause) if op == "!" => (&**clause, no, yes),
                     _ => (&**test, yes, no),
                 };
                 clause.clause()?;
-                let nothing = if shown { matches!(fails.kind, Kind::Lit(1)) } else { fails.quiet() };
-                ensure!(nothing, "a condition on every element decides about more than what may be assumed");
-                holds.assumes(shown)
+                ensure!(shown && matches!(fails.kind, Kind::Lit(1)), "a condition on every element decides about more than what may be assumed");
+                holds.assumes(true)
             }
-            _ => self.inner().into_iter().try_for_each(|e| e.assumes(shown)),
+            Kind::If(test, yes, no) => {
+                test.assumes(false)?;
+                yes.assumes(shown)?;
+                no.assumes(shown)
+            }
+            _ => self.inner().into_iter().try_for_each(|e| e.assumes(false)),
         }
     }
 
