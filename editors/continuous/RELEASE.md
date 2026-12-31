@@ -42,9 +42,16 @@ below from the root of the checkout with Node.js 24 or later.
   launchers as well. On Apple silicon use native FTLC and the
   `aarch64-macos` target in the C++ project. The Linux target in the
   Rust project is independent of this setting.
-* Use [Vox 0.8.0 at 6a2e600f816d](https://github.com/querygraph/vox/commit/6a2e600f816def141a29701d6b679f9a92f3fce0)
-  and its notices. A standalone build can report the same version but
-  lack `vox claims`. The builder checks the commit stamp and the three
+* For Rox 0.3.0 use Vox 0.8.0 at
+  `2764bf1184feff8009baf157c495fb19fb859515` and its notices.
+  Check this revision against the source archive. Earlier builds can
+  prove a statement about the wrong value when a library selects
+  functions with `[@@@vox.only]` and defines a name twice. Repeat any
+  affected checks. The example in `tools/vox/vox/command/test/shadowed.t`
+  in the source archive should refuse `Shop.limit` and `Shop.Inner.limit`
+  and accept `Shop.fresh`.
+* A standalone Vox build can report the same version but lack
+  `vox claims`. The builder checks the commit stamp and the three
   protocol strings in the OCaml executable. On each target,
   setup runs `vox claims --help=plain` and `rat claims --help` and checks
   that each describes the requested command. Neither check runs a prover.
