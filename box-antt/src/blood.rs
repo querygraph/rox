@@ -23,8 +23,12 @@ pub struct Function {
     pub args: Vec<(String, u8)>,
     /// The width of the result. Zero if it is more than one word.
     pub ret: u8,
-    pub requires: String,
+    /// The words of each `requires`, in the order of the text.
+    pub requires: Vec<String>,
+    /// The words of every `ensures`, in the order of the text.
     pub ensures: String,
+    /// Each `ensures` with its words, where there are several and the function has no loop. Together they are `post`.
+    pub clauses: Vec<(String, Expr)>,
     pub pre: Option<Expr>,
     pub post: Option<Expr>,
     pub body: Expr,
@@ -619,8 +623,9 @@ struct Read {
     way: Rc<Way>,
     /// Whether the body gives the truth of the clause on every path, and not the result.
     looped: bool,
-    requires: String,
+    requires: Vec<String>,
     ensures: String,
+    clauses: Vec<(String, Expr)>,
     pre: Option<Expr>,
     post: Option<Expr>,
     body: Expr,
@@ -4666,13 +4671,69 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let way = Rc::new(Way { ret, outcome, muts, full });
     let signature = spelling(&r.ts[head..r.pos]);
     let start = r.pos;
-    let pre = if r.eat("requires") {
-        r.asks = true;
-        Some(r.sometimes(Reader::whole)?.resolve(&BOOL)?)
-    } else {
-        None
+    // Blood takes several clauses of each kind, in any order. It checks every `requires` on entry and every `ensures` on
+    // return, each kind in the order of the text. So they say what one clause says with `&&` between them.
+    let (mut pre, mut post, mut returned): (Option<Expr>, Option<Expr>, Option<Expr>) = (None, None, None);
+    // Where the condition of each `requires` stands among the words, and the words of each clause.
+    let mut conditions: Vec<(usize, usize)> = vec![];
+    let (mut requires, mut ensures): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    let mut clauses = vec![];
+    let mut out = None;
+    loop {
+        let from = r.pos;
+        if r.eat("requires") {
+            r.asks = true;
+            let one = r.sometimes(Reader::whole)?.resolve(&BOOL)?;
+            r.asks = false;
+            pre = Some(match pre {
+                Some(all) => all.binary("&&", one)?,
+                None => one,
+            });
+            conditions.push((from + 1, r.pos));
+            requires.push(spelling(&r.ts[from..r.pos]));
+        } else if r.eat("ensures") {
+            let out = *out.get_or_insert_with(|| r.slot());
+            r.need("{")?;
+            let names = r.names.clone();
+            let all = Expr::var(out, way.full.clone());
+            // Here a `mut` parameter has its last value.
+            for (i, &at) in way.muts.iter().enumerate() {
+                r.names[at].value = all.clone().part(i + 1)?;
+                r.names[at].says = None;
+            }
+            let first = if way.muts.is_empty() { all } else { all.part(0)? };
+            let value = if way.outcome.is_some() {
+                let (there, value) = r.success(&first)?;
+                returned = Some(there);
+                value
+            } else {
+                first
+            };
+            // Each clause gives the result a name of its own.
+            if !r.eat("_") {
+                let result = r.ident()?;
+                r.name(result, value)?;
+            }
+            r.need("=>")?;
+            r.asks = true;
+            let e = r.sometimes(Reader::whole)?.resolve(&BOOL)?;
+            r.asks = false;
+            r.need("}")?;
+            r.names = names;
+            ensures.push(spelling(&r.ts[from..r.pos]));
+            clauses.push(e.clone());
+            post = Some(match post {
+                Some(all) => all.binary("&&", e)?,
+                None => e,
+            });
+        } else {
+            break;
+        }
+    }
+    let out = match out {
+        Some(out) => out,
+        None => r.slot(),
     };
-    r.asks = false;
     let mut open = pre.iter().collect::<Vec<_>>();
     while let Some(e) = open.pop() {
         match &e.kind {
@@ -4681,52 +4742,39 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
             _ => {}
         }
     }
-    let requires = spelling(&r.ts[start..r.pos]);
     if r.shared.open.len() == 1 {
         let offset = |at: usize| r.ts.get(at).map_or(text.len(), |t| t.as_ptr() as usize - text.as_ptr() as usize);
-        r.shared.place = (offset(start + usize::from(pre.is_some())), offset(r.pos));
-    } else if pre.is_some() {
-        // The caller has to meet each part.
-        let (mut from, mut level) = (start + 1, 0);
-        for at in start + 1..=r.pos {
-            let t = r.ts.get(at).copied().unwrap_or("");
-            level += i32::from(matches!(t, "(" | "[")) - i32::from(matches!(t, ")" | "]"));
-            if at == r.pos || t == "&&" && level == 0 {
-                if let Some(part) = r.say(from, at) {
-                    r.want(part);
+        // The condition of the only `requires`. Without one a new clause goes after the head, and after several it goes
+        // after the last of them, as a clause of its own.
+        r.shared.place = match conditions.as_slice() {
+            [] => (offset(start), offset(start)),
+            [(from, to)] => (offset(*from), offset(*to)),
+            [.., (_, to)] => (offset(*to), offset(*to)),
+        };
+    } else {
+        // The caller has to meet each part of each clause.
+        for &(first, end) in &conditions {
+            let (mut from, mut level) = (first, 0);
+            for at in first..=end {
+                let t = r.ts.get(at).copied().unwrap_or("");
+                level += i32::from(matches!(t, "(" | "[")) - i32::from(matches!(t, ")" | "]"));
+                if at == end || t == "&&" && level == 0 {
+                    if let Some(part) = r.say(from, at) {
+                        r.want(part);
+                    }
+                    from = at + 1;
                 }
-                from = at + 1;
             }
         }
     }
-    let start = r.pos;
-    let out = r.slot();
-    let post = if r.eat("ensures") {
-        r.need("{")?;
-        let names = r.names.clone();
-        let all = Expr::var(out, way.full.clone());
-        // Here a `mut` parameter has its last value.
-        for (i, &at) in way.muts.iter().enumerate() {
-            r.names[at].value = all.clone().part(i + 1)?;
-            r.names[at].says = None;
-        }
-        let first = if way.muts.is_empty() { all } else { all.part(0)? };
-        let (returned, value) = if way.outcome.is_some() { r.success(&first).map(|(a, b)| (Some(a), b))? } else { (None, first) };
-        if !r.eat("_") {
-            let result = r.ident()?;
-            r.name(result, value)?;
-        }
-        r.need("=>")?;
-        r.asks = true;
-        let e = r.sometimes(Reader::whole)?.resolve(&BOOL)?;
-        r.asks = false;
-        r.need("}")?;
-        r.names = names;
-        // A failure promises nothing.
-        Some(if let Some(returned) = returned { Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(returned)) }.binary("||", e)? } else { e })
-    } else {
-        None
+    // A failure promises nothing.
+    let kept = |e: Expr| match &returned {
+        Some(there) => Expr { ty: BOOL, kind: Kind::Unary("!".into(), Box::new(there.clone())) }.binary("||", e),
+        None => Ok(e),
     };
+    let post = post.map(&kept).transpose()?;
+    // The clauses one by one, where there are several, so that a counterexample can name the one that it breaks.
+    let clauses = if clauses.len() > 1 { ensures.iter().cloned().zip(clauses.into_iter().map(&kept).collect::<Result<Vec<_>>>()?).collect() } else { vec![] };
     if pre.iter().chain(&post).any(Expr::every) {
         for clause in pre.iter().chain(&post) {
             // This refuses it where the condition would have to be false.
@@ -4741,7 +4789,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
         );
         r.shared.loops.insert((name.to_owned(), usize::MAX - 2), (note, BTreeMap::new()));
     }
-    let ensures = spelling(&r.ts[start..r.pos]);
+    let ensures = ensures.join(" ");
     let meaning = r.shared.used.values().cloned().collect();
     r.ret = Some(way.clone());
     let looped_apart = pre.is_some() || post.is_some() || !way.muts.is_empty();
@@ -4760,6 +4808,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
             looped: true,
             requires,
             ensures,
+            clauses,
             pre,
             post,
             body,
@@ -4799,7 +4848,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let whole = format!("{name}: {}", spelling(&r.ts[head..]));
     r.shared.used.insert(name.to_owned(), whole);
     let short = short.rsplit('.').next().unwrap_or(&short).to_owned();
-    Ok(Read { short, signature, params, slots, out, way, looped, requires, ensures, pre, post, body, meaning, wrote: r.wrote })
+    Ok(Read { short, signature, params, slots, out, way, looped, requires, ensures, clauses, pre, post, body, meaning, wrote: r.wrote })
 }
 
 /// Read a function, with every definition of the package that it refers to.
@@ -5028,7 +5077,7 @@ fn with(
         apart: mode.apart,
         more: mode.more,
     };
-    let Read { short, signature, mut params, mut slots, mut out, way, requires, ensures, pre, mut post, body, meaning, .. } =
+    let Read { short, signature, mut params, mut slots, mut out, way, requires, ensures, mut clauses, pre, mut post, body, meaning, .. } =
         definition(&mut shared, name, text)?;
     let mut args = params.iter().filter_map(|(name, ty)| if let Ty::Word(w) = ty { Some((name.clone(), *w)) } else { None }).collect::<Vec<_>>();
     let mut ret = if let Ty::Word(w) = way.full { w } else { 0 };
@@ -5051,6 +5100,8 @@ fn with(
         (out, ret, args) = (next, 1, vec![]);
         // While one guess is tried, the clause is no question.
         post = post.filter(|_| only.is_none()).map(|_| Expr::var(out, BOOL));
+        // With a loop the body gives the truth of all the clauses together.
+        clauses.clear();
         for (name, slot, ty) in fresh {
             params.push((name, ty));
             slots.push(slot);
@@ -5066,6 +5117,7 @@ fn with(
         ret,
         requires,
         ensures,
+        clauses,
         pre,
         post,
         body,

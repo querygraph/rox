@@ -342,6 +342,14 @@ only if safety is proved too.
   on both. Definitions that a contract mentions are listed with the
   assumptions of the claim, so a changed constant comes back for review.
   `definition.json` keeps the text and the hash of each definition used.
+- A function can state several `requires` and several `ensures`, in any
+  order. Blood checks each kind in the order of the text and stops at the
+  first clause that is false, so a later clause runs only where the earlier
+  ones hold. Box reads them the same way: together they say what one clause
+  says with `&&` between them. Each `requires` has a line of its own under
+  `given`. The `ensures` clauses are one question. If Box refutes it at an
+  input where nothing traps, the reason names the first clause that is false
+  there, which is where Blood stops. A function with a loop has no such name.
 - Structs, tuples, enums and `Option` stand for their parts. An enum is a
   number for its variant, with the fields of every variant beside it. A
   number beyond the last variant counts as the last, and fields of other

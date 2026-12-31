@@ -70,9 +70,7 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     // The typed domain is part of what was assumed. Widening a type
     // while leaving the same postcondition visible must be reviewed.
     row.given.push(f.signature.clone());
-    if !f.requires.is_empty() {
-        row.given.push(f.requires.clone());
-    }
+    row.given.extend(f.requires.iter().cloned());
     row.given.extend(f.loops.iter().cloned());
     // A constant or function in a clause is part of what the clause says.
     row.given.extend(f.meaning.iter().cloned());
@@ -108,7 +106,11 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
                         }
                         let call = format!("{}({})", d.name, call.join(", "));
                         let message = match claim.results {
-                            None => format!("{call} breaks {text} in the Blood model"),
+                            None => match &claim.broken {
+                                // Blood checks the clauses in their order, and this is where it would stop.
+                                Some(clause) => format!("{call} breaks {text} in the Blood model. The clause that is false there is {clause}"),
+                                None => format!("{call} breaks {text} in the Blood model"),
+                            },
                             Some((blood, other)) => {
                                 let (blood, other) = (decimal(f.ret, blood), decimal(f.ret, other));
                                 results_at = Some(json!({"blood":blood,"specification":other}));

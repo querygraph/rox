@@ -507,6 +507,13 @@ mod tests {
         );
         // A longer word that has one in it is none.
         assert_eq!(said("fn f(x: u64) -> u64 requires x < from_requires { x }", "fn f"), ["requires x < from_requires"]);
+        // Blood takes several clauses of a kind, in any order. Each is one entry with its own words, in the order of the text.
+        let text =
+            "fn f(a: u32, b: u32) -> u32\n    ensures { r => r >= a }\n    requires a <= 100\n    ensures { s => s >= b }\n    requires b <= 100\n{ a + b }";
+        assert_eq!(said(text, "fn f"), ["ensures { r => r >= a }", "requires a <= 100", "ensures { s => s >= b }", "requires b <= 100"]);
+        let found = contracts_in(&format!("namespace words;\npub {text}\n"));
+        assert_eq!((found.len(), &found[0]["requires"], &found[0]["ensures"]), (1, &json!(2), &json!(2)));
+        assert_eq!(found[0]["said"], json!(["ensures { r => r >= a }", "requires a <= 100", "ensures { s => s >= b }", "requires b <= 100"]));
         // No clause, a function without a body, and a text that ends early.
         assert_eq!(said("fn f() { 1 }", "fn f"), Vec::<String>::new());
         assert_eq!(said("fn f() -> u64 requires x", "fn f"), Vec::<String>::new());

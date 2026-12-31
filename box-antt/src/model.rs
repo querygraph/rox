@@ -664,6 +664,8 @@ pub struct Claim {
     pub results: Option<(u64, u64)>,
     /// What the function returns there, for a clause that fails although the function returns.
     pub returned: Vec<(String, String)>,
+    /// Of several `ensures`, the first that is false at the certificate's input, where the function returns there.
+    pub broken: Option<String>,
 }
 
 /// The question of a claim that says nothing about traps or an end.
@@ -1591,7 +1593,29 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
         output("admitted", 1, &pre.value.text);
     }
     env.push((f.out, returned));
-    let post = if let Some(p) = &f.post { bit(eval(&mut c, &mut lib, p, &mut env)?)? } else { Eval::pure(Value::yes()) };
+    // Several clauses are taken one by one, as Blood checks them: a later one runs only where the earlier ones hold.
+    // What each gives is kept, so that a counterexample can name the clause that it breaks.
+    let mut parts = vec![];
+    let post = if f.clauses.len() > 1 && f.loops.is_empty() {
+        let mut all: Option<Eval> = None;
+        for (words, one) in &f.clauses {
+            let one = bit(eval(&mut c, &mut lib, one, &mut env)?)?;
+            parts.push((words.clone(), one.value.wire()));
+            all = Some(match all {
+                None => one,
+                Some(Eval { value, safe }) => {
+                    let then = implies(&mut c, &value, one.safe);
+                    Eval { value: conj(&mut c, value, one.value), safe: conj(&mut c, safe, then) }
+                }
+            });
+        }
+        all.context("a clause")?
+    } else if let Some(p) = &f.post {
+        bit(eval(&mut c, &mut lib, p, &mut env)?)?
+    } else {
+        Eval::pure(Value::yes())
+    };
+    let mut broken = None;
     let clause = post.value;
     let total = whole(&mut c, &pre, result.safe.clone(), post.safe);
     let mut claims = vec![];
@@ -1604,7 +1628,7 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
             let witnesses = live.iter().enumerate().map(|(i, input)| format!(" ({})", qualify(&input.witness(i, values[i], tables)))).collect::<String>();
             writeln!(goals, "\nabbrev pub Goal_counter_{id} : Type 0\nGoal_counter_{id} = W.Same (Code.{id}{witnesses}) W.off").unwrap();
         }
-        claims.push(Claim { id, text, cert, results: None, returned: vec![] });
+        claims.push(Claim { id, text, cert, results: None, returned: vec![], broken: None });
     };
     let safe = c.certify(total.wire(), n).or_else(|why| {
         if why.is::<crate::circuit::Wrong>() {
@@ -1684,7 +1708,15 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
             paths.run(&mut c, &mut lib, &f.body, &env).or_else(|e| if f.loops.is_empty() { c.certify_path(ok.wire(), n) } else { Err(e) }).map_err(|_| whole)
         });
         let text = if f.loops.is_empty() { format!("returns and satisfies {}", f.ensures) } else { format!("satisfies {} whenever it returns", f.ensures) };
-        claim("post", text, &ok, settled(f, cert));
+        let cert = settled(f, cert);
+        // Blood stops at the first clause that is false. Where the function traps there, no clause is to blame.
+        if let Ok(Certificate { answer: Err(values), tables, .. }) = &cert {
+            let bits = c.values(values, tables);
+            if bits[total.wire()] && bits[pre.value.wire()] {
+                broken = parts.iter().find(|(_, wire)| !bits[*wire]).map(|(words, _)| words.clone());
+            }
+        }
+        claim("post", text, &ok, cert);
     }
     // In a loop, safety stands for more than traps: a turn may break an invariant. So this form is not for loops.
     if let (true, Some(_), true) = (returning, &f.post, f.loops.is_empty()) {
@@ -1705,6 +1737,9 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
         }
         claim("returned", format!("{RETURNING}{}", f.ensures), &ok, cert);
         claims.last_mut().context("a claim")?.returned = returned;
+    }
+    if let Some(claim) = claims.iter_mut().find(|claim| claim.id == format!("post_{name}")) {
+        claim.broken = broken;
     }
     ensure!(!code.contains(UNREAD) && code.len() < 4 * TOO_LONG, "the model is incomplete or too large");
     Ok((Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", unsure, inputs: live }, c.products))
@@ -1866,6 +1901,72 @@ fn larger_widths() {
         }
     }
 }
+/// Blood takes several `requires` and several `ensures` on a function, in any order. It checks each kind in the order of
+/// the text and stops at the first clause that is false.
+#[test]
+fn several_clauses_count_together() {
+    let read = |s: &str| crate::blood::parse("f", &format!("pub fn f{s}")).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+    let check = |s: &str| lower(&read(s)).unwrap().claims.into_iter().map(|c| c.cert.unwrap().answer.err()).collect::<Vec<_>>();
+    // The clause of the result that a counterexample breaks, if Box names one.
+    let broken = |s: &str| lower(&read(s)).unwrap().claims.into_iter().find(|c| c.id == "post_f").unwrap().broken;
+    let larger = "{ if a < b { b } else { a } }";
+    // Each `ensures` names the result as it likes.
+    assert_eq!(check(&format!("(a:u8,b:u8)->u8 ensures {{ r => r >= a }} ensures {{ s => s >= b }} {larger}")), vec![None, None]);
+    // One wrong clause is enough, whether it stands last or first. Safety is proved all the same, and the clause is named.
+    for (wrong, which) in [
+        ("ensures { r => r >= a } ensures { s => s > b }", "ensures { s => s > b }"),
+        ("ensures { r => r > a } ensures { s => s >= b }", "ensures { r => r > a }"),
+        ("ensures { r => r >= a } ensures { s => s > b } ensures { t => t == a || t == b }", "ensures { s => s > b }"),
+    ] {
+        let text = format!("(a:u8,b:u8)->u8 {wrong} {larger}");
+        let found = check(&text);
+        assert!(found[0].is_none() && found[1].is_some(), "{wrong}: {found:?}");
+        assert_eq!(broken(&text).as_deref(), Some(which));
+    }
+    // Where both are wrong for some input, the one that Blood would stop at is the first that is false there.
+    let both = broken(&format!("(a:u8,b:u8)->u8 ensures {{ r => r > a }} ensures {{ s => s > b }} {larger}"));
+    assert!(matches!(both.as_deref(), Some("ensures { r => r > a }" | "ensures { s => s > b }")), "{both:?}");
+    // An input that traps breaks no clause, so none is named. Nor is one named where there is only one.
+    let sum = "(a:u8,b:u8)->u8 ensures { r => r >= a } ensures { r => r >= b } { a + b }";
+    assert!(check(sum).iter().all(Option::is_some));
+    assert_eq!(broken(sum), None);
+    let one = format!("(a:u8,b:u8)->u8 ensures {{ s => s > b }} {larger}");
+    assert!(check(&one)[1].is_some() && broken(&one).is_none() && read(&one).clauses.is_empty());
+    // The sum is safe only under both conditions.
+    assert_eq!(check("(a:u8,b:u8)->u8 requires a < 100 requires b < 100 { a + b }"), vec![None]);
+    assert!(check("(a:u8,b:u8)->u8 requires a < 100 { a + b }")[0].is_some());
+    assert!(check("(a:u8,b:u8)->u8 requires b < 100 { a + b }")[0].is_some());
+    // A second condition that no input meets admits nothing, and Box doesn't call that proved.
+    assert!(lower(&read("(a:u8)->u8 requires a < 9 requires a > 9 { a }")).is_err());
+    // A later clause runs only where the earlier ones hold, so its sum can't trap. The other way round it can.
+    assert_eq!(check("(a:u8,b:u8)->u8 requires a < 200 requires a + 50 > b { a }"), vec![None]);
+    assert!(check("(a:u8,b:u8)->u8 requires a + 50 > b requires a < 200 { a }")[0].is_some());
+    // The same for the clauses of the result. Where the first is false Blood stops, so the sum of the second can't trap.
+    let late = "(a:u8)->u8 ensures { r => r < 100 } ensures { r => r + 100 > a } { a }";
+    let found = check(late);
+    assert!(found[0].is_none() && found[1].is_some(), "{found:?}");
+    assert_eq!(broken(late).as_deref(), Some("ensures { r => r < 100 }"));
+    assert!(check("(a:u8)->u8 ensures { r => r + 100 > a } ensures { r => r < 100 } { a }")[0].is_some());
+    // Three of each. The report has the words of all of them.
+    let three = "requires a < 50 requires b < 50 requires c < 50 ensures { r => r >= a } ensures { r => r >= b } ensures { t => t < 150 }";
+    let text = format!("(a:u8,b:u8,c:u8)->u8 {three} {{ a + b + c }}");
+    assert_eq!(check(&text), vec![None, None]);
+    let f = read(&text);
+    assert_eq!(f.requires, ["requires a < 50", "requires b < 50", "requires c < 50"]);
+    assert_eq!(f.ensures, "ensures { r => r >= a } ensures { r => r >= b } ensures { t => t < 150 }");
+    assert_eq!(
+        f.clauses.iter().map(|(words, _)| words.as_str()).collect::<Vec<_>>(),
+        ["ensures { r => r >= a }", "ensures { r => r >= b }", "ensures { t => t < 150 }"]
+    );
+    // Blood takes the two kinds in any order, and the meaning is the same.
+    assert_eq!(check("(a:u8)->u8 ensures { r => r == a + 1 } requires a < 9 { a + 1 }"), vec![None, None]);
+    let mixed = "(a:u8,b:u8)->u8 requires a < 100 ensures { r => r >= a } requires b < 100 ensures { r => r >= b } { a + b }";
+    assert_eq!(check(mixed), vec![None, None]);
+    let f = read(mixed);
+    assert_eq!((f.requires.join(", ").as_str(), f.ensures.as_str()), ("requires a < 100, requires b < 100", "ensures { r => r >= a } ensures { r => r >= b }"));
+    assert!(check("(a:u8,b:u8)->u8 ensures { r => r >= a } requires b < 100 ensures { r => r >= b } { a + b }")[0].is_some());
+}
+
 #[test]
 fn traps_casts_and_caller_conditions() {
     let check = |s: &str| {
@@ -2274,6 +2375,12 @@ fn effects() {
     );
     assert_eq!(check("(mut p:P,n:u32)->u32 fails { Bad } ensures { r => r <= 10 && p.y == n } { let a = safe(mut p, n)?\n a + 1 }"), ok);
     assert_eq!(check("(mut p:P,n:u32)->u32 fails { Bad } ensures { r => r <= 9 } { let a = safe(mut p, n)?\n a + 1 }"), ["ok", "p.y=0 n=9"]);
+    // The same in two clauses: neither promises anything about a failure, and each sees the last value of `p`.
+    assert_eq!(check("(mut p:P,n:u32)->u32 fails { Bad } ensures { r => r <= 10 } ensures { _ => p.y == n } { let a = safe(mut p, n)?\n a + 1 }"), ok);
+    assert_eq!(
+        check("(mut p:P,n:u32)->u32 fails { Bad } ensures { _ => p.y == n } ensures { r => r <= 9 } { let a = safe(mut p, n)?\n a + 1 }"),
+        ["ok", "p.y=0 n=9"]
+    );
     assert_eq!(check("(n:u32)->u32 fails { Odd, Bad } ensures { r => r == 0 || r > 3 } { both(n)? }"), ok);
     assert_eq!(check("(n:u32)->u32 fails { Odd, Bad } ensures { r => r != 4 } { match n { 0 => fail .Much, 1 => both(n)?, _ => both(n)? } }"), ["ok", "n=4"]);
     assert_eq!(check("(o:Option<u32>)->Option<u32> ensures { r => (r is .None) == (o is .None) } { let v = o?\n return .Some(v & 1) }"), ok);

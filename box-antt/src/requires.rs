@@ -345,5 +345,14 @@ mod tests {
         assert_eq!(text, "fn S.at(s: S, t: u32) -> u32 requires t.to_u64() < s.rows.len()\n{ s.rows[t.to_u64()] }");
         known.insert("S.at".into(), Ok(text));
         assert_eq!(ask(&known, "(s:S)->u32 { s.at(s.n) }"), needs(&["s.n.to_u64() < s.rows.len()"]));
+        // After several clauses, what the function needs gets a clause of its own.
+        let two = "fn S.at(s: S, t: u32) -> u32 requires t < 9 requires s.n < 9\n{ s.rows[t.to_u64()] }";
+        let f = blood::read("S.at", two, &known).unwrap();
+        let text = amended(two, &f, &["t.to_u64() < s.rows.len()".into()]);
+        assert_eq!(text, "fn S.at(s: S, t: u32) -> u32 requires t < 9 requires s.n < 9\nrequires t.to_u64() < s.rows.len()\n{ s.rows[t.to_u64()] }");
+        // A caller is told every clause, each in its own words, and has to meet them all.
+        known.insert("S.at".into(), Ok(text));
+        assert_eq!(ask(&known, "(s:S)->u32 { s.at(s.n) }"), needs(&["s.n < 9", "s.n.to_u64() < s.rows.len()"]));
+        assert_eq!(ask(&known, "(s:S)->u32 requires s.n.to_u64() < s.rows.len() { s.at(s.n) }"), needs(&["s.n < 9"]));
     }
 }

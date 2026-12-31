@@ -24,7 +24,8 @@
     - `rox`: fmt and the 14 tests of `companions`, `box_antt` and `continuous`. Clippy of Rust 1.97.1 stops at one loop in `rox/src/check.rs` from 27 December, which this change doesn't touch. With that one lint allowed it passes.
     - The editor: `tsc` and its 24 tests.
     - With Lox and FTLC beside Blood: `continuous.ts`, `proofs.ts` and the 3 tests of `claims.rs`.
-  - *Still running at this commit:* both kernels on the 239 functions of BLean with 0.0.28, in a copy whose `toolchain` says 0.0.28. All 239 were proved with 0.0.25.
+  - **All 239 functions of BLean are proved with 0.0.28 too**, by both kernels, in 23 minutes (19 with 0.0.25). The run was on a copy whose `toolchain` says 0.0.28, with the program of `d5cda05`; BLean itself still names 0.0.25, and Blood 0.0.28 refuses a package that names another version.
+    - The two tests of a Blood without an answer ask again with a longer limit when their script hadn't started in time (`9812665`). One of them had failed once on Apple silicon under load, where Rat ran this code with the native 0.0.28 (`#43475fb3`).
   - *Not run.* The live tests with 0.0.25 and 0.0.26 on this code: they last passed at `59b1a44`, and the two newest at `f4b1f8b`, and since then only the lists of versions changed. Nothing on Apple silicon: its build of 0.0.28 gives the same version number (`#43475fb3`, the same store vintage), so the same code takes it. The installed editor (`host.ts`, `try.ts`).
   - *Left alone:* `editors/vscode/test/installed/host.ts` and the README of the combined preview name 0.0.25, which is right for the pinned preview.
   - *On Morrobay* the launcher of 0.0.28 is `~/.cache/unirox/box-blood-0.0.28/box-blood`, beside that of 0.0.26. `linux-blood.sh prepare` made it without a network, from the archive in `~/work/box/blood-0.0.28` and the Clang image that Docker had, named in `BOX_CLANG_IMAGE`.

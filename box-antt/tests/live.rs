@@ -920,3 +920,62 @@ fn a_ring_of_one_place_stops_in_the_vm_too() {
     let answer: Value = serde_json::from_slice(&execute(&mut cmd, 1).stdout).unwrap();
     assert_eq!(answer["choices"][0]["observation"]["detail"], "ensures_violation");
 }
+
+/// Blood takes several clauses of a kind on one function, in any order, and stops at the first that is false. Box reads
+/// them the same way, and says which clause an input breaks.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn several_clauses_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(
+        package.join("clauses.blood"),
+        "namespace words
+        pub fn both(a: u32, b: u32) -> u32 requires a <= 100 requires b <= 100 ensures { r => r >= a } ensures { s => s >= b } { if a < b { b } else { a } }
+        pub fn mixed(a: u32, b: u32) -> u32 ensures { r => r >= a } requires a <= 100 ensures { s => s >= b } requires b <= 100 { a + b }
+        pub fn late(a: u32, b: u32) -> u32 ensures { r => r <= a } ensures { s => s >= b } { if a < b { a } else { b } }
+        pub fn early(a: u32, b: u32) -> u32 ensures { r => r >= b } ensures { s => s <= a } { if a < b { a } else { b } }
+        pub fn calls(a: u32, b: u32) -> u32 requires a <= 100 { both(a, b) }
+        pub fn never(a: u32) -> u32 requires a < 9 requires a > 9 ensures { r => r == 0 } { a }
+    ",
+    )
+    .unwrap();
+    // Nothing is known about `never`, so the answer of the whole run is 2.
+    let report = build(&package, &tmp.path().join("clauses"), &["both", "mixed", "late", "early", "calls", "never"], 2);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    let row = |name: &str| rows.iter().find(|row| row["function"] == format!("words.{name}")).unwrap_or_else(|| panic!("no row for {name}"));
+    let asked = |name: &str| row(name)["asked"].as_array().unwrap().iter().map(|q| q["verdict"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    for name in ["both", "mixed"] {
+        assert_eq!((row(name)["verdict"].as_str(), asked(name)), (Some("proved"), vec!["proved".to_owned(); 2]), "{name}");
+    }
+    // The report keeps the words of every clause, each kind in the order of the text. Each `requires` has a line of its own.
+    let given = row("mixed")["given"].as_array().unwrap().iter().map(|line| line.as_str().unwrap()).collect::<Vec<_>>();
+    assert_eq!(given, ["pub fn mixed(a: u32, b: u32) -> u32", "requires a <= 100", "requires b <= 100"]);
+    assert_eq!(row("mixed")["asked"][1]["text"], "returns and satisfies ensures { r => r >= a } ensures { s => s >= b }");
+    // A condition that no input meets is no proof, although nothing can go wrong then.
+    assert_eq!((row("never")["verdict"].as_str(), row("never")["why"][0]["message"].as_str()), (Some("unknown"), Some("the precondition admits no input")));
+    // One wrong clause refutes the function, whether it stands last or first. Nothing traps, and Box names the clause.
+    let mut tests = String::from("namespace words\n");
+    for (name, clause) in [("late", "ensures { s => s >= b }"), ("early", "ensures { r => r >= b }")] {
+        assert_eq!((row(name)["verdict"].as_str(), asked(name)), (Some("refuted"), vec!["proved".to_owned(), "refuted".to_owned()]), "{name}");
+        let message = row(name)["why"][0]["message"].as_str().unwrap();
+        assert!(message.ends_with(&format!(" in the Blood model. The clause that is false there is {clause}")), "{message}");
+        let at = &report["definitions"][format!("words.{name}")]["claims"][1]["counterexample"];
+        let (a, b) = (at["a"].as_str().unwrap(), at["b"].as_str().unwrap());
+        tests += &format!("test \"{name} clause\" {{ assert {name}({a}, {b}) == {a} }}\n");
+    }
+    // A caller has to meet every `requires` of the function that it calls. Here nothing says that `b` is small.
+    assert_eq!((row("calls")["verdict"].as_str(), asked("calls")), (Some("refuted"), vec!["refuted".to_owned()]));
+    let at = &report["definitions"]["words.calls"]["claims"][0]["counterexample"];
+    let (a, b) = (at["a"].as_str().unwrap().parse::<u32>().unwrap(), at["b"].as_str().unwrap().parse::<u32>().unwrap());
+    assert!(a <= 100 && b > 100, "calls({a}, {b})");
+    tests += &format!("test \"second condition\" {{ assert calls({a}, {b}) == {b} }}\n");
+    // Blood stops each of the three at the same place.
+    fs::write(package.join("test.blood"), tests).unwrap();
+    for (test, stop) in [("late clause", "ensures_violation"), ("early clause", "ensures_violation"), ("second condition", "requires_violation")] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, 1).stdout).unwrap();
+        assert_eq!(answer["choices"][0]["observation"]["detail"], stop, "{test}: {answer}");
+    }
+}

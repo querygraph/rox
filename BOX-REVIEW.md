@@ -8,7 +8,7 @@
 
 - **A verdict means one thing.** `refuted` needs an input that both kernels checked. `open` and `unknown` stay apart, and each has its own exit status. An unsatisfiable `requires` earns nothing.
 - **Evidence can be made again.** `build` keeps the model, the goals and the kernels' log with hashes, and `verify` recreates them from the source.
-- **Blood's VM is asked too.** Most of the 15 live tests also run their example in the VM on fixed inputs, and the counterexample that Box found.
+- **Blood's VM is asked too.** Most of the 16 live tests also run their example in the VM on fixed inputs, and the counterexample that Box found.
 - **What Box takes for granted is listed** with the claim: the rules for loops, recursion and conditions on every element, what it read in Blood's library, and that a slice has fewer than 2^48 elements.
 - **The search counts steps**, so its result is the same on every computer. The kernels' limit is the exception (4).
 - **Faults were handled in the open.** [ROX.md](ROX.md) names the commits that must not be pinned, with what was wrong and which test holds it now.
@@ -92,7 +92,7 @@ Both kernels prove 239 of BLean's 859 functions, 140 as they are. Of the rest, m
 
 ### 8. Tests and CI
 
-- **CI runs none of `box-antt`**: no format check, no clippy and none of its 61 unit tests, which need no Docker and take a minute or two. Add them. This is also still open from the Astra review.
+- **CI runs none of `box-antt`**: no format check, no clippy and none of its 62 unit tests, which need no Docker and take a minute or two. Add them. This is also still open from the Astra review.
 - **The live tests run only by hand.** They need Blood, Docker and the image: a nightly run on one prepared computer would do.
 - **BLean as a kept measure.** The scripts, the list of clauses and the 239 names are in `~/work/box` on one computer. Put them into the repository with the commit of BLean, and fail when the count drops.
 
