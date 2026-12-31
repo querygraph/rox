@@ -1292,6 +1292,15 @@ The joint Blood and C++ revisions stay in place.
   Verify the existing prover’s two parts before any site change.
 - [x] Give Rat the complete private draft, download digests, release
   notes and offline page. Rat verified the files, links and layout.
+- [x] Exercise all four lessons together in one project on Intel
+  macOS. Each edit rechecked one claim and reused three. A Vox
+  counterexample also changed the spelling of two Box tool names.
+  [Compare each claim’s own tools](rox/src/claims/comparison.rs)
+  so this costs only the refuted proof. Keep real changes to a
+  digest, version or measuring engine visible.
+- [ ] Rebuild all three VSIXs with the comparison fix. Repeat the
+  installed lessons, check the mixed reports with the packaged CLI
+  and verify the updated sources and checksums.
 - [ ] Obtain release approval, publish the tested revision and
   downloads, then deploy the page and verify the public links.
 

@@ -23,15 +23,20 @@ fn named(report: &Value) -> Result<BTreeMap<String, Item>, String> {
         let units: Vec<_> = claim.units.iter().map(|n| project.unit(n)).collect();
         let meaning = super::review::statement(&project, claim, answer, evidence).contract;
         let used = answer["tools"].as_array().ok_or("Missing claim tools.")?;
-        let tools: BTreeMap<_, _> = evidence["tools"]
-            .as_array()
-            .ok_or("Missing tools.")?
-            .iter()
-            .filter(|t| used.contains(&t["name"]))
-            .map(|t| (t["name"].as_str().unwrap_or_default(), t))
-            .collect();
-        // A C++ compiler or target can change the equality without affecting
-        // the independent Blood claims. Ignore the order of the tool table.
+        // Rat qualifies a tool only when another engine reports a different
+        // entry of the same name. Recover this claim's names as Evidence::parts
+        // does, retaining every measurement and leaving the record untouched.
+        let prefix = format!("{}:", claim.owner);
+        let mut tools = BTreeMap::new();
+        for tool in evidence["tools"].as_array().ok_or("Missing tools.")?.iter().filter(|t| used.contains(&t["name"])) {
+            let full = tool["name"].as_str().ok_or("Missing tool name.")?;
+            let name = full.strip_prefix(&prefix).unwrap_or(full);
+            let mut entry = tool.clone();
+            entry["name"] = json!(name);
+            if tools.insert(name, entry).is_some() {
+                return Err(format!("Ambiguous tool {name:?} for claim {}.", claim.name));
+            }
+        }
         items.insert(
             claim.name.clone(),
             Item {
@@ -103,4 +108,75 @@ pub(crate) fn compare(before: &Value, after: &Value) -> Result<Comparison, Strin
         changes,
         review: Some(review),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Rat qualifies both kernel names when two engines measure the same binary.
+    // A counterexample can let Vox answer without calling the kernel at all.
+    fn report(name: &str, vox: Option<&str>) -> Value {
+        let manifest =
+            include_str!("../../tests/unirox/conditional/rox.toml").to_string() + include_str!("../../tests/unirox/vox/rox.toml").split_once('\n').unwrap().1;
+        let kernel = |name: &str, owner: &str| json!({"name":name,"sha256":"a".repeat(64),"measured_by":owner,"version":"1"});
+        let mut tools = vec![kernel(name, "box")];
+        let mut claims = vec![json!({"owner":"box","name":"after_post","verdict":"proved","tools":[name]})];
+        if let Some(verdict) = vox {
+            let mut used = vec![];
+            if verdict == "proved" {
+                tools.push(kernel("vox:antt", "vox"));
+                used.push("vox:antt");
+            }
+            claims.push(json!({"owner":"vox","name":"quote_standard","verdict":verdict,"tools":used}));
+        }
+        json!({"manifest":manifest,"evidence":{"claims":claims,"tools":tools}})
+    }
+
+    #[test]
+    fn a_vox_counterexample_costs_only_the_vox_proof() {
+        let diff = compare(&report("box:antt", Some("proved")), &report("antt", Some("refuted"))).unwrap();
+        assert_eq!((diff.lost, diff.changes.len()), (1, 1));
+        assert_eq!(diff.changes[0].claim.as_deref(), Some("quote_standard"));
+        assert_eq!(diff.changes[0].reason, "verdict changed");
+    }
+
+    #[test]
+    fn adding_or_removing_vox_leaves_the_box_build_alone() {
+        let one = report("antt", None);
+        let two = report("box:antt", Some("proved"));
+        for (before, after, lost) in [(&one, &two, 0), (&two, &one, 1)] {
+            let diff = compare(before, after).unwrap();
+            assert_eq!((diff.lost, diff.changes.len()), (lost, 1));
+            assert_eq!(diff.changes[0].claim.as_deref(), Some("quote_standard"));
+        }
+    }
+
+    #[test]
+    fn a_real_kernel_change_or_foreign_prefix_still_costs_the_proof() {
+        let one = report("antt", None);
+        let two = report("box:antt", Some("proved"));
+        let check = |changed: &Value| {
+            let diff = compare(&one, changed).unwrap();
+            assert_eq!(diff.lost, 1);
+            let lost = diff.changes.iter().find(|c| c.lost).unwrap();
+            assert_eq!(lost.claim.as_deref(), Some("after_post"));
+            assert_eq!(lost.reason, "build changed");
+        };
+        check(&report("vox:antt", None));
+        for (key, value) in [("sha256", "b".repeat(64)), ("version", "2".into()), ("measured_by", "vox".into())] {
+            let mut changed = two.clone();
+            changed["evidence"]["tools"][0][key] = json!(value);
+            check(&changed);
+        }
+    }
+
+    #[test]
+    fn two_tools_cannot_hide_under_one_comparison_name() {
+        let mut mixed = report("box:antt", None);
+        mixed["evidence"]["claims"][0]["tools"] = json!(["antt", "box:antt"]);
+        let plain = report("antt", None);
+        mixed["evidence"]["tools"].as_array_mut().unwrap().push(plain["evidence"]["tools"][0].clone());
+        assert!(compare(&plain, &mixed).is_err());
+    }
 }
