@@ -1,44 +1,112 @@
-// Read-only checks for this Intel preview. Never pull images, install tools or run a project.
+// A setup check must not pull an image, install a tool or run a project.
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {run} from '../core/process.ts'
+import {bloodVersion} from '../box/blood.ts'
+import {ids} from './lessons.ts'
 import type {Programs} from './lesson-run.ts'
 import type {Id} from './lessons.ts'
 
-export async function setup(p: Programs) {
-  const issues: Record<Id, string[]> = {rust: [], oxcaml: [], blood: [], cpp: []}
-  const all = Object.values(issues)
-  const warn = (message: string) => all.forEach(v => v.push(message))
-  const available = (file: string, executable = true) =>
-    fs.access(file, executable ? fs.constants.X_OK : fs.constants.R_OK).then(() => true, () => false)
-  async function probe(command: string, ...args: string[]) {
-    try {
-      const answer = await run({command, args, env: process.env, cwd: path.dirname(p.rox)}, '', AbortSignal.timeout(10_000))
-      return answer.status === 0 ? answer.out.trim() : ''
-    } catch { return '' }
+export const sections = {
+  extension: 'Install Rox in VS Code', docker: 'Set up Docker', rust: 'Rust and Rattle',
+  oxcaml: 'OxCaml and Vox', blood: 'Blood and Box', cpp: 'C++ and Lox'
+} as const
+export type Section = keyof typeof sections
+export type Issue = {section: Section, message: string}
+
+export function bloodInstallCommand(file: string) {
+  if (!path.isAbsolute(file) || /[\r\n]/.test(file)) throw Error('Open the Blood instructions to locate linux-blood.sh.')
+  return "bash '" + file.replaceAll("'", "'\\''") + "' prepare \"$HOME/Downloads/blood-" + bloodVersion + "-linux-x86_64.tar.gz\""
+}
+
+export interface LocalTools {
+  system: string
+  socket?: string
+  available(file: string, executable?: boolean): Promise<boolean>
+  probe(command: string, ...args: string[]): Promise<string>
+}
+
+function local(p: Programs): LocalTools {
+  return {
+    system: process.platform + '-' + process.arch,
+    socket: process.env.DOCKER_CONTEXT ? undefined : process.env.DOCKER_HOST,
+    available: async (file, executable = true) => {
+      try {
+        await fs.access(file, executable ? fs.constants.X_OK : fs.constants.R_OK)
+        return (await fs.stat(file)).isFile()
+      } catch { return false }
+    },
+    async probe(command, ...args) {
+      try {
+        const env = {...process.env, RUSTUP_AUTO_INSTALL: '0'}
+        const answer = await run({command, args, env, cwd: path.dirname(p.rox)}, '', AbortSignal.timeout(15_000))
+        return answer.status === 0 ? answer.out.trim() : ''
+      } catch { return '' }
+    }
   }
-  if (process.platform !== 'darwin' || process.arch !== 'x64') warn('Use the Intel Mac preview on an Intel Mac.')
-  if (!await available(p.rox) || !await available(p.rat)) warn('Reinstall the preview with its Rox and Rat programs.')
-  if (!await available(p.vox) || !await available(path.join(p.oxbin, 'ocamlopt'))) issues.oxcaml.push('Vox needs the 5.4.0+ox compiler switch.')
-  if (!await available(p.lox) || !await available(p.ftlc) || !await available(p.compiler) ||
-      !await available(path.join(p.libclang, 'libclang.dylib'), false)) issues.cpp.push('Lox needs FTLC and the Intel LLVM tools.')
-  const common = (message: string) => [issues.blood, issues.cpp].forEach(v => v.push(message))
-  if (!await available(p.box) || !await available(p.blood)) common('Box needs its Blood launcher.')
-  if (!await available(p.antt, false)) {
-    const missing = 'Reinstall the preview with the AnTT archive.'
-    issues.oxcaml.push(missing)
-    common(missing)
+}
+
+export async function setup(p: Programs, tools = local(p)) {
+  const issues: Record<Id, Issue[]> = {rust: [], oxcaml: [], blood: [], cpp: []}
+  const add = (targets: readonly Id[], section: Section, message: string) => {
+    for (const id of targets) issues[id].push({section, message})
   }
-  // Do not contact a remote daemon even to display the setup page.
-  const endpoint = process.env.DOCKER_HOST || await probe('docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}')
-  if (!endpoint.startsWith('unix:///') || !await probe('docker', '--host', endpoint, 'info', '--format', '{{.ServerVersion}}')) {
-    warn('Start Docker and choose a local Unix socket.')
+  const common = (message: string) => add(ids, 'extension', message)
+  const included = async (file: string, title: string, targets: readonly Id[], executable = true) => {
+    if (!await tools.available(file, executable)) add(targets, 'extension', 'Reinstall Rox to restore ' + title + '.')
+  }
+  if (!['darwin-x64', 'darwin-arm64', 'linux-x64'].includes(tools.system)) {
+    common('Choose a Rox package for your computer and VS Code architecture.')
+    return issues
+  }
+  const intel = tools.system === 'darwin-x64'
+  await included(p.rox, 'the Rox command', ids)
+  await included(p.rat, 'Rat', ids)
+  await included(p.vox, 'Vox', ['oxcaml'])
+  await included(p.box, 'Box', ['blood', 'cpp'])
+  await included(p.lox, 'Lox', ['cpp'])
+  await included(p.ftlc, intel ? 'the FTLC launcher' : 'FTLC 0.4.24', ['cpp'])
+  if (intel) {
+    await included(p.installer, 'linux-blood.sh', ['blood', 'cpp'], false)
+    await included(path.join(path.dirname(p.ftlc), 'ftlc'), 'the FTLC script', ['cpp'])
+    await included(path.join(path.dirname(p.ftlc), 'ftlc-x64-linux'), 'FTLC 0.4.24', ['cpp'])
+  }
+  await included(p.antt, 'the AnTT archive', ['oxcaml', 'blood', 'cpp'], false)
+
+  const missing = !p.blood || (path.isAbsolute(p.blood) && !await tools.available(p.blood))
+  const fix = intel ? 'Run Rox: Show Blood Install Command or check box.blood.' : 'Install Blood ' + bloodVersion + ' or set box.blood.'
+  if (missing) add(['blood', 'cpp'], 'blood', p.blood ? 'No executable at ' + p.blood + '. ' + fix : 'Choose an absolute path for box.blood.')
+
+  // Inspect the local context before doing anything that talks to a daemon.
+  const endpoint = tools.socket || await tools.probe('docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}')
+  if (!endpoint.startsWith('unix:///')) {
+    add(ids, 'docker', endpoint ? 'Select a local Docker context with a Unix socket.' : 'Install the Docker CLI and choose a local context.')
+  } else if (!await tools.probe('docker', '--host', endpoint, 'info', '--format', '{{.ServerVersion}}')) {
+    add(ids, 'docker', 'Start the local Docker engine and check docker info.')
   } else {
-    const image = (name: string) => probe('docker', '--host', endpoint, 'image', 'inspect', '--format', '{{.Os}} {{.Architecture}}', name)
-    if (await image('rox-rattle:b7665f92a83a8442') !== 'linux amd64') issues.rust.push('Prepare the local Rattle image first.')
-    const blood = await fs.readFile(p.blood + '.image', 'utf8').then(s => s.trim(), () => '')
-    if (!/^sha256:[0-9a-f]{64}$/.test(blood) || await image(blood) !== 'linux amd64') common('Prepare the matching local Blood 0.0.25 image.')
+    const image = (name: string) => tools.probe('docker', '--host', endpoint, 'image', 'inspect', '--format', '{{.Os}} {{.Architecture}}', name)
+    if (await image('rox-rattle:b7665f92a83a8442') !== 'linux amd64') add(['rust'], 'rust', 'Run Rox → Check Setup to prepare Rattle for Linux x86-64.')
+    // The Intel launcher runs a local container, with --pull=never.
+    // Only ask for a version after checking the user's Docker endpoint.
+    if (!missing) {
+      const version = await tools.probe(p.blood, '--version')
+      if (!version.startsWith('blood ' + bloodVersion + ' ')) {
+        const found = version ? 'Found ' + version.split('\n')[0].slice(0, 120) + '.' : 'Blood did not report a version.'
+        add(['blood', 'cpp'], 'blood', found + ' The lesson needs Blood ' + bloodVersion + '. ' + fix)
+      }
+    }
   }
-  if (!(await probe('rustc', '--version')).startsWith('rustc ')) issues.rust.push('Rust needs rustc to run the example.')
+  if (!(await tools.probe('rustc', '--version')).startsWith('rustc ')) add(['rust'], 'rust', 'Install rustc to run the failing example.')
+  const compiler = path.join(p.oxbin, 'ocamlopt')
+  if (!await tools.available(compiler) || await tools.probe(compiler, '-version') !== '5.4.0+ox') {
+    add(['oxcaml'], 'oxcaml', 'Install the 5.4.0+ox switch in the default opam folder.')
+  }
+  if (!p.compiler || !await tools.available(p.compiler) || !/clang version /i.test(await tools.probe(p.compiler, '--version'))) {
+    add(['cpp'], 'cpp', 'Install clang++ for the C++ reader or set lox.clang to its absolute path.')
+  }
+  const lib = tools.system === 'linux-x64' ? 'libclang.so' : 'libclang.dylib'
+  if (!p.libclang || !(await tools.available(p.libclang, false) || await tools.available(path.join(p.libclang, lib), false))) {
+    add(['cpp'], 'cpp', 'Install the matching ' + lib + ' or set lox.libclang to its absolute path.')
+  }
   return issues
 }

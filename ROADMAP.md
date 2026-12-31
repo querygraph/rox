@@ -556,12 +556,22 @@ establish that the tools produced it. Keep the same cases for both.
 - [ ] Make **Rox → Check Lesson Setup** identify each missing
   prerequisite and link to that part of the installation chapter.
   Keep setup read-only and let each ready lesson run independently.
+- [x] Find Blood by the machine setting, the per-user launcher,
+  or a native installation. Check the compiler version. A separate
+  Intel Mac home used a newly prepared image twice, with the
+  cached archive and Clang. Setup found 0.0.25 under both Docker
+  configurations and reported a deliberately selected 0.0.26.
+- [x] Check the C++ example with Apple’s Command Line Tools.
+  Apple Clang 17 read `FK::under` with Lox `74461b2`, FTLC 0.4.24
+  and the packaged Intel launcher. The unit had the reviewed source
+  digest and no headers. The complete lesson still needs replay.
 - [ ] Build the 0.3.0 extension with the agreed tools and the four
   example projects. Review the commands, README and lessons for
   the supported platforms and the limits of each proof.
-- [ ] Follow the instructions in a clean Intel Mac profile and
-  coordinate a clean Linux x86-64 run with Rat. Include a platform
-  only after all four lessons pass there. Record what is untested.
+- [ ] Follow the instructions in clean profiles on Intel macOS
+  and Apple silicon. Coordinate a clean Linux x86-64 run with Rat.
+  Include a platform only after all four lessons pass there. Record
+  what is untested.
 - [ ] Update the guide, screenshots and EPUB for the final tools.
   Check the film’s instructions and ending with Vox.
 - [ ] Prepare the project page with the film, installation choices,

@@ -207,7 +207,7 @@
           "type": "string",
           "scope": "machine",
           "default": "",
-          "description": "Absolute path to the blood program. Leave empty to use the one that the system finds."
+          "description": "Absolute path to Blood or the prepared box-blood launcher. Leave empty to use the launcher under ~/.local/share/rox/blood-0.0.25 or native Blood on Linux and Apple silicon."
         }
       }
     }

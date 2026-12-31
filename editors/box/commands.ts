@@ -7,7 +7,7 @@ import {run} from './core/process.ts'
 import type {Tool} from './core/process.ts'
 import type {Options, Tools} from './core/types.ts'
 import type {Judged} from './report.ts'
-import {argumentsFor, artifact, evidence, summary} from './antt.ts'
+import {argumentsFor, artifact, evidence, packingExample, summary} from './antt.ts'
 import type {Companion, Proof, Selection} from './antt.ts'
 
 const {workspace, window, Uri} = vscode
@@ -45,10 +45,9 @@ async function chooseCompanion(bridge: boolean): Promise<Companion | undefined> 
   const proof = option.startsWith('Choose') ? await chooseFile('Choose Proof.antt', ['antt']) : undefined
   if (option.startsWith('Choose') && !proof) return
   if (!bridge) return {spec, proof}
-  const file = await chooseFile('Choose the C++ translation unit', ['cpp', 'cc', 'cxx', 'C', 'hpp', 'hh', 'hxx', 'h'])
+  const file = await chooseFile('Choose under.cpp from the C++ lesson', ['cpp'])
   if (!file) return
-  const symbol = (await window.showInputBox({title: 'Which C++ function should Lox extract?', placeHolder: 'FK::under'}))?.trim()
-  if (symbol) return {spec, proof, cpp: {file, symbol}}
+  return {spec, proof, cpp: {file, symbol: 'FK::under'}}
 }
 
 export function handlers(tools: Tools<Judged>, command: (options: Options, args: string[]) => Tool, list: (dir: string) => string[]) {
@@ -108,6 +107,7 @@ export function handlers(tools: Tools<Judged>, command: (options: Options, args:
       await current(selected, replay?.proof)
       const companions = [extra?.spec, extra?.proof, extra?.cpp?.file].filter((s): s is string => !!s)
       if (companions.some(dirty)) throw Error('Save the specification, proof and C++ input first.')
+      if (extra?.cpp) packingExample(extra.cpp.symbol, hash(await fs.readFile(extra.cpp.file)))
       const options = tools.options()
       if (!replay) temp = await fs.mkdtemp(path.join(options.cwd, 'box-antt-'))
       const folder = replay?.proof.directory ?? path.join(temp!, 'proof')

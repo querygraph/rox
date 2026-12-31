@@ -7,7 +7,8 @@ import type {Id, Lesson, Step} from './lessons.ts'
 import {bundled, check, prepare, reserved} from './lesson-run.ts'
 import type {Result, Session} from './lesson-run.ts'
 import {panel} from './lesson-panel.ts'
-import {setup} from './lesson-setup.ts'
+import {bloodInstallCommand, sections, setup} from './lesson-setup.ts'
+import type {Section} from './lesson-setup.ts'
 
 type Exercise = {
   session: Session, document: vscode.TextDocument, view: vscode.WebviewPanel, done: number
@@ -50,7 +51,11 @@ function source(x: Exercise) {
 export function activateLessons(context: vscode.ExtensionContext) {
   const {window, commands, workspace} = vscode
   const root = context.extensionPath
-  const programs = bundled(root)
+  const configured = () => bundled(root, {
+    blood: workspace.getConfiguration('box').get('blood'),
+    clang: workspace.getConfiguration('lox').get('clang'),
+    libclang: workspace.getConfiguration('lox').get('libclang')
+  })
   const examples = path.join(root, 'lessons/examples')
   const marks = vscode.languages.createDiagnosticCollection('Rox lessons')
   let current: Exercise | undefined, running: AbortController | undefined, locked = false
@@ -151,6 +156,7 @@ export function activateLessons(context: vscode.ExtensionContext) {
       }
       progress('Preparing ' + l.engine)
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(900_000)])
+      const programs = configured()
       const answer = step === 'reserved' ? await reserved(x.session, programs, signal)
         : await check(x.session, programs, step, doc.getText(), signal, progress)
       signal.throwIfAborted()
@@ -184,13 +190,55 @@ export function activateLessons(context: vscode.ExtensionContext) {
       {title: 'Rox · Choose a lesson', placeHolder: 'Open a walkthrough in VS Code', ignoreFocusOut: true})
     if (item) return commands.executeCommand('workbench.action.openWalkthrough', context.extension.id + '#' + walkthrough(item.id))
   })
+  async function installation(section?: Section) {
+    const guide = vscode.Uri.joinPath(context.extensionUri, 'INSTALL.md')
+    const heading = section ? sections[section] : 'Install the four toolchains'
+    const fragment = heading.toLowerCase().replaceAll('+', '').replaceAll(' ', '-')
+    try {
+      await commands.executeCommand('markdown.showPreview', guide.with({fragment}))
+    } catch {
+      // VS Code also works with its built-in Markdown extension disabled.
+      const doc = await workspace.openTextDocument(guide)
+      const line = doc.getText().split('\n').indexOf('## ' + heading)
+      const start = new vscode.Position(Math.max(0, line), 0)
+      await window.showTextDocument(doc, {selection: new vscode.Range(start, start)})
+    }
+  }
+  register('rox.lessonInstallation', () => installation())
+  register('rox.bloodInstallCommand', async () => {
+    if (process.platform !== 'darwin' || process.arch !== 'x64') return installation('blood')
+    const line = bloodInstallCommand(configured().installer)
+    const copy = 'Copy Command'
+    const open = 'Read Instructions'
+    const picked = await window.showInformationMessage('Prepare Blood 0.0.25 on an Intel Mac', {
+      modal: true, detail: 'After downloading the archive, run this command in Terminal. Docker may download Debian and Clang.\n\n' + line
+    }, copy, open)
+    if (picked === copy) await vscode.env.clipboard.writeText(line)
+    if (picked === open) await installation('blood')
+  })
   register('rox.checkLessonSetup', async () => {
-    const issues = await window.withProgress({location: vscode.ProgressLocation.Notification, title: 'Rox · Checking local lesson tools'}, () => setup(programs))
-    const choice = await window.showQuickPick(ids.map(id => ({id, label: lessons[id].language,
-      description: issues[id].length ? 'Needs attention' : 'Local tools found', detail: issues[id].join(' ') || lessons[id].title})),
-    {title: 'Rox · Lesson setup', placeHolder: 'Choose a lesson to open its walkthrough', ignoreFocusOut: true})
-    if (choice) await commands.executeCommand('workbench.action.openWalkthrough', context.extension.id + '#' + walkthrough(choice.id))
-    return issues
+    const issues = await window.withProgress({location: vscode.ProgressLocation.Notification, title: 'Rox · Checking local lesson tools'}, () => setup(configured()))
+    const choices = ids.map(id => ({
+      id, label: lessons[id].language,
+      description: issues[id].length ? 'Setup needed' : 'Open walkthrough',
+      detail: issues[id].map(issue => issue.message).join(' ') || lessons[id].title
+    }))
+    const choice = await window.showQuickPick(choices, {
+      title: 'Rox · Lesson setup', placeHolder: 'Choose a language for setup instructions or its walkthrough', ignoreFocusOut: true
+    })
+    if (choice) {
+      const missing = issues[choice.id]
+      const targets = [...new Set(missing.map(issue => issue.section))]
+      if (!missing.length) await commands.executeCommand('workbench.action.openWalkthrough', context.extension.id + '#' + walkthrough(choice.id))
+      else if (targets.length === 1) await installation(targets[0])
+      else {
+        const link = await window.showQuickPick(targets.map(section => ({
+          section, label: sections[section], detail: missing.filter(issue => issue.section === section).map(issue => issue.message).join(' ')
+        })), {title: choice.label + ' · Installation instructions', placeHolder: 'Choose what to set up first'})
+        if (link) await installation(link.section)
+      }
+    }
+    return Object.fromEntries(ids.map(id => [id, issues[id].map(issue => issue.message)]))
   })
   register('rox.showLessonExamples', async () => {
     const parent = await temp()

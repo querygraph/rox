@@ -4,17 +4,17 @@ import os from 'node:os'
 import path from 'node:path'
 import * as process_ from './core/process.ts'
 import {hash} from './core/text.ts'
+import {bloodProgram} from './blood.ts'
 import type {Adapter, Options, Problem, Question, Result, Row, Rule, Snapshot, Tools, Verdict} from './core/types.ts'
 import type {Judged, Outline, Report} from './report.ts'
 
 function tool(options: Options, args: string[]): process_.Tool {
   const command = options.executable || path.join(options.extension, 'tool', 'bin', 'box')
   if (!path.isAbsolute(command)) throw Error('Choose an absolute path for box.executable.')
-  const blood = options.blood || ''
-  if (typeof blood !== 'string' || (blood && !path.isAbsolute(blood))) throw Error('Choose an absolute path for box.blood.')
+  const blood = bloodProgram(options.blood)
   // An editor started from the Dock doesn't have the shell's search path.
   const folders = [...(process.env.PATH || '').split(path.delimiter), path.join(os.homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']
-  const env = {...process.env, PATH: [...new Set(folders.filter(p => path.isAbsolute(p)))].join(path.delimiter), ...(blood ? {BOX_BLOOD: blood} : {})}
+  const env = {...process.env, PATH: [...new Set(folders.filter(p => path.isAbsolute(p)))].join(path.delimiter), BOX_BLOOD: blood}
   return {command, args, env, cwd: options.cwd}
 }
 

@@ -33,6 +33,16 @@ function requireThat(ok: unknown, why: string): asserts ok {
   if (!ok) throw Error('Incomplete Box evidence. ' + why)
 }
 
+// The only C++ translation reviewed with Box. The edited unit is evidence
+// of disagreement and must never authorize a positive result.
+const original = '348ec6ed18c1a244e7e28488f9479b0315a529dda6ded5ba02b624018425b1b8'
+const edit = '15ef899f32e99b1ad2158661d73b4fa354ebabe635fb1952c4abaf979f338c17'
+export function packingExample(symbol: string, digest: string, refutation?: boolean) {
+  if (symbol !== 'FK::under' || !(digest === original || (digest === edit && refutation !== false))) {
+    throw Error('Use the FK::under file from the C++ lesson. Only its shift by 31 can demonstrate the edited example.')
+  }
+}
+
 export function argumentsFor({snapshot, id}: Selection, folder: string, replay: boolean, extra?: Companion) {
   if (!/^\w+(?:\.\w+)+$/.test(id) || !Object.hasOwn(snapshot.files, snapshot.file)) throw Error('Choose a named Blood function.')
   return [ 'antt', replay ? 'verify' : 'build', snapshot.directory, ...(replay ? [folder] : ['--out', folder]), '--only', id, '--json',
@@ -54,7 +64,7 @@ export function parseProof({status, out, err}: Ended, {snapshot, id}: Selection,
   requireThat(report?.format === 'box-antt-1' && report.version === '0.1.0' && report.selection === 'named Blood definitions' &&
     report.verdicts?.format === 'verdicts-1' && report.verdicts.tool === 'box-antt', 'Expected box-antt-1.')
   const blood = report.blood
-  requireThat(/^blood 0\.0\.25(?:\s|$)/.test(blood?.version) && [blood.compiler_sha256, blood.head, blood.roots, blood.bindings].every(sha) &&
+  requireThat(/^blood 0\.0\.2[56](?:\s|$)/.test(blood?.version) && [blood.compiler_sha256, blood.head, blood.roots, blood.bindings].every(sha) &&
     same(report.checker, checker), 'Blood or the two kernels differ from the expected versions.')
   const expected = Object.fromEntries(Object.entries(snapshot.files).map(([name, bytes]) => [name, hash(bytes)]))
   requireThat(same(report.sources, expected), 'The saved package differs from the editor. Save all files and verify again.')
@@ -76,10 +86,14 @@ export function parseProof({status, out, err}: Ended, {snapshot, id}: Selection,
   requireThat(claims.length + Number(embedded) === answers.length, 'Missing claim.')
   const theorems: string[] = []
   const name = id.split('.').at(-1)
-  const keys = ['safe', ...(row.asked[1]?.text.startsWith('returns and satisfies ensures ') ? ['post'] : []), ...(extra ? ['exact'] : [])]
+  // With a loop Box doesn't say that the function returns.
+  const turns = row.asked[0]?.text.includes(' at any turn of a loop or depth of a call')
+  const second = row.asked[1]?.text ?? ''
+  const post = turns ? second.startsWith('satisfies ensures ') && second.endsWith(' whenever it returns') : second.startsWith('returns and satisfies ensures ')
+  const keys = ['safe', ...(post ? ['post'] : []), ...(extra ? ['exact'] : [])]
   if (answers.length) {
     requireThat(keys.length === answers.length && row.given.length > 0, 'Incomplete list of questions.')
-    const safety = 'entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate'
+    const safety = `entry is defined and admitted inputs cause no arithmetic or shift trap${turns ? ' at any turn of a loop or depth of a call' : ''}, including in the exit predicate`
     // The second is about code that calls a function with a contract.
     requireThat([safety, safety + ', and meet the contract of each called function'].includes(row.asked[0].text), 'Unexpected safety question.')
     if (extra) requireThat(row.asked.at(-1)?.text.startsWith('result agrees with Spec.' + name + ' (AnTT SHA-256 '), 'Unexpected specification question.')
@@ -167,11 +181,9 @@ export async function evidence(ended: Ended, selected: Selection, directory: str
       requireThat(lox.format === 'lox-check-1' && lox.status === 'model' && lox.units.length === 1 &&
         same(unit.selected, [companion.cpp.symbol]) && unit.ftlc_unit.source_sha256 === lox.source_sha256 &&
         sha(lox.source_sha256) && sha(lox.lox_sha256) && sha(lox.compiler_sha256), 'Unexpected Lox model.')
+      packingExample(companion.cpp.symbol, lox.source_sha256, differs)
+      requireThat(same(unit.ftlc_unit.headers, {}), 'The reviewed C++ example has no headers.')
       inputs.set(companion.cpp.file, lox.source_sha256)
-      for (const [header, digest] of Object.entries(unit.ftlc_unit.headers)) {
-        requireThat(path.isAbsolute(header) && typeof digest === 'string' && sha(digest), 'Unexpected C++ header.')
-        inputs.set(header, digest)
-      }
       const original = await read('lox/Code.antt')
       requireThat(original.startsWith('from lox.Word use ') &&
         original.replace('from lox.Word use ', 'from boxproof.CppWord use ') === await read('src/Cpp.antt'), 'Different C++ model.')

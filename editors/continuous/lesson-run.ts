@@ -1,27 +1,47 @@
 // Only the selected, bundled lesson is staged. The editor and CLI tests
 // share the exact same proof, counterexample and replay paths.
 import {createHash} from 'node:crypto'
+import {existsSync} from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {run} from '../core/process.ts'
 import type {Ended} from '../core/process.ts'
+import {bloodProgram} from '../box/blood.ts'
 import {changed, sourceFiles} from './lessons.ts'
 import type {Lesson} from './lessons.ts'
 
 export type Operation = 'prove' | 'witness' | 'replay'
 export type Programs = {
   rox: string, vox: string, lox: string, box: string, rat: string, blood: string,
-  compiler: string, libclang: string, ftlc: string, antt: string, oxbin: string
+  compiler: string, libclang: string, ftlc: string, antt: string, oxbin: string,
+  target: 'x86_64-linux' | 'aarch64-macos', installer: string
 }
 
-export function bundled(root: string): Programs {
+type Settings = {blood?: unknown, clang?: unknown, libclang?: unknown}
+
+// Look up paths on every command. Preparing a launcher or changing a machine
+// setting takes effect in the open window. An invalid setting belongs only
+// to the lesson that uses it, and never becomes a relative executable.
+export function bundled(root: string, settings: Settings = {}, system = process.platform + '-' + process.arch,
+  home = os.homedir(), exists: (file: string) => boolean = existsSync): Programs {
   const tool = (id: string, name = id) => path.join(root, id, 'tool/bin', name)
+  const machine = (value: unknown) => typeof value === 'string' && path.isAbsolute(value) ? value : ''
+  const linux = system === 'linux-x64', intel = system === 'darwin-x64'
+  const apple = '/Library/Developer/CommandLineTools/usr'
+  const brew = (intel ? '/usr/local' : '/opt/homebrew') + '/opt/llvm'
+  const llvm = linux ? '/usr/lib/llvm-19' : [apple, brew].find(dir =>
+    exists(dir + '/bin/clang++') && exists(dir + '/lib/libclang.dylib')) || apple
+  const blood = settings.blood === undefined || settings.blood === ''
+    ? bloodProgram('', system, home, exists) : machine(settings.blood)
   return {
     rox: tool('rox'), vox: tool('vox'), lox: tool('lox'), box: tool('box'), rat: tool('rat'),
-    blood: tool('box', 'box-blood'), ftlc: tool('lox', 'ftlc-project'),
-    compiler: '/usr/local/opt/llvm/bin/clang++', libclang: '/usr/local/opt/llvm/lib',
-    oxbin: path.join(os.homedir(), '.opam/5.4.0+ox/bin'),
+    blood, installer: tool('box', 'linux-blood.sh'),
+    ftlc: tool('lox', intel ? 'ftlc-project' : 'ftlc'),
+    target: system === 'darwin-arm64' ? 'aarch64-macos' : 'x86_64-linux',
+    compiler: machine(settings.clang || llvm + '/bin/clang++'),
+    libclang: machine(settings.libclang || llvm + '/lib'),
+    oxbin: path.join(home, '.opam/5.4.0+ox/bin'),
     antt: path.join(root, 'vox/tool/vox-antt-linux-amd64.tar.gz')
   }
 }
@@ -35,9 +55,14 @@ export function engines(p: Programs) {
     'PATH = ' + quote(envPath), 'VOX_ANTT_IMAGE = ' + quote(p.antt),
     '[box]', 'program = ' + quote(p.box), '[box.env]',
     'BOX_BLOOD = ' + quote(p.blood), 'BOX_ANTT_ARCHIVE = ' + quote(p.antt),
-    '[lox]', 'program = ' + quote(p.lox), 'target = "x86_64-linux"', '[lox.env]',
+    '[lox]', 'program = ' + quote(p.lox), 'target = ' + quote(p.target), '[lox.env]',
     'FTLC = ' + quote(p.ftlc), 'CLANGXX = ' + quote(p.compiler), 'LIBCLANG_PATH = ' + quote(p.libclang), ''
   ].join('\n')
+}
+
+function settingsFor(l: Lesson, p: Programs) {
+  if ((l.id === 'blood' || l.id === 'cpp') && !p.blood) throw Error('Choose an absolute path for box.blood.')
+  if (l.id === 'cpp' && (!p.compiler || !p.libclang)) throw Error('Choose absolute paths for lox.clang and lox.libclang.')
 }
 
 export function hash(s: string) {
@@ -149,6 +174,7 @@ export async function check(s: Session, p: Programs, op: Operation, text: string
   const {dir, project, lesson: l, original} = s
   const edit = op === 'witness'
   requireAnswer(text === (edit ? changed(l, original) : original), 'This exercise only checks the exact example or its one suggested edit.')
+  settingsFor(l, p)
   const overlay = path.join(dir, 'overlay'), file = path.join(overlay, l.file)
   await fs.mkdir(path.dirname(file), {recursive: true})
   await fs.writeFile(file, text)
@@ -182,6 +208,7 @@ export const rustExample = '0d5e5602923cc59776ebf9fe923badf94bc28e6bb829fe71965a
 
 export async function reserved(s: Session, p: Programs, signal: AbortSignal): Promise<Result> {
   requireAnswer(s.lesson.id === 'blood', 'This question belongs to the ring lesson.')
+  settingsFor(s.lesson, p)
   const folder = await fs.mkdtemp(path.join(s.dir, 'reserved-'))
   try {
     const answer = await run({command: p.box, args: ['antt', 'build', path.join(s.project, 'ring'), '--only', 'ring.reserved',

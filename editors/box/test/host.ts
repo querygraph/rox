@@ -109,13 +109,13 @@ export async function run() {
 
   // Box reads no answer from a Blood that it wasn't tried with.
   const newer = path.join(workspace, 'version.txt')
-  await fs.writeFile(newer, 'blood 0.0.26 (store vintage #1)\n')
+  await fs.writeFile(newer, 'blood 0.0.27 (store vintage #1)\n')
   process.env.KEPT_VERSION = newer
   const untried = await check('pages.count')
   assert.deepEqual([untried.verdict, untried.sentence], ['unknown', 'Blood is of a version that this Box wasn\'t tried with'], JSON.stringify(untried))
   const unready = await execute('box.checkSetup')
   assert.equal(unready.ready, false, JSON.stringify(unready))
-  assert.match(unready.message, /says `blood 0\.0\.26 \(store vintage #1\)`, and this Box was tried with Blood 0\.0\.24 and 0\.0\.25/)
+  assert.match(unready.message, /says `blood 0\.0\.27 \(store vintage #1\)`, and this Box was tried with Blood 0\.0\.24(?: and 0\.0\.25|, 0\.0\.25 and 0\.0\.26)\./)
   process.env.KEPT_VERSION = version
 
   // A Blood file in no package has nothing to verify, and Box says why.

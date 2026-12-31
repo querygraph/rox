@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import {argumentsFor, checker, checkLog, parseProof, summary} from '../antt.ts'
+import {argumentsFor, checker, checkLog, packingExample, parseProof, summary} from '../antt.ts'
 import {hash} from '../core/text.ts'
 import type {Ended} from '../core/process.ts'
 
@@ -23,6 +23,25 @@ function sample(broken = false) {
   return {full, selected, ended}
 }
 
+test('the reviewed C++ example accepts its one edit only for a refutation', () => {
+  const source = fs.readFileSync(path.join(here, 'examples/bridge/under.cpp'), 'utf8')
+  assert.equal(source, fs.readFileSync(path.join(here, '../examples/lessons/cpp/bridge/under.cpp'), 'utf8'))
+  const bad = source.replace('<< 32', '<< 31')
+  packingExample('FK::under', hash(source), false)
+  packingExample('FK::under', hash(bad), true)
+  assert.throws(() => packingExample('FK::under', hash(bad), false))
+  assert.throws(() => packingExample('FK::other', hash(source)))
+  assert.throws(() => packingExample('FK::under', hash(source.replace('<< 32', '<< 30'))))
+})
+
+test('the embedded adapter can read the supported Blood 0.0.26 result', () => {
+  const {ended, selected, full} = sample()
+  full.blood.version = 'blood 0.0.26 (test)'
+  assert.deepEqual(parseProof(ended(), selected).theorems, ['safe_pair', 'post_pair'])
+  full.blood.version = 'blood 0.0.260'
+  assert.throws(() => parseProof(ended(), selected))
+})
+
 test('each kernel answer belongs to the selected definition and the saved source', () => {
   for (const bad of [false, true]) {
     const {ended, selected} = sample(bad)
@@ -41,7 +60,7 @@ test('a forged, stale or incomplete positive result never counts', () => {
     r => r.verdicts.tool = 'box', r => r.checker.kernels.pop(), r => r.checker.binaries.reverse(),
     r => r.selection = 'entire package', r => r.verdicts.functions[0].asked[0].text = 'every property',
     r => r.verdicts.functions[0].function = 'words.next', r => r.verdicts.functions[0].asked.pop(),
-    r => r.sources['package.blood'] = hash('stale'), r => r.blood.version = 'blood 0.0.250',
+    r => r.sources['package.blood'] = hash('stale'), r => r.blood.version = 'blood 0.0.250', r => r.blood.version = 'blood 0.0.27',
     r => r.definitions['words.pair'].claims[1].theorem = 'boxproof.checked_safe_pair',
     r => r.definitions['words.pair'].claims.pop(), r => r.definitions['words.pair'].binding = ''
   ]
@@ -49,6 +68,19 @@ test('a forged, stale or incomplete positive result never counts', () => {
     const {ended, selected, full} = sample()
     change(full)
     assert.throws(() => parseProof(ended(), selected))
+  }
+})
+
+test('with a loop no claim says that the function returns', () => {
+  const turns = (text: string) => text.replace(' trap,', ' trap at any turn of a loop or depth of a call,')
+  const partial = (text: string) => text.replace('returns and ', '') + ' whenever it returns'
+  for (const [first, second, known] of [[true, true, true], [true, false, false], [false, true, false]]) {
+    const {ended, selected, full} = sample()
+    const asked = full.verdicts.functions[0].asked
+    if (first) asked[0].text = turns(asked[0].text)
+    if (second) asked[1].text = partial(asked[1].text)
+    if (known) assert.deepEqual(parseProof(ended(), selected).theorems, ['safe_pair', 'post_pair'])
+    else assert.throws(() => parseProof(ended(), selected))
   }
 })
 

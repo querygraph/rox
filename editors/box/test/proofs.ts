@@ -55,7 +55,7 @@ const work = (name: string) => JSON.parse(run(rox, ['work', portable(name)], 0).
 const compare = (a: string, b: string, status: number) => JSON.parse(run(rox, ['compare', portable(a), portable(b)], status).out)
 try {
   fs.cpSync(examples || path.join(import.meta.dirname, '../../../box-antt/examples'), dir, {recursive: true})
-  assert.match(run(box, ['setup'], 0).out, /blood 0\.0\.25\b/)
+  assert.match(run(box, ['setup'], 0).out, /blood 0\.0\.2[56]\b/)
   // The editor, compiler shim, site report and AnTT must agree on the saved package.
   fs.mkdirSync(path.join(project, '.blood'))
   fs.writeFileSync(path.join(project, '.blood', 'cached.blood'), 'ignored')
