@@ -10,6 +10,7 @@ const LOOP_SAFETY: &str =
     "entry is defined and admitted inputs cause no arithmetic or shift trap at any turn of a loop or depth of a call, including in the exit predicate";
 /// The same question about code that calls a function with a contract.
 const OBLIGED: &str = ", and meet the contract of each called function";
+const ADMISSION: &str = "unknown whether an input is admitted";
 pub(crate) const SITES: &str = "the checks that Blood lists in it can't fail";
 const KERNELS: [&str; 2] =
     ["61008ed2c260628a2a73fdce1643d9cdcaeb02d94f9e0acd66c128da80c577f8", "388fc89b22a125f72d275cb5bb737d1a2d8ff206ea02c2fe69ac8119aa8a3be7"];
@@ -36,6 +37,23 @@ fn sites(detail: &Value, f: &Function) -> bool {
     f.asked.iter().all(|q| q.text == SITES) && f.verdict == whole && f.asked.iter().map(|q| q.verdict).eq(claim)
 }
 
+/// The kernels can check a conditional theorem even if Box cannot find
+/// an admitted input. The reason applies to every positive answer for
+/// this function, including in a standalone export without proof terms.
+pub(crate) fn check_admission(report: Verdicts) -> Result<Verdicts, String> {
+    if report.tool != "box-antt" {
+        return Ok(report);
+    }
+    for f in &report.functions {
+        for why in f.why.iter().filter(|why| why.cause == ADMISSION) {
+            if why.file != f.file || why.line != f.line || why.message.trim().is_empty() || f.asked.iter().any(|q| q.verdict == Verdict::Proved) {
+                return Err(format!("Inconsistent Box report for {}. Check whether the precondition admits an input.", f.function));
+            }
+        }
+    }
+    Ok(report)
+}
+
 fn antt(detail: &Value, f: &Function) -> bool {
     use Verdict::*;
     if detail["project"] != f.function || !hash(&detail["binding"]) {
@@ -47,14 +65,8 @@ fn antt(detail: &Value, f: &Function) -> bool {
     if safety.is_some() && (f.given.is_empty() || !matches!(safety, Some(SAFETY | LOOP_SAFETY))) {
         return false;
     }
-    // The kernels can check a conditional theorem even if Box cannot
-    // establish that the precondition admits a single input. In that
-    // case the term is evidence for an unknown answer, never a proof
-    // to preserve. Other unknowns (e.g. an embedded Spec) stay separate.
-    let admission = f.why.iter().find(|why| why.cause == "unknown whether an input is admitted");
-    if admission.is_some_and(|why| why.file != f.file || why.line != f.line || why.message.trim().is_empty() || answers.contains(&Proved)) {
-        return false;
-    }
+    // Other unknowns (e.g. an embedded Spec) have no such term.
+    let admission = f.why.iter().any(|why| why.cause == ADMISSION);
     let combined = if answers.contains(&Refuted) {
         Refuted
     } else if answers.iter().all(|a| *a == Unknown) {
@@ -103,7 +115,7 @@ fn antt(detail: &Value, f: &Function) -> bool {
         }
         let prefix = if q.verdict == Refuted { "counter_" } else { "" };
         let goal = format!("{prefix}{kind}_{name}");
-        let uncertain = q.verdict == Unknown && admission.is_some() && row["counterexample"].as_object().is_some_and(|w| w.is_empty());
+        let uncertain = q.verdict == Unknown && admission && row["counterexample"].as_object().is_some_and(|w| w.is_empty());
         (matches!(q.verdict, Proved | Refuted) || uncertain)
             && row["verdict"] == q.verdict.word()
             && row["theorem"] == format!("boxproof.checked_{goal}")
@@ -219,7 +231,7 @@ pub(crate) fn to_repeat(report: &Verdicts, check: Option<&Value>) -> Vec<(usize,
 }
 
 pub(crate) fn read(c: &Value) -> Result<Verdicts, String> {
-    let report = Verdicts::from_value(&c["verdicts"])?;
+    let report = Verdicts::from_value(&c["verdicts"]).and_then(check_admission)?;
     let count = report.functions.len();
     let length = c["functions"].as_array().map(Vec::len);
     let files = sources(c);

@@ -13,7 +13,7 @@ pub(crate) fn read(text: &str) -> Result<(Verdicts, Option<Value>), String> {
         return Ok((crate::companion::read(&check)?, Some(check)));
     }
     if check["format"] != "rox-check-1" {
-        return Ok((Verdicts::read(text)?, None));
+        return Ok((Verdicts::read(text).and_then(crate::companion::check_admission)?, None));
     }
     // A refused rule never reached the list of questions. Even a matching
     // reconstruction of that list cannot tell us what is missing.

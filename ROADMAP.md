@@ -475,6 +475,11 @@ establish that the tools produced it. Keep the same cases for both.
   All six pairs agreed, including the reason for each open question.
   Each left two questions open and kept zero proofs. These checks
   exercise the source reader. The private build 10 predates it.
+- [x] Apply the same input check to portable Box verdicts and full
+  reports. A test that changed just one answer to proved while
+  keeping the uncertainty about inputs used to preserve that proof
+  in the portable form. Reject it in `work`, on both sides of a
+  comparison and in the editor’s review list.
 - [ ] Review the deliberate mistakes with Rat before adopting a new
   joint pin. Keep C++ limited to the reviewed `FK::under` example.
 - [x] Read Blood 0.0.26 in Box AnTT reports. The reader tests

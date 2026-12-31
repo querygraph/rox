@@ -477,6 +477,15 @@ and zero gains. A Box `verify` on this unknown case also exited 2
 and emitted a diagnostic without a JSON report. The editor reads the
 saved build report.
 
+To check the readers against one another, the regression test takes
+a copy of the unknown report, marks just one answer proved and labels
+the function partial. The reason in `why` still says that Box could
+not establish whether any input meets the precondition. Rox rejects
+this contradiction in the complete report and in a portable export,
+including on either side of a comparison. The editor offers no proof
+from the inconsistent export. This case uses a deliberately changed
+record. The original reports above came from Box.
+
 ### Cases
 
 Use a Rat with the replay behavior in `929d1dc` or later. When a named

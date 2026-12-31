@@ -57,6 +57,24 @@ fn checked_terms_do_not_settle_whether_an_input_exists() {
 }
 
 #[test]
+fn an_unsettled_precondition_cannot_preserve_a_single_proof() {
+    let original: Value = serde_json::from_str(UNKNOWN).unwrap();
+    for index in [0, 1] {
+        let mut bad = original.clone();
+        bad["verdicts"]["functions"][0]["verdict"] = json!("partial");
+        bad["verdicts"]["functions"][0]["asked"][index]["verdict"] = json!("proved");
+        bad["definitions"]["words.at72"]["claims"][index]["verdict"] = json!("proved");
+        for (before, after) in [(&original["verdicts"], &bad["verdicts"]), (&original, &bad)] {
+            let (clean, inconsistent) = (before.to_string(), after.to_string());
+            let message = work(&inconsistent).unwrap_err();
+            assert!(message.contains("Inconsistent Box report for words.at72"));
+            assert_eq!(compare(&inconsistent, &clean).unwrap_err(), format!("Baseline: {message}"));
+            assert_eq!(compare(&clean, &inconsistent).unwrap_err(), format!("Current report: {message}"));
+        }
+    }
+}
+
+#[test]
 fn a_box_admission_question_must_agree_with_its_terms() {
     let report: Value = serde_json::from_str(UNKNOWN).unwrap();
     for (path, value) in [

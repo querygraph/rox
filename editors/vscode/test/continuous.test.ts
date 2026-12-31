@@ -114,6 +114,15 @@ test('Box explains an unknown precondition even with checked terms', {skip: !pro
       assert.match(item.detail, /found no input that meets it/)
       assert.ok(item.detail.includes(row.asked[0].text))
     }
+    // A partial result still cannot preserve any proved term when Box
+    // says it has no answer about the existence of an input.
+    row.verdict = 'partial'
+    row.asked[0].verdict = 'proved'
+    fs.writeFileSync(portable, JSON.stringify(report.verdicts))
+    file = portable
+    await commands.get('reviewReport')!()
+    assert.equal(choices.length, 0)
+    assert.match(errors.shift() || '', /Inconsistent Box report/)
   }
   file = path.join(path.dirname(captured), 'legacy.json')
   await commands.get('reviewReport')!()
