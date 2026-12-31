@@ -81,6 +81,25 @@ test('only one edit, no workspace files and no arbitrary Rust execution', async 
   }
 })
 
+test('a direct Rust walkthrough stops before checking the edit with an old rustc', {skip: process.platform === 'win32'}, async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'rox old compiler '))
+  t.after(() => fs.rm(temp, {recursive: true, force: true}))
+  const p = bundled(temp)
+  await fs.mkdir(path.dirname(p.rox), {recursive: true})
+  await fs.writeFile(path.join(temp, 'rustc'), '#!/bin/sh\ntest "$1" = --version || exit 1\necho "rustc 1.75.0 (Ubuntu)"\n', {mode: 0o755})
+  const s = await prepare(lessons.rust, examples, temp)
+  const saved = process.env.PATH
+  try {
+    process.env.PATH = temp
+    const start = () => assert.fail('the proof should not start')
+    await assert.rejects(check(s, p, 'witness', changed(s.lesson, s.original), new AbortController().signal, start), /Rust 1\.75 is too old/)
+  } finally {
+    if (saved === undefined) delete process.env.PATH
+    else process.env.PATH = saved
+  }
+  assert.deepEqual(await fs.readdir(s.dir), ['project'])
+})
+
 test('require the requested operation, checker set, source, statement and owner', () => {
   for (const id of ids) {
     const l = lessons[id]
@@ -112,6 +131,21 @@ test('an open Rust proof is inconclusive until the exact failing execution is id
   const example = result(l, 'witness', source, open, execution('share(0, 0)'))
   assert.equal(example.verdict, 'panic')
   assert.ok(example.checked.includes('execution'))
+})
+
+test('a failed Rust build shows the first compiler error or the reason from Rox', () => {
+  const l = lessons.rust
+  const source = '    cents / guests\n'
+  const open = response(l, source, {verdict: 'open', checkers: []}, 'check', 1)
+  const note = "Rox couldn't build this crate with rustc to look for examples."
+  const failed = output({format: 'rox-check-1', functions: [], notes: [note]}, 1)
+  assert.throws(() => result(l, 'witness', source, open, failed), /couldn't build this crate with rustc/)
+  const err = 'warning: unused import\nerror: the latest edition supported by this Rust version is 2021\nerror: aborting\n'
+  for (const out of [failed.out, '']) {
+    assert.throws(() => result(l, 'witness', source, open, {...failed, out, err}), {
+      message: 'error: the latest edition supported by this Rust version is 2021'
+    })
+  }
 })
 
 test('counterexample sources are separate and the C++ and Blood answers must not be transposed', () => {

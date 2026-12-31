@@ -4,7 +4,7 @@ Pick one lesson. You can complete it without installing the other three toolchai
 
 | Lesson | Install on this computer | What the edit shows |
 | --- | --- | --- |
-| [Rust](#rust-and-rattle) | Rust and the Rattle prover | An actual division by zero |
+| [Rust](#rust-and-rattle) | Rust 1.85 or newer and the Rattle prover | An actual division by zero |
 | [OxCaml](#oxcaml-and-vox) | opam and OxCaml `5.4.0+ox` | Postage of 499 cents on a $50 order |
 | [Blood](#blood-and-box) | Blood `0.0.25` | A position outside a ring with one slot |
 | [C++](#c-and-lox) | Blood `0.0.25`, Clang and libclang | Two functions pack the same words into different keys |
@@ -13,7 +13,7 @@ The C++ exercise compares a C++ model with a Blood model. It needs both tools. T
 
 ## Install Rox in VS Code
 
-1. Use [VS Code](https://code.visualstudio.com/download) 1.93 or later on the computer that will run the tools. Choose a fresh profile to avoid loading a standalone Vox or Box extension alongside Rox.
+1. Use [VS Code](https://code.visualstudio.com/download) 1.93 or later on the computer that will run the tools. Match the VSIX to the architecture of VS Code. On Apple silicon run the native version of VS Code. Choose a fresh profile to avoid loading a standalone Vox or Box extension alongside Rox.
 2. Open the [Rox 0.3.0 release](https://github.com/querygraph/rox/releases/tag/v0.3.0). Download `SHA256SUMS` and the VSIX for your machine. The suffixes are `darwin-x64` for an Intel Mac, `darwin-arm64` for Apple silicon and `linux-x64` for Linux x86-64. Use only a platform listed with a VSIX on that release.
 3. Compare the file’s SHA-256 with the corresponding line in `SHA256SUMS`. On a Mac use `shasum -a 256` followed by the VSIX filename. On Linux use `sha256sum`.
 4. In the Extensions view, choose **… → Install from VSIX…**. Select that file and reload the window. Open a new, empty local folder that you trust. The extension runs compilers in trusted windows.
@@ -21,7 +21,7 @@ The C++ exercise compares a C++ model with a Blood model. It needs both tools. T
 
 The check inspects local tools. It asks Rat and Vox for help on their `claims` commands. On Intel Macs, asking Blood for its version starts a short-lived local container. The check never installs a compiler or pulls an image. **Rox: Check Setup** is a different command. It prepares the Rust prover and may download it.
 
-If the check says the bundled Rat or Vox cannot run `claims`, confirm you have the Rox VSIX for your platform and reinstall it in a fresh profile. A standalone program with the same version number can lack that command. If a running proof reaches its time limit, Rox leaves the claim unanswered. Try again when the computer is less busy.
+If the check says the bundled Rat or Vox cannot run `claims`, confirm you have the Rox VSIX for your platform and reinstall it in a fresh profile. Use the bundled Vox for these lessons. It includes the same library fix as standalone Vox 0.8.1, plus the `vox claims` command that Rat needs. If a running proof reaches its time limit, Rox leaves the claim unanswered. Try again when the computer is less busy.
 
 ## Set up Docker
 
@@ -34,7 +34,7 @@ brew install colima docker
 colima start --cpu 4 --memory 8 --vm-type vz --vz-rosetta
 ```
 
-**Linux x86-64.** Use [Docker Engine](https://docs.docker.com/engine/install/). For example, on Debian or Ubuntu you can use the distribution’s packages.
+**Linux x86-64.** Use [Docker Engine](https://docs.docker.com/engine/install/). For example, on Debian or Ubuntu 24.04 you can use the distribution’s packages.
 
 ```sh
 sudo apt-get update
@@ -54,7 +54,9 @@ The first command should show a local socket beginning with `unix:///`. The seco
 
 The extension includes the Rox command. The lesson uses Rattle to prove the original and `rustc` to run the edited example. The proof concerns Rattle’s reading of the program. Rattle has known soundness gaps.
 
-If `rustc --version` already works, keep your toolchain. The lesson also needs a linker for the small executable that demonstrates the panic. On a Mac install [Apple’s command line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) with `xcode-select --install` if they are missing. On Debian 13, use `sudo apt-get update` and `sudo apt-get install build-essential curl ca-certificates`.
+If `rustc --version` reports Rust 1.85 or newer, keep your toolchain. The panic example uses Rust 2024. The default `rustc` package on Ubuntu 24.04 provides Rust 1.75, which is too old for this lesson. Use rustup to install a newer compiler.
+
+The lesson also needs a linker for the small executable that demonstrates the panic. On a Mac install [Apple’s command line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) with `xcode-select --install` if they are missing. On Debian 13 or Ubuntu 24.04, use `sudo apt-get update` and `sudo apt-get install build-essential curl ca-certificates`.
 
 For a new installation, follow [rustup’s instructions](https://rustup.rs/) for your system. Open a new terminal. These commands install the minimal toolchain for Rust 1.100.1, the version used to build the Rox command. On the Intel Mac, `rustc`, Cargo and the standard library for that machine took 547 MB together.
 
@@ -64,7 +66,7 @@ rustup run 1.100.1 rustc --version
 rustc --version
 ```
 
-If rustup has no default yet, run `rustup default 1.100.1` and check `rustc --version` again. Restart VS Code if it could not find `rustc`.
+Check the last line. If rustup has no default or selects a compiler older than 1.85, `rustup default 1.100.1` makes the new compiler the default for your account. If `rustc --version` still shows the older system compiler, put `~/.cargo/bin` first on your `PATH` and check again. Restart VS Code and run **Rox: Check Lesson Setup** to verify that it sees the new version.
 
 With Docker running, choose **Rox: Check Setup**. Rox downloads a 158 MB archive, checks the digest, loads the prover and tries a small proof. Allow about 1.5 GB of disk space for the prover. If the image is missing after a Docker cleanup, repeat that command. You can also use the [prover files and checksums](https://querygraph.github.io/rox/#by-hand) to transfer the archive by hand.
 
@@ -72,7 +74,13 @@ Run **Rox: Check Lesson Setup** again and choose **Rust**. If you have Rox 0.2.0
 
 ## OxCaml and Vox
 
-Vox reads type information from [OxCaml](https://oxcaml.org/). Use opam 2.1 or later and the switch `5.4.0+ox` with `oxcaml-compiler.5.4.0-ox9`. A switch keeps a compiler and its libraries separate from your other OCaml installations. Stock OCaml 5.4.0 cannot read the same programs. Allow about 5 GB for the switch. Building it once took 25 minutes with six processors on Linux.
+Vox reads type information from [OxCaml](https://oxcaml.org/). Use opam 2.1 or later and the switch `5.4.0+ox` with `oxcaml-compiler.5.4.0-ox9`. A switch keeps a compiler and its libraries separate from your other OCaml installations. Stock OCaml 5.4.0 cannot read the same programs.
+
+**Already have OxCaml?** Run `~/.opam/5.4.0+ox/bin/ocamlopt -version`. If it prints `5.4.0+ox`, try **Rox: Check Lesson Setup** and choose **OxCaml**. You can skip the build if the check finds the compiler.
+
+**Before you build**, allow 16 GB of RAM and 20 GB of free disk space on the machine running opam. On Ubuntu 24.04 with ten processors, the build took 24 minutes. The machine used up to 13,154 MB of RAM and `~/.opam` grew to 14,584 MB. The installed switch took 4.2 GB. In earlier attempts, 8 GB of RAM and 12 GB of free disk space each proved insufficient.
+
+Rox looks for the switch in `~/.opam`. If you normally use a different opam root, open a new terminal and run `export OPAMROOT="$HOME/.opam"` there before following the steps below.
 
 **Mac.** Install [Apple’s command line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) and [Homebrew](https://brew.sh/). Use `xcode-select --install` if the tools are missing. On Apple silicon use a native terminal where `uname -m` prints `arm64`.
 
@@ -105,9 +113,13 @@ shasum -a 256 mac-oxcaml.sh
 less mac-oxcaml.sh
 ```
 
-Press `q` to leave the reader. Check the digest against `8f57a016a0a6f0a14599fd05f32aa598062b685e3ef7f28eee7347b9ae01a18e` before running `sh mac-oxcaml.sh`. It uses a fixed revision of the [OxCaml opam repository](https://github.com/oxcaml/opam-repository). On Intel, the installer adjusts one piece of runtime assembly for Apple’s assembler and checks its contents before and after the change.
+Press `q` to leave the reader. Check the digest against `8f57a016a0a6f0a14599fd05f32aa598062b685e3ef7f28eee7347b9ae01a18e` before running the installer. It uses a fixed revision of the [OxCaml opam repository](https://github.com/oxcaml/opam-repository). On Intel, the installer adjusts one piece of runtime assembly for Apple’s assembler and checks its contents before and after the change.
 
-**Linux x86-64 with glibc.** On Debian 12 install these packages. On other distributions follow [opam’s instructions](https://opam.ocaml.org/doc/Install.html).
+```sh
+sh mac-oxcaml.sh
+```
+
+**Linux x86-64 with glibc.** On Debian 12 or Ubuntu 24.04 install these packages. On other distributions follow [opam’s instructions](https://opam.ocaml.org/doc/Install.html).
 
 ```sh
 sudo apt-get update
@@ -124,7 +136,7 @@ opam switch create 5.4.0+ox \
   --packages=ocaml-variants.5.4.0+ox,oxcaml-compiler.5.4.0-ox9
 ```
 
-**Check it** with `~/.opam/5.4.0+ox/bin/ocamlopt -version`. It must print `5.4.0+ox`. A switch in another opam root will not be found by this lesson. If the version is wrong, use `opam switch list` to check the name and location. Then choose **OxCaml** in **Rox: Check Lesson Setup**.
+**Check it** with `~/.opam/5.4.0+ox/bin/ocamlopt -version`. It must print `5.4.0+ox`. If the command fails or the version is wrong, use `opam switch list` to check the name and location. Then choose **OxCaml** in **Rox: Check Lesson Setup**.
 
 ## Blood and Box
 
@@ -148,17 +160,32 @@ The launcher handles the operations Box needs. It cannot replace a complete Bloo
 
 **Linux x86-64 or Apple silicon.** On Linux the archive is about 140 MB and unpacks to about 258 MB. On Apple silicon it is about 136 MB. Use macOS 15 or newer and Apple’s command line tools. On Linux use Clang 16 or newer. For example, on Debian 13 run `sudo apt-get install clang curl ca-certificates`.
 
-Download and read the [Blood installer](https://blood-lang.org/install.sh), then use it to select this version. It sets the default Blood version for your account.
+Download and read the [Blood installer](https://blood-lang.org/install.sh), then choose one of the two options below.
 
 ```sh
 curl -fLO https://blood-lang.org/install.sh
 less install.sh
+```
+
+**For a new installation**, make 0.0.25 the default Blood compiler for your account.
+
+```sh
 sh install.sh --version 0.0.25
 export PATH="$HOME/.blood/bin:$PATH"
 blood --version
 ```
 
-**Check it.** The first words should be `blood 0.0.25`. Run **Rox: Check Lesson Setup**. If VS Code finds a different compiler, set `box.blood` to the full, absolute path of the program. The setting takes precedence over the prepared launcher, then a native installation. Write out your home directory in a VS Code setting. A literal `~` will not expand.
+**To keep your current default**, install 0.0.25 alongside it. These commands assume the standard Blood directory.
+
+```sh
+sh install.sh --version 0.0.25 --no-default
+"$HOME/.blood/toolchains/v0.0.25/blood" --version
+echo "$HOME/.blood/toolchains/v0.0.25/blood"
+```
+
+In VS Code Settings, search for `box.blood` and paste the path from the last line. Your shell keeps using the previous default.
+
+**Check it.** The compiler you selected for Rox should print a version starting with `blood 0.0.25`. Run **Rox: Check Lesson Setup** and choose **Blood**. If VS Code finds a different compiler, set `box.blood` to the full, absolute path of the program. The setting takes precedence over the prepared launcher, then a native installation. Write out your home directory in a VS Code setting. A literal `~` will not expand.
 
 ## C++ and Lox
 
@@ -184,7 +211,7 @@ The last command prints nothing on success. **Rox: Check Lesson Setup** tries th
 
 For Xcode in Applications, use `/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++` and the `lib` directory next to `bin`. For Homebrew LLVM on Apple silicon use `/opt/homebrew/opt/llvm/bin/clang++` and `/opt/homebrew/opt/llvm/lib`.
 
-**Linux x86-64.** On Debian 13 the Clang and libclang 19.1.7 packages require about 60 MB of downloads, plus dependencies. Install both the compiler and the development library.
+**Linux x86-64.** Install both the compiler and the development library. These commands work on Ubuntu 24.04 with Clang 19.1.1 and on Debian 13 with Clang 19.1.7. On Debian the two packages require about 60 MB of downloads, plus dependencies.
 
 ```sh
 sudo apt-get update

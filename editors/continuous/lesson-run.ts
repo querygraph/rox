@@ -9,7 +9,7 @@ import {run} from '../core/process.ts'
 import type {Ended} from '../core/process.ts'
 import {bloodProgram} from '../box/blood.ts'
 import {boxTimeout} from '../box/timeout.ts'
-import {selectClang} from './lesson-setup.ts'
+import {rustProblem, selectClang} from './lesson-setup.ts'
 import {changed, sourceFiles} from './lessons.ts'
 import type {Lesson} from './lessons.ts'
 
@@ -129,15 +129,18 @@ export function result(l: Lesson, op: Operation, text: string, answer: Ended, ex
   const reason = String(row.why?.[0]?.message || '')
   if (rust) {
     requireAnswer(row.verdict === 'open' && example, 'Expected a Rust safety question and a separate execution.')
+    const error = example.err.split(/\r?\n/).find(line => /^error(?:\[\w+\])?:/.test(line))?.slice(0, 300)
+    if (error && !example.out.trim()) throw Error(error)
     const ran = parse(example)
     const f = ran?.functions?.find((item: {name: string}) => item.name === 'share')
     const witness = f?.example
+    const note = Array.isArray(ran?.notes) && ran.notes.find((line: unknown) => typeof line === 'string' && line.includes('rustc'))?.slice(0, 300)
     requireAnswer(example.status === 1 && ran?.format === 'rox-check-1' && ran.verification?.examples === true
       && ran.verification.fresh === true && ran.verification.cache_hits === 0
       && ran.sources?.[f?.file] === hash(text) && f?.safe === 'yes' && f?.panics === 'may' && witness?.file === f.file
       && /^share\(\d+, 0\)$/.test(witness.call) && /divide by zero/.test(witness.message) && Number.isInteger(witness.line)
       && text.split('\n')[witness.line - 1]?.includes(l.line),
-    'Rox did not reproduce a division by zero. An open proof alone is inconclusive.')
+    error || note || 'Rox did not reproduce a division by zero. An open proof alone is inconclusive.')
     return {...context, verdict: 'panic', heading: 'Panic reproduced', checked: 'Rust execution · proof open',
       explanation: witness.message, facts: [['Call', witness.call], ['Line', String(witness.line)]]}
   }
@@ -184,6 +187,12 @@ export async function check(s: Session, p: Programs, op: Operation, text: string
   const edit = op === 'witness'
   requireAnswer(text === (edit ? changed(l, original) : original), 'This exercise only checks the exact example or its one suggested edit.')
   settingsFor(l, p)
+  if (l.id === 'rust' && edit) {
+    // A reader can open a walkthrough directly, or change compilers after setup.
+    const problem = await rustProblem(p)
+    signal.throwIfAborted()
+    if (problem) throw Error(problem)
+  }
   if (l.id === 'cpp') {
     const selected = await selectClang(p)
     if ('problem' in selected) throw Error(selected.problem)

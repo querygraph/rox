@@ -57,6 +57,30 @@ test('the four setup checks inspect local tools without starting a proof or pull
   assert.deepEqual(syntax, [[programs.compiler, '-isysroot', '/Mac SDK/MacOSX.sdk', '-std=c++23', '-fsyntax-only', '-x', 'c++', '-', '#include <array>\n']])
 })
 
+test('the Rust lesson needs a compiler that accepts edition 2024 for the failing example', async () => {
+  for (const [version, expected] of [
+    ['rustc 1.75.0 (82e1608df 2023-12-21) (built from a source tarball)', 'Rust 1.75 is too old for this lesson. Install 1.85 or newer.'],
+    ['rustc 1.84.1', 'Rust 1.84 is too old for this lesson. Install 1.85 or newer.'],
+    ['rustc 1.85.0', ''],
+    ['rustc 1.100.1 (abc 2026-12-01)', ''],
+    ['rustc 1.90.0-nightly (abc 2025-07-01)', ''],
+    ['rustc 2.0.0', ''],
+    ['rustc nightly', 'Could not read the rustc version. Install Rust 1.85 or newer.'],
+    ['rustc 1.85.x', 'Could not read the rustc version. Install Rust 1.85 or newer.'],
+    ['other 1.99.0', 'Could not read the rustc version. Install Rust 1.85 or newer.']
+  ]) {
+    const system = 'linux-x64'
+    const p = bundled('/bundle', {}, system, home, () => true)
+    const {tools} = machine(system, p)
+    const probe = tools.probe
+    tools.probe = (exe, ...args) => exe === 'rustc' ? Promise.resolve(version) : probe(exe, ...args)
+    const report = await setup(p, tools)
+    assert.deepEqual(report, {...ready, rust: expected ? [{section: 'rust', message: expected}] : []}, version)
+    const choice = lessonPicker(report).choices.find(row => row.id === 'rust')
+    assert.equal(choice?.description, expected ? 'Setup needed' : 'Local tools found')
+  }
+})
+
 test('Mac setup and the proof use the first compiler and library that pass the array probe', async () => {
   const developer = '/Applications/Xcode Beta.app/Contents/Developer'
   const xcode = developer + '/Toolchains/XcodeDefault.xctoolchain/usr'

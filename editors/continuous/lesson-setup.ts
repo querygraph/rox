@@ -63,6 +63,18 @@ function local(p: Programs): LocalTools {
   }
 }
 
+// The panic example is a standalone file. Rox builds it with rustc --test --edition 2024.
+export async function rustProblem(p: Programs, tools = local(p)) {
+  const version = await tools.probe('rustc', '--version')
+  if (!version) return 'Install rustc 1.85 or newer to run the failing example.'
+  const match = /^rustc (\d+)\.(\d+)\.\d+(?:-[\w.-]+)?(?:\s|$)/.exec(version)
+  if (!match) return 'Could not read the rustc version. Install Rust 1.85 or newer.'
+  const major = Number(match[1]), minor = Number(match[2])
+  if (major < 1 || (major === 1 && minor < 85)) {
+    return `Rust ${major}.${minor} is too old for this lesson. Install 1.85 or newer.`
+  }
+}
+
 // The driver can report a version even when stale headers hide the SDK's
 // C++ library. Check a fixed, local input before choosing a toolchain.
 // Both setup and the proof path call this, including direct walkthroughs.
@@ -169,7 +181,8 @@ export async function setup(p: Programs, tools = local(p)) {
       }
     }
   }
-  if (!(await tools.probe('rustc', '--version')).startsWith('rustc ')) add(['rust'], 'rust', 'Install rustc to run the failing example.')
+  const rust = await rustProblem(p, tools)
+  if (rust) add(['rust'], 'rust', rust)
   const compiler = path.join(p.oxbin, 'ocamlopt')
   if (!await tools.available(compiler) || await tools.probe(compiler, '-version') !== '5.4.0+ox') {
     add(['oxcaml'], 'oxcaml', 'Install the 5.4.0+ox switch in the default opam folder.')
