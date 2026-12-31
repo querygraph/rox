@@ -534,6 +534,39 @@ establish that the tools produced it. Keep the same cases for both.
   The same command passed locally with `ROX_TEST_EDITOR=1`. Keep the
   [public release checks](ROADMAP.md#3-ship-one-vs-code-extension) separate.
 
+### Rox 0.3.0
+
+- [ ] Withhold positive standalone Box results that rely on the
+  every-element rule until the producer can be identified. Keep
+  the original record, negative answers and unanswered questions.
+  Test full and portable reports in the CLI and editor.
+- [ ] Confirm the guard repair and complete the joint checks above.
+  Agree with Rat in writing on the Box and Lox commits to include.
+  Preserve the private lesson builds for comparison.
+- [ ] Write one installation chapter shared by the guide, release
+  and web page. Let a reader choose a single language. Include
+  official sources, exact versions and commands, disk requirements,
+  checks and recovery for each toolchain.
+- [ ] Make **Rox → Check Lesson Setup** identify each missing
+  prerequisite and link to that part of the installation chapter.
+  Keep setup read-only and let each ready lesson run independently.
+- [ ] Build the 0.3.0 extension with the agreed tools and the four
+  example projects. Review the commands, README and lessons for
+  the supported platforms and the limits of each proof.
+- [ ] Follow the instructions in a clean Intel Mac profile and
+  coordinate a clean Linux x86-64 run with Rat. Include a platform
+  only after all four lessons pass there. Record what is untested.
+- [ ] Update the guide, screenshots and EPUB for the final tools.
+  Check the film’s instructions and ending with Vox.
+- [ ] Prepare the project page with the film, installation choices,
+  examples, guide, scope and download links. Check on desktop and
+  mobile. Coordinate links from the two language sites with Rat.
+- [ ] Prepare the GitHub release draft locally. Check the VSIX,
+  film, EPUB, examples, sources, licences, notices and checksums.
+  Inspect every shipped file for private paths and names.
+- [ ] Send the complete candidate to Rat for review, then to Alexy.
+  A public tag, push, upload and deployment await authorization.
+
 ### After the joint milestone
 
 - [x] Withdraw `6e9c566` and discard its results. Box found that a

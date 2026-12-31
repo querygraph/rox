@@ -629,7 +629,7 @@ Open **Extensions** in VS Code and check the version of Rox. The four lessons an
 
 On 30 December we checked a later pair of tools, Box `a822677` and Lox `df2b206`, separately from the lessons. All four joint tests passed on Intel macOS and x86-64 Linux. The two machines agreed on the packing example, down to the input that showed the error.
 
-Four tests of a larger C++ program still failed on the Mac. Lox had fixed the earlier problems with `mincore` and `MAP_FIXED_NOREPLACE`. This time the reader reached `posix_fadvise` and two of its flags. It could go no further. Passing the packing example tells us nothing about those calls. Keep the tool versions with a report so you can tell which question it answers.
+Four tests of a larger C++ program still failed on the Mac with `df2b206`. Lox had fixed the earlier problems with `mincore` and `MAP_FIXED_NOREPLACE`. This time the reader stopped at `posix_fadvise` and two of its flags. Lox `74461b2` can read the declaration and both flags on the Mac. A function that calls `posix_fadvise` still needs a model of what the call does. Keep the tool versions with a report so you can tell which question it answers.
 
 # Four lessons in VS Code
 
@@ -782,7 +782,7 @@ Look at line 4 first. The shop has changed its promise. Now look at line 7. The 
 
 Save the edit and check the project again. The proof passes and the review changes. Choose **Review Project Claim…**, then **Compare approved ↔ current**. This time the two panes compare the statements. Vox has included the definition of `standard`, so you can see the new threshold there too. For another rule, ask which inputs have become ineligible and which outputs have become acceptable.
 
-[Prakalp Choubey](https://x.com/ChoubeyPrakalp) asked whether reviewers would have to read a raw JSON diff to see how a promise had changed. His question led to the side-by-side view.
+[Prakalp Choubey](https://x.com/ChoubeyPrakalp) asked whether reviewers would have to read a raw JSON diff to see how a promise had changed. Their question led to the side-by-side view.
 
 ## Give the agent a boundary
 
