@@ -795,7 +795,7 @@ The joint Blood and C++ revisions stay in place.
   and installation chapter. Of 498 VSIX entries, five changed per
   platform. All native tools, permissions and lesson projects matched.
   Only the installation chapter changed in the 19-file examples ZIP.
-- [x] Repeat the installed tests for each final archive. All four
+- [x] Repeat the installed tests after the Rust setup change. All four
   witnesses and replays passed on the Intel Mac (`c02dea39…`),
   Apple silicon (`f1c137ac…`) and Ubuntu x86-64 (`fcb27d04…`).
   Ubuntu rejected Rust 1.75 during setup, then passed with 1.97.1.
@@ -826,9 +826,14 @@ The joint Blood and C++ revisions stay in place.
   [Compare each claim’s own tools](rox/src/claims/comparison.rs)
   so this costs only the refuted proof. Keep real changes to a
   digest, version or measuring engine visible.
-- [ ] Rebuild all three VSIXs with the comparison fix. Repeat the
-  installed lessons, check the mixed reports with the packaged CLI
-  and verify the updated sources and checksums.
+- [x] Rebuild all three VSIXs with Rox `080540f`. Only the program
+  and two inventories changed in each. All four installed lessons
+  and seven saved-report comparisons passed on Apple silicon
+  (`a840371b…`), Intel Mac (`c3842f70…`) and Ubuntu x86-64
+  (`7e1bd253…`). Adding Vox preserved the Box proof. Changing a
+  kernel digest still cost both proofs that used it. All three
+  VSIXs and the ZIP matched a rebuild from the source kit with
+  the packaged tools. The page matched the new manifest.
 - [ ] Obtain release approval, publish the tested revision and
   downloads, then deploy the page and verify the public links.
 
