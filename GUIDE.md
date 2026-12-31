@@ -55,9 +55,9 @@ It is for you if you write Rust and would like to know which functions can bring
 
 ## Two ways through this book
 
-If you have the released Rust extension, keep reading. Start with the three functions above, learn to say what a function promises, and try the chapter on [proving a loop](#prove-a-loop). All the Rust exercises in those chapters work independently of the multilingual preview.
+For a first proof in Rust, start with the three functions above, learn to say what a function promises and try [proving a loop](#prove-a-loop). You can follow that path with the Rust tools alone.
 
-If you have the private Intel Mac preview, jump to [Four lessons in VS Code](#four-lessons-in-vs-code). Split a bill in Rust, charge postage in OxCaml, move a cursor in Blood and pack a key in C++. Change one line of each, watch what breaks and replay the proof after you repair it. [Which tools can I use?](#which-tools-can-i-use) separates released software from the private build.
+For a guided experiment, [install the tools for one language](#install-the-four-toolchains) and jump to [Four lessons in VS Code](#four-lessons-in-vs-code). Split a bill in Rust, charge postage in OxCaml, move a cursor in Blood or pack a key in C++. Change one line, watch what breaks and replay the proof after you repair it. See [Which tools can I use?](#which-tools-can-i-use) for the limits of each check.
 
 If you work with an agent, read [Who approved that rule?](#who-approved-that-rule) and [What Rat keeps](#what-rat-keeps). You can ask an agent for a proof and still choose the promise yourself.
 
@@ -71,42 +71,203 @@ Read this part before you rely on a tick.
 - **Rox can't read all of Rust.** When it can't, it says so and claims nothing. In a project with many dependencies, that can be most of the functions.
 - **A tick doesn't mean that the answer is right.** A function that never panics can still return the wrong number. For that, you need [a rule](#say-what-it-returns).
 
-# Install Rox
+# Install the four toolchains
 
-This chapter covers the released Rust tools. The four lessons require the separate preview described later in the book.
+Pick one lesson. You can complete it without installing the other three toolchains. Start with [the extension](#install-rox-in-vs-code) and [Docker](#set-up-docker), then follow the link for your language.
 
-You need three things:
+| Lesson | Install on this computer | What the edit shows |
+| --- | --- | --- |
+| [Rust](#rust-and-rattle) | Rust and the Rattle prover | An actual division by zero |
+| [OxCaml](#oxcaml-and-vox) | opam and OxCaml `5.4.0+ox` | Postage of 499 cents on a $50 order |
+| [Blood](#blood-and-box) | Blood `0.0.25` | A position outside a ring with one slot |
+| [C++](#c-and-lox) | Blood `0.0.25`, Clang and libclang | Two functions pack the same words into different keys |
 
-- **Docker**, running. Rattle works inside a container.
-- **A Rust toolchain**, if your code uses other crates, or if you want only the command.
-- **About 1.5 GB of disk space** for the prover.
+The C++ exercise compares a C++ model with a Blood model. It needs both tools. The extension includes FTLC 0.4.24 for this example. OxCaml, Blood and C++ share an archive of two AnTT kernels. The first proof loads it into Docker and uses about 200 MB there. You do not need a separate Lean installation.
 
-The prover works on x86-64 processors. On a Mac with an Apple chip, Docker has to imitate one. The Rust extension for that machine is experimental. Use [Check Setup](#start-with-vs-code) to see whether it works on yours.
+## Install Rox in VS Code
 
-## With VS Code
+1. Use [VS Code](https://code.visualstudio.com/download) 1.93 or later on the computer that will run the tools. Choose a fresh profile to avoid loading a standalone Vox or Box extension alongside Rox.
+2. Open the [Rox 0.3.0 release](https://github.com/querygraph/rox/releases/tag/v0.3.0). Download `SHA256SUMS` and the VSIX for your machine. The suffixes are `darwin-x64` for an Intel Mac, `darwin-arm64` for Apple silicon and `linux-x64` for Linux x86-64. Use only a platform listed with a VSIX on that release.
+3. Compare the file’s SHA-256 with the corresponding line in `SHA256SUMS`. On a Mac use `shasum -a 256` followed by the VSIX filename. On Linux use `sha256sum`.
+4. In the Extensions view, choose **… → Install from VSIX…**. Select that file and reload the window. Open a new, empty local folder that you trust. The extension runs compilers in trusted windows.
+5. From the Command Palette, run **Rox: Check Lesson Setup**. Pick a language. **Setup needed** takes you to the missing tool’s instructions. When several tools are missing, choose one to read about first. **Open walkthrough** takes you to the exercise. You can always return to this page with **Rox: Install the Four Toolchains**.
 
-Download the VSIX for your machine from [the latest release](https://github.com/querygraph/rox/releases/latest). Its name ends in one of these:
+The check inspects local tools. On Intel Macs, asking Blood for its version starts a short-lived local container. The check never installs a compiler or pulls an image. **Rox: Check Setup** is a different command. It prepares the Rust prover and may download it.
 
-| File | For |
-|---|---|
-| `darwin-x64.vsix` | Intel Macs |
-| `linux-x64.vsix` | x86-64 Linux |
-| `darwin-arm64.vsix` | Apple chips: experimental, untested |
+## Set up Docker
 
-In VS Code, open the Extensions view, choose **Install from VSIX…** in its **…** menu, and pick the file. The `rox` command is inside, so there is nothing more to install.
+All four lessons use a local Docker engine that can run Linux x86-64 images. Start the engine before starting a proof. A remote Docker context cannot be used for the lessons.
 
-If you already have Rox, get the latest version the same way. Version 0.2.0 can say "safe" or "never panics" when that is wrong, so check again what it told you.
-
-## With only the command
+**Mac.** Install [Docker Desktop for your chip](https://docs.docker.com/desktop/setup/install/mac-install/) if its terms suit you. The download is about 640 MB for Intel or 580 MB for Apple silicon. Start Docker Desktop. On Apple silicon leave x86-64 emulation enabled. An existing local Colima installation also works on Intel. Start it with `colima start`. On Apple silicon, [Colima](https://github.com/abiosoft/colima) with Rosetta is another option. Homebrew installs Lima with Colima. The tools occupy about 119 MB unpacked. Starting Colima makes it the current Docker context.
 
 ```sh
-cargo install --git https://github.com/querygraph/rox rox
+brew install colima docker
+colima start --cpu 4 --memory 8 --vm-type vz --vz-rosetta
+```
+
+**Linux x86-64.** Use [Docker Engine](https://docs.docker.com/engine/install/). For example, on Debian or Ubuntu you can use the distribution’s packages.
+
+```sh
+sudo apt-get update
+sudo apt-get install docker.io
+```
+
+**Check the connection** from the account that runs VS Code.
+
+```sh
+docker context inspect --format '{{.Endpoints.docker.Host}}'
+docker info --format '{{.ServerVersion}} {{.OSType}}'
+```
+
+The first command should show a local socket beginning with `unix:///`. The second should give a version and `linux`. If you get a permission error, see [Docker’s Linux instructions](https://docs.docker.com/engine/install/linux-postinstall/). Membership in the `docker` group grants root-level access. If the terminal works but the editor fails, check that both use the same local context and restart VS Code. A remote `DOCKER_HOST` or `DOCKER_CONTEXT` can override the context you expected.
+
+## Rust and Rattle
+
+The extension includes the Rox command. The lesson uses Rattle to prove the original and `rustc` to run the edited example. The proof concerns Rattle’s reading of the program. Rattle has known soundness gaps.
+
+Install [rustup](https://rustup.rs/). These commands use the Rust version used to build Rox. Keep any existing default toolchain if it already works.
+
+```sh
+rustup toolchain install 1.100.1 --profile minimal
+rustup run 1.100.1 rustc --version
+rustc --version
+```
+
+If rustup has no default yet, run `rustup default 1.100.1` and check `rustc --version` again. Restart VS Code if it could not find `rustc`.
+
+With Docker running, choose **Rox: Check Setup**. Rox downloads a 158 MB archive, checks the digest, loads the prover and tries a small proof. Allow about 1.5 GB of disk space for the prover. If the image is missing after a Docker cleanup, repeat that command. You can also use the [prover files and checksums](https://querygraph.github.io/rox/#by-hand) to transfer the archive by hand.
+
+Run **Rox: Check Lesson Setup** again and choose **Rust**. If you have Rox 0.2.0, recheck any safety or panic answers you relied on with the current version.
+
+## OxCaml and Vox
+
+Vox reads type information from [OxCaml](https://oxcaml.org/). Use opam 2.1 or later and the switch `5.4.0+ox` with `oxcaml-compiler.5.4.0-ox9`. A switch keeps a compiler and its libraries separate from your other OCaml installations. Stock OCaml 5.4.0 cannot read the same programs. Allow about 5 GB for the switch. Building it once took 25 minutes with six processors on Linux.
+
+**Mac.** Install [Apple’s command line tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) and [Homebrew](https://brew.sh/). Use `xcode-select --install` if the tools are missing. On Apple silicon use a native terminal where `uname -m` prints `arm64`.
+
+On Apple silicon run the following command.
+
+```sh
+brew install opam autoconf automake
+```
+
+On Intel, use [opam 2.6.1](https://github.com/ocaml/opam/releases/tag/2.6.1), a 9 MB download. Check the digest before installing the executable.
+
+```sh
+curl -fLO https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-macos
+shasum -a 256 opam-2.6.1-x86_64-macos
+```
+
+If the result is `c5bb19c813ae9a4317b5ff2845ba52a51c96648c08faa0ecc14900fb61b198c7`, continue.
+
+```sh
+sudo install -d /usr/local/bin
+sudo install -m 755 opam-2.6.1-x86_64-macos /usr/local/bin/opam
+brew install autoconf automake
+```
+
+On either Mac, download and inspect the Vox switch installer.
+
+```sh
+curl -fLO https://querygraph.github.io/vox/0.8.0/mac-oxcaml.sh
+shasum -a 256 mac-oxcaml.sh
+less mac-oxcaml.sh
+```
+
+Press `q` to leave the reader. Check the digest against `8f57a016a0a6f0a14599fd05f32aa598062b685e3ef7f28eee7347b9ae01a18e` before running `sh mac-oxcaml.sh`. It uses a fixed revision of the [OxCaml opam repository](https://github.com/oxcaml/opam-repository). On Intel, the installer adjusts one piece of runtime assembly for Apple’s assembler and checks its contents before and after the change.
+
+**Linux x86-64 with glibc.** On Debian 12 install these packages. On other distributions follow [opam’s instructions](https://opam.ocaml.org/doc/Install.html).
+
+```sh
+sudo apt-get update
+sudo apt-get install opam git make autoconf rsync gcc g++ libc6-dev curl unzip bubblewrap
+```
+
+If this is your first use of opam, run `opam init --bare --no-setup`. Then create the switch.
+
+```sh
+repo=git+https://github.com/oxcaml/opam-repository.git
+rev=5ff118a6d20fc726ca45ec51f8b2d72428c096dd
+opam switch create 5.4.0+ox \
+  --repositories="vox-ox=$repo#$rev,default" \
+  --packages=ocaml-variants.5.4.0+ox,oxcaml-compiler.5.4.0-ox9
+```
+
+**Check it** with `~/.opam/5.4.0+ox/bin/ocamlopt -version`. It must print `5.4.0+ox`. A switch in another opam root will not be found by this lesson. If the version is wrong, use `opam switch list` to check the name and location. Then choose **OxCaml** in **Rox: Check Lesson Setup**.
+
+## Blood and Box
+
+Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) for both the Blood and C++ lessons. Box also reads AnTT results from 0.0.26, but these exercises specify the compiler version. Blood is early pre-alpha software.
+
+**Intel Mac.** There is no native Intel Mac compiler in this release. The Linux x86-64 archive is about 140 MB. Its Docker image takes about 1.3 GB. Start [Docker](#set-up-docker), then download the archive.
+
+```sh
+cd "$HOME/Downloads"
+curl -fLO https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz
+shasum -a 256 blood-0.0.25-linux-x86_64.tar.gz
+```
+
+The digest must be `0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84`. In VS Code use **Rox: Show Blood Install Command** and select **Copy Command**. Paste it into Terminal and run it. The command gives the full path to `linux-blood.sh` inside your installed extension and the archive in your Downloads folder. It checks the archive again. Docker may download Debian 13.8 and Clang 19. The launcher then runs without a network.
+
+```sh
+~/.local/share/rox/blood-0.0.25/box-blood --version
+```
+
+The launcher handles the operations Box needs. It cannot replace a complete Blood installation. If the image disappears, run the copied install command again. An existing installation is reused. If the directory belongs to another program, append a new, empty output directory to that command and set `box.blood` to the full path of the resulting `box-blood` file.
+
+**Linux x86-64 or Apple silicon.** On Linux the archive is about 140 MB and unpacks to about 258 MB. On Apple silicon it is about 136 MB. Use macOS 15 or newer and Apple’s command line tools. On Linux use Clang 16 or newer. For example, on Debian 13 run `sudo apt-get install clang curl ca-certificates`.
+
+Download and read the [Blood installer](https://blood-lang.org/install.sh), then use it to select this version. It sets the default Blood version for your account.
+
+```sh
+curl -fLO https://blood-lang.org/install.sh
+less install.sh
+sh install.sh --version 0.0.25
+export PATH="$HOME/.blood/bin:$PATH"
+blood --version
+```
+
+**Check it.** The first words should be `blood 0.0.25`. Run **Rox: Check Lesson Setup**. If VS Code finds a different compiler, set `box.blood` to the full, absolute path of the program. The setting takes precedence over the prepared launcher, then a native installation. Write out your home directory in a VS Code setting. A literal `~` will not expand.
+
+## C++ and Lox
+
+Start with [Blood and Box](#blood-and-box). This exercise checks the supplied `FK::under` against `words.pair`. It uses a trusted translation of each function. General C++ verification is outside its scope.
+
+The extension contains [FTLC](https://github.com/rysana-os/ftlc/releases/tag/0.4.24) 0.4.24. Use this compiler for the lesson. On an Intel Mac the bundled Linux x86-64 executable is 27 MB and runs in Docker. Clang reads the source and needs a matching libclang.
+
+**Mac.** Use `xcode-select --install` to get Apple’s command line tools if you do not have them. The tools take about 2.4 GB on Intel. The Intel Mac reader check used Apple Clang 17. On Apple silicon the extension includes the native 21.8 MB FTLC executable.
+
+```sh
+/Library/Developer/CommandLineTools/usr/bin/clang++ --version
+ls /Library/Developer/CommandLineTools/usr/lib/libclang.dylib
+```
+
+**Linux x86-64.** On Debian 13 the Clang and libclang 19.1.7 packages require about 60 MB of downloads, plus dependencies. Install both the compiler and the development library.
+
+```sh
+sudo apt-get update
+sudo apt-get install clang-19 libclang-19-dev
+/usr/lib/llvm-19/bin/clang++ --version
+ls /usr/lib/llvm-19/lib/libclang.so
+```
+
+**Check it.** If your tools live elsewhere, set `lox.clang` to the absolute path of `clang++` and `lox.libclang` to the matching library file or its directory. Run **Rox: Check Lesson Setup** and choose **C++**. A failure to read a header or load libclang leaves the comparison open. After a successful proof, change the shift from 32 to 31. For inputs 1 and 0 the correct key is 4294967296. The edit produces 2147483648.
+
+# Install Rox from source
+
+Skip this chapter if you are following a lesson in VS Code. The editor packages the Rox and Rat commands with the language tools.
+
+For a terminal-only Rust project, start Docker and use the [Rust toolchain](#rust-and-rattle). Install the command from the release tag. The `--locked` option uses the dependency versions in that tag.
+
+```sh
+cargo install --git https://github.com/querygraph/rox --tag v0.3.0 --locked rox
+rox --version
 rox setup
 ```
 
-The first line builds the latest source. Run it again with `--force` to update.
+Expect `rox 0.3.0`. The last command downloads the prover once, checks its digest and asks Docker to unpack it. Rox proves a small function to see whether the installation works. From then on, checking a self-contained Rust file needs no network.
 
-`rox setup` downloads the prover once, 158 MB, and checks that it is the right file. Docker unpacks it. Then Rox has it prove one small function, to see whether that works on your machine. From then on, checking a file needs no network.
+For a project with several languages, see [Prove a project again](#prove-a-project-again) for a terminal session using the same tools as the editor.
 
 # Start with VS Code
 
@@ -606,34 +767,34 @@ The source of Rox is [on GitHub](https://github.com/querygraph/rox), under the A
 
 # Which tools can I use?
 
-Open **Extensions** in VS Code and check the version of Rox. The four lessons and the pictures in this book use the private Intel Mac build `0.3.0-unirox.10` of `querygraph.rox`. We tested the lessons on 29 December 2026. The same build was used for the film.
+Open **Extensions** and check that `querygraph.rox` says **0.3.0**. The [installation chapter](#install-the-four-toolchains) shows which other programs you need. The film follows the same four exercises. Each starts with a different question.
 
-| Language | Released separately | In the private Intel preview |
+| Language | Tools in Rox | What to look for |
 |---|---|---|
-| Rust | [Rox 0.2.1](https://github.com/querygraph/rox/releases/tag/v0.2.1) | Rox from the integration branch, Rattle and AnTT |
-| OxCaml | [Vox 0.8.0](https://github.com/querygraph/vox/releases/tag/v0.8.0) | Vox `31b8f1a` and two AnTT kernels |
-| Blood | Blood is a separate compiler | Box `47a0d58`, Blood 0.0.25 and two kernels |
-| C++ | No standalone release covered here | Lox `9555ea1` and FTLC 0.4.24, for one comparison |
+| Rust | Rox and the Rattle interface | A proof of safety and a separate check for panics |
+| OxCaml | Vox and two AnTT kernels | A price rule at a boundary |
+| Blood | Box and two AnTT kernels | The postcondition of one function |
+| C++ | Lox, FTLC 0.4.24 and Box | Agreement with one Blood model |
 
-**One installation.** The extension includes Rat `c800fa4`. Some [local tools](#the-local-tools) are separate. We also ran command-line project checks on x86-64 Linux. We did not test these lessons on Apple silicon, Linux, Windows or a remote extension host.
+Rat runs the project checks. It keeps the evidence that lets you replay each proof. The file `contents.json` in the extension identifies the bundled programs. Keep it with the records of a run you want to repeat.
 
 **Rust.** AnTT checks the proofs that Rattle makes for its own build of the program. The exercise asks about safety and panic. When we want to see an actual panic, Rox builds a second program with `rustc` and runs it. Keep the two answers separate.
 
-**OxCaml.** The preview uses a build of Vox that knows how to work with Rat. The exercise uses the 5.4.0+ox compiler and the native Intel Mac target. Two AnTT kernels on Linux check a successful proof. Vox can also show an input that fails in its model. The model depends on the translation of the typed program.
+**OxCaml.** Vox reads the typed program compiled with 5.4.0+ox and produces a model. Two AnTT kernels on Linux check a successful proof. Vox can also show an input that fails in the model. You rely on the translation from the typed program.
 
-**Blood.** The lesson uses a self-contained package. Box translates one function and its contract for AnTT. Blood can also run contract checks itself. The two checks answer different questions. Avoid shorthand constant patterns and bindings in conditions with this build of Box. Some of those constructs can be translated incorrectly.
+**Blood.** The lesson uses a self-contained package. Box translates the selected function and its contract for AnTT. Blood can also run contract checks itself. A compiler check and an AnTT proof answer different questions. Box covers a subset of Blood. An unsupported definition can leave a question open even when Blood accepts the file.
 
 **C++.** Stay with `FK::under`. The example and its one-bit edit are the scope of the comparison in this edition. The translator can miss features of C++ and can disagree with the target compiler. In particular, a system header on the Mac can give a different meaning to a name used by the Linux compiler.
 
 ## What a newer tool can change
 
-On 30 December we checked a later pair of tools, Box `a822677` and Lox `df2b206`, separately from the lessons. All four joint tests passed on Intel macOS and x86-64 Linux. The two machines agreed on the packing example, down to the input that showed the error.
+A C++ file may declare a system function even if the function you are verifying never calls it. An earlier Lox stopped at a declaration of `posix_fadvise` and two of its flags on the Mac. Lox `74461b2` can read all three. Four previously blocked checks passed on Intel macOS. A function that actually calls `posix_fadvise` still needs a model of what the call does. Reading a declaration establishes no such result.
 
-Four tests of a larger C++ program still failed on the Mac with `df2b206`. Lox had fixed the earlier problems with `mincore` and `MAP_FIXED_NOREPLACE`. This time the reader stopped at `posix_fadvise` and two of its flags. Lox `74461b2` can read the declaration and both flags on the Mac. A function that calls `posix_fadvise` still needs a model of what the call does. Keep the tool versions with a report so you can tell which question it answers.
+The same distinction matters for a saved proof. An old report can tell you which answer was recorded. If it lacks the version that produced its inline C++ rule, Rox asks you to repeat the check. A counterexample in the same report stays visible.
 
 # Four lessons in VS Code
 
-Start with a fresh VS Code profile and an empty local folder you trust. Use **Extensions → … → Install from VSIX…** and choose the private Intel build. Keep the standalone extensions out of this profile. You can return to your regular profile when you finish.
+Start in the fresh profile and empty local folder you chose when [installing Rox](#install-rox-in-vs-code). Keep standalone extensions out of this profile. You can return to your regular profile when you finish.
 
 1. In the Command Palette, run **Rox → Check Lesson Setup**. It looks for installed programs and local Docker images. It makes no proof and downloads nothing.
 2. Choose a language. You can return to this list of lessons with **Rox → Open Lessons…**. VS Code shows the steps in a walkthrough.
@@ -655,9 +816,9 @@ Each lesson checks one named claim. To experiment with another change, copy the 
 
 ## The local tools
 
-The example machine already had Docker with an x86-64 Linux engine, Rattle's prover image, Rust and `rustc`. OxCaml was in the `5.4.0+ox` opam switch. The Blood launcher used a separately prepared local Blood 0.0.25 image. The C++ example used Intel Homebrew LLVM and a Linux FTLC inside Docker. The preview includes a portable archive for the two AnTT kernels.
+The [installation chapter](#install-the-four-toolchains) lists the programs for each lesson. The setup check shows which tools are missing on your computer. Select a missing item to go directly to its instructions.
 
-If a tool is missing, a failed setup check tells you where to start. A missing tool says nothing about the function. The released Rust command `rox setup` can fetch a prover. It requires a download the first time. The lesson setup command only inspects what you already have.
+A missing tool says nothing about the function. The Rust command `rox setup` can download a prover. **Rox: Check Lesson Setup** only inspects the local tools, including the version reported by the Blood launcher.
 
 # Rust · Split a bill
 
@@ -811,7 +972,7 @@ Rat is a package manager and a runner. A package in the Den has a name, a versio
 
 ## Ask about a package
 
-These examples follow Rat `ed601a8` on 29 December 2026. Package versions, results and counts change. The published [Rat 0.3.0](https://github.com/querygraph/rat/releases/tag/v0.3.0) predates `claims` and scripts. The preview's Rat `c800fa4` also reports version 0.3.0. The commit tells you which one you have.
+These examples follow Rat `ed601a8` on 29 December 2026. Package versions, results and counts change. The published [Rat 0.3.0](https://github.com/querygraph/rat/releases/tag/v0.3.0) predates `claims` and scripts. The Rat bundled with Rox also reports version 0.3.0. Check the commit in `contents.json` before using these commands.
 
 ```sh
 rat search zlib
@@ -849,7 +1010,7 @@ While editing, `rat prove --only NAME` can answer a smaller question quickly. Ru
 
 ## Prove a project again
 
-Try this with the same postage project that you saw in the editor. Use the preview commands and a writable copy of `examples/lessons/oxcaml`. The folder has a `rox.toml` and a `postage` subfolder. The manifest names the function and the claim.
+Try this with the same postage project that you saw in the editor. Use the bundled commands and a writable copy of `examples/lessons/oxcaml`. The folder has a `rox.toml` and a `postage` subfolder. The manifest names the function and the claim.
 
 ```toml
 format = "rox-project-1"
@@ -869,7 +1030,7 @@ units = ["quote"]
 
 The lesson chooses its tools automatically. In a terminal, `ROX_RAT` tells Rox which Rat to use. Rat reads engine paths from the file named by `RAT_ENGINES` or, by default, `~/.config/rat/engines.toml`.
 
-For a first run on the Intel Mac, set the shell variable `TOOLS` to the absolute path of the installed build 10 extension folder. Look for the three subfolders `rox`, `rat` and `vox` there. The following commands use the OxCaml switch from [the local setup](#the-local-tools) and create a temporary configuration just for this shell. They leave your usual engine file alone.
+For a first run, set the shell variable `TOOLS` to the absolute path of the installed Rox 0.3.0 extension folder. In VS Code, **Developer: Open Extensions Folder** shows where the extensions live. Look for the three subfolders `rox`, `rat` and `vox` there. The following commands use the OxCaml switch from [the local setup](#the-local-tools) and create a temporary configuration just for this shell. They leave your usual engine file alone.
 
 ```sh
 export PATH="$TOOLS/rox/tool/bin:$TOOLS/rat/tool/bin:$PATH"
@@ -948,7 +1109,7 @@ Put 5000 back. Run `rox replay . --out ../baseline` to check the saved evidence 
 
 A compiler is one of the inputs to a proof. If its identity changes, the old report still tells you about the old build. Run a fresh proof with the new tools and keep both records. Read the first failed claim before you decide whether to change the program, fix a translation or repair the proof.
 
-How long should you allow? Start by timing `rat claims prove` on the whole selection. To give a sense of scale, here are the times we saw in one run of the VS Code lessons on an Intel Mac with the tools already installed. Each row covers **one claim**. The middle column includes finding the counterexample and, in Rust, running the faulty program.
+How long should you allow? Start by timing `rat claims prove` on the whole selection. To give a sense of scale, here are the times we saw during the December 2026 rehearsal of the VS Code lessons on an Intel Mac with the tools already installed. Each row covers **one claim**. The middle column includes finding the counterexample and, in Rust, running the faulty program.
 
 | Exercise | Original proof | Edited check | Replay after repair |
 |---|---|---|---|

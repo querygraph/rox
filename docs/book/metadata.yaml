@@ -7,4 +7,4 @@ publisher: First Pair Press
 rights: Copyright 2026 Alexy Khrabrov.
 cover_image: cover/rox-cover.png
 headboard_image: cover/rox-headboard.png
-description: Find a panic, review a rule and replay its proof. Four hands-on lessons in the private Rox preview connect Rust, OxCaml, Blood and C++ with Rat and the Den. The original Rust chapters cover loops, unsafe code and projects with dependencies.
+description: Find a panic, review a rule and replay its proof. Install the tools for one language, then try a lesson in Rust, OxCaml, Blood or C++. Follow the proof from VS Code to Rat and the Den. The Rust chapters also cover loops, unsafe code and projects with dependencies.

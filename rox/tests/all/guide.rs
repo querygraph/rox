@@ -1,5 +1,17 @@
-//! The guide uses the shipped Rust examples and the four private lesson projects.
+//! The guide uses the shipped Rust examples and the four lesson projects.
 use std::path::Path;
+
+#[test]
+fn installation_is_one_complete_chapter() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let guide = std::fs::read_to_string(root.join("GUIDE.md")).unwrap();
+    let install = std::fs::read_to_string(root.join("INSTALL.md")).unwrap();
+    let heading = "# Install the four toolchains\n";
+    assert!(install.starts_with(heading));
+    assert_eq!(guide.matches(heading).count(), 1);
+    assert!(guide.contains(&format!("{install}\n# Install Rox from source\n")));
+    assert!(install.contains(&format!("/tag/v{})", env!("CARGO_PKG_VERSION"))));
+}
 
 #[test]
 fn the_guide_shows_the_programs() {
