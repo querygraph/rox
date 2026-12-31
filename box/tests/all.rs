@@ -666,7 +666,7 @@ fn a_changed_answer_of_the_prover_is_reported_as_the_registry_s_checker_does() {
 mod program {
     use super::*;
     use crate::common::{run, text};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
 
     #[test]
@@ -944,20 +944,35 @@ Blood lists checks of arithmetic and of bounds, and proves nothing else. It chec
         Command::new("kill").args(["-0", process]).output().expect("to run kill").status.success()
     }
 
+    /// Asks a script that gives no answer in time, and gives the number that the script wrote to `started`. On a busy
+    /// computer the limit can pass before the script has run that far, and then there is nothing to look at. So the
+    /// question is asked again with a longer limit, until the number is there. Each time Box has to say that it was late.
+    fn late(executable: &Path, limits: [u64; 3]) -> String {
+        use blood_box::blood::Program;
+        let folder = executable.parent().expect("a folder");
+        for limit in limits {
+            let _ = std::fs::remove_file(folder.join("started"));
+            let start = std::time::Instant::now();
+            let said = Program { executable: executable.to_path_buf(), folder: folder.to_path_buf() }.ask(&["check", "--json"], limit);
+            assert_eq!(said.err(), Some(Silent::Late(limit)));
+            assert!(start.elapsed().as_secs() < 30, "it took {:?}", start.elapsed());
+            let started = std::fs::read_to_string(folder.join("started")).unwrap_or_default();
+            if !started.trim().is_empty() {
+                return started.trim().to_owned();
+            }
+        }
+        panic!("the script never wrote the number of what it started");
+    }
+
     #[test]
     fn a_blood_that_takes_too_long_is_stopped_with_what_it_started() {
-        use blood_box::blood::Program;
         let executable = script("late", "#!/bin/sh\nsleep 600 &\necho $! > started\nwait\n");
         let folder = executable.parent().expect("a folder").to_path_buf();
-        let start = std::time::Instant::now();
-        let said = Program { executable, folder: folder.clone() }.ask(&["check", "--json"], 1);
-        assert_eq!(said.err(), Some(Silent::Late(1)));
-        assert!(start.elapsed().as_secs() < 30, "it took {:?}", start.elapsed());
-        let started = std::fs::read_to_string(folder.join("started")).expect("the number of what it started");
+        let started = late(&executable, [1, 4, 16]);
         // The process may take a moment to be gone.
         let gone = (0..100).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(50));
-            !is_running(started.trim())
+            !is_running(&started)
         });
         assert!(gone, "what Blood started is still running");
         let _ = std::fs::remove_dir_all(folder);
@@ -965,16 +980,11 @@ Blood lists checks of arithmetic and of bounds, and proves nothing else. It chec
 
     #[test]
     fn a_blood_that_leaves_something_behind_doesn_t_hold_box_for_ever() {
-        use blood_box::blood::Program;
         // The script ends at once, and what it started keeps the output open.
         let executable = script("left", "#!/bin/sh\nsleep 600 &\necho $! > started\necho '{\"ok\": true}'\n");
         let folder = executable.parent().expect("a folder").to_path_buf();
-        let start = std::time::Instant::now();
-        let said = Program { executable, folder: folder.clone() }.ask(&["check", "--json"], 2);
-        assert_eq!(said.err(), Some(Silent::Late(2)));
-        assert!(start.elapsed().as_secs() < 30, "it took {:?}", start.elapsed());
-        let started = std::fs::read_to_string(folder.join("started")).expect("the number of what it started");
-        let _ = Command::new("kill").args(["-KILL", started.trim()]).output();
+        let started = late(&executable, [2, 6, 18]);
+        let _ = Command::new("kill").args(["-KILL", &started]).output();
         let _ = std::fs::remove_dir_all(folder);
     }
 }
