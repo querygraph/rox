@@ -251,7 +251,7 @@ pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Com
                         checked = Ok((row, results));
                     }
                 }
-                checked.map_err(|e| ("AnTT unavailable or refused a proof", e))
+                checked.map_err(|e| (if e.is::<crate::tools::Late>() { "the time for a check ran out" } else { "AnTT unavailable or refused a proof" }, e))
             }
             Err(e) => Err(("unsupported Blood definition", e)),
         };

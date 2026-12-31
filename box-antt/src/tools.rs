@@ -45,6 +45,27 @@ fn read_log(mut f: File, limit: u64) -> Result<String> {
     Ok(log)
 }
 
+/// A program was stopped because its time was up. That says nothing about what it was asked.
+#[derive(Debug)]
+pub struct Late {
+    app: String,
+    seconds: u64,
+}
+
+impl std::fmt::Display for Late {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let Self { app, seconds } = self;
+        write!(
+            f,
+            "{app} had not finished after {seconds} seconds and was stopped, so nothing is said about this claim. Try again when the computer is less busy"
+        )?;
+        // The option takes at most an hour.
+        if *seconds < 3600 { write!(f, ", or allow more time with --timeout {}", (seconds * 5).min(3600)) } else { Ok(()) }
+    }
+}
+
+impl std::error::Error for Late {}
+
 pub fn run(cmd: &mut Command, seconds: u64) -> Result<String> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
@@ -60,7 +81,7 @@ pub fn run(cmd: &mut Command, seconds: u64) -> Result<String> {
         let _ = Command::new("/bin/kill").args(["-KILL", "--", &format!("-{}", ch.id())]).status();
         let _ = ch.kill();
         let _ = ch.wait();
-        bail!("{app} exceeded {seconds} seconds")
+        bail!(Late { app, seconds })
     };
     let out = read_log(stdout, 64 << 20)?;
     if !status.success() {
@@ -249,6 +270,19 @@ pub fn write(dir: &Path, file: &str, bytes: impl AsRef<[u8]>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_out_of_time_says_nothing() {
+        let e = run(Command::new("sleep").arg("20"), 1).context("checking").unwrap_err();
+        assert!(e.is::<Late>());
+        let text = format!("{e:#}");
+        assert!(text.contains("sleep had not finished after 1 seconds") && text.contains("nothing is said about this claim"), "{text}");
+        assert!(text.ends_with("--timeout 5"), "{text}");
+        let most = Late { app: "docker".into(), seconds: 3600 }.to_string();
+        assert!(most.ends_with("less busy"), "{most}");
+        assert!(Late { app: "docker".into(), seconds: 900 }.to_string().ends_with("--timeout 3600"));
+        assert!(!run(&mut Command::new("false"), 5).unwrap_err().is::<Late>());
+    }
 
     #[test]
     fn only_an_exact_both_kernel_answer_counts() {
