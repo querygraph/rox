@@ -10,26 +10,31 @@ Rox owns [the guide](GUIDE.md), [its programs](examples/guide/), [the cover and 
 
 ## Build
 
-### Private four-language edition
+### Four-language EPUB for the Rox 0.3.0 release
 
-Keep the published files in `docs/book/dist` untouched. For the private
-EPUB use the same builder with a temporary copy of the manifest. Its
-EPUB-only mode skips PDF metadata processing. The standard Pandoc title
-page replaces the optional imprint step. Neither of those Python steps
-runs. The illustrated cover remains the original Rust cover. The title
-page identifies the expanded edition.
+Build this book alongside the extension. Keep the published files in
+`docs/book/dist` untouched. The release EPUB uses a temporary manifest
+and metadata without the First Pair imprint. The builder uses Pandoc’s
+title page and skips the PDF and imprint steps. The illustrated cover
+remains the original Rust cover. The title page names all four languages.
 
 ```sh
 work=$(mktemp -d)
-sed 's/"imprint": {.*}/"titlePage": true/' book.build.json > "$work/book.build.json"
+sed '/^publisher:/d' docs/book/metadata.yaml > "$work/metadata.yaml"
+sed -e 's/"imprint": {.*}/"titlePage": true/' \
+    -e "s|docs/book/metadata.yaml|$work/metadata.yaml|" \
+    book.build.json > "$work/book.build.json"
 "$HOME/src/firstpair/publishing/scripts/build-library-book.sh" \
   --repo-root "$PWD" --config "$work/book.build.json" --epub-only \
   --dist "$work/edition"
 unzip -tq "$work/edition/rox.epub"
+cp "$work/edition/rox.epub" "$work/rox-0.3.0-guide.epub"
+shasum -a 256 "$work/rox-0.3.0-guide.epub"
 ```
 
-Use only the screenshots made from the private build in an isolated
-VS Code window. The guide tests check the listings and screenshot
+Capture the tested VSIX in an isolated VS Code profile. For the
+approval diff, use a disposable copy of the postage project and change
+both thresholds to 5001 without saving. The guide tests check listings and screenshot
 paths. The [walkthroughs](editors/continuous/README.md#learn-in-vs-code)
 use the same [four projects](examples/lessons/).
 
