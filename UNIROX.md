@@ -47,6 +47,12 @@ Box `1dc8d9e` fixes that case. Keep all results using this rule
 on hold until Box also rejects any proof obligation that still
 contains an unprocessed condition on every element.
 
+Standalone Box 0.1.0 reports and their portable exports do not
+identify the build that used this rule. In the source reader,
+`rox work` marks these positive answers **to be repeated**, and
+`rox compare` withholds them on either side. A counterexample
+remains visible. The Blood compiler version cannot date Box.
+
 Build 10 takes only the Blood grammar, language configuration and
 ring example from `48e33f2` in that interval. Its Box executable
 is the same one as in build 9.
@@ -980,10 +986,12 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### Rox 0.3.0
 
-- [ ] Withhold positive standalone Box results that rely on the
+- [x] Withhold positive standalone Box results that rely on the
   every-element rule until the producer can be identified. Keep
   the original record, negative answers and unanswered questions.
-  Test full and portable reports in the CLI and editor.
+  Tested both historical wordings in full and portable reports.
+  A mixed result kept the refutation and lost its positive answer
+  in the CLI and editor. Unrelated functions were unaffected.
 - [ ] Confirm the guard repair and complete the joint checks above.
   Agree with Rat in writing on the Box and Lox commits to include.
   Preserve the private lesson builds for comparison.

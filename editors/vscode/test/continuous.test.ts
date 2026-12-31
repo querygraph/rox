@@ -129,9 +129,29 @@ test('Box explains an unknown precondition even with checked terms', {skip: !pro
   assert.deepEqual(errors, [])
   assert.match(choices[0].description, /^to be repeated ·/)
   assert.match(choices[0].detail, /whether any input meets the precondition/)
-  assert.deepEqual(choices[0].job.preserve, [])
+  assert.deepEqual(choices.shift()!.job.preserve, [])
   await commands.get('compareReports')!()
   assert.match(errors.shift() || '', /Box .*to be repeated/)
+  const unmarked = JSON.parse(fs.readFileSync(file, 'utf8'))
+  const given = unmarked.verdicts.functions[0].given.filter((s: string) => !s.includes('Box found no input'))
+  unmarked.verdicts.functions[0].given = given
+  file = portable
+  for (const data of [unmarked, unmarked.verdicts]) {
+    fs.writeFileSync(file, JSON.stringify(data))
+    await commands.get('reviewReport')!()
+    assert.match(choices[0].description, /^to be repeated ·/)
+    assert.deepEqual(choices[0].job.preserve, [])
+    assert.match(choices.shift()!.detail, /Box revision unknown.*every element/)
+  }
+  const mixed = JSON.parse(fs.readFileSync(new URL('../../../box-antt/tests/reports/shift31.json', import.meta.url), 'utf8'))
+  mixed.functions[0].given.push(given.find((s: string) => s.includes(': Box assumes the clause')))
+  fs.writeFileSync(file, JSON.stringify(mixed))
+  await commands.get('reviewReport')!()
+  assert.deepEqual(errors, [])
+  assert.match(choices[0].description, /^refuted ·/)
+  assert.deepEqual(choices[0].job.preserve, [])
+  assert.ok(choices[0].detail.startsWith(mixed.functions[0].why[0].message))
+  assert.match(choices.shift()!.detail, /Box revision unknown.*every element/)
 })
 
 test('package checks separate blocked, failed, stopped and successful runs', () => {

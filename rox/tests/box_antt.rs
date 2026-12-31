@@ -12,6 +12,51 @@ const UNKNOWN: &str = include_str!("box/unknown.json");
 const LEGACY: &str = include_str!("box/legacy.json");
 
 #[test]
+fn an_unidentified_box_may_have_used_either_version_of_the_every_element_rule() {
+    let old: Value = serde_json::from_str(LEGACY).unwrap();
+    for wording in ["Callers prove it", "Who has to keep it proves it"] {
+        // Earlier reports carry the rule in given without a separate warning.
+        let mut report = old.clone();
+        let given = &mut report["verdicts"]["functions"][0]["given"];
+        given.as_array_mut().unwrap().retain(|g| !g.as_str().unwrap().contains("Box found no input"));
+        let rule = given[2].as_str().unwrap().replace("Who has to keep it proves it", wording);
+        given[2] = json!(rule);
+        for text in [report.to_string(), report["verdicts"].to_string()] {
+            let list = work(&text).unwrap();
+            let job = &list["items"][0];
+            assert_eq!(job["verdict"], "unknown");
+            assert_eq!(job["preserve"], json!([]));
+            assert_eq!(job["open"].as_array().unwrap().len(), 2);
+            assert!(job["why"][0]["message"].as_str().unwrap().contains("every element"));
+            let result = compare(&text, &text).unwrap();
+            assert_eq!((result.exit(), result.lost, result.gained), (2, 0, 0));
+            assert_eq!(result.withheld.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn withholding_a_box_proof_keeps_the_counterexample_and_unrelated_answers() {
+    let rule = serde_json::from_str::<Value>(LEGACY).unwrap()["verdicts"]["functions"][0]["given"][2].clone();
+    let mut bad: Value = serde_json::from_str(BAD).unwrap();
+    let good: Value = serde_json::from_str(GOOD).unwrap();
+    bad["functions"][0]["given"].as_array_mut().unwrap().push(rule);
+    let mut other = good["functions"][0].clone();
+    other["function"] = json!("words.unaffected");
+    other["given"] = json!(["the caller checks every element"]);
+    bad["functions"].as_array_mut().unwrap().push(other);
+    let list = work(&bad.to_string()).unwrap();
+    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    let job = &list["items"][0];
+    assert_eq!(job["verdict"], "refuted");
+    assert_eq!(job["preserve"], json!([]));
+    assert_eq!(job["open"][0]["verdict"], "unknown");
+    assert_eq!(job["open"][1]["verdict"], "refuted");
+    assert_eq!(job["why"][0], bad["functions"][0]["why"][0]);
+    assert_eq!(job["why"][1]["cause"], "contract to be repeated");
+}
+
+#[test]
 fn a_legacy_admission_warning_withholds_the_proof_in_both_formats() {
     let old: Value = serde_json::from_str(LEGACY).unwrap();
     let new: Value = serde_json::from_str(UNKNOWN).unwrap();

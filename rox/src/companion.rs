@@ -207,6 +207,10 @@ pub(crate) fn to_repeat(report: &Verdicts, check: Option<&Value>) -> Vec<(usize,
     // Before Box be8c181 this warning appeared in given while the
     // corresponding checked terms could still say proved.
     const WARNING: &str = "a clause about every element: Box found no input that meets it, and no proof that there is none.";
+    // This sentence occurs in both versions of Box's rule, also on
+    // callers. The Blood version identifies the compiler, not Box.
+    // No accepted standalone format identifies a corrected producer yet.
+    const EVERY: &str = ": Box assumes the clause about every element for those that the code reads.";
     let lox = match report.tool.as_str() {
         "box-antt" => None,
         "lox" if lox_version(check).is_none_or(|(version, _)| version < [0, 1, 1]) => Some(lox_label(check)),
@@ -225,6 +229,8 @@ pub(crate) fn to_repeat(report: &Verdicts, check: Option<&Value>) -> Vec<(usize,
             }
         } else if f.given.iter().any(|g| g.starts_with(WARNING)) {
             repeat.push((i, format!("Box could not establish whether any input meets the precondition. The check for {} is to be repeated.", f.function)));
+        } else if f.given.iter().any(|g| g.contains(EVERY)) {
+            repeat.push((i, format!("Box revision unknown. The proof for {} relies on a condition about every element and is to be repeated.", f.function)));
         }
     }
     repeat

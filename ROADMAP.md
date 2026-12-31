@@ -536,10 +536,12 @@ establish that the tools produced it. Keep the same cases for both.
 
 ### Rox 0.3.0
 
-- [ ] Withhold positive standalone Box results that rely on the
+- [x] Withhold positive standalone Box results that rely on the
   every-element rule until the producer can be identified. Keep
   the original record, negative answers and unanswered questions.
-  Test full and portable reports in the CLI and editor.
+  Tested both historical wordings in full and portable reports.
+  A mixed result kept the refutation and lost its positive answer
+  in the CLI and editor. Unrelated functions were unaffected.
 - [ ] Confirm the guard repair and complete the joint checks above.
   Agree with Rat in writing on the Box and Lox commits to include.
   Preserve the private lesson builds for comparison.

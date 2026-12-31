@@ -77,9 +77,11 @@ export function continuous(tools: Tools<Judged>, tool: Command) {
       const admission = work.tool === 'box-antt' ? job.why.find(w => w.cause === 'unknown whether an input is admitted')?.message : undefined
       const question = job.open.map(q => q.text).join(', ')
       const reason = (repeat && repeat.message) || admission || (!question && job.why[0]?.message)
-      const detail = [reason, question, ...(lox ? job.given : [])].filter(Boolean).join(' · ')
+      const failed = job.verdict === 'refuted'
+      const example = failed && job.why.find(w => w.cause === 'counterexample')?.message
+      const detail = [example, reason === example ? undefined : reason, question, ...(lox ? job.given : [])].filter(Boolean).join(' · ')
       return {
-        label: job.function, description: (repeat ? 'to be repeated' : job.verdict) + ' · ' + job.file + ':' + job.line,
+        label: job.function, description: (repeat && !failed ? 'to be repeated' : job.verdict) + ' · ' + job.file + ':' + job.line,
         detail, job
       }
     })

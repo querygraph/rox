@@ -486,6 +486,14 @@ including on either side of a comparison. The editor offers no proof
 from the inconsistent export. This case uses a deliberately changed
 record. The original reports above came from Box.
 
+Earlier reports can name the rule about every element without the
+warning about inputs. The two versions start the next sentence
+with “Callers prove it” and “Who has to keep it proves it”.
+Neither identifies a corrected Box executable. The reader withholds
+positive claims using either wording. In a mixed result it retains
+the counterexample and marks only the positive part for a new proof.
+The editor shows the refutation first.
+
 ### Cases
 
 Use a Rat with the replay behavior in `929d1dc` or later. When a named
