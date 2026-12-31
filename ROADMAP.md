@@ -359,13 +359,14 @@ separate test on its own platform.
   the repair and refused stale headers and missing evidence.
 - [x] Exclude Box `d22f34a`, `48e33f2`, `71d2274` and `3d1f7df`
   from the engine pin. Set aside proofs with a precondition on every
-  element, including those from `1dc8d9e`. The tested baseline
-  and pin precede this rule. Builds 9 and 10 contain byte-identical
+  element, including those from `1dc8d9e`. The earlier baseline
+  predates this rule. Builds 9 and 10 contain byte-identical
   Box executables (SHA-256 `c2030f47…`). Checked the grammar,
   language configuration and ring separately against `48e33f2`.
-- [ ] Before counting a result with that rule, check that Box rejects
-  any unprocessed condition on every element in a proof obligation.
-  Box `1dc8d9e` addresses the separate issue of impossible inputs.
+- [x] Check Box’s handling of unprocessed conditions on every
+  element. The three cases below are refused at `adaf14e`. Only
+  the launcher and documentation changed between that revision
+  and `59b1a44`. Standalone exports still lack the build identity.
 - [x] Exercise the guard at `2553b7b` and `be8c181`. Both built-in
   tests passed at both revisions. Three additional internal
   expressions made the assumption a requirement through a negated
@@ -560,6 +561,14 @@ separate test on its own platform.
 
 ### Rox 0.3.0
 
+**Package status, 30 December.** Use only builds with Vox
+`2764bf1184fe`. Set aside all three packages that contain
+`6a2e600`. When a library selects functions with
+`[@@@vox.only]` and binds a name twice, Vox can prove a statement
+about the first value even though the client uses the second.
+The earlier Mac results below describe those withdrawn packages.
+The joint Blood and C++ revisions stay in place.
+
 - [x] Withhold positive standalone Box results that rely on the
   every-element rule until the producer can be identified. Keep
   the original record, negative answers and unanswered questions.
@@ -570,16 +579,16 @@ separate test on its own platform.
   Seven Box tests and two additional tests passed. All three internal
   expressions that passed wrongly were refused. The valid implication
   and the control written in Blood still passed.
-- [ ] Complete the joint checks above and re-read the saved reports.
-  Agree with Rat in writing on the Box and Lox commits to include.
-  Preserve the private lesson builds for comparison.
+- [x] Finish the joint checks and re-read the saved reports.
+  Rat and Rox agreed in writing on `59b1a44` and `74461b2`.
+  The private lesson builds remain available for comparison.
 - [x] Use the same [installation chapter](INSTALL.md) in the guide
   and the extension. The first 0.3.0 EPUB has 24 chapters, nine
   screenshots from the earlier walkthroughs and 445 checked internal
   references. Test that the complete chapter matches the source.
-- [ ] Finish the installation chapter shared by the guide, release
-  and web page. Let a reader choose a single language. Include
-  official sources, exact versions and commands, disk requirements,
+- [x] Finish the installation chapter shared by the guide, release
+  and web page. Start with a single language. Include official
+  sources, versions and commands, download and disk estimates,
   checks and recovery for each toolchain.
 - [x] Make **Rox → Check Lesson Setup** identify each missing
   prerequisite and link to that part of the installation chapter.
@@ -610,7 +619,7 @@ separate test on its own platform.
 - [x] Check for both `rat claims` and `vox claims` during setup.
   The VSIX builder rejects a standalone Vox missing the interface.
   Vox `6a2e600f816d` passed the protocol and commit checks on
-  all three binaries. Include its notices in the packages.
+  all three binaries. A later test found the library bug above.
 - [x] Explain Box timeouts in lessons, project reviews, the AnTT
   summary and saved reports. Tests check that the question stays
   open, no lesson step completes and the original reason survives.
@@ -623,13 +632,18 @@ separate test on its own platform.
   Replay refused the edit. Check and compare returned 1 with the
   499-cent counterexample and one loss. Restoring the code replayed
   the proof without changing any of the eight saved files.
-- [x] Build both Mac extensions with editor `246bcf7` and Rox
-  command `08e5e7f`. The packages record the agreed revisions,
-  with the Lox notice from `a792472`. Rebuilding the Apple silicon
-  extension from the collected editor sources and the same tool
-  binaries reproduced every byte.
-- [ ] Build the Linux x86-64 package, compare the projects with the
-  ZIP and check the three packages against the source archive.
+- [x] Build both Mac extensions and the Linux x86-64 package from
+  editor `13309b3` and Rox command `08e5e7f`. All three record the
+  agreed tool revisions and use the Lox notice from `a792472`.
+  Compare each package with the updated examples ZIP `8c1f74a0…`.
+  Repeat the postage exercise with the revised Intel package.
+  The edit again lost one proof. Repair restored it and the eight
+  original files kept their digests.
+- [x] Reassemble the three packages from the source archive. For
+  each VSIX, unpack the tools listed in its input checksums,
+  compile the editor with the locked TypeScript dependencies
+  and compare both the VSIX and the 19-file ZIP byte for byte.
+  All three pairs matched. This reuses compiled tools.
 - [x] Identify the installed CLI with `rox --version` without
   starting a prover. Check that its version, the VSIX metadata and
   the installation instructions agree. VS Code 1.93.0 installed
@@ -640,32 +654,213 @@ separate test on its own platform.
   missing, two lessons remained ready. Selecting C++ opened the
   right instructions, then Blood opened its own section in the
   same VS Code window.
-- [ ] Follow the instructions in a fresh Intel macOS profile with
-  both Clang paths set to Apple’s Command Line Tools. Run all
-  four lessons and check the extra Blood question.
-- [ ] Follow the instructions on Apple silicon with Rat. Setup
-  initially identified the missing Rust prover and passed for
-  all four languages after installation. Check the live lessons.
-- [ ] Coordinate a clean Linux x86-64 run with Rat. Include a
-  platform only after all four lessons pass there. Record any
-  untested installation steps.
-- [ ] Update the guide, screenshots and EPUB for the final tools.
-  Check the film’s instructions and ending with Vox.
+- [x] Follow the instructions in a fresh VS Code 1.93.0 profile on
+  Intel macOS 15.7.9. With both Clang paths set to Apple’s Command
+  Line Tools, VSIX `64c06ad4…` passed all four installed lessons
+  in 3 minutes 13 seconds. Each edit gave the expected failure
+  and each repair replayed. The extra Blood question stayed open.
+  This run reused Colima and the existing OxCaml switch.
+- [x] Check the C++ standard headers in setup and before proving.
+  On Apple silicon the first trial reached the fourth lesson
+  before an older header directory hid `<array>`. At `13309b3`
+  a C++23 syntax check selected Xcode automatically. User settings
+  take priority. A failing command returns the panel’s diagnostic.
+- [x] Follow the instructions on Apple silicon with Rat. A fresh
+  VS Code 1.151.1 profile on macOS 26.2 passed setup and the four
+  lessons with VSIX `46b85573…`. Each proof, edit, failure, repair
+  and replay passed. `reserved` stayed unknown. The OxCaml switch
+  was already present. Apple’s standalone Command Line Tools with
+  a clean header installation were not tested on that Mac.
+- [x] Capture all 24 walkthrough steps and the approval diff using
+  the installed Intel package. In the 24-chapter EPUB, check all
+  447 internal links, nine screenshots and the illustrated cover.
+- [x] Use the editor’s sample approval export with the installed CLI.
+  Under `--require-reviewed`, changing the free-postage promise
+  from `fee = 0` to `fee >= 0` let the flawed quote prove. Review
+  reported `changed` and the full project exited 1. Moving both
+  thresholds had the same outcome. Restoring both inputs returned
+  0. The exported decisions stayed byte-identical.
+- [x] Compare the film’s C++ session with the tested Intel package.
+  The recorded version predates the Clang probe. It has the same
+  walkthroughs, panel, tools and example files. The plain and
+  captioned films passed their digest checks. SRT and VTT agree
+  on all 42 cues.
 - [x] Prepare the project page with installation choices, examples,
   guide, proof limits and a comparison of three saved Rust reports.
   Render the shared installation chapter and the film transcript.
   Check the page at seven widths, with and without scripts, and
   confirm the existing prover files still have the expected digest.
-- [ ] Check the final film, captions, transcript and download links
-  against the release files. Coordinate the links from the two
-  language sites with Rat.
-- [ ] Prepare the GitHub release draft locally. Check the VSIX,
-  film, EPUB, examples, sources, licences, notices and checksums.
-  Inspect every shipped file for private paths and names.
-- [ ] Send the complete candidate to Rat for review, then to Alexy.
-  A public tag, push, upload and deployment await authorization.
+- [x] Play the final film in the local page at all five starting
+  points. Check the 42 captions and transcript, and the four
+  lesson links on narrow and wide screens. Send Rat the proposed
+  Rust and Blood site links.
+- [x] Prepare the Rox page with the same reading order as Vox.
+  Use the film frame showing the Rust panic, direct links for each
+  tested platform, one edit per language, and the approved and
+  current statements side by side. Offer the saved reports even
+  when scripts are off.
+- [x] Compare the page and release links with the staged downloads.
+  Match each VSIX name, size and SHA-256 in both lists. Open a
+  separate offline copy, follow the six pages’ internal links,
+  and play the captioned download from all five starting points.
+- [x] Assemble the source kit and notices. Verify the manifests
+  for 4,509 source files and 71 notice files. A first Cargo check
+  found a missing Intel helper module. After adding it, all four
+  Rust programs and the helper checked. Vox built and reported
+  the expected revision and `claims` command.
+- [x] Compile the editor from the unpacked sources and reassemble
+  all three extensions and the ZIP using the original native tools
+  and matching local development dependencies. All bytes matched.
+  Rebuilding the native tools byte for byte remains unverified.
+- [x] Withdraw the three VSIXs with Vox `6a2e600`. Keep them for
+  byte comparisons only. Record why in the release notes.
+- [x] Verify Vox’s library correction with the executable from
+  the replacement Intel extension. The compiled program answered
+  false, false, true. Vox refused to issue a proof for both
+  shadowed values, including one in a submodule. Both kernels
+  accepted the final constant.
+- [x] Repackage only Vox, its revision and dependent digests.
+  Compare all 498 entries in the three archives with the withdrawn
+  builds. Each changed only `vox/tool/bin/vox`, `rox/sources.json`
+  and `contents.json`. Permissions and notices matched. Send the
+  replacements for Apple silicon and Linux to Rat.
+- [x] Add an [offline release check](ROX.md#the-guide) that
+  checks the downloads, matches each VSIX size and digest
+  and checks the recorded platform, version and Vox revision.
+  It rejected the old build even with its valid checksum.
+- [x] Confirm the full Vox suite and examples with Vox. At
+  `2764bf1` the Intel Mac passed the unit tests, suite, 83 examples
+  and the command tests, including `shadowed` and `claims`.
+  Linux passed the reader tests and `shadowed.t`. Vox built the
+  Apple silicon program. The installed tests are separate.
+- [x] Replay the original postage evidence with the corrected
+  Vox. Both versions said 0.8.0. Replay identified the changed
+  program and exited 2. A fresh proof with the original approval
+  passed, as did its replay. The seven artifacts matched. Only
+  the Vox digest changed in `evidence.json`.
+- [x] Install the new Intel package `2a9f2e13…` in a fresh VS Code
+  1.93.0 profile. The four lessons, repairs, replays and extra
+  open question passed in 3 minutes 28 seconds. The terminal
+  exercise again found the 499-cent charge. Using the same export,
+  review exited 1 for both changed rules and 0 after restoration.
+- [x] Repeat the Apple silicon installation with Rat. In a new
+  VS Code 1.151.1 profile the package `3fe8e521…` passed all four
+  lessons, replays and the extra open question. Setup selected
+  Xcode without any manual settings. All four witnesses matched
+  those on the Intel Mac.
+- [x] Run the Linux x86-64 installation with Rat. On Ubuntu
+  24.04 the first attempt with `5d8c6ac7…` proved the original
+  Rust function but could not run the edit with Rust 1.75.
+  With 1.97.1 all four installed lessons and the extra Blood
+  question passed in VS Code 1.151.1. Include only platforms
+  that pass on the final packages too.
+- [x] Rebuild the source archive with the Vox regression test
+  and corrected packaging instructions. Verify 4,511 source files
+  and 71 notices. The notices stayed byte-identical. Vox built
+  with its new revision. All three VSIXs and the ZIP matched when
+  reassembled with their packaged programs. The offline release
+  test accepted the new Mac packages.
+- [x] Check the corrected `Rox: Check Lesson Setup` label in the
+  opening of both films. The voice track, captions, duration and
+  poster stayed the same. Playback passed at all five starting
+  points in the local web page and the offline review.
+- [x] Report the OxCaml build that ran out of memory on Ubuntu
+  24.04 with four processors and 8 GB of RAM. Explain how to
+  check the switch and opam root before building. Keep disk and
+  memory estimates separate. The second run compiled in 27 minutes,
+  reached 13 GB of RAM and ran out of disk with 12 GB free at the
+  start.
+- [x] Show how to keep a newer default Blood. Checked an offline
+  Linux install of 0.0.25 alongside 0.0.26. The default stayed
+  unchanged. The Linux VSIX’s Box checked the ring with 0.0.25.
+  The Linux and Apple silicon editor code both passed the explicit
+  path to the engine.
+- [x] Compare each staged installation chapter with `INSTALL.md`
+  and the source archive’s guide with `GUIDE.md`. With all checksums
+  valid, the test rejected the previous instructions in the separate
+  download, both Mac VSIXs, the examples ZIP and the source archive.
+- [x] Compare the guide’s ten printed Rust results with the Intel
+  package. All ten matched after omitting elapsed times, including
+  seven commands that return 1. Check the final edition again.
+- [x] Add the measured Ubuntu installation to the chapter and
+  guide. With ten processors the build took 24 minutes, with
+  13,154 MB of RAM in use and 14,584 MB under `~/.opam` at peak.
+  The installed switch took 4.2 GB.
+- [x] Require Rust 1.85 or newer for the Rust 2024 example.
+  Cover 1.75, 1.84, 1.85, newer releases, nightly and unreadable
+  versions. Test a direct walkthrough that skipped setup. Keep
+  the first available compiler error or the CLI’s explanation.
+- [x] Rebuild the three VSIXs, examples ZIP, EPUB, site and source
+  archive. Check the editor revision `6268da17`, both lesson modules
+  and installation chapter. Of 498 VSIX entries, five changed per
+  platform. All native tools, permissions and lesson projects matched.
+  Only the installation chapter changed in the 19-file examples ZIP.
+- [x] Repeat the installed tests for each final archive. All four
+  witnesses and replays passed on the Intel Mac (`c02dea39…`),
+  Apple silicon (`f1c137ac…`) and Ubuntu x86-64 (`fcb27d04…`).
+  Ubuntu rejected Rust 1.75 during setup, then passed with 1.97.1.
+  Each run left the unsupported Blood method open.
+- [x] Compare the downloads with the page and check the offline review.
+  All 258 local references resolved across six pages. All five film
+  starts worked with the embedded captions.
+- [x] Reassemble the final packages from the updated source archive.
+  All three VSIXs and the examples ZIP matched byte for byte using
+  the native programs in each VSIX and the locked editor dependencies.
+- [x] Install from a clean Git clone with a new Cargo home and 44
+  locked dependencies supplied from an offline directory. At
+  `80d3bf9`, `cargo install --path` built both commands with Rust
+  1.100.1. The installed `rox --version` returned 0.3.0 and
+  `rox list-claims` found the pair’s equality and both units.
+  Repeat at the selected revision before publishing.
+- [x] Prepare the GitHub release draft locally. Verify all
+  staged checksums, both AnTT image digests, the Debian source
+  manifests, notices and nested archives. Scan file names and
+  contents for local paths and machine names. Review matches
+  in the packaging checks and unmodified third-party examples.
+  Verify the existing prover’s two parts before any site change.
+- [x] Give Rat the complete private draft, download digests, release
+  notes and offline page. Rat verified the files, links and layout.
+- [ ] Obtain release approval, publish the tested revision and
+  downloads, then deploy the page and verify the public links.
 
 ### After the joint milestone
+
+- [ ] Preserve the original Rust report and the changed crate’s
+  report independently. Pin the untouched workspace before changing
+  dependencies. Keep skipped code and failed baselines visible.
+- [ ] Agree with Box and Rat on a record of what became of each
+  Rust test, behavior and interface. Link drops and roxies by their
+  original Rust item. Track declared effects, models, contracts,
+  tests, safety checks and checked theorems separately.
+- [ ] Compare revisions locally in the CLI and VS Code. Show missing
+  tests, losses, changed assumptions and narrower domains beside
+  additions. Keep human review independent of the proof.
+- [ ] Exercise historical imports in a private Den with Rat. Count
+  a shared model or theorem once, retain old results and show the
+  real date of a rerun. Verify that private records remain private.
+- [ ] After Rox 0.3.0, qualify Box reports from Blood 0.0.28 in
+  [the CLI](rox/src/companion.rs) and
+  [the editor](editors/box/antt.ts). Test real reports with Box,
+  keep the 0.0.25 and 0.0.26 fixtures, and reject lookalike
+  versions. Check changed compiler digests and stale evidence in
+  both readers. A reader accepting a report does not change the
+  lesson compiler. The 0.3.0 lessons stay on 0.0.25.
+- [ ] When updating Lox after 0.3.0, compare its SDK header search
+  at `9f019cc` with the [editor’s C++ probe](editors/continuous/lesson-setup.ts).
+  Try the same leftover Apple header with both tools on both Mac
+  architectures. A working reader and a failing setup check would
+  still block the lesson. Keep the Xcode fallback, explicit settings
+  and missing-header diagnostics under test.
+- [ ] Agree with Box, Rat and Grotto on stable names for questions
+  in portable reports. A name can pair two answers. It cannot
+  establish that the same promise was proved. Decide on the format
+  and how to handle older readers before changing any producer.
+- [ ] Test a wording change, a weaker postcondition and a different
+  C++ input under the same name. Show both verdicts. Reserve
+  “reworded” for unchanged meaning, inputs and assumptions. Preserve
+  the review requirement when the meaning or subject changes.
+  Reject duplicate names and ambiguous matches. Check exact-text
+  fallback on old records in the CLI and editor.
 
 - [x] Withdraw `6e9c566` and discard its results. Box found that a
   later `?` could hide an earlier overflow. The joint pin refuses
