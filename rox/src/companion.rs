@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 
 const LAYER: &str = "sha256:3dd03629a8f8903a0cfb1ab12579dc3ad9ed61d02e6adc1a16690d1c9fa6e80f";
 const SAFETY: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate";
-const LOOP_SAFETY: &str = "entry is defined and admitted inputs cause no arithmetic or shift trap at any turn of a loop or depth of a call, including in the exit predicate";
+const LOOP_SAFETY: &str =
+    "entry is defined and admitted inputs cause no arithmetic or shift trap at any turn of a loop or depth of a call, including in the exit predicate";
 /// The same question about code that calls a function with a contract.
 const OBLIGED: &str = ", and meet the contract of each called function";
 pub(crate) const SITES: &str = "the checks that Blood lists in it can't fail";

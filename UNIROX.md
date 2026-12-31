@@ -903,6 +903,12 @@ establish that the tools produced it. Keep the same cases for both.
   Rox withholds that proof. With `be8c181`, the full report and
   portable export give two unknowns and a reason. Both forms passed
   the CLI and editor tests with Blood 0.0.25 and 0.0.26.
+- [x] Compare the full `rox work` results on Intel macOS and Linux
+  x86-64 for both archived Box reports, a separate Blood 0.0.26
+  capture of the same case and all three portable exports.
+  All six pairs agreed, including the reason for each open question.
+  Each left two questions open and kept zero proofs. These checks
+  exercise the source reader. The private build 10 predates it.
 - [ ] Review the deliberate mistakes with Rat before adopting a new
   joint pin. Keep C++ limited to the reviewed `FK::under` example.
 - [x] Read Blood 0.0.26 in Box AnTT reports. The reader tests
