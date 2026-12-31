@@ -2,6 +2,10 @@
 
 2026-12-29 · [UniRox](UNIROX.md) describes the four language engines and the proposed shared platform. The private [combined build](editors/continuous/README.md#rebuild-the-intel-vsix) is `querygraph.rox` 0.3.0-preview.5. Keep the published version at 0.2.1 until the [release checks](box/RELEASE.md) are complete.
 
+- **Box, 31 December 2026, 01:26.** Native Apple silicon results for `7ce44e3` only, with Rust 1.100.1 and Blood 0.0.28 (`#43475fb3`). Locked offline release builds and setup passed. Box passed 76 tests with 4 ignored. All 64 box-antt unit tests passed.
+  - Two [live tests](box-antt/tests/live.rs) ran separately, each with 17 filtered out. `exported_functions_agree_with_the_vm` passed in 23.66 s with four functions proved, two refuted as expected and the pointer case unknown. `saturating_words_agree_with_the_vm` passed in 12.97 s with two functions proved and strict growth refuted at 255 for `u8`. The VM agreed in both tests.
+  - This run did not cover a native C caller, BLean, the full live suite or the later character literal fix. Release pins are unchanged.
+
 - **Box, 31 December 2026, 01:25.** `342d040` fixes [contract inventory](box/src/source.rs) on the branch containing the export fix `23df8aa`. A comparison with `'"'` started a string at the double quote. The release CLI listed only the first of two functions and silently lost the second function's `ensures`. Rebuild Box and rerun inventory and strict review on affected files. The scanner now keeps a character or escaped character together, including in interpolation.
   - Intel with Blood 0.0.28 — the rebuilt release CLI listed both functions and the exact clause. The [CLI regression](box/tests/all.rs) checks names, lines, rules and strict review. Blood's VM ran the comparison and separate escaped quote, apostrophe, backslash and newline samples. Box formatting, Clippy, 78 standard tests and `live_blood` on nine packages passed. Apple silicon validation is pending. This change concerns source inventory. No additional AnTT proofs are claimed.
 
