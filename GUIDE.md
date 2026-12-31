@@ -606,7 +606,7 @@ The source of Rox is [on GitHub](https://github.com/querygraph/rox), under the A
 
 # Which tools can I use?
 
-This edition follows the work of 29 December 2026. The released tools and the private preview have different installation paths. Check **Extensions** in VS Code before looking for the lessons.
+Open **Extensions** in VS Code and check the version of Rox. The four lessons and the pictures in this book use the private Intel Mac build `0.3.0-unirox.10` of `querygraph.rox`. We tested the lessons on 29 December 2026. The same build was used for the film.
 
 | Language | Released separately | In the private Intel preview |
 |---|---|---|
@@ -615,7 +615,7 @@ This edition follows the work of 29 December 2026. The released tools and the pr
 | Blood | Blood is a separate compiler | Box `47a0d58`, Blood 0.0.25 and two kernels |
 | C++ | No standalone release covered here | Lox `9555ea1` and FTLC 0.4.24, for one comparison |
 
-**One installation.** The private extension `querygraph.rox`, version `0.3.0-unirox.10`, contains the four lessons and Rat `c800fa4`. The walkthroughs and the pictures here are for Intel macOS. We also tried the command-line project checks on x86-64 Linux. We did not test these lessons on Apple silicon, Linux, Windows or a remote extension host.
+**One installation.** The extension includes Rat `c800fa4`. Some [local tools](#the-local-tools) are separate. We also ran command-line project checks on x86-64 Linux. We did not test these lessons on Apple silicon, Linux, Windows or a remote extension host.
 
 **Rust.** AnTT checks the proofs that Rattle makes for its own build of the program. The exercise asks about safety and panic. When we want to see an actual panic, Rox builds a second program with `rustc` and runs it. Keep the two answers separate.
 
@@ -623,7 +623,13 @@ This edition follows the work of 29 December 2026. The released tools and the pr
 
 **Blood.** The lesson uses a self-contained package. Box translates one function and its contract for AnTT. Blood can also run contract checks itself. The two checks answer different questions. Avoid shorthand constant patterns and bindings in conditions with this build of Box. Some of those constructs can be translated incorrectly.
 
-**C++.** Stay with `FK::under`. The unmodified example and its one-bit edit are the scope of the comparison in this edition. The translator in this preview can miss features of C++ and can disagree with the target compiler. A candidate successor passed the four joint project tests on both machines. Four wider tests still failed on the Mac. Two needed a different declaration of `mincore` and two needed `MAP_FIXED_NOREPLACE`. The candidate remains outside this build.
+**C++.** Stay with `FK::under`. The example and its one-bit edit are the scope of the comparison in this edition. The translator can miss features of C++ and can disagree with the target compiler. In particular, a system header on the Mac can give a different meaning to a name used by the Linux compiler.
+
+## What a newer tool can change
+
+On 30 December we checked a later pair of tools, Box `a822677` and Lox `df2b206`, separately from the lessons. All four joint tests passed on Intel macOS and x86-64 Linux. The two machines agreed on the packing example, down to the input that showed the error.
+
+Four tests of a larger C++ program still failed on the Mac. Lox had fixed the earlier problems with `mincore` and `MAP_FIXED_NOREPLACE`. This time the reader reached `posix_fadvise` and two of its flags. It could go no further. Passing the packing example tells us nothing about those calls. Keep the tool versions with a report so you can tell which question it answers.
 
 # Four lessons in VS Code
 
@@ -774,7 +780,7 @@ Use a copy of `examples/lessons/oxcaml` in a folder called `project`. For this e
 
 Look at line 4 first. The shop has changed its promise. Now look at line 7. The programmer has kept the new promise. The customer with a $50 order will pay $4.99 more. The annotation on line 9 has stayed exactly the same.
 
-Check the project again. The proof passes and the review changes. Choose **Review Project Claim…**, then **Compare approved ↔ current**. This time the two panes compare the statements. Vox has included the definition of `standard`, so you can see the new threshold there too. For another rule, ask which inputs have become ineligible and which outputs have become acceptable.
+Save the edit and check the project again. The proof passes and the review changes. Choose **Review Project Claim…**, then **Compare approved ↔ current**. This time the two panes compare the statements. Vox has included the definition of `standard`, so you can see the new threshold there too. For another rule, ask which inputs have become ineligible and which outputs have become acceptable.
 
 [Prakalp Choubey](https://x.com/ChoubeyPrakalp) asked whether reviewers would have to read a raw JSON diff to see how a promise had changed. His question led to the side-by-side view.
 
@@ -861,7 +867,24 @@ kind = "contract"
 units = ["quote"]
 ```
 
-When running from a terminal, choose the Rat executable with `ROX_RAT`. Rat takes engine paths from `RAT_ENGINES` or `~/.config/rat/engines.toml`. The Intel OxCaml example needs `vox`, the OxCaml compiler on its path and `VOX_ANTT_IMAGE` pointing at the portable checker archive. The lesson sets these for its own run. A separate terminal needs its own configuration.
+The lesson chooses its tools automatically. In a terminal, `ROX_RAT` tells Rox which Rat to use. Rat reads engine paths from the file named by `RAT_ENGINES` or, by default, `~/.config/rat/engines.toml`.
+
+For a first run on the Intel Mac, set the shell variable `TOOLS` to the absolute path of the installed build 10 extension folder. Look for the three subfolders `rox`, `rat` and `vox` there. The following commands use the OxCaml switch from [the local setup](#the-local-tools) and create a temporary configuration just for this shell. They leave your usual engine file alone.
+
+```sh
+export PATH="$TOOLS/rox/tool/bin:$TOOLS/rat/tool/bin:$PATH"
+export ROX_RAT="$TOOLS/rat/tool/bin/rat"
+export RAT_ENGINES="$(mktemp -d)/engines.toml"
+cat > "$RAT_ENGINES" <<EOF
+[vox]
+program = "$TOOLS/vox/tool/bin/vox"
+[vox.env]
+PATH = "$HOME/.opam/5.4.0+ox/bin:$PATH"
+VOX_ANTT_IMAGE = "$TOOLS/vox/tool/vox-antt-linux-amd64.tar.gz"
+EOF
+```
+
+For a project opened outside a lesson, VS Code also needs to know where Rat can find Vox. If you already have a Rat engine file, check its `[vox]` and `[vox.env]` sections. Otherwise you can reuse the file above by starting a fresh editor process from this shell.
 
 From the directory that contains `rox.toml`, keep the evidence outside that directory.
 
@@ -871,7 +894,7 @@ rat claims prove . --out ../postage-proof
 rat claims replay . --out ../postage-proof
 ```
 
-The first line of each answer tells you what happened to the evidence.
+The first command lists the claim as JSON. The first lines from the two Rat commands tell you what happened to the evidence.
 
 ```text
 proved  quote_standard  (fresh)  postage/rate.ml:6
@@ -885,13 +908,13 @@ stale  quote_standard
 stale: postage/rate.ml  (quote_standard)
 ```
 
-The old proof no longer applies. You still need to find out whether the new program is wrong.
+The replay returned 2. The old proof no longer applies. You still need to find out whether the new program is wrong.
 
 ```sh
 rat claims check . --out ../postage-edit
 ```
 
-Look for `refuted` and the order of 5000 cents. Restore the implementation and replay `../postage-proof` again. The two evidence directories let you keep the working proof while you investigate the failed edit. We compared all eight files in `postage-proof` before and after this exercise. Every byte stayed the same.
+This check returned 1. Look for `refuted` and the order of 5000 cents. Restore the implementation and replay `../postage-proof` again. The replay should return 0. The two evidence directories let you keep the working proof while you investigate the failed edit. We compared all eight files in `postage-proof` before and after this exercise. Every byte stayed the same.
 
 | Command | What it asks Rat to do |
 |---|---|
@@ -901,7 +924,25 @@ Look for `refuted` and the order of 5000 cents. Restore the implementation and r
 
 A zero exit means all selected claims were proved. Exit 1 means there is an answer and something remains unproved. Exit 2 means an answer is missing or the evidence fails a check.
 
-An agent can use the same project through Rox. For instance, `rox prove . --out ../baseline --json > ../before.json` saves a report as well as evidence. After an edit, `rox check . --out ../edited --json > ../after.json` records the new answer. `rox work ../after.json` lists remaining questions. `rox compare ../before.json ../after.json` shows what changed. Comparing reports does not run a prover. Use `rox replay . --out ../baseline` to check the saved evidence against the current project.
+## Give an agent the same exercise
+
+Start with the repaired price calculation. Ask the agent to save a report as well as the evidence.
+
+```sh
+rox prove . --out ../baseline --json > ../before.json
+```
+
+Change just the implementation again. Run these commands one at a time.
+
+```sh
+rox check . --out ../edited --json > ../after.json
+rox work ../after.json
+rox compare ../before.json ../after.json
+```
+
+The first command returns 1 and still writes a report. The agent can read the open question with `work`. The comparison returns 1 too. It lists one lost proof, `quote_standard`, and names its old and new verdicts. Comparing reports does not run a prover.
+
+Put 5000 back. Run `rox replay . --out ../baseline` to check the saved evidence against the repaired project. Look for `replayed` and the names of both checkers.
 
 ## When a compiler changes
 
