@@ -3246,6 +3246,138 @@ fn quotients() {
     }
 }
 
+/// `saturating_add` and `saturating_sub` of unsigned words do what the code of Blood's library does, and never trap.
+#[test]
+fn saturating_words() {
+    let model = |s: &str| {
+        let mut known = crate::blood::Known::new();
+        loop {
+            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+                Ok(f) => return lower(&f),
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    // Not of the package: Blood takes the name for one of its library.
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => return Err(e),
+                },
+            }
+        }
+    };
+    let proved = |s: &str| {
+        let m = model(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        m.claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>()
+    };
+    for (s, want) in [
+        ("(want:u64,have:u64)->u64 ensures { r => r <= want } { want.saturating_sub(have) }", true),
+        // The difference in the clause runs only where the result isn't 0, and there it can't trap.
+        ("(a:u64,b:u64)->u64 ensures { r => r == 0 || r == a - b } { a.saturating_sub(b) }", true),
+        ("(a:u32,b:u32)->u32 ensures { r => a > b && r == a - b || a <= b && r == 0 } { std.u32.saturating_sub(a, b) }", true),
+        ("(a:u32,b:u32)->u32 requires a >= b ensures { r => r + b == a } { a.saturating_sub(b) }", true),
+        ("(a:u8,b:u8)->u8 ensures { r => r >= a && r >= b } { a.saturating_add(b) }", true),
+        ("(a:u16,b:u16)->u16 ensures { r => r == 65535 || r == a + b } { std.u16.saturating_add(a, b) }", true),
+        ("(a:u64,b:u64)->u64 requires a < 9 && b < 9 ensures { r => r == a + b } { std.u64.saturating_add(a, b) }", true),
+        ("(a:u32)->u32 ensures { r => r == 4294967295 } { a.saturating_add(4294967295 - a) }", true),
+        // Wrong for a second number of 0, and for a sum that fits.
+        ("(a:u64,b:u64)->u64 ensures { r => r < a } { a.saturating_sub(b) }", false),
+        ("(a:u64,b:u64)->u64 ensures { r => r == a - b } { a.saturating_sub(b) }", false),
+        ("(a:u8,b:u8)->u8 ensures { r => r > a } { a.saturating_add(b) }", false),
+        ("(a:u8,b:u8)->u8 ensures { r => r == 255 } { a.saturating_add(b) }", false),
+    ] {
+        let found = proved(s);
+        assert_eq!((found.len(), found.last().copied()), (2, Some(want)), "{s}: {found:?}");
+    }
+    // Nothing traps in them, whatever the numbers. The plain operators do.
+    assert_eq!(proved("(a:u64,b:u64)->u64 { a.saturating_sub(b).saturating_add(a) }"), [true]);
+    assert_eq!(proved("(a:u64,b:u64)->u64 { a - b }"), [false]);
+    // Blood's library has no `saturating_sub` for the two short words, and Box has no model of the signed ones.
+    for s in ["(a:u8,b:u8)->u8 { a.saturating_sub(b) }", "(a:u16,b:u16)->u16 { std.u16.saturating_sub(a, b) }", "(a:i32,b:i32)->i32 { a.saturating_sub(b) }"] {
+        assert!(model(s).is_err(), "{s}");
+    }
+}
+
+/// `@export` gives a function a name for code in C. Blood runs the same body, so Box asks the same of it.
+#[test]
+fn exported_functions() {
+    let callee = "@export(\"box_sum\")\npub fn sum(a: u32, b: u32) -> u32 requires a <= 100 && b <= 100 { a + b }";
+    let model = |s: &str| {
+        let mut known: crate::blood::Known = [("sum".to_owned(), Ok(callee.to_owned()))].into();
+        loop {
+            match crate::blood::read("f", s, &known) {
+                Ok(f) => return lower(&f).map(|m| (f, m)),
+                Err(e) => match e.downcast::<crate::blood::Needs>() {
+                    // Not of the package: Blood takes the name for one of its library.
+                    Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
+                    Err(e) => return Err(e),
+                },
+            }
+        }
+    };
+    // A second search in one run can find another proof of the same goal, so the texts of the proofs aren't compared.
+    let answers = |m: &Model| {
+        m.claims.iter().map(|c| (c.id.clone(), c.text.clone(), c.cert.as_ref().map(|c| c.answer.is_ok()).map_err(|e| e.to_string()))).collect::<Vec<_>>()
+    };
+    let proved = |m: &Model| m.claims.iter().map(|c| c.cert.as_ref().is_ok_and(|c| c.answer.is_ok())).collect::<Vec<_>>();
+    for (s, want) in [
+        ("fn f(a: u32, b: u32) -> u32 requires a <= 100 && b <= 100 ensures { r => r >= a } { a + b }", vec![true, true]),
+        // It says more than is true: with `b == 0` the sum is `a`.
+        ("fn f(a: u32, b: u32) -> u32 requires a <= 100 && b <= 100 ensures { r => r > a } { a + b }", vec![true, false]),
+        // Nothing says that `b` is small.
+        ("fn f(a: u32, b: u32) -> u32 requires a <= 100 { a + b }", vec![false]),
+        ("fn f(s: [u8], i: u64) -> u8 { if i < s.len() { s[i] } else { 0 } }", vec![true]),
+        ("fn f(s: [u8], i: u64) -> u8 { s[i] }", vec![false]),
+        ("fn f(mut n: u32) -> bool ensures { r => n <= 10 || !r } { if n < 10 { n += 1\n true } else { false } }", vec![true, true]),
+        ("fn f(on: bool, x: i32) -> i32 requires x < 100 ensures { r => r <= 100 } { if on { x + 1 } else { 0 } }", vec![true, true]),
+        ("fn f(mut out: [u8], x: u8) requires out.len() > 0 { out[0] = x }", vec![true]),
+        // Another exported function can call it, and has to keep its `requires` as any caller in Blood.
+        ("fn f(a: u32, b: u32) -> u32 requires a <= 100 && b <= 100 { sum(a, b) }", vec![true]),
+        ("fn f(a: u32, b: u32) -> u32 requires a <= 100 { sum(a, b) }", vec![false]),
+    ] {
+        let (plain, plainly) = model(&format!("pub {s}")).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        let (exported, m) = model(&format!("@export(\"box_f\")\npub {s}")).unwrap_or_else(|e| panic!("exported {s}: {e:#}"));
+        assert_eq!((plain.exported, exported.exported.as_deref()), (None, Some("\"box_f\"")), "{s}");
+        // What the kernels are asked is the same, word for word, and so are the answers.
+        assert!((&plainly.code, &plainly.goals, &plainly.params, &plainly.quant) == (&m.code, &m.goals, &m.params, &m.quant), "{s}");
+        assert_eq!(answers(&plainly), answers(&m), "{s}");
+        assert_eq!(proved(&m), want, "{s}");
+        assert_eq!((plain.signature, plain.requires), (exported.signature, exported.requires), "{s}");
+    }
+    // A pointer that mustn't be null, a string of C and a record are checked or changed at the border, and a byte from C
+    // needn't be a `bool`. The body doesn't say what happens there, so Box doesn't read these.
+    for (s, why) in [
+        ("fn f(p: std.ffi.Ptr<u8>, a: u32) -> u32 { a }", "unsupported type of p in an exported function"),
+        ("fn f(a: u32, name: std.ffi.CStr) -> u32 { a }", "unsupported type of name in an exported function"),
+        ("fn f(p: Option<std.ffi.Ptr<u8>>, a: u32) -> u32 { a }", "unsupported type of p in an exported function"),
+        ("fn f(flags: [bool]) -> u64 { flags.len() }", "unsupported type of flags in an exported function"),
+        ("fn f(rows: [[u8]]) -> u64 { rows.len() }", "unsupported type of rows in an exported function"),
+        ("fn f(pair: (u32, u32)) -> u32 { pair.0 }", "unsupported type of pair in an exported function"),
+        ("fn f(a: u32) -> (u32, u32) { (a, a) }", "unsupported result of an exported function"),
+        ("fn f(a: u32) -> std.ffi.Ptr<u8> { std.ffi.Ptr.null() }", "unsupported result of an exported function"),
+    ] {
+        let found = model(&format!("@export(\"box_f\")\npub {s}")).err().map(|e| format!("{e:#}")).unwrap_or_default();
+        assert!(found.contains(why), "{s}: {found}");
+    }
+    // Without the attribute the same parameters are no reason to stop.
+    for s in ["fn f(flags: [bool]) -> u64 { flags.len() }", "fn f(pair: (u32, u32)) -> u32 { pair.0 }", "fn f(a: u32) -> (u32, u32) { (a, a) }"] {
+        assert!(model(&format!("pub {s}")).is_ok(), "{s}");
+    }
+    // Only this attribute in this form is known. Another one for C code still stops Box.
+    for s in [
+        "@export(box_f)\npub fn f(a: u32) -> u32 { a }",
+        "@export()\npub fn f(a: u32) -> u32 { a }",
+        "@export(\"box_f\", \"box_g\")\npub fn f(a: u32) -> u32 { a }",
+        "@export(\"box_f\")\n@export(\"box_g\")\npub fn f(a: u32) -> u32 { a }",
+        "@exported(\"box_f\")\npub fn f(a: u32) -> u32 { a }",
+        "@c_fn\npub fn f(a: u32) -> u32 { a }",
+        "@c_fn(signal_safe: true)\npub fn f(a: u32) -> u32 { a }",
+    ] {
+        assert!(model(s).is_err(), "{s}");
+    }
+    // It can stand beside the attributes that Box knows.
+    assert!(
+        model("@inline(never)\n@export(\"box_f\")\n@overflow(wrap)\npub fn f(a: u32) -> u32 { a + 1 }")
+            .is_ok_and(|(f, m)| f.exported.is_some() && proved(&m) == [true])
+    );
+}
+
 /// Each case agrees with a test that passed in the VM.
 #[test]
 fn deferred_blocks() {

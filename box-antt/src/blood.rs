@@ -23,6 +23,8 @@ pub struct Function {
     pub args: Vec<(String, u8)>,
     /// The width of the result. Zero if it is more than one word.
     pub ret: u8,
+    /// The name that C code calls the function by, as `@export` writes it. Blood's compiler checks no caller there.
+    pub exported: Option<String>,
     /// The words of each `requires`, in the order of the text.
     pub requires: Vec<String>,
     /// The words of every `ensures`, in the order of the text.
@@ -376,6 +378,18 @@ fn whole(words: &str) -> bool {
     closed || !words.contains(' ')
 }
 
+/// A saturating function of Blood's library for unsigned words, by its full name: whether it adds, and the width.
+/// The library has `saturating_sub` for `u32` and `u64` only.
+fn saturated(path: &str) -> Option<(bool, u8)> {
+    let (of, method) = path.strip_prefix("std.u")?.split_once('.')?;
+    let w = of.parse::<u8>().ok()?;
+    match (method, w) {
+        ("saturating_add", 8 | 16 | 32 | 64) => Some((true, w)),
+        ("saturating_sub", 32 | 64) => Some((false, w)),
+        _ => None,
+    }
+}
+
 fn spelling(tokens: &[&str]) -> String {
     let mut s = String::new();
     let mut prev = "";
@@ -623,6 +637,7 @@ struct Read {
     way: Rc<Way>,
     /// Whether the body gives the truth of the clause on every path, and not the result.
     looped: bool,
+    exported: Option<String>,
     requires: Vec<String>,
     ensures: String,
     clauses: Vec<(String, Expr)>,
@@ -1828,6 +1843,25 @@ impl<'a, 's> Reader<'a, 's> {
         Expr::choose(some.clone().binary("<=", most.clone())?, some, most)
     }
 
+    /// `saturating_add` and `saturating_sub` of two unsigned words of one width, by the code of Blood's library:
+    /// `let s = a.wrapping_add(b)` and then `if s < a { MAX } else { s }`, and `if a > b { a - b } else { 0 }`.
+    fn saturating(&mut self, add: bool, a: Expr, b: Expr) -> Result<Expr> {
+        let (ty, w) = (a.ty.clone(), a.word()?);
+        let (x, y) = (self.slot(), self.slot());
+        let [p, q] = [x, y].map(|slot| Expr::var(slot, ty.clone()));
+        let lit = |n: u64| Expr { ty: ty.clone(), kind: Kind::Lit(n) };
+        let all = if add {
+            let s = self.slot();
+            let sum = Expr::var(s, ty.clone());
+            let most = lit(u64::MAX >> (64 - w));
+            Expr::bind(s, p.clone().binary("wrapping_add", q)?, Expr::choose(sum.clone().binary("<", p)?, most, sum)?)
+        } else {
+            // Where the first is the larger, the difference can't trap.
+            Expr::choose(p.clone().binary(">", q.clone())?, p.binary("wrapping_sub", q)?, lit(0))?
+        };
+        Ok(Expr::bind(x, a, Expr::bind(y, b, all)))
+    }
+
     /// An operator between two signed integers, over their bits. The first operand runs first.
     fn integers(&mut self, a: Expr, op: &str, b: Expr, wrap: bool) -> Result<Expr> {
         let ty = if a.ty.open() { b.ty.clone() } else { a.ty.clone() };
@@ -2083,6 +2117,13 @@ impl<'a, 's> Reader<'a, 's> {
             let mut a = a;
             self.keep(mark, [&mut a])?;
             a.binary(method, b)?
+        } else if let Some((add, _)) = saturated(&format!("std.u{w}.{method}")) {
+            let ty = a.ty.clone();
+            let mark = self.steps.len();
+            let b = self.whole()?.resolve(&ty)?;
+            let mut a = a;
+            self.keep(mark, [&mut a])?;
+            self.saturating(add, a, b)?
         } else if method == "cmp" {
             ensure!(w > 1, "cmp needs a word of known width");
             let ty = a.ty.clone();
@@ -2429,6 +2470,14 @@ impl<'a, 's> Reader<'a, 's> {
             }
             if found.is_err() && matches!(path.as_str(), "std.num.max" | "std.num.min") {
                 return Ok(Outside::Value(self.extreme(path == "std.num.max")?));
+            }
+            if found.is_err()
+                && let Some((add, w)) = saturated(&path)
+            {
+                self.need("(")?;
+                let mut given = self.arguments(&[Ty::Word(w), Ty::Word(w)])?;
+                let (Some(b), Some(a)) = (given.pop(), given.pop()) else { bail!("expected two arguments") };
+                return Ok(Outside::Value(self.saturating(add, a, b)?));
             }
         }
         let text = found.map_err(|why| anyhow::anyhow!("unsupported expression or nonlocal name {name}: {why}"))?;
@@ -4605,8 +4654,18 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let every = std::mem::take(&mut shared.every);
     let mut r = Reader::open(shared, name, text)?;
     let mut wrap = false;
+    let mut exported = None;
     while r.eat("@") {
         if r.eat("cold") {
+            continue;
+        }
+        // The function gets a name for C code. Blood runs the same body, with the same checks of its clauses.
+        if r.eat("export") {
+            r.need("(")?;
+            let symbol = r.take()?;
+            ensure!(symbol.len() > 2 && symbol.starts_with('"') && symbol.ends_with('"') && exported.is_none(), "unsupported attribute");
+            r.need(")")?;
+            exported = Some(symbol.to_owned());
             continue;
         }
         if r.eat("overflow") {
@@ -4651,6 +4710,15 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     }
     ensure!(params.len() <= 12, "too many parameters");
     let ret = if r.eat("->") { r.ty()? } else { unit().ty };
+    if exported.is_some() {
+        // A word is the same on both sides of the border to C, and Blood takes a pointer with a length for the slice. Other
+        // types are checked or changed on the way in, such as a pointer that mustn't be null, and the body doesn't say that.
+        let word = |ty: &Ty, least: u8| matches!(ty, Ty::Word(w) if *w >= least) || ty.signed().is_some();
+        for (name, ty) in &params {
+            ensure!(word(ty, 1) || matches!(ty, Ty::Seq(of) if word(of, 8)), "unsupported type of {name} in an exported function: {ty}");
+        }
+        ensure!(word(&ret, 1) || ret == unit().ty, "unsupported result of an exported function: {ret}");
+    }
     ensure!(r.peek() != "needs", "unsupported needs");
     let mut outcome = None;
     if r.eat("fails") {
@@ -4806,6 +4874,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
             out,
             way,
             looped: true,
+            exported,
             requires,
             ensures,
             clauses,
@@ -4848,7 +4917,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let whole = format!("{name}: {}", spelling(&r.ts[head..]));
     r.shared.used.insert(name.to_owned(), whole);
     let short = short.rsplit('.').next().unwrap_or(&short).to_owned();
-    Ok(Read { short, signature, params, slots, out, way, looped, requires, ensures, clauses, pre, post, body, meaning, wrote: r.wrote })
+    Ok(Read { short, signature, params, slots, out, way, looped, exported, requires, ensures, clauses, pre, post, body, meaning, wrote: r.wrote })
 }
 
 /// Read a function, with every definition of the package that it refers to.
@@ -5077,7 +5146,7 @@ fn with(
         apart: mode.apart,
         more: mode.more,
     };
-    let Read { short, signature, mut params, mut slots, mut out, way, requires, ensures, mut clauses, pre, mut post, body, meaning, .. } =
+    let Read { short, signature, mut params, mut slots, mut out, way, exported, requires, ensures, mut clauses, pre, mut post, body, meaning, .. } =
         definition(&mut shared, name, text)?;
     let mut args = params.iter().filter_map(|(name, ty)| if let Ty::Word(w) = ty { Some((name.clone(), *w)) } else { None }).collect::<Vec<_>>();
     let mut ret = if let Ty::Word(w) = way.full { w } else { 0 };
@@ -5115,6 +5184,7 @@ fn with(
         out,
         args,
         ret,
+        exported,
         requires,
         ensures,
         clauses,
