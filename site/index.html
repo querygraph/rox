@@ -3,77 +3,167 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Get started with Rox · Verified Rust</title>
-  <meta name="description" content="Install Rox for VS Code or the command line, set up the prover, and find out which of your Rust functions can panic.">
+  <title>Rox · Continuous proving in VS Code</title>
+  <meta name="description" content="Check a claim, break it with a one-line edit and replay the proof. Try a lesson in Rust, OxCaml, Blood or C++ with Rox and Rat.">
   <meta name="theme-color" content="#081c2a">
   <link rel="canonical" href="https://querygraph.github.io/rox/">
-  <meta property="og:title" content="Get started with Rox">
-  <meta property="og:description" content="Find out which of your Rust functions can panic. Install Rox and get a first answer.">
+  <meta property="og:title" content="Rox · Continuous proving in VS Code">
+  <meta property="og:description" content="Watch four proof and repair lessons, then try one yourself.">
   <meta property="og:url" content="https://querygraph.github.io/rox/">
   <meta property="og:image" content="https://querygraph.github.io/rox/rox-headboard.webp">
-  <meta property="og:image:alt" content="A rat with a yellow stone rides a rattlesnake across the moon over Berkeley.">
+  <meta property="og:image:alt" content="A rat with a yellow stone rides a rattlesnake over Berkeley.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="rox-mark.svg">
   <link rel="stylesheet" href="style.css">
+  <script defer src="lessons.js"></script>
 </head>
 <body>
-<a class="skip" href="#before">Skip to the setup</a>
+<a class="skip" href="#lessons">Skip to the lessons</a>
 <header>
   <nav class="wrap bar" aria-label="Main">
     <a class="brand" href="./"><img src="rox-logo.svg" width="42" height="42" alt="">Rox</a>
-    <a class="wide" href="https://rattle.fast/rox">What is Rox?</a>
-    <a href="https://firstpair.org/read/rox/">Guide</a>
-    <a href="https://github.com/querygraph/rox">GitHub</a>
+    <a href="#lessons">Lessons</a>
+    <a href="install.html">Install</a>
+    <a href="#files" class="wide">Downloads</a>
+    <a href="https://github.com/querygraph/rox">GitHub&nbsp;↗</a>
   </nav>
   <div class="wrap">
-    <img class="board" src="rox-headboard.webp" width="1800" height="600" fetchpriority="high" alt="A rat with a yellow stone rides a rattlesnake across the moon over Berkeley, while a robot, a man and an alien watch from a balcony.">
     <div class="hero">
       <div>
-        <p class="label">Rox 0.3.0 · VS Code</p>
-        <h1>Which line can panic?</h1>
-        <p>Rox checks ordinary Rust with proofs from <a href="https://github.com/anthropics/rattle">Rattle</a>. You don’t change your code or write a proof. This page takes you to your first answer.</p>
+        <p class="label">Rox 0.3.0 · Continuous proving in VS Code</p>
+        <h1>Which proof did that edit break?</h1>
+        <p>Change one line. See the input that breaks a promise. Repair the code and ask Rat to check the proof again, all before you save.</p>
       </div>
       <div class="get">
-        <a class="main" href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-darwin-x64.vsix">Intel Mac <small>VS Code · Intel x64</small></a>
-        <p><a href="#command" class="plain">Only the command</a></p>
+        <a class="main" href="install.html">Install Rox <span aria-hidden="true">→</span></a>
+        <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-guide.epub">The Rox Guide <small>EPUB ↓</small></a>
+        <p><a href="#command" class="plain">Use the command line</a></p>
       </div>
     </div>
+    <a id="film" class="poster" data-play="0" href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-film.mp4">
+      <img class="board" src="rox-headboard.webp" width="1800" height="600" fetchpriority="high" alt="A rat rides a rattlesnake over Berkeley, watched by three friends on a balcony.">
+      <span class="watch"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M5 2 22 12 5 22Z"/></svg>Watch the film <small>5:16</small></span>
+    </a>
+    <div class="credits">
+      <span>Four lessons in a working editor</span>
+      <a href="film/transcript.html">Read the transcript</a>
+      <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-film.mp4" download>Download MP4</a>
+    </div>
+    <dialog id="cinema" aria-labelledby="film-name">
+      <div><strong id="film-name">Rox · Four lessons in VS Code</strong>
+        <form method="dialog"><button autofocus aria-label="Close the film">Close ×</button></form>
+      </div>
+      <video controls playsinline preload="none" width="1920" height="1080" aria-labelledby="film-name">
+        <source src="film/rox.mp4" type="video/mp4">
+        <track src="film/rox.vtt" kind="captions" srclang="en" label="English">
+      </video>
+      <p><a href="film/transcript.html">Read the transcript</a> or <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-film.mp4">save the film</a>.</p>
+    </dialog>
   </div>
 </header>
-<div class="wrap">
-<main>
-  <nav class="index" aria-label="On this page">
-    <p class="label">Get started</p>
-    <a href="#before">Before you start</a>
-    <a href="#editor">In VS Code</a>
-    <a href="#command">With the command</a>
-    <a href="#repair">Repair a function</a>
-    <a href="#project">Your own project</a>
-    <a href="#continuous">Continuous proving</a>
-    <a href="#trouble">If it doesn’t work</a>
-    <a href="#covers">What a proof covers</a>
-    <a href="#files">Files and licences</a>
-  </nav>
-  <div>
-    <section id="before">
-      <p class="label">First</p>
-      <h2>Before you start</h2>
-      <p>You need two things:</p>
-      <ul>
-        <li><strong>Docker, running.</strong> The prover works inside a container. On a Mac, install <a href="https://docs.docker.com/desktop/setup/install/mac-install/">Docker Desktop</a>. On Linux, install <a href="https://docs.docker.com/engine/install/">Docker Engine</a>.</li>
-        <li><strong>A recent Rust toolchain</strong> from <a href="https://rustup.rs/">rustup</a>. For a single file in VS Code you can do without.</li>
-      </ul>
-      <p>Type this in a terminal. If it shows both a client and a server, Docker is ready.</p>
-      <pre class="type"><code>docker version</code></pre>
-      <p>The prover is a download of 158 MB, which takes 1.4 GB of disk space once Docker unpacks it. It is made for x86-64 processors. On an Apple chip, Docker has to imitate one. <strong>Nobody has tried that yet.</strong></p>
-    </section>
-
+<main class="wrap">
+  <section id="lessons">
+    <p class="label">Choose a language</p>
+    <h2>Try one change yourself</h2>
+    <p>Install the VSIX, Docker and the tools for one lesson. In a new, empty folder you trust, run <strong>Rox: Check Lesson Setup</strong>. Choose a language to see what you still need or open its walkthrough.</p>
+    <div class="choices">
+      <article>
+        <p class="label">01 / Rust</p>
+        <h3>Split a bill</h3>
+        <p>What does each guest owe if nobody comes? Change the guard and run the example that divides by zero.</p>
+        <a href="install.html#rust-and-rattle">Set up Rust →</a>
+        <a class="cue" data-play="44.12" href="film/rox.mp4#t=44.12" aria-label="Watch Rust at 44 seconds">▶ 0:44</a>
+      </article>
+      <article>
+        <p class="label">02 / OxCaml</p>
+        <h3>Price a delivery</h3>
+        <p>Shipping is free from $50. Move the cutoff by one cent and find the order that now costs $4.99 too much.</p>
+        <a href="install.html#oxcaml-and-vox">Set up OxCaml →</a>
+        <a class="cue" data-play="96.12" href="film/rox.mp4#t=96.12" aria-label="Watch OxCaml at 1 minute 36 seconds">▶ 1:36</a>
+      </article>
+      <article>
+        <p class="label">03 / Blood</p>
+        <h3>Wrap a ring</h3>
+        <p>Can the cursor leave the ring? One slot is enough to show the mistake. Then try a function Box leaves open.</p>
+        <a href="install.html#blood-and-box">Set up Blood →</a>
+        <a class="cue" data-play="140.12" href="film/rox.mp4#t=140.12" aria-label="Watch Blood at 2 minutes 20 seconds">▶ 2:20</a>
+      </article>
+      <article>
+        <p class="label">04 / C++</p>
+        <h3>Pack a key</h3>
+        <p>Does <code>FK::under</code> agree with Blood? Shift by 31 instead of 32. Try the words 1 and 0. This lesson covers one example.</p>
+        <a href="install.html#c-and-lox">Set up C++ →</a>
+        <a class="cue" data-play="184.12" href="film/rox.mp4#t=184.12" aria-label="Watch C++ at 3 minutes 4 seconds">▶ 3:04</a>
+      </article>
+    </div>
+    <p>The examples come with the extension. You can also <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-examples.zip">download their source</a>. A walkthrough tick tells you that you completed a step. Finding the counterexample earns one too.</p>
+  </section>
+  <div class="reading">
+    <nav class="index" aria-label="On this page">
+      <p class="label">Explore Rox</p>
+      <a href="#continuous">Compare proofs</a>
+      <a href="#review">Review a claim</a>
+      <a href="#editor">Rust in VS Code</a>
+      <a href="#command">Rust from a terminal</a>
+      <a href="#repair">Repair a function</a>
+      <a href="#project">Your own project</a>
+      <a href="#trouble">Troubleshooting</a>
+      <a href="#covers">Proof limits</a>
+      <a href="#files">Files and licences</a>
+    </nav>
+    <div>
+      <section id="continuous">
+        <p class="label">Try it in your browser</p>
+        <h2>One question was already open</h2>
+        <p>Here are three reports from a Rust project. Switch between them to see what changed. The data comes from saved Rox runs. Your browser doesn’t run a prover.</p>
+        <div class="experiment">
+          <div class="states" hidden role="group" aria-label="Select a saved report">
+            <button type="button" aria-pressed="false" aria-controls="before">Before</button>
+            <button type="button" aria-pressed="true" aria-controls="broken">Edit</button>
+            <button type="button" aria-pressed="false" aria-controls="repaired">Repair</button>
+          </div>
+          <div aria-live="polite">
+            <article id="before">
+              <h3>Before · <span>Original proof</span></h3>
+              <pre><code>pub fn half(x: u8) -&gt; u8 { x / <b>2</b> }
+pub fn next(x: u8) -&gt; u8 { x + 1 }</code></pre>
+              <p><code>half</code> never panics. For <code>next</code>, adding one can overflow at 255. That question stays open.</p>
+              <a href="continuous/before.json">View original JSON</a>
+            </article>
+            <article id="broken">
+              <h3>Edit · <span>Lost proof</span></h3>
+              <pre><code>pub fn half(x: u8) -&gt; u8 { x / <b>0</b> }
+pub fn next(x: u8) -&gt; u8 { x + 1 }</code></pre>
+              <p>Division by zero can panic. Rox flags <code>half</code> and its “never panics” guarantee. Both losses point to the same function. The question about <code>next</code> is older.</p>
+              <a href="continuous/broken.json">View edited JSON</a>
+            </article>
+            <article id="repaired">
+              <h3>Repair · <span>Proof restored</span></h3>
+              <pre><code>pub fn half(x: u8) -&gt; u8 { x / <b>2</b> }
+pub fn next(x: u8) -&gt; u8 { x + 1 }</code></pre>
+              <p>The proof of <code>half</code> is back. The baseline holds again, even though <code>next</code> still has one open question.</p>
+              <a href="continuous/repaired.json">View repaired JSON</a>
+            </article>
+          </div>
+        </div>
+        <p>Save the three reports under their original names. In the terminal the first comparison exits 1. After repair the comparison exits 0.</p>
+        <pre class="type"><code>rox work broken.json
+rox compare before.json broken.json
+rox compare before.json repaired.json</code></pre>
+      </section>
+      <section id="review">
+        <p class="label">People and agents</p>
+        <h2>Who approved the claim?</h2>
+        <p>A proof can pass after someone weakens the rule. With a project open in VS Code, run <strong>Rox: Compare File with Project Approval…</strong>. Read the old and new assumptions, promises and hand-edited proofs side by side.</p>
+        <p>Keep the approved baseline out of the agent’s control. Check the full project in CI with <code>--require-reviewed</code> against that baseline. Read the <a href="https://github.com/querygraph/rox/blob/v0.3.0/UNIROX.md#review-a-statement">review instructions</a> for the commands and limits.</p>
+        <p>Rox and Rat use the same project files from the editor and the terminal. The <a href="https://den.rattle.fast/">Den</a> records what was checked for a package release, including what remains open.</p>
+      </section>
     <section id="editor">
-      <p class="label">One way</p>
-      <h2>In VS Code</h2>
+      <p class="label">A first Rust file</p>
+      <h2>Check the tank example</h2>
       <ol>
-        <li>Download the file for your machine from the top of this page. You need VS Code 1.93 or later. The <code>rox</code> command is in the file, so there is nothing more to install.</li>
-        <li>Open the Extensions view, choose <strong>Install from VSIX…</strong> in its <strong>…</strong> menu, and pick the file.</li>
+        <li>Follow <a href="install.html#rust-and-rattle">the Rust setup instructions</a>. Open a working folder in VS Code 1.93 or later.</li>
+        <li>Start Docker. The Rattle prover needs an x86-64 Linux environment. On Apple silicon, enable emulation in Docker.</li>
         <li>Open the Command Palette and run <strong>Rox: Check Setup</strong>. The first time, it downloads the prover. Then it proves one small function, to see whether that works on your machine.
           <p class="see">You should see “Rox is ready.”</p></li>
         <li>Run <strong>Rox: Open an Example</strong>. You get a file with three functions about a tank of water.</li>
@@ -84,17 +174,17 @@
     </section>
 
     <section id="command">
-      <p class="label">The other way</p>
-      <h2>With the command</h2>
-      <p>Install Rox, and let it fetch the prover:</p>
+      <p class="label">Rust from a terminal</p>
+      <h2>Check a file with the CLI</h2>
+      <p>With <a href="install.html#rust-and-rattle">Rust and Docker</a> ready, install Rox from the release tag. The setup downloads a 158 MB prover and needs about 1.4 GB of space in Docker.</p>
       <pre class="type"><code>cargo install --git https://github.com/querygraph/rox --tag v0.3.0 --locked rox
 rox --version
 rox setup</code></pre>
       <p class="see">The last line should be “Rox is ready.”</p>
-      <p>Get a file with three small functions, and check it:</p>
+      <p>Download and check a file with three small functions.</p>
       <pre class="type"><code>curl -fO https://raw.githubusercontent.com/querygraph/rox/v0.3.0/examples/guide/first.rs
 rox check first.rs</code></pre>
-      <p>The first check takes 10 to 30 seconds. You should see this:</p>
+      <p>Compare your result with this run from the guide. The time depends on your machine.</p>
       <pre data-guide><code>first.rs
   ! midpoint   safe, may panic
       line 2: the subtraction may go below zero, when `high &lt; low`
@@ -107,13 +197,13 @@ rox check first.rs</code></pre>
         sum / items.len() as u32
 3 functions: 3 safe, 1 never panics. 13 seconds.
 This covers Rattle's build of the code, and not rustc's. Running out of stack or memory isn't covered.</code></pre>
-      <p>The tick is a proof about every slice there can be. “May panic” is a question: Rox couldn’t prove that the line is fine, and says what it is missing.</p>
+      <p>The tick means Rox proved the function safe for every slice in Rattle’s model. “May panic” means Rox left a question open. It gives the line and what it could not establish.</p>
     </section>
 
     <section id="repair">
       <p class="label">Then</p>
       <h2>Repair a function</h2>
-      <p><code>midpoint</code> goes wrong when its two ends are swapped. Handle that case in <code>first.rs</code>:</p>
+      <p><code>midpoint</code> goes wrong when its two ends are swapped. Handle that case in <code>first.rs</code> and save the file.</p>
       <pre data-guide><code>pub fn midpoint(low: usize, high: usize) -> usize {
     if high &lt; low {
         return high + (low - high) / 2;
@@ -123,45 +213,20 @@ This covers Rattle's build of the code, and not rustc's. Running out of stack or
       <p>Run <code>rox check first.rs</code> again, or click <strong>Verify</strong>.</p>
       <p class="see"><code>midpoint</code> is now “safe, never panics”.</p>
       <p>You didn’t have to explain the <code>if</code>. A check that you would write anyway is often all that a proof needs.</p>
-      <p>Would you rather let it panic, and hear about the mistake? Then <a href="https://firstpair.org/read/rox/#say-when-it-panics">say when it panics</a> in a comment. Rox holds the function and its callers to that.</p>
+      <p>If a reversed pair should cause a panic, <a href="https://github.com/querygraph/rox/blob/v0.3.0/GUIDE.md#say-when-it-panics">say when it panics</a> in a comment. Rox checks the function and its callers against that rule.</p>
     </section>
 
     <section id="project">
       <p class="label">Next</p>
       <h2>Your own project</h2>
-      <p>Rox downloads no crates by itself, so let Cargo do that first:</p>
+      <p>Let Cargo fetch the dependencies before checking the project.</p>
       <pre class="type"><code>cargo fetch
 rox check .</code></pre>
       <ul>
         <li>Rox checks the crates that you use first, so the first run can take many minutes. It remembers them.</li>
         <li>Rattle can’t read every crate. Rox leaves out what needs such a crate, and says so. In a project with many dependencies, that can be most of the functions.</li>
-        <li>In a build script, use the exit status: 0 if every function is proved safe and never panics beyond its rules, 1 if something isn’t proved, 2 if the check couldn’t run.</li>
+        <li>A build script can inspect the exit status. A 0 means every checked function was proved safe and never panics beyond its rules. A 1 leaves something unproved. A 2 means the check could not run.</li>
       </ul>
-    </section>
-
-    <section id="continuous">
-      <p class="label">What changed</p>
-      <h2>Continuous proving</h2>
-      <p>How can you tell if an edit lost a proof when some questions were already open? Try these three saved reports from a real Rox run. You can inspect the JSON without installing a prover.</p>
-      <pre><code>pub fn half(x: u8) -&gt; u8 { x / 2 }
-pub fn next(x: u8) -&gt; u8 { x + 1 }</code></pre>
-      <details>
-        <summary>Before the edit — one open question</summary>
-        <p>Rox proved that <code>half</code> never panics. For <code>next</code>, adding one can overflow when the input is 255. <a href="continuous/before.json">Read the baseline</a>.</p>
-      </details>
-      <details>
-        <summary>Change x / 2 to x / 0 — a lost proof</summary>
-        <p>The division can now panic. Rox flags both <code>half</code> and its “never panics” guarantee. That is one function. <a href="continuous/broken.json">Read the regression</a>.</p>
-      </details>
-      <details>
-        <summary>Restore x / 2 — proof recovered</summary>
-        <p>The baseline holds again. The question about <code>next</code> stays open. <a href="continuous/repaired.json">Read the repair</a>.</p>
-      </details>
-      <p>Save the three reports under their original names. The first comparison exits 1 and the second exits 0.</p>
-      <pre class="type"><code>rox work broken.json
-rox compare before.json broken.json
-rox compare before.json repaired.json</code></pre>
-      <p>In VS Code’s Rox extension, choose <strong>Review Open Claims from a Report</strong> to inspect the same questions. See <a href="https://github.com/querygraph/rox#continuous-proving-from-source">how to check your own changes or replay a Rat release</a>.</p>
     </section>
 
     <section id="trouble">
@@ -173,7 +238,7 @@ rox compare before.json repaired.json</code></pre>
         <dt>“Docker isn’t running”</dt>
         <dd>Start Docker Desktop, or the Docker service on Linux, and wait for <code>docker version</code> to show a server. On Linux, your user also needs <a href="https://docs.docker.com/engine/install/linux-postinstall/">permission to use Docker</a>.</dd>
         <dt>“The prover is here, but it doesn’t work on this machine”</dt>
-        <dd>The prover couldn’t prove a small function. That can happen on an Apple chip, where nobody has tried it. Please <a href="https://github.com/querygraph/rox/issues">tell us</a> which machine you have and what the rest of the message says.</dd>
+        <dd>The prover couldn’t prove a small function. On Apple silicon check that your Docker installation can run x86-64 Linux programs. Please <a href="https://github.com/querygraph/rox/issues">tell us</a> which machine you have and what the rest of the message says.</dd>
         <dt>The download fails</dt>
         <dd>Run <code>rox setup</code> again. If your network blocks it, <a href="#by-hand">get the prover by hand</a>.</dd>
         <dt>A check seems to hang</dt>
@@ -187,16 +252,18 @@ rox compare before.json repaired.json</code></pre>
       <p class="label">Before you rely on it</p>
       <h2>What a proof covers</h2>
       <ul>
-        <li>The proof is about Rattle’s build of your code, not <code>rustc</code>’s.</li>
-        <li>Rattle is a research preview with known holes. Take a proof as strong evidence, not as a guarantee.</li>
+        <li><strong>Rust.</strong> The proof concerns Rattle’s build of the code. Your <code>rustc</code> build may behave differently.</li>
+        <li>Rattle has known soundness gaps. Keep testing, and inspect the assumptions before relying on a proof.</li>
         <li>Running out of stack or memory isn’t covered.</li>
-        <li>A function that never panics can still return the wrong answer. For that, <a href="https://firstpair.org/read/rox/#say-what-it-returns">write a rule</a>.</li>
+        <li>A function that never panics can still return the wrong answer. For that, <a href="https://github.com/querygraph/rox/blob/v0.3.0/GUIDE.md#say-what-it-returns">write a rule</a>.</li>
       </ul>
-      <p>In the proved build, an overflow panics, <code>debug_assert!</code> runs, and a panic ends the program. Cargo’s usual builds don’t do all three. To run what was proved, put this in your <code>Cargo.toml</code>:</p>
+      <p>In Rattle’s build, an overflow panics, <code>debug_assert!</code> runs, and a panic ends the program. To match those three choices in a Cargo release build, use these settings in <code>Cargo.toml</code>.</p>
       <pre class="type"><code>[profile.release]
 overflow-checks = true
 debug-assertions = true
 panic = "abort"</code></pre>
+      <p><strong>OxCaml and Blood.</strong> Vox and Box prove selected claims about translated models using two AnTT kernels. You rely on each translation. When Box cannot read a function, its question stays open.</p>
+      <p><strong>C++.</strong> Lox uses FTLC 0.4.24. The lesson compares the model of <code>FK::under</code> with the model of <code>words.pair</code> in Blood. This is the only C++ example covered here. Both translations are trusted.</p>
       <p>Version 0.2.0 can say “safe” or “never panics” when that is wrong. If you have it, update, and check again what it told you.</p>
     </section>
 
@@ -204,6 +271,11 @@ panic = "abort"</code></pre>
       <p class="label">Downloads</p>
       <h2>Files and licences</h2>
       <p>Rox has the <a href="https://github.com/querygraph/rox/blob/main/LICENSE">Apache 2.0 licence</a>. Its <a href="https://github.com/querygraph/rox/releases/tag/v0.3.0">release page</a> has the extension and its <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/SHA256SUMS">checksums</a>.</p>
+      <p>Choose a VSIX for your computer. Verify it with the <a href="install.html#install-rox-in-vs-code">installation instructions</a> before opening it.</p>
+      <ul class="downloads">
+        <li><a href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-darwin-x64.vsix">Intel Mac · VSIX</a></li>
+      </ul>
+      <p>Download the <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-examples.zip">example projects</a>, <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-guide.epub">EPUB</a>, <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-film.mp4">film</a> or <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-captions.vtt">English captions</a>. The release also carries sources and third-party notices.</p>
       <details id="by-hand">
         <summary>Get the prover by hand</summary>
         <p>This is Rattle with its proved library and its logic, in two parts. <code>rox setup</code> does the same, and checks the result.</p>
@@ -212,8 +284,8 @@ curl -fO https://querygraph.github.io/rox/rox-rattle-b7665f92a83a8442.tar.zst.2
 mkdir -p ~/.cache/rox
 cat rox-rattle-b7665f92a83a8442.tar.zst.1 rox-rattle-b7665f92a83a8442.tar.zst.2 &gt; ~/.cache/rox/rox-rattle-b7665f92a83a8442.tar.zst
 rox setup</code></pre>
-        <p>SHA-256 of the whole: <code>61271a2f4dd96f98f664ed7c5f99656b859fc3d1ad75fe636ee6a3796291854f</code></p>
-        <p>From a browser: <a href="rox-rattle-b7665f92a83a8442.tar.zst.1">part 1</a>, <a href="rox-rattle-b7665f92a83a8442.tar.zst.2">part 2</a>.</p>
+        <p>The joined archive has SHA-256 digest <code>61271a2f4dd96f98f664ed7c5f99656b859fc3d1ad75fe636ee6a3796291854f</code></p>
+        <p>In a browser, download <a href="rox-rattle-b7665f92a83a8442.tar.zst.1">part 1</a> and <a href="rox-rattle-b7665f92a83a8442.tar.zst.2">part 2</a>.</p>
       </details>
       <h3>What is in the prover</h3>
       <p>Neither Rox nor this file is an official release of Rattle.</p>
@@ -222,16 +294,16 @@ rox setup</code></pre>
         <li>BusyBox 1.37.0, as Alpine Linux 3.24.2 builds it: <a href="licenses/busybox-LICENSE.txt">GPL 2</a>. Here are its <a href="source/busybox-1.37.0.tar.bz2">source</a> and <a href="source/alpine-busybox-1.37.0-r31.tar.gz">Alpine’s patches and build recipe</a>.</li>
         <li>musl 1.2.6: <a href="licenses/musl-COPYRIGHT.txt">MIT</a>, with its <a href="source/musl-1.2.6.tar.gz">source</a>.</li>
       </ul>
-      <p>This page’s fonts have the Open Font License: <a href="fonts/fraunces-LICENSE.txt">Fraunces</a>, <a href="fonts/dm-sans-LICENSE.txt">DM Sans</a> and <a href="fonts/plex-mono-LICENSE.txt">IBM Plex Mono</a>.</p>
+      <p>The following fonts use the Open Font License. <a href="fonts/fraunces-LICENSE.txt">Fraunces</a>, <a href="fonts/dm-sans-LICENSE.txt">DM Sans</a> and <a href="fonts/plex-mono-LICENSE.txt">IBM Plex Mono</a>.</p>
     </section>
   </div>
+  </div>
 </main>
-</div>
 <footer>
   <div class="wrap">
     <p>Rox, by <a href="https://chiefscientist.org/">Dr. Alexy Khrabrov</a></p>
     <a href="https://rattle.fast/rox">rattle.fast/rox</a>
-    <a href="https://firstpair.org/read/rox/">The Rox Guide</a>
+    <a href="https://github.com/querygraph/rox/blob/v0.3.0/GUIDE.md">The Rox Guide</a>
     <a href="https://den.rattle.fast/#roxies">Roxies in the den</a>
     <a href="https://github.com/querygraph/vox">Vox, for OxCaml</a>
   </div>

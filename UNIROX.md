@@ -1025,8 +1025,12 @@ establish that the tools produced it. Keep the same cases for both.
   digest and no headers. The complete lesson still needs replay.
 - [x] Assemble the combined editor from source. The Intel trial
   contains four walkthroughs and the C++ lesson without standalone
-  Lox commands. The editor and setup suites passed 40 tests.
+  Lox commands. The editor and setup suites passed 41 tests.
   The Mac Vox inputs still contain local paths and cannot ship.
+- [x] Build the candidate Rust tools on both Mac targets and
+  Linux x86-64. Avoid embedding the Lox checkout in the executable.
+  Two Linux VSIX builds produced identical bytes, with 161 files.
+  The installed lessons still need to pass on each target.
 - [ ] Build the 0.3.0 extension with the agreed tools and the four
   example projects. Review the commands, README and lessons for
   the supported platforms and the limits of each proof.
@@ -1036,15 +1040,24 @@ establish that the tools produced it. Keep the same cases for both.
   the Intel trial in a fresh profile, found all four sets of tools
   and selected Apple’s Clang. This check reused the existing OxCaml
   switch and Docker installation.
+- [x] Try a partially configured editor. With Blood and libclang
+  missing, two lessons remained ready. Selecting C++ opened the
+  right instructions, then Blood opened its own section in the
+  same VS Code window.
 - [ ] Follow the instructions in clean profiles on Intel macOS
   and Apple silicon. Coordinate a clean Linux x86-64 run with Rat.
   Include a platform only after all four lessons pass there. Record
   what is untested.
 - [ ] Update the guide, screenshots and EPUB for the final tools.
   Check the film’s instructions and ending with Vox.
-- [ ] Prepare the project page with the film, installation choices,
-  examples, guide, scope and download links. Check on desktop and
-  mobile. Coordinate links from the two language sites with Rat.
+- [x] Prepare the project page with installation choices, examples,
+  guide, proof limits and a comparison of three saved Rust reports.
+  Render the shared installation chapter and the film transcript.
+  Check the page at seven widths, with and without scripts, and
+  confirm the existing prover files still have the expected digest.
+- [ ] Check the final film, captions, transcript and download links
+  against the release files. Coordinate the links from the two
+  language sites with Rat.
 - [ ] Prepare the GitHub release draft locally. Check the VSIX,
   film, EPUB, examples, sources, licences, notices and checksums.
   Inspect every shipped file for private paths and names.

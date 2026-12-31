@@ -1,0 +1,164 @@
+<!doctype html>
+<!-- Generated with editors/continuous/build-site.ts. Source SHA-256 9ae5b9bc8d53c982aa5515c22006951bf5bf3a6b487bf08eefe86ab4f87cc4ab -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install the four toolchains · Rox</title>
+  <meta name="theme-color" content="#081c2a">
+  <link rel="canonical" href="https://querygraph.github.io/rox/install.html">
+  <link rel="icon" type="image/svg+xml" href="rox-mark.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to the text</a>
+<header>
+  <nav class="wrap bar" aria-label="Main">
+    <a class="brand" href="./"><img src="rox-logo.svg" width="42" height="42" alt="">Rox</a>
+    <a href="./#lessons">Lessons</a>
+    <a href="./#film">Film</a>
+    <a href="./#files">Downloads</a>
+  </nav>
+</header>
+<main class="wrap reading tools">
+<nav class="index" aria-label="On this page">
+  <p class="label">Install</p>
+  <a href="#install-rox-in-vs-code">Install Rox in VS Code</a>
+  <a href="#set-up-docker">Set up Docker</a>
+  <a href="#rust-and-rattle">Rust and Rattle</a>
+  <a href="#oxcaml-and-vox">OxCaml and Vox</a>
+  <a href="#blood-and-box">Blood and Box</a>
+  <a href="#c-and-lox">C++ and Lox</a>
+</nav>
+<article id="content">
+<h1 id="install-the-four-toolchains">Install the four toolchains</h1>
+<p>Pick one lesson. You can complete it without installing the other three toolchains. Start with <a href="#install-rox-in-vs-code">the extension</a> and <a href="#set-up-docker">Docker</a>, then follow the link for your language.</p>
+<table>
+<thead>
+<tr>
+<th>Lesson</th>
+<th>Install on this computer</th>
+<th>What the edit shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#rust-and-rattle">Rust</a></td>
+<td>Rust and the Rattle prover</td>
+<td>An actual division by zero</td>
+</tr>
+<tr>
+<td><a href="#oxcaml-and-vox">OxCaml</a></td>
+<td>opam and OxCaml <code>5.4.0+ox</code></td>
+<td>Postage of 499 cents on a $50 order</td>
+</tr>
+<tr>
+<td><a href="#blood-and-box">Blood</a></td>
+<td>Blood <code>0.0.25</code></td>
+<td>A position outside a ring with one slot</td>
+</tr>
+<tr>
+<td><a href="#c-and-lox">C++</a></td>
+<td>Blood <code>0.0.25</code>, Clang and libclang</td>
+<td>Two functions pack the same words into different keys</td>
+</tr>
+</tbody>
+</table>
+<p>The C++ exercise compares a C++ model with a Blood model. It needs both tools. The extension includes FTLC 0.4.24 for this example. OxCaml, Blood and C++ share an archive of two AnTT kernels. The first proof loads it into Docker and uses about 200 MB there. You do not need a separate Lean installation.</p>
+<h2 id="install-rox-in-vs-code">Install Rox in VS Code</h2>
+<ol type="1">
+<li>Use <a href="https://code.visualstudio.com/download">VS Code</a> 1.93 or later on the computer that will run the tools. Choose a fresh profile to avoid loading a standalone Vox or Box extension alongside Rox.</li>
+<li>Open the <a href="https://github.com/querygraph/rox/releases/tag/v0.3.0">Rox 0.3.0 release</a>. Download <code>SHA256SUMS</code> and the VSIX for your machine. The suffixes are <code>darwin-x64</code> for an Intel Mac, <code>darwin-arm64</code> for Apple silicon and <code>linux-x64</code> for Linux x86-64. Use only a platform listed with a VSIX on that release.</li>
+<li>Compare the file’s SHA-256 with the corresponding line in <code>SHA256SUMS</code>. On a Mac use <code>shasum -a 256</code> followed by the VSIX filename. On Linux use <code>sha256sum</code>.</li>
+<li>In the Extensions view, choose <strong>… → Install from VSIX…</strong>. Select that file and reload the window. Open a new, empty local folder that you trust. The extension runs compilers in trusted windows.</li>
+<li>From the Command Palette, run <strong>Rox: Check Lesson Setup</strong>. Pick a language. <strong>Setup needed</strong> takes you to the missing tool’s instructions. When several tools are missing, choose one to read about first. If the row says <strong>Local tools found</strong>, select it to open the walkthrough. You can always return to this page with <strong>Rox: Install the Four Toolchains</strong>.</li>
+</ol>
+<p>The check inspects local tools. On Intel Macs, asking Blood for its version starts a short-lived local container. The check never installs a compiler or pulls an image. <strong>Rox: Check Setup</strong> is a different command. It prepares the Rust prover and may download it.</p>
+<h2 id="set-up-docker">Set up Docker</h2>
+<p>All four lessons use a local Docker engine that can run Linux x86-64 images. Start the engine before starting a proof. A remote Docker context cannot be used for the lessons.</p>
+<p><strong>Mac.</strong> Install <a href="https://docs.docker.com/desktop/setup/install/mac-install/">Docker Desktop for your chip</a> if its terms suit you. The download is about 640 MB for Intel or 580 MB for Apple silicon. Start Docker Desktop. On Apple silicon leave x86-64 emulation enabled. An existing local Colima installation also works on Intel. Start it with <code>colima start</code>. On Apple silicon, <a href="https://github.com/abiosoft/colima">Colima</a> with Rosetta is another option. Homebrew installs Lima with Colima. The tools occupy about 119 MB unpacked. Starting Colima makes it the current Docker context.</p>
+<pre class="sh"><code>brew install colima docker
+colima start --cpu 4 --memory 8 --vm-type vz --vz-rosetta</code></pre>
+<p><strong>Linux x86-64.</strong> Use <a href="https://docs.docker.com/engine/install/">Docker Engine</a>. For example, on Debian or Ubuntu you can use the distribution’s packages.</p>
+<pre class="sh"><code>sudo apt-get update
+sudo apt-get install docker.io</code></pre>
+<p><strong>Check the connection</strong> from the account that runs VS Code.</p>
+<pre class="sh"><code>docker context inspect --format &#39;{{.Endpoints.docker.Host}}&#39;
+docker info --format &#39;{{.ServerVersion}} {{.OSType}}&#39;</code></pre>
+<p>The first command should show a local socket beginning with <code>unix:///</code>. The second should give a version and <code>linux</code>. If you get a permission error, see <a href="https://docs.docker.com/engine/install/linux-postinstall/">Docker’s Linux instructions</a>. Membership in the <code>docker</code> group grants root-level access. If the terminal works but the editor fails, check that both use the same local context and restart VS Code. A remote <code>DOCKER_HOST</code> or <code>DOCKER_CONTEXT</code> can override the context you expected.</p>
+<h2 id="rust-and-rattle">Rust and Rattle</h2>
+<p>The extension includes the Rox command. The lesson uses Rattle to prove the original and <code>rustc</code> to run the edited example. The proof concerns Rattle’s reading of the program. Rattle has known soundness gaps.</p>
+<p>Install <a href="https://rustup.rs/">rustup</a>. These commands use the Rust version used to build Rox. Keep any existing default toolchain if it already works.</p>
+<pre class="sh"><code>rustup toolchain install 1.100.1 --profile minimal
+rustup run 1.100.1 rustc --version
+rustc --version</code></pre>
+<p>If rustup has no default yet, run <code>rustup default 1.100.1</code> and check <code>rustc --version</code> again. Restart VS Code if it could not find <code>rustc</code>.</p>
+<p>With Docker running, choose <strong>Rox: Check Setup</strong>. Rox downloads a 158 MB archive, checks the digest, loads the prover and tries a small proof. Allow about 1.5 GB of disk space for the prover. If the image is missing after a Docker cleanup, repeat that command. You can also use the <a href="https://querygraph.github.io/rox/#by-hand">prover files and checksums</a> to transfer the archive by hand.</p>
+<p>Run <strong>Rox: Check Lesson Setup</strong> again and choose <strong>Rust</strong>. If you have Rox 0.2.0, recheck any safety or panic answers you relied on with the current version.</p>
+<h2 id="oxcaml-and-vox">OxCaml and Vox</h2>
+<p>Vox reads type information from <a href="https://oxcaml.org/">OxCaml</a>. Use opam 2.1 or later and the switch <code>5.4.0+ox</code> with <code>oxcaml-compiler.5.4.0-ox9</code>. A switch keeps a compiler and its libraries separate from your other OCaml installations. Stock OCaml 5.4.0 cannot read the same programs. Allow about 5 GB for the switch. Building it once took 25 minutes with six processors on Linux.</p>
+<p><strong>Mac.</strong> Install <a href="https://developer.apple.com/documentation/xcode/installing-the-command-line-tools">Apple’s command line tools</a> and <a href="https://brew.sh/">Homebrew</a>. Use <code>xcode-select --install</code> if the tools are missing. On Apple silicon use a native terminal where <code>uname -m</code> prints <code>arm64</code>.</p>
+<p>On Apple silicon run the following command.</p>
+<pre class="sh"><code>brew install opam autoconf automake</code></pre>
+<p>On Intel, use <a href="https://github.com/ocaml/opam/releases/tag/2.6.1">opam 2.6.1</a>, a 9 MB download. Check the digest before installing the executable.</p>
+<pre class="sh"><code>curl -fLO https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-macos
+shasum -a 256 opam-2.6.1-x86_64-macos</code></pre>
+<p>If the result is <code>c5bb19c813ae9a4317b5ff2845ba52a51c96648c08faa0ecc14900fb61b198c7</code>, continue.</p>
+<pre class="sh"><code>sudo install -d /usr/local/bin
+sudo install -m 755 opam-2.6.1-x86_64-macos /usr/local/bin/opam
+brew install autoconf automake</code></pre>
+<p>On either Mac, download and inspect the Vox switch installer.</p>
+<pre class="sh"><code>curl -fLO https://querygraph.github.io/vox/0.8.0/mac-oxcaml.sh
+shasum -a 256 mac-oxcaml.sh
+less mac-oxcaml.sh</code></pre>
+<p>Press <code>q</code> to leave the reader. Check the digest against <code>8f57a016a0a6f0a14599fd05f32aa598062b685e3ef7f28eee7347b9ae01a18e</code> before running <code>sh mac-oxcaml.sh</code>. It uses a fixed revision of the <a href="https://github.com/oxcaml/opam-repository">OxCaml opam repository</a>. On Intel, the installer adjusts one piece of runtime assembly for Apple’s assembler and checks its contents before and after the change.</p>
+<p><strong>Linux x86-64 with glibc.</strong> On Debian 12 install these packages. On other distributions follow <a href="https://opam.ocaml.org/doc/Install.html">opam’s instructions</a>.</p>
+<pre class="sh"><code>sudo apt-get update
+sudo apt-get install opam git make autoconf rsync gcc g++ libc6-dev curl unzip bubblewrap</code></pre>
+<p>If this is your first use of opam, run <code>opam init --bare --no-setup</code>. Then create the switch.</p>
+<pre class="sh"><code>repo=git+https://github.com/oxcaml/opam-repository.git
+rev=5ff118a6d20fc726ca45ec51f8b2d72428c096dd
+opam switch create 5.4.0+ox \
+  --repositories=&quot;vox-ox=$repo#$rev,default&quot; \
+  --packages=ocaml-variants.5.4.0+ox,oxcaml-compiler.5.4.0-ox9</code></pre>
+<p><strong>Check it</strong> with <code>~/.opam/5.4.0+ox/bin/ocamlopt -version</code>. It must print <code>5.4.0+ox</code>. A switch in another opam root will not be found by this lesson. If the version is wrong, use <code>opam switch list</code> to check the name and location. Then choose <strong>OxCaml</strong> in <strong>Rox: Check Lesson Setup</strong>.</p>
+<h2 id="blood-and-box">Blood and Box</h2>
+<p>Use <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.25">Blood 0.0.25</a> for both the Blood and C++ lessons. Box also reads AnTT results from 0.0.26, but these exercises specify the compiler version. Blood is early pre-alpha software.</p>
+<p><strong>Intel Mac.</strong> There is no native Intel Mac compiler in this release. The Linux x86-64 archive is about 140 MB. Its Docker image takes about 1.3 GB. Start <a href="#set-up-docker">Docker</a>, then download the archive.</p>
+<pre class="sh"><code>cd &quot;$HOME/Downloads&quot;
+curl -fLO https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz
+shasum -a 256 blood-0.0.25-linux-x86_64.tar.gz</code></pre>
+<p>The digest must be <code>0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84</code>. In VS Code use <strong>Rox: Show Blood Install Command</strong> and select <strong>Copy Command</strong>. Paste it into Terminal and run it. The command gives the full path to <code>linux-blood.sh</code> inside your installed extension and the archive in your Downloads folder. It checks the archive again. Docker may download Debian 13.8 and Clang 19. The launcher then runs without a network.</p>
+<pre class="sh"><code>~/.local/share/rox/blood-0.0.25/box-blood --version</code></pre>
+<p>The launcher handles the operations Box needs. It cannot replace a complete Blood installation. If the image disappears, run the copied install command again. An existing installation is reused. If the directory belongs to another program, append a new, empty output directory to that command and set <code>box.blood</code> to the full path of the resulting <code>box-blood</code> file.</p>
+<p><strong>Linux x86-64 or Apple silicon.</strong> On Linux the archive is about 140 MB and unpacks to about 258 MB. On Apple silicon it is about 136 MB. Use macOS 15 or newer and Apple’s command line tools. On Linux use Clang 16 or newer. For example, on Debian 13 run <code>sudo apt-get install clang curl ca-certificates</code>.</p>
+<p>Download and read the <a href="https://blood-lang.org/install.sh">Blood installer</a>, then use it to select this version. It sets the default Blood version for your account.</p>
+<pre class="sh"><code>curl -fLO https://blood-lang.org/install.sh
+less install.sh
+sh install.sh --version 0.0.25
+export PATH=&quot;$HOME/.blood/bin:$PATH&quot;
+blood --version</code></pre>
+<p><strong>Check it.</strong> The first words should be <code>blood 0.0.25</code>. Run <strong>Rox: Check Lesson Setup</strong>. If VS Code finds a different compiler, set <code>box.blood</code> to the full, absolute path of the program. The setting takes precedence over the prepared launcher, then a native installation. Write out your home directory in a VS Code setting. A literal <code>~</code> will not expand.</p>
+<h2 id="c-and-lox">C++ and Lox</h2>
+<p>Start with <a href="#blood-and-box">Blood and Box</a>. This exercise checks the supplied <code>FK::under</code> against <code>words.pair</code>. It uses a trusted translation of each function. General C++ verification is outside its scope.</p>
+<p>The extension contains <a href="https://github.com/rysana-os/ftlc/releases/tag/0.4.24">FTLC</a> 0.4.24. Use this compiler for the lesson. On an Intel Mac the bundled Linux x86-64 executable is 27 MB and runs in Docker. Clang reads the source and needs a matching libclang.</p>
+<p><strong>Mac.</strong> Use <code>xcode-select --install</code> to get Apple’s command line tools if you do not have them. The tools take about 2.4 GB on Intel. The Intel Mac reader check used Apple Clang 17. On Apple silicon the extension includes the native 21.8 MB FTLC executable.</p>
+<pre class="sh"><code>/Library/Developer/CommandLineTools/usr/bin/clang++ --version
+ls /Library/Developer/CommandLineTools/usr/lib/libclang.dylib</code></pre>
+<p><strong>Linux x86-64.</strong> On Debian 13 the Clang and libclang 19.1.7 packages require about 60 MB of downloads, plus dependencies. Install both the compiler and the development library.</p>
+<pre class="sh"><code>sudo apt-get update
+sudo apt-get install clang-19 libclang-19-dev
+/usr/lib/llvm-19/bin/clang++ --version
+ls /usr/lib/llvm-19/lib/libclang.so</code></pre>
+<p><strong>Check it.</strong> If your tools live elsewhere, set <code>lox.clang</code> to the absolute path of <code>clang++</code> and <code>lox.libclang</code> to the matching library file or its directory. Run <strong>Rox: Check Lesson Setup</strong> and choose <strong>C++</strong>. A failure to read a header or load libclang leaves the comparison open. After a successful proof, change the shift from 32 to 31. For inputs 1 and 0 the correct key is 4294967296. The edit produces 2147483648.</p>
+</article>
+</main>
+<footer>
+  <div class="wrap">
+    <p><a href="./">← Back to Rox</a></p>
+    <a href="https://github.com/querygraph/rox/blob/v0.3.0/GUIDE.md">The Rox Guide</a>
+    <a href="https://github.com/querygraph/rox">GitHub</a>
+  </div>
+</footer>
+</body>
+</html>

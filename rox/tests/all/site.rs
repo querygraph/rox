@@ -1,4 +1,4 @@
-//! The page at querygraph.github.io/rox keeps to the release, the prover and the guide. Its text is in `site`.
+//! The landing page, installation chapter, transcript and proof downloads.
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -7,6 +7,31 @@ fn root() -> PathBuf {
 
 fn page() -> String {
     std::fs::read_to_string(root().join("site/index.html")).unwrap()
+}
+
+#[test]
+fn the_site_uses_the_book_chapter_and_film_captions() {
+    let read = |file: &str| std::fs::read_to_string(root().join(file)).unwrap();
+    let page = page();
+    let install = read("site/install.html");
+    let transcript = read("site/film/transcript.html");
+    for (source, rendered) in [("INSTALL.md", &install), ("site/film/rox.vtt", &transcript)] {
+        let digest = rox::rules::sha256(read(source).as_bytes());
+        assert!(rendered.contains(&format!("Source SHA-256 {digest}")), "Regenerate {source} with editors/continuous/build-site.ts");
+    }
+    for id in ["rust-and-rattle", "oxcaml-and-vox", "blood-and-box", "c-and-lox"] {
+        assert!(page.contains(&format!("href=\"install.html#{id}\"")), "{id}");
+        assert!(install.contains(&format!("id=\"{id}\"")), "{id}");
+    }
+    for href in ["install.html", "film/transcript.html", "film/rox.vtt", "lessons.js"] {
+        assert!(page.contains(&format!("=\"{href}\"")));
+        assert!(root().join("site").join(href).is_file());
+    }
+    let topics = page.split("class=\"cue\" data-play=\"").skip(1).map(|s| s.split('"').next().unwrap()).collect::<Vec<_>>();
+    assert_eq!(topics.len(), 4);
+    for start in topics {
+        assert!(transcript.contains(&format!("href=\"rox.mp4#t={start}\"")));
+    }
 }
 
 #[test]

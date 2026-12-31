@@ -2,17 +2,26 @@
 
 # Rox
 
-Verified Rust, using Rattle and AnTT. Rox is to Rust what [Vox](https://github.com/querygraph/vox) is to OxCaml, and [COMMON.md](COMMON.md) has the ideas that they share. [GOAL.md](GOAL.md) says where it is going.
+Rox checks claims about programs as you edit them. Try a [lesson in VS Code](editors/continuous/EXTENSION.md). Prove a claim, change one line, inspect the counterexample and replay the proof after the repair. A person can review a statement in the editor. An agent can check the same project from the command line.
 
-**Continuous proving in the source preview** brings Rust, OxCaml, Blood and C++ together in [VS Code](editors/continuous/README.md), with Rat for Rattle packages. [Box](box/README.md) reads Blood’s compiler checks. `box antt` can also prove the selected function’s contract and compare its result with a C++ model from Lox. With the current Lox pin, use only the [reviewed packing example](UNIROX.md#unirox). The public 0.2.1 extension targets Rust. [UniRox](UNIROX.md) describes how the four language engines fit together and what we plan to share.
+**[Install one language](INSTALL.md)** · [Four example projects](examples/lessons/) · [The Rox Guide](GUIDE.md) · [Rox and Rat](UNIROX.md) · [Roadmap](ROADMAP.md#unirox-roadmap)
 
-On the integration branch, `rox list-claims box-antt/examples --json` lists the claims that Blood and C++ share. [Project commands](UNIROX.md#project-commands-on-the-integration-branch) in the CLI and VS Code use Rat. The [roadmap](ROADMAP.md#unirox-roadmap) tracks client tests and live runs separately.
+| Lesson | What you check | What you rely on |
+| --- | --- | --- |
+| Rust | Can splitting a bill divide by zero? | Rattle’s build of the code and AnTT. Rattle has known soundness gaps. |
+| OxCaml | Does a $50 order ship free? | [Vox](https://github.com/querygraph/vox) translates OxCaml’s typed output to a model. |
+| Blood | Does a ring index stay in range? | Box reads part of Blood and proves a contract about its model. |
+| C++ | Do two functions pack words into the same key? | Lox and Box translate the functions. Only the supplied [`FK::under` example](examples/lessons/cpp/bridge/under.cpp) and its shift edit are in scope. |
+
+The four lessons use the 0.3.0 extension. The 0.2.1 extension checks Rust. Use the [release list](https://github.com/querygraph/rox/releases) to see what is available for your computer.
+
+Rox uses Rat to run the [project commands](UNIROX.md#project-commands-on-the-integration-branch) and keep the evidence. For example, `rox list-claims examples/lessons/cpp --json` lists the claims that Blood and C++ share. [COMMON.md](COMMON.md) explains the shared ideas and [GOAL.md](GOAL.md) describes the longer-term work.
 
 **Can an agent weaken a contract and still pass?** A prover can accept a weaker statement. Export human approvals, protect them from the proposed edit and run `rox check . --require-reviewed approvals.json` on the whole project in CI. The [Blood test](rox/tests/conditional.rs) proves both `r > n` and `r >= n`. Only the approved one passes that job. [A change of compiler](UNIROX.md#what-happens-when-a-compiler-changes) can also make the old proof inapplicable.
 
 [Prakalp Choubey](https://x.com/ChoubeyPrakalp) asked whether reviewers can see the old and new `ensures` clauses side by side. The [VS Code review guide](UNIROX.md#review-a-statement) shows how to compare statements against a local approval or a trusted export. You can also compare an unsaved `requires` clause or an unfinished proof with the file at your last local approval.
 
-**[Get started](https://querygraph.github.io/rox/)** · **[Read The Rox Guide](https://firstpair.org/read/rox/)** · [Chapters](https://firstpair.org/read/rox/chapters/) · [PDF](https://firstpair.org/rox/pdf/) · [EPUB](https://firstpair.org/rox/epub/) · [In this checkout](GUIDE.md)
+## Check a Rust file
 
 ```
 $ rox check bank.rs
@@ -24,7 +33,7 @@ $ rox check bank.rs
 
 You don't change the file or write a proof. The first check of a small file takes 10 to 30 seconds, and asking again about the same text takes a tenth of a second. `--fresh` proves everything again. `--json` prints a report for other tools. The exit status is 0 if every function is proved safe and never panics, 1 if not, and 2 if the file couldn't be checked.
 
-## What the words mean
+## What the Rust verdicts mean
 
 | Rox says | Meaning |
 |---|---|
@@ -82,7 +91,9 @@ A condition looks like Rust, but its numbers are exact, so `a + b` never overflo
 
 ## VS Code
 
-Download the VSIX for your machine from [the latest release](https://github.com/querygraph/rox/releases/latest), and install it with **Extensions → Install from VSIX…**. It has the `rox` command in it. Then:
+Follow [Install Rox in VS Code](INSTALL.md#install-rox-in-vs-code) and run **Rox: Check Lesson Setup**. Pick one language to open the walkthrough or read the setup steps for a missing tool.
+
+To check a separate Rust example, use these commands.
 
 1. **Rox: Check Setup** downloads the prover, has Docker unpack it, and sees whether it can prove a small function on your machine.
 2. **Rox: Open an Example** gives you a file to try things on.
@@ -145,7 +156,7 @@ repeated**. Comparing against one returns exit 2 and lists the affected
 side under `withheld`. See the [two reports for the same Blood
 source](rox/tests/unirox/README.md#box-and-the-existence-of-an-input).
 
-Use a source build for these commands. They are outside the 0.2.1 release. The [editor commands](editors/vscode/README.md#review-and-replay-in-a-source-build) use the same readers.
+Use the 0.3.0 command or build it from this checkout. The [editor commands](editors/vscode/README.md#review-and-replay-in-a-source-build) use the same readers.
 
 Keep a separately reviewed baseline outside the candidate checkout. A check with open questions can still provide a report. Preserve its exit code for your proof policy.
 
@@ -179,16 +190,17 @@ To exercise the local history reader with real proofs, run `node rox/tests/repla
 
 ## Setup
 
-You need Docker and a Rust toolchain. Install Rox, and then run `rox setup` once:
+The command-line Rust path needs [Docker](INSTALL.md#set-up-docker) and a [Rust toolchain](INSTALL.md#rust-and-rattle). From this checkout, install the locked version of Rox and run setup once.
 
 ```
-cargo install --git https://github.com/querygraph/rox rox
+cargo install --locked --path rox --bin rox
+rox --version
 rox setup
 ```
 
 It downloads one file of 158 MB from [querygraph.github.io/rox](https://querygraph.github.io/rox/), checks it, and has Docker unpack it, which takes 1.4 GB. The file has [Rattle](https://github.com/anthropics/rattle), its proved library and its logic. After that, a check needs no network, and the prover has none. To use a copy that you have, put it in `~/.cache/rox`, or set `ROX_RATTLE` to its path. `ROX_SITE` names another place to download from.
 
-To make the file yourself, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `cargo run --release --bin rox-dev pack` in `rox/`, which also needs `zstd`. The prover is for x86-64. On an Apple chip, Docker has to emulate that, which nobody has tried. There is a VSIX for Apple chips, and **Rox: Check Setup** or `rox setup` says whether the prover works there.
+To make the file yourself, build Rattle in `../rattle`, which takes hours, run `tools/lab.sh start`, and then `cargo run --release --bin rox-dev pack` in `rox/`, which also needs `zstd`. The Rust prover runs on x86-64 Linux. On Apple silicon, Docker needs emulation. **Rox: Check Setup** or `rox setup` tests the prover on your machine.
 
 ## Limits
 
