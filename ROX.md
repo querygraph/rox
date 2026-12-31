@@ -165,7 +165,38 @@ All five milestones work on the cases below. `rox/` is a Rust crate with two pro
 
 `site/` is the page at https://querygraph.github.io/rox/. Edit the installation chapter in `INSTALL.md` and put the same text in `GUIDE.md`. Put the film’s English captions in `site/film/rox.vtt`. With the editor dependencies and Pandoc installed, run `node editors/continuous/build-site.ts`. It writes the install page and transcript, checking the chapter links and the four film cues. Run it with `--check` to detect stale pages. `rox/tests/all/site.rs` checks the version, prover, guide and saved reports.
 
-For a local preview, overlay the contents of `site/` on a copy of `gh-pages` and place a copy of the release MP4 at `film/rox.mp4` there. Serve that directory over HTTP. Check the four chapter links, captions, transcript and download names against the release files. Publish that overlay only after the release is out and publication is approved. **Keep the existing `rox-rattle-*` files, `licenses/` and `source/` intact.** Every released version of `rox setup` downloads its prover from that address.
+For a local preview, overlay the contents of `site/` on a copy of
+`gh-pages`. Place the **plain** film at `film/rox.mp4` there. The
+player uses the separate English caption track. The downloadable
+MP4 has the same captions in the picture. Keep the two cuts the
+same length so that all four lesson links work in either one.
+
+Serve that directory over HTTP. Try the poster and all four starting
+points. Enable the caption track and follow the transcript links.
+Compare both lists of VSIX links with the installed packages and
+check their sizes and digests against the downloads and `SHA256SUMS`.
+Use the [release instructions](editors/continuous/RELEASE.md) for
+the installed test on each platform.
+
+For an offline check before a tag exists, set `ROX_RELEASE_ASSETS` to
+the absolute path of the folder containing the planned downloads and
+`SHA256SUMS`. With `unzip` and `tar` on the path, run this from `rox/`.
+
+```sh
+cargo test --locked --test all site::staged_downloads_match_the_page -- --ignored --exact
+```
+
+This checks the page against the staged files, including the target,
+version and Vox revision inside each VSIX. It compares the installation
+chapter in every VSIX, the examples ZIP, the source archive and the
+separate download with `INSTALL.md`. It also compares the guide in
+the source archive with `GUIDE.md`. Run the installed lessons on
+each listed platform.
+
+Publish the overlay only after the release is out and publication is
+approved. **Keep the existing `rox-rattle-*` files, `licenses/` and
+`source/` intact.** Every released version of `rox setup` downloads its
+prover from that address.
 
 [GUIDE.md](GUIDE.md) is The Rox Guide, and [FIRSTPAIR.md](FIRSTPAIR.md) says how to build and publish it. A test compares its listings with `examples/guide`, and `cargo run --release --example guide` compares what Rox prints with what the guide shows. Run both before a release.
 

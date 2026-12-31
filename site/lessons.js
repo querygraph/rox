@@ -12,6 +12,36 @@ for (const button of buttons) button.addEventListener('click', () => showReport(
 showReport(states.querySelector('[aria-pressed=true]'))
 states.hidden = false
 
+// Copy only the command. Without clipboard access leave the text selectable.
+if (navigator.clipboard) {
+  for (const code of document.querySelectorAll('pre.type > code')) {
+    const button = document.createElement('button')
+    const first = code.textContent.split(/\s/)[0]
+    const label = 'Copy ' + first + ' commands'
+    button.type = 'button'
+    button.textContent = 'Copy'
+    button.setAttribute('aria-label', label)
+    button.setAttribute('aria-live', 'polite')
+    let reset
+    button.addEventListener('click', async () => {
+      clearTimeout(reset)
+      try {
+        await navigator.clipboard.writeText(code.textContent)
+        button.textContent = 'Copied'
+      } catch {
+        window.getSelection()?.selectAllChildren(code)
+        button.textContent = 'Selected'
+      }
+      button.setAttribute('aria-label', button.textContent)
+      reset = setTimeout(() => {
+        button.textContent = 'Copy'
+        button.setAttribute('aria-label', label)
+      }, 2000)
+    })
+    code.after(button)
+  }
+}
+
 // Keep the download links as a fallback. No video plays until requested.
 const dialog = document.getElementById('cinema')
 const player = dialog.querySelector('video')

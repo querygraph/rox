@@ -19,8 +19,13 @@ fn the_site_uses_the_book_chapter_and_film_captions() {
         let digest = rox::rules::sha256(read(source).as_bytes());
         assert!(rendered.contains(&format!("Source SHA-256 {digest}")), "Regenerate {source} with editors/continuous/build-site.ts");
     }
-    for id in ["rust-and-rattle", "oxcaml-and-vox", "blood-and-box", "c-and-lox"] {
-        assert!(page.contains(&format!("href=\"install.html#{id}\"")), "{id}");
+    // The language sites link straight to these cards, including on a phone.
+    for (card, id) in [("rust", "rust-and-rattle"), ("oxcaml", "oxcaml-and-vox"), ("blood", "blood-and-box"), ("cpp", "c-and-lox")] {
+        let anchor = format!("id=\"{card}\"");
+        assert_eq!(page.matches(&anchor).count(), 1, "{card}");
+        let lesson = page.split_once(&anchor).unwrap().1.split_once("</article>").unwrap().0;
+        assert!(lesson.contains(&format!("href=\"install.html#{id}\"")), "{card}");
+        assert!(lesson.contains("href=\"film/rox.mp4#t="), "{card}");
         assert!(install.contains(&format!("id=\"{id}\"")), "{id}");
     }
     for href in ["install.html", "film/transcript.html", "film/rox.vtt", "lessons.js"] {
@@ -31,6 +36,111 @@ fn the_site_uses_the_book_chapter_and_film_captions() {
     assert_eq!(topics.len(), 4);
     for start in topics {
         assert!(transcript.contains(&format!("href=\"rox.mp4#t={start}\"")));
+    }
+}
+
+#[test]
+fn the_release_page_leads_from_the_film_to_the_limits_of_a_proof() {
+    let page = page();
+    let mut rest = page.as_str();
+    for id in ["film", "install", "lessons", "guide", "review", "covers", "together", "files"] {
+        let heading = format!("<section id=\"{id}\">");
+        rest = rest.split_once(&heading).unwrap_or_else(|| panic!("Missing or misplaced section {id}")).1;
+    }
+    let still = std::fs::read(root().join("site/rox-editor.png")).unwrap();
+    assert!(page.contains("src=\"rox-editor.png\" width=\"1920\" height=\"1080\""));
+    // The PNG header gives the dimensions of the full frame, including the caption bar.
+    assert_eq!(&still[16..24], [1920_u32.to_be_bytes(), 1080_u32.to_be_bytes()].concat());
+    for (art, source) in [("rox-review.png", "docs/book/screens/review.png"), ("rox-cover.png", "cover/rox-cover.png")] {
+        assert!(page.contains(&format!("src=\"{art}\"")));
+        assert!(std::fs::read(root().join("site").join(art)).unwrap() == std::fs::read(root().join(source)).unwrap(), "{art}");
+    }
+    for address in ["rattle.fast/", "blood.fast/", "querygraph.github.io/vox/", "rattle.fast/rat", "den.rattle.fast/"] {
+        assert!(page.contains(&format!("href=\"https://{address}\"")), "{address}");
+    }
+    let version = env!("CARGO_PKG_VERSION");
+    let base = format!("https://github.com/querygraph/rox/releases/download/v{version}/rox-{version}-");
+    for name in ["guide.epub", "film.mp4", "examples.zip", "sources.tar.gz", "notices.tar.gz", "captions.srt", "captions.vtt"] {
+        assert!(page.contains(&format!("href=\"{base}{name}\"")), "{name}");
+    }
+    let assets = page.split("<div class=\"asset\"").skip(1);
+    assert!(assets.clone().count() >= 2);
+    let header = page.split_once("</header>").unwrap().0;
+    assert_eq!(header.matches(".vsix\"").count(), assets.clone().count());
+    let mut platforms = std::collections::BTreeSet::new();
+    for item in assets {
+        let row = item.split_once("</div>").unwrap().0;
+        let target = row.split_once("id=\"").unwrap().1.split_once('"').unwrap().0;
+        assert!(platforms.insert(target), "Duplicate platform {target}");
+        let link = format!("href=\"{base}{target}.vsix\"");
+        assert!(row.contains(&link) && header.contains(&link), "{target}");
+        let digest = row.split_once("<code>").unwrap().1.split_once("</code>").unwrap().0;
+        assert!(digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()), "{target}");
+    }
+}
+
+/// The public URLs need no live tag to check the bytes waiting for upload.
+#[test]
+#[ignore = "Set ROX_RELEASE_ASSETS to the folder of release downloads"]
+fn staged_downloads_match_the_page() {
+    use std::collections::BTreeSet;
+    use std::process::Command;
+
+    fn member(archive: &Path, file: &str) -> Vec<u8> {
+        let (tool, flags) = if archive.extension().unwrap() == "gz" { ("tar", "-xOzf") } else { ("unzip", "-p") };
+        let output = Command::new(tool).arg(flags).arg(archive).arg(file).output().unwrap();
+        assert!(output.status.success(), "Cannot read {file} in {}", archive.display());
+        output.stdout
+    }
+
+    let folder = PathBuf::from(std::env::var_os("ROX_RELEASE_ASSETS").expect("Set ROX_RELEASE_ASSETS"));
+    let page = page();
+    let version = env!("CARGO_PKG_VERSION");
+    let prefix = format!("href=\"https://github.com/querygraph/rox/releases/download/v{version}/");
+    let links: BTreeSet<_> = page.split(&prefix).skip(1).map(|part| part.split_once('"').unwrap().0).collect();
+    assert!(links.contains("SHA256SUMS"));
+    let mut expected = links.clone();
+    expected.extend(["INSTALL.md", "LICENSE", "NOTICE"]);
+    let sums = std::fs::read_to_string(folder.join("SHA256SUMS")).unwrap();
+    expected.remove("SHA256SUMS");
+    let instructions = std::fs::read_to_string(root().join("editors/continuous/RELEASE.md")).unwrap();
+    let install = std::fs::read(root().join("INSTALL.md")).unwrap();
+    for line in sums.lines() {
+        let (digest, file) = line.split_once("  ").expect("Expected SHA-256 and file name");
+        assert!(expected.remove(file), "Unexpected or repeated file {file}");
+        assert_eq!(Path::new(file).file_name().unwrap(), file);
+        let path = folder.join(file);
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(rox::rules::sha256(&bytes), digest, "{file}");
+        // A new set of valid checksums can still describe an older setup chapter.
+        if file == "INSTALL.md" {
+            assert!(bytes == install, "Stale {file}");
+        } else if file == format!("rox-{version}-examples.zip") {
+            assert!(member(&path, &format!("rox-{version}-examples/INSTALL.md")) == install, "Stale INSTALL.md in {file}");
+        } else if file == format!("rox-{version}-sources.tar.gz") {
+            let editor = format!("rox-{version}-sources/editor");
+            assert!(member(&path, &format!("{editor}/INSTALL.md")) == install, "Stale INSTALL.md in {file}");
+            assert!(member(&path, &format!("{editor}/GUIDE.md")) == std::fs::read(root().join("GUIDE.md")).unwrap(), "Stale GUIDE.md in {file}");
+        }
+        if !file.ends_with(".vsix") {
+            continue;
+        }
+        let name = file.strip_prefix(&format!("rox-{version}-")).unwrap().strip_suffix(".vsix").unwrap();
+        let row = page.split_once(&format!("<div class=\"asset\" id=\"{name}\">")).unwrap().1.split_once("</div>").unwrap().0;
+        assert!(row.contains(&format!("<code>{digest}</code>")), "{file}");
+        assert!(row.contains(&format!("{:.1} MiB", bytes.len() as f64 / 1_048_576.0)), "{file}");
+        assert!(member(&path, "extension/INSTALL.md") == install, "Stale INSTALL.md in {file}");
+        let source: serde_json::Value = serde_json::from_slice(&member(&path, "extension/rox/sources.json")).unwrap();
+        assert_eq!(source["platform"], name);
+        assert_eq!(source["version"], version);
+        let vox = source["revisions"]["vox"].as_str().unwrap();
+        assert!(vox.len() == 40 && instructions.contains(vox), "Wrong Vox revision in {file}");
+    }
+    assert!(expected.is_empty(), "Missing from SHA256SUMS: {expected:?}");
+    for item in std::fs::read_dir(folder).unwrap() {
+        let file = item.unwrap().file_name();
+        let file = file.to_str().unwrap();
+        assert!(links.contains(file) || matches!(file, "INSTALL.md" | "LICENSE" | "NOTICE"), "Unlisted download {file}");
     }
 }
 
