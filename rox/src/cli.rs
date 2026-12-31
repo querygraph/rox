@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-const HELP: &str = "Prove things about ordinary Rust, using Rattle and AnTT.
+const HELP: &str = "Check Rust with Rattle and AnTT, review reports and replay project proofs through Rat.
 
+rox --version        print the installed Rox version
 rox setup            download Rattle, once, and have Docker unpack it
 rox check PROJECT    check the claims in rox.toml through Rat, allowing reuse
 rox prove PROJECT    request fresh proofs through Rat
@@ -190,6 +191,10 @@ fn say(line: impl std::fmt::Display) {
 /// Runs the command line, and gives the exit status.
 pub fn main() -> u8 {
     let words: Vec<String> = std::env::args_os().skip(1).map(|w| w.to_string_lossy().into_owned()).collect();
+    if words == ["--version"] {
+        say(concat!("rox ", env!("CARGO_PKG_VERSION")));
+        return 0;
+    }
     if words.iter().any(|w| w == "--help" || w == "-h") {
         say(HELP.trim_end());
         return 0;

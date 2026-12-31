@@ -29,14 +29,12 @@
     <img class="board" src="rox-headboard.webp" width="1800" height="600" fetchpriority="high" alt="A rat with a yellow stone rides a rattlesnake across the moon over Berkeley, while a robot, a man and an alien watch from a balcony.">
     <div class="hero">
       <div>
-        <p class="label">Rox 0.2.1 · macOS and Linux</p>
+        <p class="label">Rox 0.3.0 · VS Code</p>
         <h1>Which line can panic?</h1>
         <p>Rox checks ordinary Rust with proofs from <a href="https://github.com/anthropics/rattle">Rattle</a>. You don’t change your code or write a proof. This page takes you to your first answer.</p>
       </div>
       <div class="get">
-        <a class="main" href="https://github.com/querygraph/rox/releases/download/v0.2.1/rox-0.2.1-darwin-x64.vsix">Intel Mac <small>VS Code, 2.2 MB</small></a>
-        <a href="https://github.com/querygraph/rox/releases/download/v0.2.1/rox-0.2.1-linux-x64.vsix">Linux x86-64 <small>VS Code, 2.4 MB</small></a>
-        <a href="https://github.com/querygraph/rox/releases/download/v0.2.1/rox-0.2.1-darwin-arm64.vsix">Apple chip <small>untested, 2.1 MB</small></a>
+        <a class="main" href="https://github.com/querygraph/rox/releases/download/v0.3.0/rox-0.3.0-darwin-x64.vsix">Intel Mac <small>VS Code · Intel x64</small></a>
         <p><a href="#command" class="plain">Only the command</a></p>
       </div>
     </div>
@@ -89,11 +87,12 @@
       <p class="label">The other way</p>
       <h2>With the command</h2>
       <p>Install Rox, and let it fetch the prover:</p>
-      <pre class="type"><code>cargo install --git https://github.com/querygraph/rox --tag v0.2.1 rox
+      <pre class="type"><code>cargo install --git https://github.com/querygraph/rox --tag v0.3.0 --locked rox
+rox --version
 rox setup</code></pre>
       <p class="see">The last line should be “Rox is ready.”</p>
       <p>Get a file with three small functions, and check it:</p>
-      <pre class="type"><code>curl -fO https://raw.githubusercontent.com/querygraph/rox/v0.2.1/examples/guide/first.rs
+      <pre class="type"><code>curl -fO https://raw.githubusercontent.com/querygraph/rox/v0.3.0/examples/guide/first.rs
 rox check first.rs</code></pre>
       <p>The first check takes 10 to 30 seconds. You should see this:</p>
       <pre data-guide><code>first.rs
@@ -141,7 +140,7 @@ rox check .</code></pre>
     </section>
 
     <section id="continuous">
-      <p class="label">Source preview (after 0.2.1)</p>
+      <p class="label">What changed</p>
       <h2>Continuous proving</h2>
       <p>How can you tell if an edit lost a proof when some questions were already open? Try these three saved reports from a real Rox run. You can inspect the JSON without installing a prover.</p>
       <pre><code>pub fn half(x: u8) -&gt; u8 { x / 2 }
@@ -158,13 +157,11 @@ pub fn next(x: u8) -&gt; u8 { x + 1 }</code></pre>
         <summary>Restore x / 2 — proof recovered</summary>
         <p>The baseline holds again. The question about <code>next</code> stays open. <a href="continuous/repaired.json">Read the repair</a>.</p>
       </details>
-      <p>With a <a href="https://github.com/querygraph/rox/tree/776d579ca09498ed8c3d9d30688e7b5d5b575a4a">source build</a>, save the three reports under their original names and try these commands. The first comparison exits 1 and the second exits 0.</p>
-      <pre class="type"><code>cargo install --locked --git https://github.com/querygraph/rox --rev 776d579ca09498ed8c3d9d30688e7b5d5b575a4a --root ./preview rox
-export PATH="$PWD/preview/bin:$PATH"</code></pre>
+      <p>Save the three reports under their original names. The first comparison exits 1 and the second exits 0.</p>
       <pre class="type"><code>rox work broken.json
 rox compare before.json broken.json
 rox compare before.json repaired.json</code></pre>
-      <p>In the source build of VS Code’s Rox extension, choose <strong>Review Open Claims from a Report</strong> to inspect the same questions. See <a href="https://github.com/querygraph/rox#continuous-proving-from-source">how to check your own changes or replay a Rat release</a>.</p>
+      <p>In VS Code’s Rox extension, choose <strong>Review Open Claims from a Report</strong> to inspect the same questions. See <a href="https://github.com/querygraph/rox#continuous-proving-from-source">how to check your own changes or replay a Rat release</a>.</p>
     </section>
 
     <section id="trouble">
@@ -206,7 +203,7 @@ panic = "abort"</code></pre>
     <section id="files">
       <p class="label">Downloads</p>
       <h2>Files and licences</h2>
-      <p>Rox has the <a href="https://github.com/querygraph/rox/blob/main/LICENSE">Apache 2.0 licence</a>. Its <a href="https://github.com/querygraph/rox/releases/tag/v0.2.1">release page</a> has the three VS Code files and their <a href="https://github.com/querygraph/rox/releases/download/v0.2.1/SHA256SUMS">checksums</a>.</p>
+      <p>Rox has the <a href="https://github.com/querygraph/rox/blob/main/LICENSE">Apache 2.0 licence</a>. Its <a href="https://github.com/querygraph/rox/releases/tag/v0.3.0">release page</a> has the extension and its <a href="https://github.com/querygraph/rox/releases/download/v0.3.0/SHA256SUMS">checksums</a>.</p>
       <details id="by-hand">
         <summary>Get the prover by hand</summary>
         <p>This is Rattle with its proved library and its logic, in two parts. <code>rox setup</code> does the same, and checks the result.</p>

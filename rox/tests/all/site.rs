@@ -9,15 +9,26 @@ fn page() -> String {
     std::fs::read_to_string(root().join("site/index.html")).unwrap()
 }
 
+#[test]
+fn installed_command_and_editor_identify_the_same_release_without_a_toolchain() {
+    let answer = std::process::Command::new(env!("CARGO_BIN_EXE_rox")).env_clear().arg("--version").output().unwrap();
+    assert!(answer.status.success());
+    assert!(answer.stderr.is_empty());
+    assert_eq!(answer.stdout, concat!("rox ", env!("CARGO_PKG_VERSION"), "\n").as_bytes());
+    for file in ["manifest.json", "package.json"] {
+        let editor: serde_json::Value = serde_json::from_slice(&std::fs::read(root().join("editors/vscode").join(file)).unwrap()).unwrap();
+        assert_eq!(editor["version"], env!("CARGO_PKG_VERSION"));
+    }
+}
+
 /// Every version that the page offers is this one.
 #[test]
 fn the_page_offers_this_version() {
     let (page, version) = (page(), env!("CARGO_PKG_VERSION"));
-    for (before, after) in [("/rox/v", "/"), ("/download/v", "/"), ("/tag/v", "\""), ("--tag v", " "), ("/rox-0", "-darwin"), (">Rox ", " ·")] {
-        let found: Vec<&str> = page.split(before).skip(1).filter_map(|rest| rest.split_once(after)).map(|(v, _)| v).collect();
+    for (before, after) in [("/rox/v", "/"), ("/download/v", "/"), ("/tag/v", "\""), ("--tag v", " "), ("/rox-0", "-"), ("<p class=\"label\">Rox ", " ·")] {
+        let found: Vec<&str> = page.lines().flat_map(|line| line.split(before).skip(1)).filter_map(|rest| rest.split_once(after)).map(|(v, _)| v).collect();
         assert!(!found.is_empty(), "{before}");
         for each in found {
-            let each = if before == "/rox-0" { each.split('-').next().unwrap() } else { each };
             assert_eq!(each, if before == "/rox-0" { version.strip_prefix('0').unwrap() } else { version }, "{before}");
         }
     }

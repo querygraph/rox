@@ -1018,6 +1018,9 @@ establish that the tools produced it. Keep the same cases for both.
 - [ ] Build the 0.3.0 extension with the agreed tools and the four
   example projects. Review the commands, README and lessons for
   the supported platforms and the limits of each proof.
+- [ ] Identify the installed CLI with `rox --version` without
+  starting a prover. Check that its version, the VSIX metadata and
+  the installation instructions agree.
 - [ ] Follow the instructions in clean profiles on Intel macOS
   and Apple silicon. Coordinate a clean Linux x86-64 run with Rat.
   Include a platform only after all four lessons pass there. Record
