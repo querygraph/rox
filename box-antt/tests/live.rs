@@ -1159,3 +1159,73 @@ fn byte_literals_agree_with_the_vm() {
         assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
     }
 }
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn while_counts_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(
+        package.join("count.blood"),
+        r#"
+namespace count
+pub fn tally(a: [u8]) -> u64 ensures { r => r <= a.len() } {
+    let i: u64 = 0
+    let hits: u64 = 0
+    while i < a.len() {
+        if a[i] == 1 { hits += 1 }
+        i += 1
+    }
+    hits
+}
+test "counts" { assert tally([1, 2, 1]) == 2 }
+pub fn mark(a: [u8], mut out: [u8]) -> u64 requires a.len() == out.len() ensures { r => r <= a.len() } {
+    let i: u64 = 0
+    let hits: u64 = 0
+    while i < a.len() {
+        if a[i] == 1 {
+            out[i] = 7
+            hits += 1
+        }
+        i += 1
+    }
+    hits
+}
+pub fn twice(a: [u8]) -> u64 ensures { r => r <= a.len() } {
+    let i: u64 = 0
+    let hits: u64 = 0
+    while i < a.len() {
+        if a[i] == 1 { hits += 2 }
+        i += 1
+    }
+    hits
+}
+test "writes" {
+    let flags: [u8; 2] = [0, 0]
+    assert mark([1, 0], mut flags) == 1
+    assert flags[0] == 7
+}
+test "overcount" { assert twice([1]) == 2 }
+"#,
+    )
+    .unwrap();
+    let report = build(&package, &tmp.path().join("counts"), &["count.tally", "count.mark", "count.twice"], 1);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    for name in ["count.tally", "count.mark", "count.twice"] {
+        let row = rows.iter().find(|row| row["function"] == name).unwrap();
+        if name == "count.twice" {
+            assert_eq!(row["verdict"], "open", "{row}");
+        } else {
+            assert_eq!(row["verdict"], "proved", "{row}");
+            assert!(row["given"].as_array().unwrap().iter().any(|line| line.as_str().unwrap().contains("hits <= i")), "{row}");
+        }
+    }
+    for (test, exit, detail) in [("counts", 0, ""), ("writes", 0, ""), ("overcount", 1, "ensures_violation")] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        let observation = &answer["choices"][0]["observation"];
+        assert_eq!(observation["detail"], detail, "{answer}");
+        assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
+    }
+}

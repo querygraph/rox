@@ -4591,6 +4591,18 @@ impl<'a> Reader<'a, '_> {
             for (a, b) in sides {
                 if matches!(a.ty, Ty::Word(w) if w > 1) && turn.now(a, &state).is_some() && turn.now(b, &state).is_some() {
                     all.push(Guess::Bound((**a).clone(), (**b).clone()));
+                    // A count that advances at most once per turn can stay below the index.
+                    // As for a range, check this at entry and on every back edge.
+                    if turn.counter.is_none()
+                        && let Kind::Var(slot) = a.kind
+                        && let Some(k) = turn.heads.iter().position(|h| h.slot == slot)
+                    {
+                        for (j, h) in turn.heads.iter().enumerate() {
+                            if j != k && h.first.ty == a.ty {
+                                later.push(Guess::Against(j, "<=", k));
+                            }
+                        }
+                    }
                 }
                 // `i + 8 < n` stops holding at the end, where `i <= n` still does.
                 if let Kind::Binary(op, x, _) = &a.kind
