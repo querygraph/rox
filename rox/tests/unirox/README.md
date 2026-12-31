@@ -105,8 +105,10 @@ engine configuration. It leaves the user's configuration intact.
 
 ### Native Linux x86-64
 
-Build the four programs from separate clean checkouts. The mixed cases
-use Rat `929d1dc`, Rox `53ce526`, Box `47a0d58` and Lox `9555ea1`.
+Build the four programs from separate clean checkouts. The 30 December
+joint run used Rat `2d72a09`, Rox `965a9ab`, Box `59b1a44` and Lox
+`74461b2`. For the earlier run the corresponding revisions were
+`929d1dc`, `53ce526`, `47a0d58` and `9555ea1`.
 Use Lox without the Intel Mac patch. Rat and Box can depend on different
 Grotto commits, so keep their locked dependency trees separate.
 
@@ -472,7 +474,54 @@ returned 2 with one withheld proof and zero losses. Both work lists
 kept the counterexample. The five editor command tests passed with
 each host’s reports.
 
+#### The four claims with Box `59b1a44` and Lox `74461b2`
+
+The joint run used Rat `2d72a09`, the same Rox reader `965a9ab`,
+Blood 0.0.25 and FTLC 0.4.24 on Intel macOS and Linux x86-64.
+Only the C++ shift changed, from 32 to 31. The original project
+proved all four claims. Replay refused the edit with exit 2. A
+fresh check returned 1 and only `pair_is_under` was refuted.
+Both AnTT kernels checked the same example on both hosts.
+
+| Input | Blood `pair` | Edited C++ `FK::under` |
+| --- | ---: | ---: |
+| `a = 1, b = 0` | 4294967296 | 2147483648 |
+
+On each host replay confirmed the refutation. Restoring the shift
+and proving again gave exit 0 on replay. Withholding a required
+artifact from that proof made replay exit 2.
+
+Each of the four captures had 47 files whose SHA-256 digests
+matched Rat’s evidence. For each shift the AnTT project and the
+three model files were byte-identical across the hosts and to the
+corresponding run with Box `a822677` and Lox `df2b206`. The
+inputs, bindings, function records and target agreed too. This
+comparison covers the reviewed example. It does not validate other
+C++ translations.
+
 #### Box and the existence of an input
+
+For an independent run at the current pin, copy the
+[words project](../box/words/) to a temporary directory. Change
+`at72` to `seventy` and each `72` to `70` in `words.blood`.
+From its parent directory run these commands, inspecting each exit
+code before continuing.
+
+```sh
+box antt build words --out record --only words.seventy --json
+box antt verify words record --only words.seventy --json
+rox work record/report.json
+rox work record/verdicts.json
+```
+
+Box `59b1a44` returned 2 on both commands with Blood 0.0.25 and
+0.0.26 on Intel macOS and Linux x86-64. Both kernels accepted the
+terms without axioms. Box could not establish that any input met
+the precondition. Build returned the report and verify gave a
+diagnostic with no JSON. Both work lists and the editor kept the
+reason and the two unknown answers. Neither answer counted as proved.
+
+The saved reader fixtures below keep the original threshold of 72.
 
 Both [Box `2553b7b`](../box/legacy.json) and
 [Box `be8c181`](../box/unknown.json) checked the same

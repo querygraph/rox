@@ -1,12 +1,20 @@
 # Rox roadmap
 
-29 December 2026 · Local progress and release gates · [Engineering review and evidence](ASTRA-REVIEW1.md)
+30 December 2026 · Local progress and release gates · [Engineering review and evidence](ASTRA-REVIEW1.md)
 
 ## UniRox roadmap
 
 Each checkmark covers the named test or deliverable. A client test with
 sample data establishes how Rox reads a result. Only a live run can
 establish that the tools produced it. Keep the same cases for both.
+
+**Current joint revisions, 30 December.** Rat and Rox agreed on
+Box `59b1a44`, Lox `74461b2`, Rat `2d72a09`, FTLC 0.4.24 and
+Blood 0.0.25. This replaces Box `47a0d58` and Lox `9555ea1`.
+The [joint tests](rox/tests/unirox/README.md#the-four-claims-with-box-59b1a44-and-lox-74461b2)
+cover Intel macOS and Linux x86-64. C++ remains limited to the
+reviewed `FK::under` example. Each installed extension needs a
+separate test on its own platform.
 
 ### Engines and evidence
 
@@ -461,13 +469,20 @@ establish that the tools produced it. Keep the same cases for both.
   and Linux x86-64 (39.07 s). The four new reports per host agreed
   on the contracts, verdicts and counterexamples. Both sets passed
   the CLI and editor checks for `parameter 1` and `limit`.
-- [ ] Repeat all four joint cases on both hosts with the next Lox
-  and the replacement Box candidate. Generate fresh proofs for the
-  changed theorem texts. Keep Box `a822677` with Lox `df2b206`
-  as the tested baseline.
-- [ ] Check that Box returns `unknown` with exit 2 for
-  `some(v) && v.len() > 70 && v[0] != v[1]`. Preserve the reason
-  in the Rox CLI and editor even when both kernels accept a term.
+- [x] Repeat all four joint cases with Box `59b1a44`, Lox `74461b2`,
+  Rat `2d72a09`, Rox `965a9ab` and Blood 0.0.25. All passed on
+  Intel macOS (597.73 s) and Linux x86-64 (505.94 s). Each of the
+  four captures matched all 47 artifact digests. The original and
+  edited models matched the corresponding runs with Box `a822677`
+  and Lox `df2b206`. Only `pair_is_under` failed on the edit.
+- [x] Agree with Rat in writing on the joint revisions. Both
+  signed off on `59b1a44` and `74461b2` on 30 December.
+- [x] Check `some(v) && v.len() > 70 && v[0] != v[1]` on both
+  hosts with Blood 0.0.25 and 0.0.26. Box `59b1a44` returned 2
+  from build and verify. The CLI and editor kept two questions
+  open and explained the uncertain input in both report formats,
+  even though the kernels accepted the terms. On the saved cases,
+  all 18 work lists and 10 comparisons agreed across hosts.
 - [x] Read [Box’s two answers for the same input condition](rox/tests/unirox/README.md#box-and-the-existence-of-an-input).
   With `v.len() > 72`, `2553b7b` put its uncertainty in `given`.
   Rox withholds that proof. With `be8c181`, the full report and
@@ -484,8 +499,13 @@ establish that the tools produced it. Keep the same cases for both.
   keeping the uncertainty about inputs used to preserve that proof
   in the portable form. Reject it in `work`, on both sides of a
   comparison and in the editor’s review list.
-- [ ] Review the deliberate mistakes with Rat before adopting a new
-  joint pin. Keep C++ limited to the reviewed `FK::under` example.
+- [x] Review the 53 deliberate Lox mistakes with Rat. Tests detected
+  51, including the last nine in a separate run with two added
+  tests. Redundant checks still refused unions and volatile objects.
+  The extra tests and licence notice are in `a792472`. Keep
+  `74461b2` as the executable under test and take only the revised
+  notice from `a792472`. The reviewed `FK::under` example remains
+  the limit of the C++ lesson.
 - [x] Read Blood 0.0.26 in Box AnTT reports. The reader tests
   accepted both 0.0.25 and 0.0.26, refused 0.0.260 and rejected a
   comparison across compiler versions. The joint runs use 0.0.25.
@@ -576,11 +596,27 @@ establish that the tools produced it. Keep the same cases for both.
 - [x] Assemble the combined editor from source. The Intel trial
   contains four walkthroughs and the C++ lesson without standalone
   Lox commands. The editor and setup suites passed 41 tests.
-  The Mac Vox inputs still contain local paths and cannot ship.
+  The first Mac Vox inputs contain local paths and cannot ship.
 - [x] Build the candidate Rust tools on both Mac targets and
   Linux x86-64. Avoid embedding the Lox checkout in the executable.
-  Two Linux VSIX builds produced identical bytes, with 161 files.
-  The installed lessons still need to pass on each target.
+  Two Linux trial VSIX builds produced identical bytes, with 161
+  files. Both have the Vox limitation described below.
+- [x] Test the downloadable examples against the installed tools.
+  The standalone Vox 0.8.1 omitted `vox claims` on Intel and Linux.
+  With Vox `31b8f1a` substituted on Intel, the original proof passed,
+  replay refused the edit and the new check found a 499-cent fee
+  on a $50 order. Repair restored the proof. The eight original
+  evidence files stayed identical.
+- [x] Check for both `rat claims` and `vox claims` during setup.
+  The VSIX builder rejects a standalone Vox missing the interface.
+  Vox `6a2e600f816d` passed the protocol and commit checks on
+  all three binaries. Include its notices in the packages.
+- [x] Explain Box timeouts in lessons, project reviews, the AnTT
+  summary and saved reports. Tests check that the question stays
+  open, no lesson step completes and the original reason survives.
+- [ ] Package the four examples from the same inputs as the editor.
+  Include the Apple silicon C++ manifest and the terminal exercise.
+  Compare the ZIP with every VSIX and retest with the final tools.
 - [ ] Build the 0.3.0 extension with the agreed tools and the four
   example projects. Review the commands, README and lessons for
   the supported platforms and the limits of each proof.
