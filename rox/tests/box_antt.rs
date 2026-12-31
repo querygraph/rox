@@ -46,3 +46,26 @@ fn individual_blood_sites_cannot_be_promoted() {
     assert!(work(&text).unwrap_err().contains("Blood"));
     assert!(compare(&text, &text).unwrap_err().contains("Blood"));
 }
+
+/// A whole report as Box wrote it for `search.mid` of its search example, with Blood 0.0.28.
+const MID28: &str = include_str!("../../box-antt/tests/reports/mid-0.0.28.json");
+
+#[test]
+fn a_whole_report_counts_only_for_a_blood_that_was_tried() {
+    let list = work(MID28).unwrap();
+    assert_eq!(list["tool"], "box-antt");
+    assert_eq!(list["unit"], "search");
+    assert_eq!(list["functions"], 1);
+    assert_eq!(list["items"], json!([]));
+    assert!(compare(MID28, MID28).unwrap().passed);
+    let report: Value = serde_json::from_str(MID28).unwrap();
+    assert_eq!(report["blood"]["version"], "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)");
+    // Each version by its number: none between them, none after them, and no longer number.
+    for (version, known) in [("0.0.25", true), ("0.0.26", true), ("0.0.28", true), ("0.0.27", false), ("0.0.99", false), ("0.0.280", false), ("0.0.2", false)] {
+        let mut other = report.clone();
+        other["blood"]["version"] = json!(format!("blood {version} (#de7e0ab5, store vintage #b6a0044a)"));
+        let text = other.to_string();
+        assert_eq!(work(&text).is_ok(), known, "{version}");
+        assert_eq!(compare(&text, &text).is_ok(), known, "{version}");
+    }
+}

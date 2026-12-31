@@ -1,0 +1,58 @@
+{
+ "compiler": "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)",
+ "api": [
+  "impl Heavy for impls.Row",
+  "pub fn impls.plain(x: Row) -> u64",
+  "pub struct impls.Row",
+  "pub trait impls.Heavy"
+ ],
+ "tests": {
+  "native": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  },
+  "compiler": "f35604a485fe93a81786c8429ed3c7ce58231282819bb83444d6dd95e8af2ae6",
+  "target": "x86_64-unknown-linux-gnu",
+  "vm": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  }
+ },
+ "safety": {
+  "proved": 0,
+  "total": 1,
+  "skipped_functions": 0,
+  "at_run_time": [
+   "impls.blood:11:31 int_add"
+  ]
+ },
+ "functions": [
+  {
+   "name": "impls.Row.weight",
+   "file": "impls.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "impl"
+  },
+  {
+   "name": "impls.plain",
+   "file": "impls.blood",
+   "proved": 0,
+   "open": [
+    "impls.blood:11:31 int_add"
+   ],
+   "public": true
+  }
+ ],
+ "contracts": [],
+ "native_or_unsafe": []
+}

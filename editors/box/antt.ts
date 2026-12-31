@@ -54,7 +54,7 @@ export function parseProof({status, out, err}: Ended, {snapshot, id}: Selection,
   requireThat(report?.format === 'box-antt-1' && report.version === '0.1.0' && report.selection === 'named Blood definitions' &&
     report.verdicts?.format === 'verdicts-1' && report.verdicts.tool === 'box-antt', 'Expected box-antt-1.')
   const blood = report.blood
-  requireThat(/^blood 0\.0\.2[56](?:\s|$)/.test(blood?.version) && [blood.compiler_sha256, blood.head, blood.roots, blood.bindings].every(sha) &&
+  requireThat(/^blood 0\.0\.(?:25|26|28)(?:\s|$)/.test(blood?.version) && [blood.compiler_sha256, blood.head, blood.roots, blood.bindings].every(sha) &&
     same(report.checker, checker), 'Blood or the two kernels differ from the expected versions.')
   const expected = Object.fromEntries(Object.entries(snapshot.files).map(([name, bytes]) => [name, hash(bytes)]))
   requireThat(same(report.sources, expected), 'The saved package differs from the editor. Save all files and verify again.')

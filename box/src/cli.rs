@@ -25,7 +25,7 @@ FOLDER is the folder of a package, which has its `package.blood`. Without it, Bo
 
 Blood's compiler proves that a check of arithmetic or of bounds can't fail, and then takes the check out. `blood profile --prove`
 lists those checks for each function. In `box check` and `box verdicts` a function whose listed checks are all proved
-is `partial`, with the reason. `box antt` uses Blood 0.0.25 or 0.0.26 and two kernels to check separate claims about a model of
+is `partial`, with the reason. `box antt` uses Blood 0.0.25, 0.0.26 or 0.0.28 and two kernels to check separate claims about a model of
 the selected source. Its reports use the tool name `box-antt`. Compare each report with one from the same tool.
 
 Blood checks a function's `requires` and `ensures` while the program runs, so whoever deletes one deletes a check. A person can
@@ -39,8 +39,8 @@ Options of `box check` and `box contracts`:
 Option of `box functions`:
   --visible         read a JSON object from standard input, with the text of files by full path, and use it in place of what is saved
 
-Box uses `BOX_BLOOD`, then `BLOOD`, then `blood` on PATH. It reads the answers of Blood 0.0.24 to 0.0.26, and of no other
-version, because they change from one version to the next.
+Box uses `BOX_BLOOD`, then `BLOOD`, then `blood` on PATH. It reads the answers of Blood 0.0.24, 0.0.25, 0.0.26 and 0.0.28, and of no
+other version, because they change from one version to the next.
 
 For check and verdicts, exit 0 means Blood read every function and proved every listed check. Exit 1 includes open checks,
 skipped functions and a refused package. Exit 2 means there is no usable answer.

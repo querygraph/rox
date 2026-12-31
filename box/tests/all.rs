@@ -18,13 +18,13 @@ const SAMPLES: [&str; 9] = ["broken", "forms", "hidden", "impls", "pages", "pick
 
 /// Opt in with a real compiler. Each run uses copies of our small packages and never edits the sample files.
 #[test]
-#[ignore = "needs a real Blood 0.0.25 or 0.0.26 compiler"]
+#[ignore = "needs a real Blood 0.0.25, 0.0.26 or 0.0.28 compiler"]
 fn live_blood() {
     for sample in SAMPLES {
         let folder = copy_of(sample, &format!("live-{sample}"));
         let blood = blood_box::blood::Program::at(&folder);
         let version = verdicts::tried(&blood).expect("a supported Blood");
-        assert!(verdicts::version(&version).is_some_and(|v| ["0.0.25", "0.0.26"].contains(&v)), "{version}");
+        assert!(verdicts::version(&version).is_some_and(|v| ["0.0.25", "0.0.26", "0.0.28"].contains(&v)), "{version}");
         let package = Package::read(&folder).expect("a package");
         let actual = said(&blood, &package);
         assert_eq!(actual, right(sample), "{sample} with {version}");
@@ -396,7 +396,10 @@ fn a_blood_that_box_was_not_tried_with_gets_no_verdict() {
     assert!(outcome.verdicts.functions.iter().all(|each| each.verdict == Unknown && each.why[0].cause == verdicts::UNTRIED));
     assert!(outcome.beside.iter().all(|each| each.sentence == verdicts::UNTRIED && each.stops.is_empty()));
     let said = outcome.said.expect("why");
-    assert!(said.contains("`blood --version` says `blood 0.0.27 (store vintage #1)`, and this Box was tried with Blood 0.0.24, 0.0.25 and 0.0.26."), "{said}");
+    assert!(
+        said.contains("`blood --version` says `blood 0.0.27 (store vintage #1)`, and this Box was tried with Blood 0.0.24, 0.0.25, 0.0.26 and 0.0.28."),
+        "{said}"
+    );
     // The versions that it was tried with are those whose answers are kept here.
     assert_eq!(versions("forms"), verdicts::TRIED);
     assert_eq!(verdicts::version("blood 0.0.25 (store vintage #e480e909)"), Some("0.0.25"));

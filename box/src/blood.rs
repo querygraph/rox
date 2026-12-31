@@ -1,6 +1,6 @@
 //! Asks Blood, and reads what it answers.
 //!
-//! Box knows these answers from Blood 0.0.24, 0.0.25 and 0.0.26. Where an answer has another shape than Box knows, Box says so and
+//! Box knows these answers from Blood 0.0.24, 0.0.25, 0.0.26 and 0.0.28. Where an answer has another shape than Box knows, Box says so and
 //! draws nothing from it.
 
 use serde::Deserialize;

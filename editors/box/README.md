@@ -4,13 +4,13 @@ Open a trusted package containing `package.blood`. Set `box.blood` to an absolut
 
 ## Review compiler checks and contracts
 
-Click **Verify** above a function or run **Box → Verify Every Function in This File**. Box reads Blood 0.0.24 or 0.0.25. The results show the arithmetic and bounds checks that Blood proved and the checks that remain at runtime. Compiler coverage is at most **partial**. Functions Blood skips, including generics and methods, stay **unknown**.
+Click **Verify** above a function or run **Box → Verify Every Function in This File**. Box reads Blood 0.0.24, 0.0.25, 0.0.26 or 0.0.28. The results show the arithmetic and bounds checks that Blood proved and the checks that remain at runtime. Compiler coverage is at most **partial**. Functions Blood skips, including generics and methods, stay **unknown**.
 
 Blood checks `requires` and `ensures` at runtime. Read the clauses and approve a rule to record a human decision. Changing the signature or clauses requires another review. **Box → Export Approved Rules…** saves your decisions. Use `box check --require-reviewed approved.json` in CI to require a complete review. Editing a body can break a contract even when this review still matches.
 
 ## Prove a selected definition
 
-Use Blood 0.0.25 and a local Docker engine that runs Linux amd64. The combined preview carries both AnTT kernels. The commands use a saved package and a new proof directory. They never grant approval.
+Use Blood 0.0.25, 0.0.26 or 0.0.28 and a local Docker engine that runs Linux amd64. The combined preview carries both AnTT kernels. The commands use a saved package and a new proof directory. They never grant approval.
 
 1. Run **Box → Open the Blood Packing Example**. Put the cursor in `pair` and run **Box → Prove Blood Function with AnTT**. Inspect the safety and result questions in the read-only summary.
 2. Run **Box → Inspect AnTT Proof Files…** to read the generated model, goals and kernel log. **Box → Replay the Last AnTT Proof** builds fresh evidence for comparison.

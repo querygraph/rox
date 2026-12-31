@@ -40,7 +40,7 @@ The example deliberately leaves three checks at runtime, so the check and verdic
 
 ## Prove a function and check it again
 
-For this part use Blood 0.0.25 or 0.0.26, a local Docker engine that can run Linux amd64, and the [Vox AnTT archive](https://github.com/querygraph/vox/releases/download/v0.7.0/vox-antt-linux-amd64.tar.gz). Set `BOX_ANTT_ARCHIVE` to its absolute path if the checker image is not already loaded. The shared VS Code preview carries this archive. The standalone Box ZIP requires it separately.
+For this part use Blood 0.0.25, 0.0.26 or 0.0.28, a local Docker engine that can run Linux amd64, and the [Vox AnTT archive](https://github.com/querygraph/vox/releases/download/v0.7.0/vox-antt-linux-amd64.tar.gz). Set `BOX_ANTT_ARCHIVE` to its absolute path if the checker image is not already loaded. The shared VS Code preview carries this archive. The standalone Box ZIP requires it separately.
 
 Run from the extracted ZIP. In the source checkout set `examples=box-antt/examples` instead.
 
@@ -69,11 +69,11 @@ Read `antt/README.md` in the archive or [the companion guide](../box-antt/README
 
 ## Using Linux Blood from an Intel Mac
 
-Blood 0.0.25 has no native Intel Mac archive. With a local x86-64 Docker engine, download `blood-0.0.25-linux-x86_64.tar.gz` (140 MB) from the [release](https://github.com/anomalyco/blood/releases/tag/v0.0.25). From the extracted Box archive or the `box` source directory, run the following. The archive of 0.0.26 works the same.
+Blood has no native Intel Mac archive. With a local x86-64 Docker engine, download `blood-0.0.28-linux-x86_64.tar.gz` (150 MB) from the [release](https://github.com/anomalyco/blood/releases/tag/v0.0.28). From the extracted Box archive or the `box` source directory, run the following. The archives of 0.0.25 and 0.0.26 work the same.
 
 ```sh
-bash dev/linux-blood.sh prepare "$HOME/Downloads/blood-0.0.25-linux-x86_64.tar.gz"
-export BOX_BLOOD="$HOME/.local/share/rox/blood-0.0.25/box-blood"
+bash dev/linux-blood.sh prepare "$HOME/Downloads/blood-0.0.28-linux-x86_64.tar.gz"
+export BOX_BLOOD="$HOME/.local/share/rox/blood-0.0.28/box-blood"
 box setup
 ```
 
@@ -118,6 +118,20 @@ cargo test --locked
 BOX_BLOOD=/absolute/path/to/blood cargo test --locked --test all live_blood -- --ignored --exact --nocapture
 ```
 
-The ordinary tests use saved compiler answers and need no Blood installation. The last command runs the real compiler, 0.0.25 or 0.0.26, on temporary copies of the nine samples. It also runs the passing `pages` tests on both engines and checks that the failing `wrong` tests prevent a registry report. Review generated fixture changes before accepting them.
+The ordinary tests use saved compiler answers and need no Blood installation. The last command runs the real compiler, 0.0.25, 0.0.26 or 0.0.28, on temporary copies of the nine samples. It also runs the passing `pages` tests on both engines and checks that the failing `wrong` tests prevent a registry report. Review generated fixture changes before accepting them.
+
+## Take a new version of Blood
+
+Blood has a new version almost every day, and Box reads only the versions that it was tried with: 0.0.24, 0.0.25, 0.0.26 and 0.0.28 for the compiler's own checks, and the last three for `box antt`. [dev/blood-upgrade.sh](dev/blood-upgrade.sh) holds the steps of taking in the next one, in the order of its first lines:
+
+```sh
+cd box
+bash dev/blood-upgrade.sh fetch 0.0.28                  # the release's archive, checked against its SHA256SUMS.txt
+BOX_BLOOD=/absolute/path/to/blood bash dev/blood-upgrade.sh answers 0.0.28
+bash dev/blood-upgrade.sh library /path/to/old/blood /path/to/new/blood
+bash dev/blood-upgrade.sh places 0.0.26                 # where the code and the documents name a version
+```
+
+`fetch` is the only step that uses a network. `answers` records what the new Blood says about the samples and tells where an answer has other fields than before. From 0.0.26 to 0.0.28 one answer changed: `blood map . --sig --json` now lists Blood's own library too, 9,004 signatures after those of the package. Box keeps only what is in a file of the package, as it did before, and the kept answers have the library cut out; [map-0.0.28.txt](tests/samples/map-0.0.28.txt) says what was cut. `library` compares the text of every function of Blood's library in two versions and lists the changed ones that Box knows by hand, for reading: of 13,421 functions, 13,098 kept their text, 271 changed and 52 are gone. Then come the tests above and those of [the companion](../box-antt/README.md), with each version that stays in the lists.
 
 Box is distributed under Apache-2.0. The `pages` example carries its own MIT license. The compiler is a separate project and is absent from these archives.

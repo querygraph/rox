@@ -1,6 +1,6 @@
 #!/bin/bash
 # A local Blood for Box on an x86-64 Docker host. Build it once from the official archive.
-# bash dev/linux-blood.sh prepare blood-0.0.25-linux-x86_64.tar.gz [OUTPUT_DIRECTORY]
+# bash dev/linux-blood.sh prepare blood-0.0.28-linux-x86_64.tar.gz [OUTPUT_DIRECTORY]
 # Without a directory it goes to ~/.local/share/rox/blood-VERSION. A second run keeps or repairs what the first one made.
 set -euo pipefail
 
@@ -14,7 +14,8 @@ if [[ "${1:-}" == prepare ]]; then
   case "$actual" in
     "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  -") version=0.0.25 ;;
     "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  -") version=0.0.26 ;;
-    *) echo "Expected the official Linux x86-64 archive of Blood 0.0.25 or 0.0.26." >&2; exit 1 ;;
+    "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  -") version=0.0.28 ;;
+    *) echo "Expected the official Linux x86-64 archive of Blood 0.0.25, 0.0.26 or 0.0.28." >&2; exit 1 ;;
   esac
   docker info >/dev/null 2>&1 || { echo "Docker does not answer. Start it, then run this again." >&2; exit 1; }
   dir=${3:-$HOME/.local/share/rox/blood-$version}

@@ -1,0 +1,10 @@
+Blood 0.0.28 lists its own library in `map . --sig --json`: 9004 signatures in files that are not the package's.
+The kept `map.json` of each sample has those of the package and the first two of the library. dev/blood-upgrade.sh cut out the others.
+SHA-256 of the library's signatures as `jq -c` writes them in one array, from the last sample below:
+    5325ef158228ffc6d396de82ea171636784989980d9730d1e3f6b80444a75142
+SHA-256 and bytes of each whole answer as Blood wrote it:
+    forms    d593473e4c844b774d72af52fbb1ef8ca3ff212b77d7a96f399242b34e3affc3 2175451
+    hidden   ece920fe9e092d36cc0f2ca0226474321995f9d0f27f2d9f47fe4d017ab67a22 2175617
+    impls    2fcca4aa385d5155ea55601017d8c2634d48ebc6650d1cdb22c7ee1aff7e67b9 2173853
+    plain    cb46f6725a700ab6b7d28216254e2d3083b4753453f69c07ceae6610d5dcb95f 2173309
+    wrong    600806e19f898c5d33e7e3d5de61119eaa52364798f92f7b4c4ce91ae6604996 2173954
