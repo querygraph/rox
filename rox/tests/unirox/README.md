@@ -436,7 +436,7 @@ on both hosts. The binding has two unsigned 32-bit inputs, an
 unsigned result, no instances and an empty domain list. Changing
 the shift to 31 refuted the equality at 1, 0 on both hosts. The
 other three claims were reused. Both repairs replayed. The PluPlu
-failures still block a change to the joint pin.
+failures blocked adoption of this revision.
 
 The `rox` test in `tests/rats.rs` passed on Intel macOS (191.03 s)
 and Linux x86-64 (183.02 s). Three reports per host covered
@@ -445,6 +445,32 @@ lifetime and synchronization in Lox. Each host proved 49 rules
 across 21 functions.
 All 12 reports recorded fresh proofs and zero cache hits. Sources,
 functions and verdicts matched across hosts and against `0a48482`.
+
+#### Lox 74461b2 on Intel macOS and Linux x86-64
+
+All four failing Mac cases passed in 548.70 seconds with FTLC
+0.4.24 and the same PluPlu inputs from `72dc8cb`. The round trip
+checks 43 exports and links two clients to the same output name.
+The first attempt failed when the local compiler launcher refused
+to replace the first executable. After the launcher changed to
+replace the file on successful linking, a control returned 7 and
+then 11 from the same path. The Lox and FTLC inputs stayed fixed.
+
+On both hosts the admission case passed, as did all seven separate
+selections of `keep`. Lox can read a file containing the declaration
+of `posix_fadvise`, both flags and a function calling it. Asking for
+the calling function itself still returned 2, as did using `off_t`.
+
+With Rox `965a9ab`, both tests in `make lox-interop` passed on Intel
+macOS (66.21 s) and Linux x86-64 (39.07 s). Each host assessed both
+`volume.cpp` files and both specifications for the unnamed reference.
+Their contracts, digests, verdicts and counterexamples agreed with
+one another. The two failures reproduced 99 at 101 and 1 instead
+of 2 at `parameter 1 = 0`. Comparing the complete volume reports
+returned 1 with two losses. Comparing only the portable verdicts
+returned 2 with one withheld proof and zero losses. Both work lists
+kept the counterexample. The five editor command tests passed with
+each host’s reports.
 
 #### Box and the existence of an input
 

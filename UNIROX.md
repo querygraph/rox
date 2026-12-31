@@ -827,9 +827,10 @@ establish that the tools produced it. Keep the same cases for both.
   source reader and lowering step. Two were refused. Each of
   the other four left an obligation open. The positive control
   passed. These were unit tests without Blood or AnTT execution.
-- [ ] Repeat the three constructed cases after Box reviews the
-  guard. Keep results using this rule out of the pin decision
-  until the boundary between assumptions and obligations is clear.
+- [x] Repeat the three constructed cases with Box `adaf14e`.
+  All three are now refused. A direct implication with the same
+  assumption still works. Seven built-in tests and both extra tests
+  passed, including the six source fragments and a positive control.
 - [x] Verify the frozen Lox export. All 132 paths and SHA-256
   digests at `0a48482` matched the supplied list (`63219a8e…`).
   The commit follows `17b8c8d` directly.
@@ -854,11 +855,11 @@ establish that the tools produced it. Keep the same cases for both.
   three differential, 27 feature, three integer and two ordering
   cases. Linux passed all 11 PluPlu bridge cases.
   Intel passed seven. See the [two small reproductions](rox/tests/unirox/README.md#lox-0a48482-with-box-a822677).
-- [ ] Resolve the four Mac bridge failures with Lox. Recheck
-  `posix_fadvise`, its two flags and the control alongside
-  `mincore` and `MAP_FIXED_NOREPLACE`. Repeat the suite before
-  adopting another joint pin. Retain Box `47a0d58`, Lox `9555ea1`
-  and the `FK::under` restriction.
+- [x] Resolve the four Mac bridge failures with Lox `74461b2`.
+  Both hosts read the declaration of `posix_fadvise`, its two
+  flags, the controls, `mincore` and `MAP_FIXED_NOREPLACE`.
+  Modeling a direct call or a value of type `off_t` still failed
+  as required. Retain the `FK::under` restriction.
 - [x] Run the `rox` test in Lox’s `tests/rats.rs` on both hosts.
   With Rats `bead621` and Rattle `3237c1496`, the six fresh reports
   agreed on the sources, functions and verdicts. Each run proved 49
@@ -905,8 +906,11 @@ establish that the tools produced it. Keep the same cases for both.
   with two losses, the function and its clause. Bare verdicts gave
   exit 2, no losses and one withheld proof. The refutation at 101
   stayed visible in both forms.
-- [ ] Check the next Lox commit against all four Intel PluPlu cases
-  and repeat `make lox-interop` on Intel macOS and Linux x86-64.
+- [x] Run all four Intel PluPlu cases at `74461b2` (548.70 s).
+  Both `make lox-interop` tests passed on Intel macOS (66.21 s)
+  and Linux x86-64 (39.07 s). The four new reports per host agreed
+  on the contracts, verdicts and counterexamples. Both sets passed
+  the CLI and editor checks for `parameter 1` and `limit`.
 - [ ] Repeat all four joint cases on both hosts with the next Lox
   and the replacement Box candidate. Generate fresh proofs for the
   changed theorem texts. Keep Box `a822677` with Lox `df2b206`
