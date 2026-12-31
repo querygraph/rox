@@ -3785,3 +3785,31 @@ fn a_clause_that_reads_an_element_itself() {
     // The clause traps before it says that the elements are small, so it may not assume that.
     assert_ne!(found("zero(ys, xs[0]) && low(xs)").ok().flatten(), Some(true));
 }
+
+#[test]
+fn a_call_whose_clause_reads_an_element_itself() {
+    let known = |clause: &str| {
+        [
+            ("low", "fn low(xs: [u64]) -> bool { for x in xs { if x >= 3 { return false } }\n true }".to_owned()),
+            ("there", "fn there(ys: [u8], i: u64) -> bool { ys[i] <= 255 }".to_owned()),
+            ("g", format!("fn g(xs: [u64], ys: [u8]) -> u8 requires xs.len() > 0 && ys.len() > 2 && {clause} {{ 7 }}")),
+        ]
+        .map(|(name, text)| (name.to_owned(), Ok(text)))
+        .into_iter()
+        .collect::<crate::blood::Known>()
+    };
+    let found = |clause: &str, knows: &str| {
+        let text = format!("fn f(xs: [u64], ys: [u8]) -> u8 requires xs.len() > 0 && ys.len() > 2{knows} {{ g(xs, ys) }}");
+        crate::blood::settle("f", &text, &known(clause)).and_then(|f| lower(&f)).map(|m| sure(&m))
+    };
+    for clause in ["there(ys, xs[0]) && low(xs)", "low(xs) && there(ys, xs[0])"] {
+        // The clause of the called function is no help for its own evaluation, nor for the caller who has to show it.
+        for knows in ["", " && xs[0] != 9"] {
+            assert_ne!(found(clause, knows).ok().flatten(), Some(true), "{clause}, {knows}");
+        }
+    }
+    let knows = " && low(xs)";
+    assert_eq!(found("low(xs) && there(ys, xs[0])", knows).unwrap(), Some(true));
+    // This caller would be safe. But Box also checks `g` for any arguments, and there this clause can trap.
+    assert_ne!(found("there(ys, xs[0]) && low(xs)", knows).ok().flatten(), Some(true));
+}
