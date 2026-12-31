@@ -9,6 +9,7 @@ import {run} from '../core/process.ts'
 import type {Ended} from '../core/process.ts'
 import {bloodProgram} from '../box/blood.ts'
 import {boxTimeout} from '../box/timeout.ts'
+import {selectClang} from './lesson-setup.ts'
 import {changed, sourceFiles} from './lessons.ts'
 import type {Lesson} from './lessons.ts'
 
@@ -16,7 +17,7 @@ export type Operation = 'prove' | 'witness' | 'replay'
 export type Programs = {
   rox: string, vox: string, lox: string, box: string, rat: string, blood: string,
   compiler: string, libclang: string, ftlc: string, antt: string, oxbin: string,
-  target: 'x86_64-linux' | 'aarch64-macos', installer: string
+  target: 'x86_64-linux' | 'aarch64-macos', installer: string, automaticClang: boolean
 }
 
 type Settings = {blood?: unknown, clang?: unknown, libclang?: unknown}
@@ -29,10 +30,10 @@ export function bundled(root: string, settings: Settings = {}, system = process.
   const tool = (id: string, name = id) => path.join(root, id, 'tool/bin', name)
   const machine = (value: unknown) => typeof value === 'string' && path.isAbsolute(value) ? value : ''
   const linux = system === 'linux-x64', intel = system === 'darwin-x64'
-  const apple = '/Library/Developer/CommandLineTools/usr'
-  const brew = (intel ? '/usr/local' : '/opt/homebrew') + '/opt/llvm'
-  const llvm = linux ? '/usr/lib/llvm-19' : [apple, brew].find(dir =>
-    exists(dir + '/bin/clang++') && exists(dir + '/lib/libclang.dylib')) || apple
+  const llvm = linux ? '/usr/lib/llvm-19' : '/Library/Developer/CommandLineTools/usr'
+  const custom = (value: unknown) => value !== undefined && value !== ''
+  const compiler = custom(settings.clang) ? machine(settings.clang) : llvm + '/bin/clang++'
+  const libclang = custom(settings.libclang) ? machine(settings.libclang) : llvm + '/lib'
   const blood = settings.blood === undefined || settings.blood === ''
     ? bloodProgram('', system, home, exists) : machine(settings.blood)
   return {
@@ -40,8 +41,7 @@ export function bundled(root: string, settings: Settings = {}, system = process.
     blood, installer: tool('box', 'linux-blood.sh'),
     ftlc: tool('lox', intel ? 'ftlc-project' : 'ftlc'),
     target: system === 'darwin-arm64' ? 'aarch64-macos' : 'x86_64-linux',
-    compiler: machine(settings.clang || llvm + '/bin/clang++'),
-    libclang: machine(settings.libclang || llvm + '/lib'),
+    compiler, libclang, automaticClang: !custom(settings.clang) && !custom(settings.libclang),
     oxbin: path.join(home, '.opam/5.4.0+ox/bin'),
     antt: path.join(root, 'vox/tool/vox-antt-linux-amd64.tar.gz')
   }
@@ -111,7 +111,9 @@ export function result(l: Lesson, op: Operation, text: string, answer: Ended, ex
   if (report.exit === 2) {
     const timeout = l.owner === 'box' && row.verdict === 'unknown' && Array.isArray(row.why)
       && row.why.map((reason: {message?: string}) => boxTimeout(reason?.message)).find(Boolean)
-    throw Error(timeout || answer.err.trim() || unavailable)
+    const why = row.verdict === 'unknown' && Array.isArray(row.why)
+      && row.why.find((r: {message?: string}) => typeof r?.message === 'string' && r.message.trim())?.message
+    throw Error(timeout || why || report.message || answer.err.trim() || unavailable)
   }
   requireAnswer(typeof row.statement === 'string' && row.statement.trim() && Array.isArray(row.given) && row.given.every((s: unknown) => typeof s === 'string'),
     'The engine did not identify its statement and assumptions.')
@@ -182,6 +184,12 @@ export async function check(s: Session, p: Programs, op: Operation, text: string
   const edit = op === 'witness'
   requireAnswer(text === (edit ? changed(l, original) : original), 'This exercise only checks the exact example or its one suggested edit.')
   settingsFor(l, p)
+  if (l.id === 'cpp') {
+    const selected = await selectClang(p)
+    if ('problem' in selected) throw Error(selected.problem)
+    signal.throwIfAborted()
+    p = {...p, ...selected}
+  }
   const overlay = path.join(dir, 'overlay'), file = path.join(overlay, l.file)
   await fs.mkdir(path.dirname(file), {recursive: true})
   await fs.writeFile(file, text)

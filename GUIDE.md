@@ -244,7 +244,18 @@ The extension contains [FTLC 0.4.24](https://github.com/rysana-os/ftlc/releases/
 ```sh
 /Library/Developer/CommandLineTools/usr/bin/clang++ --version
 ls /Library/Developer/CommandLineTools/usr/lib/libclang.dylib
+echo '#include <array>' | /Library/Developer/CommandLineTools/usr/bin/clang++ \
+  -isysroot "$(xcrun --show-sdk-path)" -std=c++23 -fsyntax-only -x c++ -
 ```
+
+The last command prints nothing on success. **Rox: Check Lesson Setup** tries the same header with the Command Line Tools, the Xcode toolchain under `xcode-select -p`, then Homebrew LLVM. The lesson uses the first working pair of compiler and library. If you set either Clang path, Rox checks your configuration without switching to a different toolchain.
+
+| What you see | Likely cause | What to do |
+| --- | --- | --- |
+| `'array' file not found` | An older Apple header folder can hide the current SDK headers. | Install [Xcode](https://apps.apple.com/app/xcode/id497799835), reinstall the Command Line Tools or, on Apple silicon, use `brew install llvm`. Repeat the setup check. |
+| Missing `libclang.dylib` | The compiler and library may come from different installations. | Set `lox.clang` and `lox.libclang` together or clear both to restore automatic selection. |
+
+For Xcode in Applications, use `/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++` and the `lib` directory next to `bin`. For Homebrew LLVM on Apple silicon use `/opt/homebrew/opt/llvm/bin/clang++` and `/opt/homebrew/opt/llvm/lib`.
 
 **Linux x86-64.** On Debian 13 the Clang and libclang 19.1.7 packages require about 60 MB of downloads, plus dependencies. Install both the compiler and the development library.
 

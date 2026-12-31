@@ -174,7 +174,11 @@ export function activateLessons(context: vscode.ExtensionContext) {
       if (step !== 'reserved') await tick(x, step)
       return answer
     } catch (error) {
-      if (current === x) x.error = running?.signal.aborted ? 'Check canceled. Try again when ready.' : errorText(error)
+      if (current !== x) return
+      x.error = running?.signal.aborted ? 'Check canceled. Try again when ready.' : errorText(error)
+      // The installed lesson driver needs the same reason as the panel.
+      // No verdict or completion mark accompanies a failed command.
+      return {error: x.error}
     } finally {
       running = undefined
       x.busy = undefined

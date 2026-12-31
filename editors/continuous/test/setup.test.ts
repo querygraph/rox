@@ -4,7 +4,7 @@ import {test} from 'node:test'
 import {bloodProgram, preparedBlood} from '../../box/blood.ts'
 import {bundled, engines} from '../lesson-run.ts'
 import {ids} from '../lessons.ts'
-import {bloodInstallCommand, setup} from '../lesson-setup.ts'
+import {bloodInstallCommand, lessonPicker, selectClang, setup} from '../lesson-setup.ts'
 import type {LocalTools} from '../lesson-setup.ts'
 
 const home = '/home/a user'
@@ -16,12 +16,14 @@ const ready = {rust: [], oxcaml: [], blood: [], cpp: []}
 function machine(system = intel, p = programs) {
   const absent = new Set<string>()
   const calls: string[][] = []
+  const syntax: string[][] = []
   const tools: LocalTools = {
     system,
     available: async file => !file.endsWith('/lib') && !absent.has(file),
     probe: async (exe, ...args) => {
       calls.push([exe, ...args])
       if (absent.has(exe)) return ''
+      if (exe === '/usr/bin/xcrun') return '/Mac SDK/MacOSX.sdk'
       if (exe === p.rat) return 'Usage: rat claims [OPTIONS] --out <DIR> <OPERATION> <PROJECT>'
       if (exe === p.vox) return 'SYNOPSIS\n       vox claims --out=DIR REQUEST.json'
       if (exe === path.join(p.oxbin, 'ocamlopt')) return '5.4.0+ox'
@@ -34,20 +36,75 @@ function machine(system = intel, p = programs) {
       if (args[2] === 'info') return '29.8.1'
       if (args[2] !== 'image' || args[3] !== 'inspect') throw Error('unexpected Docker action')
       return absent.has(args.at(-1)!) ? '' : 'linux amd64'
+    },
+    syntax: async (command, args, input) => {
+      syntax.push([command, ...args, input])
+      return {status: 0, out: '', err: ''}
     }
   }
-  return {tools, absent, calls}
+  return {tools, absent, calls, syntax}
 }
 
 test('the four setup checks inspect local tools without starting a proof or pulling an image', async () => {
-  const {tools, calls} = machine()
+  const {tools, calls, syntax} = machine()
   assert.deepEqual(await setup(programs, tools), ready)
   assert.equal(calls.filter(call => call.includes('image')).length, 1) // Rattle only
   assert.deepEqual(calls.filter(([name]) => name === programs.blood), [[preparedBlood(home), '--version']])
   assert.deepEqual(calls.filter(([name]) => name === programs.rat || name === programs.vox), [
     [programs.rat, 'claims', '--help'], [programs.vox, 'claims', '--help=plain']
   ])
-  assert.ok(calls.every(([name]) => ['docker', 'rustc', programs.rat, programs.vox, programs.blood, programs.compiler, path.join(programs.oxbin, 'ocamlopt')].includes(name)))
+  assert.ok(calls.every(([name]) => ['docker', 'rustc', '/usr/bin/xcrun', programs.rat, programs.vox, programs.blood, programs.compiler, path.join(programs.oxbin, 'ocamlopt')].includes(name)))
+  assert.deepEqual(syntax, [[programs.compiler, '-isysroot', '/Mac SDK/MacOSX.sdk', '-std=c++23', '-fsyntax-only', '-x', 'c++', '-', '#include <array>\n']])
+})
+
+test('Mac setup and the proof use the first compiler and library that pass the array probe', async () => {
+  const developer = '/Applications/Xcode Beta.app/Contents/Developer'
+  const xcode = developer + '/Toolchains/XcodeDefault.xctoolchain/usr'
+  const apple = '/Library/Developer/CommandLineTools/usr'
+  for (const system of [intel, 'darwin-arm64']) {
+    const brew = (system === intel ? '/usr/local' : '/opt/homebrew') + '/opt/llvm'
+    for (const choice of [apple, xcode, brew, null]) {
+      const p = bundled('/bundle', {}, system, home, () => true)
+      const {tools, absent} = machine(system, p)
+      const probe = tools.probe
+      tools.probe = async (exe, ...args) => exe === '/usr/bin/xcode-select' && args[0] === '-p' ? developer
+        : exe.endsWith('/bin/clang++') ? 'Apple clang version 21.0' : probe(exe, ...args)
+      const checked: string[] = []
+      tools.syntax = async command => {
+        checked.push(command)
+        return command === choice + '/bin/clang++' ? {status: 0, out: '', err: ''} :
+          {status: 1, out: '', err: "<stdin>:1:10: fatal error: 'array' file not found\n#include <array>\n"}
+      }
+      const report = await setup(p, tools)
+      const candidates = [apple, xcode, brew]
+      assert.deepEqual(checked, candidates.slice(0, choice ? candidates.indexOf(choice) + 1 : 3).map(dir => dir + '/bin/clang++'))
+      if (choice) {
+        assert.deepEqual(report, ready)
+        const selected = await selectClang(p, tools)
+        assert.deepEqual(selected, {compiler: choice + '/bin/clang++', libclang: choice + '/lib'})
+        assert.ok(engines({...p, ...selected}).includes('CLANGXX = "' + choice + '/bin/clang++"'))
+      } else {
+        assert.deepEqual(ids.filter(id => report[id].length), ['cpp'])
+        assert.equal(lessonPicker(report).choices.find(row => row.id === 'cpp')?.description, 'Setup needed')
+        assert.match(report.cpp[0].message, /'array' file not found/)
+      }
+      if (choice === xcode) {
+        absent.add(xcode + '/lib/libclang.dylib')
+        assert.ok('problem' in await selectClang(p, tools))
+      }
+    }
+  }
+})
+
+test('explicit Clang settings cannot fall through to a different compiler or library', async () => {
+  for (const settings of [{clang: '/my tools/clang++'}, {libclang: '/my tools/lib'}, {clang: 'relative'}]) {
+    const p = bundled('/bundle', settings, 'darwin-arm64')
+    const {tools, calls} = machine('darwin-arm64', p)
+    tools.syntax = async () => ({status: 1, out: '', err: "fatal error: 'array' file not found"})
+    const selected = await selectClang(p, tools)
+    assert.ok('problem' in selected)
+    assert.ok(!calls.some(([command]) => /xcode-select|homebrew|relative/.test(command)))
+  }
 })
 
 test('a standalone build without project claims is never ready, even at the expected version', async () => {

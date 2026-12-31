@@ -33,7 +33,12 @@ const words = ['--user-data-dir=' + path.join(temp, 'user'), '--extensions-dir='
 try {
   const settings = path.join(temp, 'user/User'), tests = path.join(temp, 'tests')
   fs.mkdirSync(settings, {recursive: true})
-  fs.writeFileSync(path.join(settings, 'settings.json'), JSON.stringify({'update.mode': 'none', 'extensions.autoCheckUpdates': false, 'extensions.autoUpdate': false}))
+  const apple = lessons && process.platform === 'darwin' && process.env.ROX_TEST_APPLE_CLANG === '1'
+    ? {'lox.clang': '/Library/Developer/CommandLineTools/usr/bin/clang++', 'lox.libclang': '/Library/Developer/CommandLineTools/usr/lib'}
+    : {}
+  fs.writeFileSync(path.join(settings, 'settings.json'), JSON.stringify({
+    'update.mode': 'none', 'extensions.autoCheckUpdates': false, 'extensions.autoUpdate': false, ...apple
+  }))
   const cli = (...args: string[]) => execFileSync(code, [...words, ...args], {timeout: 120_000, encoding: 'utf8'})
   console.log(cli('--install-extension', vsix, '--force'))
   const listed = cli('--list-extensions', '--show-versions')

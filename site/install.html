@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Generated with editors/continuous/build-site.ts. Source SHA-256 ea5bfd5a6aab1c772af654de543f79187f583cdf67b4bce3ed948c9b7adc175e -->
+<!-- Generated with editors/continuous/build-site.ts. Source SHA-256 561844cb88550b5240937dc51d7ac784aad23a0e61918a101a2e47d84f2e4f98 -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -146,7 +146,32 @@ blood --version</code></pre>
 <p>The extension contains <a href="https://github.com/rysana-os/ftlc/releases/tag/0.4.24">FTLC 0.4.24</a>. You can skip the FTLC installer. The bundled Linux x86-64 executable is 27 MB. It runs directly on Linux and in Docker on an Intel Mac. Apple silicon uses a native build. Clang reads the source and needs a matching libclang.</p>
 <p><strong>Mac.</strong> Use <code>xcode-select --install</code> to get Apple’s Command Line Tools if you do not have them. They take about 2.4 GB on Intel. Rox looks there first. Homebrew’s LLVM is optional and can take hours to compile on Intel. If <code>xcrun</code> reports an invalid active developer path, install the tools and repeat the checks below. The Intel Mac reader check used Apple Clang 17. On Apple silicon the extension includes the native 21.8 MB FTLC executable.</p>
 <pre class="sh"><code>/Library/Developer/CommandLineTools/usr/bin/clang++ --version
-ls /Library/Developer/CommandLineTools/usr/lib/libclang.dylib</code></pre>
+ls /Library/Developer/CommandLineTools/usr/lib/libclang.dylib
+echo &#39;#include &lt;array&gt;&#39; | /Library/Developer/CommandLineTools/usr/bin/clang++ \
+  -isysroot &quot;$(xcrun --show-sdk-path)&quot; -std=c++23 -fsyntax-only -x c++ -</code></pre>
+<p>The last command prints nothing on success. <strong>Rox: Check Lesson Setup</strong> tries the same header with the Command Line Tools, the Xcode toolchain under <code>xcode-select -p</code>, then Homebrew LLVM. The lesson uses the first working pair of compiler and library. If you set either Clang path, Rox checks your configuration without switching to a different toolchain.</p>
+<table>
+<thead>
+<tr>
+<th>What you see</th>
+<th>Likely cause</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>'array' file not found</code></td>
+<td>An older Apple header folder can hide the current SDK headers.</td>
+<td>Install <a href="https://apps.apple.com/app/xcode/id497799835">Xcode</a>, reinstall the Command Line Tools or, on Apple silicon, use <code>brew install llvm</code>. Repeat the setup check.</td>
+</tr>
+<tr>
+<td>Missing <code>libclang.dylib</code></td>
+<td>The compiler and library may come from different installations.</td>
+<td>Set <code>lox.clang</code> and <code>lox.libclang</code> together or clear both to restore automatic selection.</td>
+</tr>
+</tbody>
+</table>
+<p>For Xcode in Applications, use <code>/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++</code> and the <code>lib</code> directory next to <code>bin</code>. For Homebrew LLVM on Apple silicon use <code>/opt/homebrew/opt/llvm/bin/clang++</code> and <code>/opt/homebrew/opt/llvm/lib</code>.</p>
 <p><strong>Linux x86-64.</strong> On Debian 13 the Clang and libclang 19.1.7 packages require about 60 MB of downloads, plus dependencies. Install both the compiler and the development library.</p>
 <pre class="sh"><code>sudo apt-get update
 sudo apt-get install clang-19 libclang-19-dev

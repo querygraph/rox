@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {run} from '../core/process.ts'
+import type {Ended} from '../core/process.ts'
 import {bloodVersion} from '../box/blood.ts'
 import {ids, lessons} from './lessons.ts'
 import type {Programs} from './lesson-run.ts'
@@ -36,6 +37,7 @@ export interface LocalTools {
   socket?: string
   available(file: string, executable?: boolean): Promise<boolean>
   probe(command: string, ...args: string[]): Promise<string>
+  syntax(command: string, args: string[], source: string): Promise<Ended>
 }
 
 function local(p: Programs): LocalTools {
@@ -54,8 +56,57 @@ function local(p: Programs): LocalTools {
         const answer = await run({command, args, env, cwd: path.dirname(p.rox)}, '', AbortSignal.timeout(15_000))
         return answer.status === 0 ? answer.out.trim() : ''
       } catch { return '' }
+    },
+    syntax(command, args, source) {
+      return run({command, args, env: process.env, cwd: path.dirname(p.rox)}, source, AbortSignal.timeout(15_000))
     }
   }
+}
+
+// The driver can report a version even when stale headers hide the SDK's
+// C++ library. Check a fixed, local input before choosing a toolchain.
+// Both setup and the proof path call this, including direct walkthroughs.
+type Clang = Pick<Programs, 'compiler' | 'libclang'>
+export async function selectClang(p: Programs, tools = local(p)): Promise<Clang | {problem: string}> {
+  const mac = tools.system.startsWith('darwin-')
+  const lib = mac ? 'libclang.dylib' : 'libclang.so'
+  async function* candidates(): AsyncGenerator<Clang> {
+    yield {compiler: p.compiler, libclang: p.libclang}
+    if (!mac || !p.automaticClang) return
+    const developer = await tools.probe('/usr/bin/xcode-select', '-p')
+    if (path.isAbsolute(developer)) {
+      const usr = path.join(developer, 'Toolchains/XcodeDefault.xctoolchain/usr')
+      yield {compiler: path.join(usr, 'bin/clang++'), libclang: path.join(usr, 'lib')}
+    }
+    const llvm = (tools.system === 'darwin-x64' ? '/usr/local' : '/opt/homebrew') + '/opt/llvm'
+    yield {compiler: llvm + '/bin/clang++', libclang: llvm + '/lib'}
+  }
+  let sdk: string | undefined, diagnostic: string | undefined
+  let missing = 'Install clang++ for the C++ reader or set lox.clang to its absolute path.'
+  for await (const pair of candidates()) {
+    const {compiler, libclang} = pair
+    if (!compiler || !await tools.available(compiler) || !/clang version /i.test(await tools.probe(compiler, '--version'))) continue
+    if (!libclang || !(await tools.available(libclang, false) || await tools.available(path.join(libclang, lib), false))) {
+      missing = 'Install the matching ' + lib + ' or set lox.libclang to its absolute path.'
+      continue
+    }
+    const args = ['-std=c++23', '-fsyntax-only', '-x', 'c++', '-']
+    if (mac) {
+      sdk ??= await tools.probe('/usr/bin/xcrun', '--show-sdk-path')
+      if (!path.isAbsolute(sdk)) return {problem: 'xcrun could not find the macOS SDK. Check your active developer tools.'}
+      args.unshift('-isysroot', sdk)
+    }
+    try {
+      const answer = await tools.syntax(compiler, args, '#include <array>\n')
+      if (answer.status === 0) return pair
+      const line = answer.err.split('\n').find(s => /error:/i.test(s)) || answer.err.trim().split('\n')[0]
+      diagnostic ??= line?.trim().slice(0, 300) || 'The C++23 header check failed.'
+    } catch (e) {
+      diagnostic ??= e instanceof Error ? e.message : 'The C++23 header check could not run.'
+    }
+  }
+  if (!diagnostic) return {problem: missing}
+  return {problem: diagnostic + ' Check the C++ installation or set lox.clang and lox.libclang to a matching pair.'}
 }
 
 export async function setup(p: Programs, tools = local(p)) {
@@ -123,12 +174,7 @@ export async function setup(p: Programs, tools = local(p)) {
   if (!await tools.available(compiler) || await tools.probe(compiler, '-version') !== '5.4.0+ox') {
     add(['oxcaml'], 'oxcaml', 'Install the 5.4.0+ox switch in the default opam folder.')
   }
-  if (!p.compiler || !await tools.available(p.compiler) || !/clang version /i.test(await tools.probe(p.compiler, '--version'))) {
-    add(['cpp'], 'cpp', 'Install clang++ for the C++ reader or set lox.clang to its absolute path.')
-  }
-  const lib = tools.system === 'linux-x64' ? 'libclang.so' : 'libclang.dylib'
-  if (!p.libclang || !(await tools.available(p.libclang, false) || await tools.available(path.join(p.libclang, lib), false))) {
-    add(['cpp'], 'cpp', 'Install the matching ' + lib + ' or set lox.libclang to its absolute path.')
-  }
+  const clang = await selectClang(p, tools)
+  if ('problem' in clang) add(['cpp'], 'cpp', clang.problem)
   return issues
 }

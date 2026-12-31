@@ -32,6 +32,18 @@ test('a stopped Box check explains the delay without completing any lesson step'
   }
 })
 
+test('the lesson shows Rat’s reason when Lox cannot start the proof', () => {
+  const message = "Rat reported lox ended with 2 · <stdin>:1:10: fatal error: 'array' file not found"
+  const reason = response(lessons.cpp, 'text', {verdict: 'unknown', checkers: [], why: [{message}]}, 'prove', 2)
+  for (const answer of [reason, {status: 2, out: '', err: message}, output({message}, 2)]) {
+    assert.throws(() => result(lessons.cpp, 'prove', 'text', answer), {message})
+  }
+  const view = panel(lessons.cpp, {done: 1, error: message, next: 'Rust'})
+  assert.ok(view.includes('No result'))
+  assert.ok(view.includes("lox ended with 2 · &lt;stdin&gt;:1:10: fatal error: 'array' file not found"))
+  assert.ok(view.includes('data-action="prove"'))
+})
+
 test('each step has a distinct operation and completion requires its success context', () => {
   const entries = walkthroughs()
   assert.equal(entries.length, 4)

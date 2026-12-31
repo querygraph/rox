@@ -614,12 +614,22 @@ separate test on its own platform.
 - [x] Explain Box timeouts in lessons, project reviews, the AnTT
   summary and saved reports. Tests check that the question stays
   open, no lesson step completes and the original reason survives.
-- [ ] Package the four examples from the same inputs as the editor.
-  Include the Apple silicon C++ manifest and the terminal exercise.
-  Compare the ZIP with every VSIX and retest with the final tools.
-- [ ] Build the 0.3.0 extension with the agreed tools and the four
-  example projects. Review the commands, README and lessons for
-  the supported platforms and the limits of each proof.
+- [x] Package the four examples from the same inputs as the editor.
+  Two builds gave identical 19-file ZIPs. Each project matched the
+  corresponding files in both Mac extensions, using the alternate
+  C++ manifest for Apple silicon.
+- [x] Repeat the [terminal exercise](examples/lessons/README.md#run-the-postage-experiment-in-a-terminal)
+  with the actual tools in the Intel VSIX, including Vox `6a2e600`.
+  Replay refused the edit. Check and compare returned 1 with the
+  499-cent counterexample and one loss. Restoring the code replayed
+  the proof without changing any of the eight saved files.
+- [x] Build both Mac extensions with editor `246bcf7` and Rox
+  command `08e5e7f`. The packages record the agreed revisions,
+  with the Lox notice from `a792472`. Rebuilding the Apple silicon
+  extension from the collected editor sources and the same tool
+  binaries reproduced every byte.
+- [ ] Build the Linux x86-64 package, compare the projects with the
+  ZIP and check the three packages against the source archive.
 - [x] Identify the installed CLI with `rox --version` without
   starting a prover. Check that its version, the VSIX metadata and
   the installation instructions agree. VS Code 1.93.0 installed
@@ -630,10 +640,15 @@ separate test on its own platform.
   missing, two lessons remained ready. Selecting C++ opened the
   right instructions, then Blood opened its own section in the
   same VS Code window.
-- [ ] Follow the instructions in clean profiles on Intel macOS
-  and Apple silicon. Coordinate a clean Linux x86-64 run with Rat.
-  Include a platform only after all four lessons pass there. Record
-  what is untested.
+- [ ] Follow the instructions in a fresh Intel macOS profile with
+  both Clang paths set to Apple’s Command Line Tools. Run all
+  four lessons and check the extra Blood question.
+- [ ] Follow the instructions on Apple silicon with Rat. Setup
+  initially identified the missing Rust prover and passed for
+  all four languages after installation. Check the live lessons.
+- [ ] Coordinate a clean Linux x86-64 run with Rat. Include a
+  platform only after all four lessons pass there. Record any
+  untested installation steps.
 - [ ] Update the guide, screenshots and EPUB for the final tools.
   Check the film’s instructions and ending with Vox.
 - [x] Prepare the project page with installation choices, examples,

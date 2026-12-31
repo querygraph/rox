@@ -25,8 +25,13 @@ export async function run() {
     assert.equal(record.platform, process.platform + '-' + process.arch)
     assert.equal(record.version, extension.packageJSON.version)
     const {bundled} = require(path.join(root, 'lessons/lesson-run.js'))
-    const {setup, sections} = require(path.join(root, 'lessons/lesson-setup.js'))
-    const tools = bundled(root)
+    const {setup, sections, selectClang} = require(path.join(root, 'lessons/lesson-setup.js'))
+    const config = vscode.workspace.getConfiguration('lox')
+    const settings = {clang: config.get('clang'), libclang: config.get('libclang')}
+    if (process.env.ROX_TEST_APPLE_CLANG === '1') assert.deepEqual(settings, {
+      clang: '/Library/Developer/CommandLineTools/usr/bin/clang++', libclang: '/Library/Developer/CommandLineTools/usr/lib'
+    })
+    const tools = bundled(root, settings)
     const cli = execFileSync(tools.rox, ['--version'], {encoding: 'utf8', timeout: 15_000}).trim()
     assert.equal(cli, 'rox ' + record.version)
     const vox = execFileSync(tools.vox, ['--version'], {encoding: 'utf8', timeout: 15_000}).trim()
@@ -39,7 +44,9 @@ export async function run() {
     assert.deepEqual(issues, {rust: [], oxcaml: [], blood: [], cpp: []}, JSON.stringify(issues))
     log.push(cli + ' · ' + record.platform + ' · VS Code ' + vscode.version)
     log.push(vox + ' · vox claims and rat claims available')
-    log.push('Setup passed for ' + ids.join(', ') + ' with ' + tools.compiler)
+    const clang = await selectClang(tools)
+    assert.ok(!clang.problem, clang.problem)
+    log.push('Setup passed for ' + ids.join(', ') + ' with ' + clang.compiler + ' and ' + clang.libclang)
     if (process.env.ROX_TEST_LESSONS === 'setup') {
       await fs.writeFile(process.env.ROX_TEST_RECEIPT!, log.join('\n') + '\n', {flag: 'wx'})
       return
@@ -50,6 +57,7 @@ export async function run() {
     async function act(step: Step) {
       const start = Date.now()
       const value = await vscode.commands.executeCommand<any>(command(id, step))
+      if (value?.error) throw Error([...log, id + ' ' + step + ' failed · ' + value.error].join('\n'))
       log.push([id, step, value?.verdict || value, (Date.now() - start) + 'ms'].join(' '))
       return value
     }
@@ -91,6 +99,7 @@ export async function run() {
     assert.deepEqual(again.given, proved.given)
     if (id === 'blood') {
       const extra = await vscode.commands.executeCommand<any>('rox.lesson.blood.reserved')
+      if (extra?.error) throw Error('blood reserved failed · ' + extra.error)
       assert.equal(extra?.verdict, 'unknown')
       assert.match(extra.explanation, /starts_with/)
       log.push('reserved · ' + extra.explanation)
