@@ -368,8 +368,18 @@ establish that the tools produced it. Keep the same cases for both.
   Box reported a separate problem with a condition on every element
   of something other than a plain parameter. Keep its saved
   `unknown` report solely as a test of Rox’s reader.
-- [ ] Repeat the three internal cases after Box reviews the guard.
-  A genuine implication must still allow the assumption.
+- [x] Check Box `1d5d189` independently. Its six targeted tests
+  passed. The three constructed models still passed the guard.
+  With `v.len() == 2 && v[0] < 10`, the input `[1, 11]` refutes
+  the claim that every entry is below 10. The guard must still
+  allow the condition as an assumption in an implication.
+- [x] Try the six corresponding Blood fragments through Box’s
+  source reader and lowering step. Two were refused. Each of
+  the other four left an obligation open. The positive control
+  passed. These were unit tests without Blood or AnTT execution.
+- [ ] Repeat the three constructed cases after Box reviews the
+  guard. Keep results using this rule out of the pin decision
+  until the boundary between assumptions and obligations is clear.
 - [x] Verify the frozen Lox export. All 132 paths and SHA-256
   digests at `0a48482` matched the supplied list (`63219a8e…`).
   The commit follows `17b8c8d` directly.
