@@ -1,0 +1,41 @@
+namespace search
+
+// The place in the middle of two places.
+pub fn mid(lo: u32, hi: u32) -> u32
+    requires lo <= hi
+    ensures { m => lo <= m && m <= hi }
+{
+    lo + (hi - lo) / 2
+}
+
+// Where `key` is in a sorted slice, or where it would go.
+pub fn find(xs: [u32], key: u32) -> u64
+    ensures { at => at <= xs.len() }
+{
+    let (lo, hi) = (0u64, xs.len())
+    while lo < hi {
+        let m = (lo + hi) / 2
+        if xs[m] < key { lo = m + 1 } else { hi = m }
+    }
+    lo
+}
+
+// One row of a table.
+pub fn row(rows: [u32], i: u64) -> u32
+    requires i < rows.len()
+{
+    rows[i]
+}
+
+// The first row.
+pub fn first(rows: [u32]) -> u32
+    requires rows.len() > 0
+{
+    row(rows, 0)
+}
+
+test "small cases" {
+    assert mid(2, 8) == 5
+    assert find([1, 3, 5, 7], 5) == 2
+    assert first([4, 5, 6]) == 4
+}

@@ -35,8 +35,16 @@ fn copy(tmp: &Path) -> PathBuf {
 }
 
 fn build(package: &Path, out: &Path, functions: &[&str], rc: i32) -> Value {
+    build_within(package, out, functions, rc, None)
+}
+
+/// With more seconds for each run of a kernel than usual, where a large proof on a busy computer would otherwise get no answer.
+fn build_within(package: &Path, out: &Path, functions: &[&str], rc: i32, seconds: Option<u32>) -> Value {
     let mut cmd = Command::new(BOX);
     cmd.arg("build").arg(package).arg("--out").arg(out).arg("--json");
+    if let Some(seconds) = seconds {
+        cmd.arg("--timeout").arg(seconds.to_string());
+    }
     for name in functions {
         cmd.arg("--only").arg(name);
     }
@@ -819,4 +827,96 @@ test \"every element but one\" { assert pick([1, 7], [3, 4], 0) == 4 }
     let verdicts = report["verdicts"]["functions"].as_array().unwrap().iter().map(|r| r["verdict"].as_str().unwrap()).collect::<Vec<_>>();
     // In the order of the names: head, keep, last, pick, put, set. `set` is safe, but breaks its promise.
     assert_eq!(verdicts, ["proved", "open", "proved", "proved", "open", "partial"]);
+}
+
+/// What [WHY-BOX.md](../../WHY-BOX.md) shows with the search example. If this fails, the document is wrong.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn the_search_example_is_what_the_document_says() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("search");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "search.blood"] {
+        fs::copy(Path::new("examples/search").join(name), package.join(name)).unwrap();
+    }
+    let names = ["mid", "find", "row", "first"];
+    // The proof of the loop has 11 MB of text, and the kernels need more than the usual two minutes when the computer is busy.
+    let good = build_within(&package, &tmp.path().join("good"), &names, 0, Some(600));
+    let rows = good["verdicts"]["functions"].as_array().unwrap();
+    assert!(rows.len() == names.len() && rows.iter().all(|row| row["verdict"] == "proved"), "{rows:?}");
+    // The loop: Box says which invariant it found, and what it takes for granted about a slice.
+    let find = rows.iter().find(|row| row["function"] == "search.find").unwrap();
+    let given = find["given"].to_string();
+    assert!(given.contains("lo <= hi") && given.contains("fewer than 2^48 elements"), "{given}");
+    let propose = |names: &[&str]| {
+        let mut cmd = Command::new(BOX);
+        cmd.arg("requires").arg(&package).arg("--json");
+        for name in names {
+            cmd.arg("--only").arg(name);
+        }
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, 0).stdout).unwrap();
+        let rows = answer["rows"].as_array().unwrap().iter();
+        rows.map(|row| (row["function"].as_str().unwrap().to_owned(), row["requires"].clone())).collect::<std::collections::BTreeMap<_, _>>()
+    };
+    // The first try at the middle passes its test. The input that Box finds traps in the VM too.
+    let file = package.join("search.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    assert_eq!(source.matches("    lo + (hi - lo) / 2\n").count(), 1);
+    fs::write(&file, source.replace("    lo + (hi - lo) / 2\n", "    (lo + hi) / 2\n")).unwrap();
+    let bad = build(&package, &tmp.path().join("bad"), &["mid"], 1);
+    assert_eq!(bad["verdicts"]["functions"][0]["verdict"], "refuted");
+    let at = &bad["definitions"]["search.mid"]["claims"][0]["counterexample"];
+    let word = |name: &str| at[name].as_str().unwrap().parse::<u32>().unwrap();
+    let (lo, hi) = (word("lo"), word("hi"));
+    assert!(lo <= hi && lo.checked_add(hi).is_none(), "{at}");
+    let vm = |package: &Path, name: &str, exit: i32| {
+        let mut cmd = blood();
+        cmd.current_dir(package).arg("--db").arg(tmp.path().join(name)).args(["--json", "test", "--engine", "vm", "-k", name]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        answer["choices"][0]["observation"].clone()
+    };
+    assert_eq!(vm(&package, "small cases", 0)["stop"], "Complete");
+    fs::write(package.join("test.blood"), format!("namespace search\ntest \"what Box found\" {{ assert mid({lo}, {hi}) == 0 }}\n")).unwrap();
+    assert_eq!(vm(&package, "what Box found", 1)["detail"], "integer_overflow");
+    fs::remove_file(package.join("test.blood")).unwrap();
+    // Or keep the code and say what it needs.
+    assert_eq!(propose(&["mid"])["search.mid"], serde_json::json!(["lo <= 4294967295 - hi"]));
+    // Without their clauses the two readers of the table are refuted, and Box proposes the clauses again.
+    let clauses = ["\n    requires i < rows.len()", "\n    requires rows.len() > 0"];
+    assert!(clauses.iter().all(|clause| source.matches(clause).count() == 1));
+    fs::write(&file, clauses.iter().fold(source, |text, clause| text.replace(clause, ""))).unwrap();
+    let bare = build(&package, &tmp.path().join("bare"), &["row", "first"], 1);
+    assert!(bare["verdicts"]["functions"].as_array().unwrap().iter().all(|row| row["verdict"] == "refuted"));
+    let found = propose(&["row", "first"]);
+    assert_eq!(found["search.row"], serde_json::json!(["i < rows.len()"]));
+    assert_eq!(found["search.first"], serde_json::json!(["0 < rows.len()"]));
+}
+
+/// The lesson of the ring: with one character more, a ring of one place breaks the clause, in the VM too.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn a_ring_of_one_place_stops_in_the_vm_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("ring");
+    fs::create_dir(&package).unwrap();
+    for name in ["package.blood", "ring.blood"] {
+        fs::copy(Path::new("examples/ring").join(name), package.join(name)).unwrap();
+    }
+    let good = build(&package, &tmp.path().join("good"), &["next"], 0);
+    assert_eq!(good["verdicts"]["functions"][0]["verdict"], "proved");
+    let file = package.join("ring.blood");
+    let source = fs::read_to_string(&file).unwrap();
+    assert_eq!(source.matches("i + 1 < size").count(), 1);
+    fs::write(&file, source.replace("i + 1 < size", "i + 1 <= size")).unwrap();
+    let bad = build(&package, &tmp.path().join("bad"), &["next"], 1);
+    let claims = bad["definitions"]["ring.next"]["claims"].as_array().unwrap();
+    // Nothing traps, and the result is no place of the ring.
+    assert_eq!(claims.iter().map(|claim| claim["verdict"].as_str().unwrap()).collect::<Vec<_>>(), ["proved", "refuted"]);
+    let at = &claims[1]["counterexample"];
+    assert_eq!((at["i"].as_str(), at["size"].as_str()), (Some("0"), Some("1")));
+    fs::write(package.join("test.blood"), "namespace ring\ntest \"one place\" { assert next(0, 1) == 0 }\n").unwrap();
+    let mut cmd = blood();
+    cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", "one place"]);
+    let answer: Value = serde_json::from_slice(&execute(&mut cmd, 1).stdout).unwrap();
+    assert_eq!(answer["choices"][0]["observation"]["detail"], "ensures_violation");
 }

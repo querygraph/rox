@@ -15,6 +15,10 @@ The Box executable includes this companion. Use `box antt` wherever
 these source examples use `"$bx"`. In the CLI archive, run from `antt/`
 and skip the Cargo build.
 
+[Why Box](../WHY-BOX.md) is the short case for all of this, with the
+[search example](examples/search/search.blood): three checks that Blood
+leaves in a program, of which Box proves two needless and breaks the third.
+
 ## See the difference
 
 You need Blood 0.0.25 or 0.0.26 (`BOX_BLOOD` takes precedence over `BLOOD` and

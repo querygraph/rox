@@ -1,0 +1,6 @@
+/// Searching in sorted data, to try Box.
+Package {
+    name: "search"
+    version: "0.0.1"
+    caps: []
+}

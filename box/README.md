@@ -5,6 +5,9 @@
 and lets you ask a question that spans languages. Does this Blood function
 return the same value as its C++ counterpart for every allowed input?
 
+New to Box? [Why Box](../WHY-BOX.md) shows on one small example what it
+adds for somebody who writes Blood.
+
 For example, [`words.pair`](../box-antt/examples/words/words.blood) packs two
 32-bit words into one 64-bit key. Blood proves that the shifts are in range.
 Change the left shift from 32 to 31 and it is still in range. But for
