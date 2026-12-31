@@ -7,7 +7,7 @@ import type {Id, Lesson, Step} from './lessons.ts'
 import {bundled, check, prepare, reserved} from './lesson-run.ts'
 import type {Result, Session} from './lesson-run.ts'
 import {panel} from './lesson-panel.ts'
-import {bloodInstallCommand, sections, setup} from './lesson-setup.ts'
+import {bloodInstallCommand, lessonPicker, sections, setup} from './lesson-setup.ts'
 import type {Section} from './lesson-setup.ts'
 
 type Exercise = {
@@ -218,13 +218,9 @@ export function activateLessons(context: vscode.ExtensionContext) {
   })
   register('rox.checkLessonSetup', async () => {
     const issues = await window.withProgress({location: vscode.ProgressLocation.Notification, title: 'Rox · Checking local lesson tools'}, () => setup(configured()))
-    const choices = ids.map(id => ({
-      id, label: lessons[id].language,
-      description: issues[id].length ? 'Setup needed' : 'Open walkthrough',
-      detail: issues[id].map(issue => issue.message).join(' ') || lessons[id].title
-    }))
+    const {choices, placeHolder} = lessonPicker(issues)
     const choice = await window.showQuickPick(choices, {
-      title: 'Rox · Lesson setup', placeHolder: 'Choose a language for setup instructions or its walkthrough', ignoreFocusOut: true
+      title: 'Rox · Lesson setup', placeHolder, ignoreFocusOut: true
     })
     if (choice) {
       const missing = issues[choice.id]

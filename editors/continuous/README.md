@@ -1,4 +1,15 @@
-# One local Rox extension
+# One Rox extension
+
+For the four lessons, see [the extension guide](EXTENSION.md) and
+[Install the four toolchains](../../INSTALL.md). The [0.3.0 build and
+test instructions](RELEASE.md) use the TypeScript sources in this
+checkout. Only the supplied C++ example and its shift edit are in scope.
+
+## Earlier integration tests
+
+The notes below record earlier private packages. To reproduce the last
+of those packages, use the corresponding source at `807a23f` and the
+saved inputs. Do not use its machine-specific setup for 0.3.0.
 
 The shared preview uses `querygraph.rox`. It brings together Rox for Rust, Vox for OxCaml, Box for Blood, Lox for C++ and Rat’s Packages view. Install the VSIX for your platform in a clean profile. An existing standalone adapter can take precedence. Run **Rox → Continuous Proving…** from a trusted folder. The actions follow the active file.
 

@@ -1,6 +1,8 @@
-// Run inside the installed private VSIX, in a fresh profile with an empty folder.
+// Run inside the installed VSIX, in a fresh profile with an empty folder.
 import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
 import fs from 'node:fs/promises'
+import path from 'node:path'
 import * as vscode from 'vscode'
 import {changed, command, ids, lessons, walkthroughs} from '../lessons.ts'
 import type {Step} from '../lessons.ts'
@@ -16,6 +18,30 @@ export async function run() {
   assert.deepEqual((await extension.activate()).failed, [])
   assert.deepEqual(extension.packageJSON.contributes.walkthroughs, walkthroughs())
   const log: string[] = []
+  if (process.env.ROX_TEST_LESSONS === 'setup' || !extension.packageJSON.version.includes('-')) {
+    const root = extension.extensionPath
+    const read = (file: string) => fs.readFile(path.join(root, file), 'utf8')
+    const record = JSON.parse(await read('rox/sources.json'))
+    assert.equal(record.platform, process.platform + '-' + process.arch)
+    assert.equal(record.version, extension.packageJSON.version)
+    const {bundled} = require(path.join(root, 'lessons/lesson-run.js'))
+    const {setup, sections} = require(path.join(root, 'lessons/lesson-setup.js'))
+    const tools = bundled(root)
+    const cli = execFileSync(tools.rox, ['--version'], {encoding: 'utf8', timeout: 15_000}).trim()
+    assert.equal(cli, 'rox ' + record.version)
+    const install = await read('INSTALL.md')
+    for (const heading of Object.values(sections)) assert.ok(install.includes('\n## ' + heading + '\n'))
+    assert.ok(install.includes('/tag/v' + record.version))
+    assert.ok((await read('lessons/examples/cpp/rox.toml')).includes('target = "' + tools.target + '"'))
+    const issues = await setup(tools)
+    assert.deepEqual(issues, {rust: [], oxcaml: [], blood: [], cpp: []}, JSON.stringify(issues))
+    log.push(cli + ' · ' + record.platform + ' · VS Code ' + vscode.version)
+    log.push('Setup passed for ' + ids.join(', ') + ' with ' + tools.compiler)
+    if (process.env.ROX_TEST_LESSONS === 'setup') {
+      await fs.writeFile(process.env.ROX_TEST_RECEIPT!, log.join('\n') + '\n', {flag: 'wx'})
+      return
+    }
+  }
   for (const id of ids) {
     const l = lessons[id]
     async function act(step: Step) {

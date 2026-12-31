@@ -2,7 +2,7 @@
 // Use the VS Code CLI to install into a disposable profile, then start one real editor at a time.
 // Set BOX_LIVE_BLOOD to an absolute path for the live Blood 0.0.25 check.
 // Set ROX_TEST_JOINT=1 for a dedicated live Lox and Box proof run in the installed extension.
-// Set ROX_TEST_LESSONS=1 for the four live walkthroughs in the Intel preview.
+// Set ROX_TEST_LESSONS=1 for the four live walkthroughs or ROX_TEST_LESSONS=setup for a preflight.
 // Set ROX_TEST_PROJECT to the mixed, Rust, OxCaml or conditional Blood example.
 // Use ROX_LIVE_RAT for an external Rat with claims, ROX_TEST_RAT only for the test double.
 // The optional compiled host lets a release tester run the same checks without installing TypeScript.
@@ -20,9 +20,9 @@ if (!process.argv[2] || process.argv.length > 4) throw Error('Name the combined 
 const vsix = path.resolve(process.argv[2])
 const host = process.argv[3] && path.resolve(process.argv[3])
 const joint = process.env.ROX_TEST_JOINT === '1'
-const lessons = process.env.ROX_TEST_LESSONS === '1'
+const lessons = ['1', 'setup'].includes(process.env.ROX_TEST_LESSONS || '')
 const fixture = process.env.ROX_TEST_PROJECT
-if (lessons && (joint || fixture || host)) throw Error('Run lessons separately with their own compiled test.')
+if (lessons && (joint || fixture)) throw Error('Run lessons separately with their own compiled test.')
 if (joint && fixture) throw Error('Use separate profiles for the language and project tests.')
 if (fixture && process.env.ROX_TEST_RAT && (process.env.ROX_LIVE_RAT || process.env.ROX_TEST_CASE !== 'editor'))
   throw Error('The client test needs only ROX_TEST_RAT and ROX_TEST_CASE=editor.')
@@ -40,7 +40,11 @@ try {
   const manifest = JSON.parse(execFileSync('unzip', ['-p', vsix, 'extension/package.json'], {encoding: 'utf8'}))
   assert(listed.split(/\r?\n/).includes('querygraph.rox@' + manifest.version), listed)
   console.log(listed)
-  if (host) {
+  if (lessons && host) {
+    fs.mkdirSync(path.join(tests, 'test'), {recursive: true})
+    fs.copyFileSync(host, path.join(tests, 'test/installed-lessons.js'))
+    fs.copyFileSync(path.join(path.dirname(host), '../lessons.js'), path.join(tests, 'lessons.js'))
+  } else if (host) {
     fs.mkdirSync(tests)
     fs.copyFileSync(host, path.join(tests, 'host.js'))
   } else {

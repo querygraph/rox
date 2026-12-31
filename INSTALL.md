@@ -17,7 +17,7 @@ The C++ exercise compares a C++ model with a Blood model. It needs both tools. T
 2. Open the [Rox 0.3.0 release](https://github.com/querygraph/rox/releases/tag/v0.3.0). Download `SHA256SUMS` and the VSIX for your machine. The suffixes are `darwin-x64` for an Intel Mac, `darwin-arm64` for Apple silicon and `linux-x64` for Linux x86-64. Use only a platform listed with a VSIX on that release.
 3. Compare the file’s SHA-256 with the corresponding line in `SHA256SUMS`. On a Mac use `shasum -a 256` followed by the VSIX filename. On Linux use `sha256sum`.
 4. In the Extensions view, choose **… → Install from VSIX…**. Select that file and reload the window. Open a new, empty local folder that you trust. The extension runs compilers in trusted windows.
-5. From the Command Palette, run **Rox: Check Lesson Setup**. Pick a language. **Setup needed** takes you to the missing tool’s instructions. When several tools are missing, choose one to read about first. **Open walkthrough** takes you to the exercise. You can always return to this page with **Rox: Install the Four Toolchains**.
+5. From the Command Palette, run **Rox: Check Lesson Setup**. Pick a language. **Setup needed** takes you to the missing tool’s instructions. When several tools are missing, choose one to read about first. If the row says **Local tools found**, select it to open the walkthrough. You can always return to this page with **Rox: Install the Four Toolchains**.
 
 The check inspects local tools. On Intel Macs, asking Blood for its version starts a short-lived local container. The check never installs a compiler or pulls an image. **Rox: Check Setup** is a different command. It prepares the Rust prover and may download it.
 

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import {run} from '../core/process.ts'
 import {bloodVersion} from '../box/blood.ts'
-import {ids} from './lessons.ts'
+import {ids, lessons} from './lessons.ts'
 import type {Programs} from './lesson-run.ts'
 import type {Id} from './lessons.ts'
 
@@ -13,6 +13,18 @@ export const sections = {
 } as const
 export type Section = keyof typeof sections
 export type Issue = {section: Section, message: string}
+
+export function lessonPicker(issues: Record<Id, Issue[]>) {
+  const ready = ids.every(id => !issues[id].length)
+  return {
+    choices: ids.map(id => ({
+      id, label: lessons[id].language,
+      description: issues[id].length ? 'Setup needed' : 'Local tools found',
+      detail: issues[id].map(issue => issue.message).join(' ') || lessons[id].title
+    })),
+    placeHolder: ready ? 'Choose a lesson to open its walkthrough' : 'Choose a language for setup instructions or its walkthrough'
+  }
+}
 
 export function bloodInstallCommand(file: string) {
   if (!path.isAbsolute(file) || /[\r\n]/.test(file)) throw Error('Open the Blood instructions to locate linux-blood.sh.')

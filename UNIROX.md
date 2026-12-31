@@ -996,14 +996,22 @@ establish that the tools produced it. Keep the same cases for both.
   Tested both historical wordings in full and portable reports.
   A mixed result kept the refutation and lost its positive answer
   in the CLI and editor. Unrelated functions were unaffected.
-- [ ] Confirm the guard repair and complete the joint checks above.
+- [x] Check the repaired Box guard at `adaf14e` independently.
+  Seven Box tests and two additional tests passed. All three internal
+  expressions that passed wrongly were refused. The valid implication
+  and the control written in Blood still passed.
+- [ ] Complete the joint checks above and re-read the saved reports.
   Agree with Rat in writing on the Box and Lox commits to include.
   Preserve the private lesson builds for comparison.
-- [ ] Write one installation chapter shared by the guide, release
+- [x] Use the same [installation chapter](INSTALL.md) in the guide
+  and the extension. The first 0.3.0 EPUB has 24 chapters, nine
+  screenshots from the earlier walkthroughs and 445 checked internal
+  references. Test that the complete chapter matches the source.
+- [ ] Finish the installation chapter shared by the guide, release
   and web page. Let a reader choose a single language. Include
   official sources, exact versions and commands, disk requirements,
   checks and recovery for each toolchain.
-- [ ] Make **Rox → Check Lesson Setup** identify each missing
+- [x] Make **Rox → Check Lesson Setup** identify each missing
   prerequisite and link to that part of the installation chapter.
   Keep setup read-only and let each ready lesson run independently.
 - [x] Find Blood by the machine setting, the per-user launcher,
@@ -1015,12 +1023,19 @@ establish that the tools produced it. Keep the same cases for both.
   Apple Clang 17 read `FK::under` with Lox `74461b2`, FTLC 0.4.24
   and the packaged Intel launcher. The unit had the reviewed source
   digest and no headers. The complete lesson still needs replay.
+- [x] Assemble the combined editor from source. The Intel trial
+  contains four walkthroughs and the C++ lesson without standalone
+  Lox commands. The editor and setup suites passed 40 tests.
+  The Mac Vox inputs still contain local paths and cannot ship.
 - [ ] Build the 0.3.0 extension with the agreed tools and the four
   example projects. Review the commands, README and lessons for
   the supported platforms and the limits of each proof.
-- [ ] Identify the installed CLI with `rox --version` without
+- [x] Identify the installed CLI with `rox --version` without
   starting a prover. Check that its version, the VSIX metadata and
-  the installation instructions agree.
+  the installation instructions agree. VS Code 1.93.0 installed
+  the Intel trial in a fresh profile, found all four sets of tools
+  and selected Apple’s Clang. This check reused the existing OxCaml
+  switch and Docker installation.
 - [ ] Follow the instructions in clean profiles on Intel macOS
   and Apple silicon. Coordinate a clean Linux x86-64 run with Rat.
   Include a platform only after all four lessons pass there. Record
