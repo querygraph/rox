@@ -8,6 +8,7 @@ import path from 'node:path'
 import {run} from '../core/process.ts'
 import type {Ended} from '../core/process.ts'
 import {bloodProgram} from '../box/blood.ts'
+import {boxTimeout} from '../box/timeout.ts'
 import {changed, sourceFiles} from './lessons.ts'
 import type {Lesson} from './lessons.ts'
 
@@ -88,7 +89,7 @@ export function parse(answer: Ended) {
   try {
     return JSON.parse(answer.out)
   } catch {
-    throw Error(answer.err.trim().slice(-1500) || 'The engine did not return a report.')
+    throw Error(boxTimeout(answer.err) || answer.err.trim().slice(-1500) || 'The engine did not return a report.')
   }
 }
 
@@ -98,14 +99,20 @@ export function result(l: Lesson, op: Operation, text: string, answer: Ended, ex
   const report = parse(answer)
   const edit = op === 'witness'
   const status = edit ? 1 : 0
-  requireAnswer(report?.format === 'rox-claims-1' && report.exit === status && answer.status === status,
-    report?.message || answer.err.trim() || 'The expected proof result was unavailable. Check Lesson Setup.')
-  requireAnswer(report.run?.operation === (edit ? 'check' : op) && report.run.exit === status,
+  const unavailable = 'The expected proof result was unavailable. Check Lesson Setup.'
+  requireAnswer(report?.format === 'rox-claims-1' && report.exit === answer.status && (report.exit === status || report.exit === 2),
+    boxTimeout(report?.message) || report?.message || answer.err.trim() || unavailable)
+  requireAnswer(report.run?.operation === (edit ? 'check' : op) && report.run.exit === report.exit,
     'This report came from a different operation.')
   const rows = report.evidence?.claims
   requireAnswer(Array.isArray(rows) && rows.length === 1 && rows[0].name === l.claim && rows[0].owner === l.owner
     && rows[0].kind === l.kind && report.sources?.[l.file] === hash(text), 'The answer belongs to another claim or editor version.')
   const row = rows[0]
+  if (report.exit === 2) {
+    const timeout = l.owner === 'box' && row.verdict === 'unknown' && Array.isArray(row.why)
+      && row.why.map((reason: {message?: string}) => boxTimeout(reason?.message)).find(Boolean)
+    throw Error(timeout || answer.err.trim() || unavailable)
+  }
   requireAnswer(typeof row.statement === 'string' && row.statement.trim() && Array.isArray(row.given) && row.given.every((s: unknown) => typeof s === 'string'),
     'The engine did not identify its statement and assumptions.')
   const context = {statement: row.statement as string, given: row.given as string[], operation: op}

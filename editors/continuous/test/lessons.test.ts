@@ -19,6 +19,19 @@ function response(l: Lesson, source: string, patch: object = {}, operation = 'pr
   return output({format: 'rox-claims-1', exit, run: {operation, exit}, sources: {[l.file]: hash(source)}, evidence: {claims: [row]}}, exit)
 }
 
+test('a stopped Box check explains the delay without completing any lesson step', () => {
+  const why = [{cause: 'AnTT unavailable or refused a proof', message: 'docker exceeded 120 seconds'}]
+  for (const lesson of [lessons.blood, lessons.cpp]) {
+    for (const step of ['prove', 'witness', 'replay'] as const) {
+      const answer = response(lesson, 'text', {verdict: 'unknown', checkers: [], why}, step === 'witness' ? 'check' : step, 2)
+      assert.throws(() => result(lesson, step, 'text', answer), /The check was stopped after 120 seconds, so nothing is said about this claim\. Try again when the computer is less busy\./)
+      assert.throws(() => result(lesson, step, 'other text', answer), /another claim or editor version/)
+    }
+    const incomplete = response(lesson, 'text', {verdict: 'proved', why}, 'prove', 2)
+    assert.throws(() => result(lesson, 'prove', 'text', incomplete), /unavailable/)
+  }
+})
+
 test('each step has a distinct operation and completion requires its success context', () => {
   const entries = walkthroughs()
   assert.equal(entries.length, 4)

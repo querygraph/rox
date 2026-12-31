@@ -114,6 +114,18 @@ test('Box explains an unknown precondition even with checked terms', {skip: !pro
       assert.match(item.detail, /found no input that meets it/)
       assert.ok(item.detail.includes(row.asked[0].text))
     }
+    const stopped = structuredClone(report.verdicts)
+    stopped.functions[0].why = [{...row.why[0], cause: 'AnTT unavailable or refused a proof', message: 'docker exceeded 19 seconds'}]
+    fs.writeFileSync(portable, JSON.stringify(stopped))
+    file = portable
+    await commands.get('reviewReport')!()
+    assert.deepEqual(errors, [])
+    assert.equal(choices.length, 1)
+    const timeout = choices.shift()!
+    assert.match(timeout.description, /^unknown ·/)
+    assert.match(timeout.detail, /The check was stopped after 19 seconds, so nothing is said about this claim\. Try again when the computer is less busy\./)
+    assert.ok(timeout.detail.includes(row.asked[0].text))
+    assert.deepEqual(timeout.job.preserve, [])
     // A partial result still cannot preserve any proved term when Box
     // says it has no answer about the existence of an input.
     row.verdict = 'partial'

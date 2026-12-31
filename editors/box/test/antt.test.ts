@@ -4,6 +4,7 @@ import path from 'node:path'
 import test from 'node:test'
 import {argumentsFor, checker, checkLog, packingExample, parseProof, summary} from '../antt.ts'
 import {hash} from '../core/text.ts'
+import {boxTimeout} from '../timeout.ts'
 import type {Ended} from '../core/process.ts'
 
 const here = path.join(import.meta.dirname, '../../../box-antt')
@@ -22,6 +23,28 @@ function sample(broken = false) {
   const ended = (status = Number(broken)): Ended => ({status, out: JSON.stringify(full), err: ''})
   return {full, selected, ended}
 }
+
+test('a kernel timeout stays unknown and the original report remains available', () => {
+  const {full, selected, ended} = sample()
+  const row = full.verdicts.functions[0]
+  row.verdict = 'unknown'
+  row.asked = []
+  row.why = [{cause: 'AnTT unavailable or refused a proof', message: 'docker exceeded 120 seconds', file: row.file, line: row.line}]
+  full.definitions['words.pair'].claims = []
+  const parsed = parseProof(ended(2), selected)
+  const text = summary({...parsed, inputs: new Map(), directory: '.', inventory: {}})
+  assert.ok(text.includes('The check was stopped after 120 seconds, so nothing is said about this claim. Try again when the computer is less busy.'))
+  assert.ok(!text.includes('refused a proof'))
+  assert.equal(parsed.row.verdict, 'unknown')
+  assert.equal(parsed.row.why[0].message, 'docker exceeded 120 seconds')
+  assert.deepEqual(parsed.theorems, [])
+  assert.throws(() => parseProof(ended(0), selected))
+  assert.throws(() => parseProof({out: '', err: 'box: docker exceeded 17 seconds', status: 2}, selected), /stopped after 17 seconds/)
+  for (const error of ['a proof was refused', 'otherdocker exceeded 5 seconds', 'docker exceeded x seconds',
+    'docker exceeded 3 secondsExtra', 'docker exceeded 2.5 seconds', 'blood exceeded 5 seconds']) {
+    assert.equal(boxTimeout(error), undefined)
+  }
+})
 
 test('the reviewed C++ example accepts its one edit only for a refutation', () => {
   const source = fs.readFileSync(path.join(here, 'examples/bridge/under.cpp'), 'utf8')

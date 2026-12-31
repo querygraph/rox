@@ -9,12 +9,33 @@ import type {Approval} from '../core/types.ts'
 import {run} from '../core/process.ts'
 import {hash} from '../core/text.ts'
 import {details, projectFolder, ProjectInputs, ProjectSession, readProject, requestProject} from '../project.ts'
+import type {Report} from '../project.ts'
 import {decision, exportDecisions, reviewStore, statementText} from '../project-review.ts'
 import {compareStatements, fromExport} from '../project-diff.ts'
 import {changedFiles, claimFiles, previousText, reviewFiles} from '../project-files.ts'
 
 const repo = path.resolve(import.meta.dirname, '../../..')
 const fresh = () => fs.mkdtemp(path.join(os.tmpdir(), 'Rox project '))
+
+test('a Box timeout explains only the affected claim and preserves the original reason', () => {
+  const first = 'position', second = 'position_safe'
+  const message = first + ' · docker exceeded 120 seconds'
+  const report: Report = {
+    format: 'rox-claims-1', exit: 2, sources: {}, statements: [],
+    run: {operation: 'prove', selection: [first, second], claims: [first, second].map(name => ({name, run: 'fresh'}))},
+    coverage: {declared: 2, requested: 2, proved: 0},
+    verdicts: {functions: [{why: [{message}, {message: second + ' · No model for this function.'}]}]},
+    evidence: {claims: [first, second].map(name => ({
+      name, owner: 'box', units: ['next'], kind: 'postcondition', source: {file: 'ring.blood', line: 4},
+      verdict: 'unknown', statement: 'Index in bounds', given: [], checkers: []
+    }))}
+  }
+  const view = details(report)
+  assert.match(view.rows[0].description, /^position · The check was stopped after 120 seconds/)
+  assert.equal(view.rows[0].verdict, 'unknown')
+  assert.equal(view.rows[1].description, second + ' · No model for this function.')
+  assert.equal(report.verdicts.functions[0].why[0].message, message)
+})
 
 test('a local decision survives reopening, and forgetting supersedes a legacy approval', async t => {
   const dir = await fresh()

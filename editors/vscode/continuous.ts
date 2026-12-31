@@ -6,6 +6,7 @@ import {run} from './core/process.ts'
 import {diagnostics, packageFolder} from './rattle.ts'
 import {pickAction} from './actions.ts'
 import {projectCommands} from './project.ts'
+import {boxTimeout} from './box-timeout.ts'
 import type {Tool} from './core/process.ts'
 import type {Options, Result, Snapshot, Tools} from './core/types.ts'
 import type {Judged, Report} from './report.ts'
@@ -75,11 +76,14 @@ export function continuous(tools: Tools<Judged>, tool: Command) {
     const open = work.items.map(job => {
       const repeat = (lox || work.tool === 'box-antt') && job.why.find(w => w.cause === 'contract to be repeated')
       const admission = work.tool === 'box-antt' ? job.why.find(w => w.cause === 'unknown whether an input is admitted')?.message : undefined
+      const timeout = (work.tool === 'box-antt' || work.tool === 'unirox') &&
+        job.why.map(w => boxTimeout(w.message)).find(Boolean)
       const question = job.open.map(q => q.text).join(', ')
       const reason = (repeat && repeat.message) || admission || (!question && job.why[0]?.message)
       const failed = job.verdict === 'refuted'
       const example = failed && job.why.find(w => w.cause === 'counterexample')?.message
-      const detail = [example, reason === example ? undefined : reason, question, ...(lox ? job.given : [])].filter(Boolean).join(' · ')
+      const detail = [example, timeout, reason === example || (timeout && boxTimeout(reason)) ? undefined : reason,
+        question, ...(lox ? job.given : [])].filter(Boolean).join(' · ')
       return {
         label: job.function, description: (repeat && !failed ? 'to be repeated' : job.verdict) + ' · ' + job.file + ':' + job.line,
         detail, job

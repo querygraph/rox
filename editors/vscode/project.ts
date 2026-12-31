@@ -7,7 +7,7 @@ import type * as VSCode from 'vscode'
 import {run} from './core/process.ts'
 import type {Tool, Ended} from './core/process.ts'
 import {hash} from './core/text.ts'
-import {checkerLine, projectReviews} from './project-review.ts'
+import {checkerLine, claimReasons, projectReviews} from './project-review.ts'
 import {readableContract} from './project-diff.ts'
 import {claimFiles} from './project-files.ts'
 import type {Current, Statement} from './project-review.ts'
@@ -139,10 +139,9 @@ export function details(report: Report, decision?: (statement: Statement) => str
     lines.push(`Selected claims mention ${selected} of ${declared} units declared in rox.toml.`)
     for (const name of without_claim) lines.push(`No declared claim mentions ${name}.`)
   }
-  const problems = report.verdicts.functions.flatMap(f => f.why.map(r => r.message))
   const rows = evidence.claims.map((row, index) => {
     const {file, line} = row.source
-    const notes = problems.filter(s => s.startsWith(row.name + ' · '))
+    const notes = claimReasons(report, index)
     const description = notes.join('\n') || row.statement
     lines.push('', `${row.name} · ${row.verdict} · ${run.claims[index].run} · ${file}:${line ?? '?'}`,
       `${row.owner} · ${row.kind} · ${row.units.join(' ↔ ')}`, row.statement)

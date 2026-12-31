@@ -4,6 +4,7 @@ import {isDeepStrictEqual as same} from 'node:util'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {hash} from './core/text.ts'
+import {boxTimeout} from './timeout.ts'
 import type {Snapshot, Verdict} from './core/types.ts'
 import type {Ended} from './core/process.ts'
 import type {FunctionVerdict} from './report.ts'
@@ -60,7 +61,7 @@ function outcome(answers: Verdict[]): Verdict {
 export function parseProof({status, out, err}: Ended, {snapshot, id}: Selection, extra?: Companion) {
   let report: Report
   try { report = JSON.parse(out) }
-  catch { throw Error(err.trim().slice(-1800) || 'Box did not produce an AnTT report.') }
+  catch { throw Error(boxTimeout(err) || err.trim().slice(-1800) || 'Box did not produce an AnTT report.') }
   requireThat(report?.format === 'box-antt-1' && report.version === '0.1.0' && report.selection === 'named Blood definitions' &&
     report.verdicts?.format === 'verdicts-1' && report.verdicts.tool === 'box-antt', 'Expected box-antt-1.')
   const blood = report.blood
@@ -200,7 +201,8 @@ export async function evidence(ended: Ended, selected: Selection, directory: str
 
 export function summary({row, report, theorems, embedded}: Proof) {
   return ['Box AnTT · ' + row.function + ' · ' + row.verdict, row.file + ' · line ' + row.line, '',
-    ...row.given, '', ...row.asked.map(q => q.verdict + ' · ' + q.text), ...row.why.map(w => w.cause + ' · ' + w.message),
+    ...row.given, '', ...row.asked.map(q => q.verdict + ' · ' + q.text),
+    ...row.why.map(w => boxTimeout(w.message) ?? (w.cause + ' · ' + w.message)),
     '', ...(embedded ? ['The companion did not pass. Embedded claims were checked separately.'] : []),
     ...(theorems.length ? ['Both AnTT kernels checked ' + theorems.length + ' theorem(s) without axioms.', ...theorems.map(key => 'boxproof.checked_' + key)] : []),
     report.blood.version, 'Only the questions above concern this source model. Compiler site checks and human approval are separate.'].join('\n')

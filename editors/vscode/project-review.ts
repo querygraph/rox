@@ -7,6 +7,7 @@ import path from 'node:path'
 import type * as VSCode from 'vscode'
 import * as core from './core/approvals.ts'
 import {hash} from './core/text.ts'
+import {boxTimeout} from './box-timeout.ts'
 import type {Approval, Tools} from './core/types.ts'
 import {compareStatements, comparisonViews, contractLines, fromExport, readExport} from './project-diff.ts'
 import {changedFiles, claimFiles, fileDiffs, previousText, reviewFiles} from './project-files.ts'
@@ -101,6 +102,17 @@ export function checkerLine(row: Report['evidence']['claims'][number]) {
   return label + checkers.join(', ')
 }
 
+export function claimReasons(report: Report, index: number) {
+  const row = report.evidence.claims[index]
+  const prefix = row.name + ' · '
+  return report.verdicts.functions.flatMap(f => f.why)
+    .filter(reason => reason.message.startsWith(prefix))
+    .map(({message}) => {
+      const timeout = row.owner === 'box' && row.verdict === 'unknown' && boxTimeout(message.slice(prefix.length))
+      return timeout ? prefix + timeout : message
+    })
+}
+
 export function statementText(store: core.Approvals, project: Current, index: number) {
   const {root, report} = project
   const row = report.evidence.claims[index]
@@ -123,8 +135,8 @@ export function statementText(store: core.Approvals, project: Current, index: nu
   lines.push('', 'Current evidence')
   if (row.counts) lines.push(`Blood checks · ${row.counts.proved} proved · ${row.counts.remaining} remaining`)
   for (const question of row.asked ?? []) lines.push(question.text + ' · ' + question.verdict)
-  const reasons = report.verdicts.functions.flatMap(f => f.why).filter(reason => reason.message.startsWith(row.name + ' · '))
-  lines.push(...reasons.map(reason => reason.message))
+  const reasons = claimReasons(report, index)
+  lines.push(...reasons)
   const checked = checkerLine(row)
   if (checked) lines.push(checked)
   else if (!reasons.length && !row.asked?.length && !row.counts) lines.push('No checker result.')
