@@ -604,9 +604,12 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
             // The elements that it looks at itself are not among those that the code reads.
             let meeting = c.meeting.take();
             let mut all = Value::yes();
-            if let Tree::Seq { numbers, index, .. } = &of
-                && index.is_empty()
-            {
+            // Of an element, a choice or a changed sequence nothing would be looked at, and a silent `yes` says that nobody has to.
+            ensure!(
+                matches!(&of, Tree::Seq { index, .. } if index.is_empty()),
+                "unsupported condition on every element of something other than a parameter, a field or a result"
+            );
+            if let Tree::Seq { numbers, .. } = &of {
                 // Before the code was read, one element stands for the question whether any input meets the clause.
                 if !c.about.contains(numbers) {
                     c.about.push(numbers.clone());
@@ -1191,7 +1194,9 @@ fn instances(c: &mut Circuit, lib: &mut Library, met: Vec<(Vec<Option<usize>>, V
     }
     let items = std::mem::replace(&mut c.items, met);
     let mut failed = None;
-    for (clause, known) in c.clauses.clone().iter().rev() {
+    // A clause that reads an element itself would otherwise ask for itself again, without end.
+    let clauses = std::mem::take(&mut c.clauses);
+    for (clause, known) in clauses.iter().rev() {
         // It speaks of the values that its names had there. If one of them is another by now, it says nothing here.
         let (then, since) = env.split_at(*known);
         if since.iter().any(|(slot, _)| then.iter().any(|(old, _)| old == slot)) {
@@ -1207,7 +1212,16 @@ fn instances(c: &mut Circuit, lib: &mut Library, met: Vec<(Vec<Option<usize>>, V
         }
     }
     c.items = items;
+    c.clauses = clauses;
     failed.map_or(Ok(all), Err)
+}
+
+/// The precondition for the elements that the function reads. Whether it traps has to be known without assuming that it holds.
+fn entry(c: &mut Circuit, lib: &mut Library, pre: &Expr, env: &mut Env) -> Result<Outcome> {
+    let clauses = std::mem::take(&mut c.clauses);
+    let found = eval(c, lib, pre, env);
+    c.clauses = clauses;
+    found
 }
 
 /// Find out which elements the function reads, for the conditions on every element in its clauses.
@@ -1353,7 +1367,7 @@ fn reads(f: &Function, all: &[Input]) -> Result<Vec<bool>> {
         texts.extend(r.value.words().iter().map(|v| v.text.clone()));
     };
     if let Some(pre) = &f.pre {
-        note(&eval(&mut c, &mut lib, pre, &mut env)?);
+        note(&entry(&mut c, &mut lib, pre, &mut env)?);
     }
     let result = eval(&mut c, &mut lib, &f.body, &mut env)?;
     note(&result);
@@ -1549,7 +1563,7 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
     // Whether the precondition admits an input depends on each product in it.
     c.opaque = opaque;
     meet(&mut c, &mut lib, f, &mut env)?;
-    let pre = if f.pre.as_ref().is_some_and(Expr::every) { bit(eval(&mut c, &mut lib, f.pre.as_ref().unwrap(), &mut env)?)? } else { pre };
+    let pre = if f.pre.as_ref().is_some_and(Expr::every) { bit(entry(&mut c, &mut lib, f.pre.as_ref().unwrap(), &mut env)?)? } else { pre };
     let result = eval(&mut c, &mut lib, &f.body, &mut env)?;
     let mut given = vec![];
     if returning {
@@ -3739,4 +3753,35 @@ fn a_condition_on_every_element_is_only_assumed() {
         f.body = Expr::assert(e, f.body);
         assert!(lower(&f).is_err());
     }
+}
+
+#[test]
+fn a_clause_about_part_of_a_value() {
+    let known = [("none", "fn none(xs: [u32]) -> bool { for x in xs { if x >= 1 { return false } }\n true }")];
+    let known = known.map(|(name, text)| (name.to_string(), Ok(text.to_string()))).into_iter().collect::<crate::blood::Known>();
+    let model = |text: &str| lower(&crate::blood::settle("f", text, &known).unwrap());
+    let found =
+        model("fn f(a: [u32], b: [u32], c: bool) -> u32 requires none(if c { a } else { b }) && a.len() == 1 && b.len() == 1 && a[0] == 4 && b[0] == 4 { 7 }");
+    assert!(found.is_err_and(|e| e.to_string().contains("every element of something other")));
+    let found = model("fn f(xs: [[u32]], k: u64) -> u32 requires k < xs.len() && none(xs[k]) && 2 < xs[k].len() { 7 }");
+    assert!(found.is_err_and(|e| e.to_string().contains("every element of something other")));
+}
+
+#[test]
+fn a_clause_that_reads_an_element_itself() {
+    let known = [
+        ("low", "fn low(xs: [u64]) -> bool { for x in xs { if x >= 3 { return false } }\n true }"),
+        ("zero", "fn zero(ys: [u8], i: u64) -> bool { ys[i] == 0 }"),
+        ("few", "fn few(x: u64) -> bool { x < 2 }"),
+    ];
+    let known = known.map(|(name, text)| (name.to_string(), Ok(text.to_string()))).into_iter().collect::<crate::blood::Known>();
+    let found = |clause: &str| {
+        let text = format!("fn f(xs: [u64], ys: [u8]) -> u8 requires xs.len() > 0 && ys.len() > 2 && {clause} {{ ys[xs[0]] }}");
+        lower(&crate::blood::settle("f", &text, &known).unwrap()).map(|m| sure(&m))
+    };
+    assert_eq!(found("low(xs) && few(xs[0])").unwrap(), Some(true));
+    // `&&` goes from left to right, so here the elements are small by the time that one is an index.
+    assert_eq!(found("low(xs) && zero(ys, xs[0])").unwrap(), Some(true));
+    // The clause traps before it says that the elements are small, so it may not assume that.
+    assert_ne!(found("zero(ys, xs[0]) && low(xs)").ok().flatten(), Some(true));
 }

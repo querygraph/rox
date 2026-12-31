@@ -421,6 +421,8 @@ impl Circuit {
     }
 
     /// Whether some input makes the goal false where all elements of each sequence are the same. Such an input always exists.
+    /// `admits` relies on three things here: it adds the element at 0 of each sequence with a clause, a clause tests only the element
+    /// and never its position, and `opaque` is set later, so no invented product is part of an example.
     pub fn uniform(&self, root: Id) -> Result<bool> {
         let mut found = false;
         self.sample(&self.used(root), 100 * TRIALS, true, |values, _| {
