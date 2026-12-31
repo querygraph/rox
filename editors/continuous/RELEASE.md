@@ -7,10 +7,18 @@ The check of a lesson does run the tools.
 
 ## Inputs
 
-Use the exact revisions and SHA-256 sums recorded with the candidate. Start from
-a clean Rox checkout at the editor revision. Install the development dependencies
-from `editors/package-lock.json` with `npm ci` in `editors`. Run the commands
-below from the root of the checkout with Node.js 24 or later.
+Use the exact revisions and SHA-256 sums recorded with the candidate.
+To reproduce an existing VSIX, follow the README at the root of the
+source archive. It builds from the included `editor` directory. The
+`editor` field in `sources.json` identifies the editor code. The
+installation chapter and the guide can have a later revision, recorded
+in `installation.commit`. The local setup command opens the copy of
+`INSTALL.md` inside the VSIX.
+
+For a new build start from a clean Rox checkout. Install the development
+dependencies from `editors/package-lock.json` with `npm ci` in `editors`.
+Run the commands below from the root of the checkout with Node.js 24
+or later.
 
 * `PARTS` contains `grotto/editors/core` and `grotto/editors/rat` from the
   Grotto editor revision, and `vox/editors/vscode` and `vox/aurox` from
@@ -80,11 +88,14 @@ commit in an actual assessment.
 ## Assemble
 
 Set `PLATFORM` to `darwin-x64`, `darwin-arm64` or `linux-x64`. Use a fresh
-output directory for each run.
+output directory for each run. For a documentation update, keep the
+editor revision only after checking that all editor sources, tools and
+examples match. Compare both VSIXs file by file. Only
+`extension/INSTALL.md` should differ for a change to this chapter.
 
 ```sh
 node editors/continuous/build-release.ts "$PLATFORM" "$PARTS" "$INPUTS" \
-  "$(git rev-parse HEAD)" "$OUTPUT"
+  "${EDITOR_COMMIT:-$(git rev-parse HEAD)}" "$OUTPUT"
 (cd "$OUTPUT" && shasum -a 256 -c *.vsix.sha256 && unzip -tqq *.vsix)
 ```
 
