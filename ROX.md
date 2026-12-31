@@ -2,6 +2,10 @@
 
 2026-12-29 · [UniRox](UNIROX.md) describes the four language engines and the proposed shared platform. The private [combined build](editors/continuous/README.md#rebuild-the-intel-vsix) is `querygraph.rox` 0.3.0-preview.5. Keep the published version at 0.2.1 until the [release checks](box/RELEASE.md) are complete.
 
+- **Box, 31 December 2026, 01:06.** `8e5d57a` reads short printable ASCII byte literals as described in [Scope and trust](box-antt/README.md#scope-and-trust). Both kernels proved the guarded read of `b"hi"[i]`. Blood 0.0.28 confirmed the wrong clause fails at index 1. Slice equality still returns an arbitrary Boolean in Box.
+  - Intel box-antt formatting, Clippy and all 64 unit tests passed. The benchmark reservation interrupted the live suite after 14 of 19 passed. Resume with shapes, tables, search, turns and variable shift. No BLean, joint, older Blood or Apple silicon run for this change.
+  - A separate scratch build proved the two counting loops in `while_counts_agree_with_the_vm`. Counting twice stayed open and failed in the VM. The focused live test passed. The loop change still needs regression testing.
+
 - **Box, 31 December 2026, 00:52.** Merged exports and saturation in `23df8aa`. See [scope](box-antt/README.md#scope-and-trust) and [VM tests](box-antt/tests/live.rs). A C caller must meet the stated assumptions. Strict growth fails when adding one to 255 in a saturating byte.
   - Intel, Blood 0.0.28, tree of `559de52` — both kernels proved all 239 BLean functions on the local 0.0.28 copy. All 64 unit and 18 live tests passed, as did Box and box-antt formatting and Clippy, Box tests including live_blood and claims, Rox formatting and companion suites, TypeScript compilation, editor tests, continuous.ts and proofs.ts.
   - No native C caller, older Blood or Apple silicon run on this tree. Rox 0.3.0 stays at Box `59b1a44` with Blood 0.0.25.
