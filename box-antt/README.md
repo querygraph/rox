@@ -327,6 +327,17 @@ only if safety is proved too.
   and calls into another package receive no proof. Computation
   resources are bounded. A product of two variables usually exceeds them
   and stays `open`; a product by a constant has a short overflow proof.
+- `saturating_add` clamps at the maximum of `u8`, `u16`, `u32` or `u64`.
+  `saturating_sub` clamps at zero for `u32` and `u64`. Box reads both
+  method calls such as `a.saturating_add(b)` and library calls such as
+  `std.u32.saturating_sub(a, b)`.
+- For `@export("name")`, Box checks the Blood body under the same conditions
+  as a plain function. The report's `given` lines assume that a C caller
+  supplies correctly typed values and satisfies every `requires`. Box
+  does not verify the caller or the native entry checks. Parameters can
+  be Boolean or integer words or slices of integer words. The result can
+  be a word or absent. A pointer at the boundary leaves the function
+  `unknown`.
 - `i8` to `i64` are words in two's complement, with Blood's overflow traps for
   `+`, `-`, `*` and negation, and with their sign in a counterexample. Their
   division and shifts, and `*` of `i64`, have no model yet.

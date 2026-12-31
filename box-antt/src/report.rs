@@ -71,6 +71,12 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     // while leaving the same postcondition visible must be reviewed.
     row.given.push(f.signature.clone());
     row.given.extend(f.requires.iter().cloned());
+    // Blood's compiler checks a call in Blood against each `requires`, and nothing checks a call from C. So the proof is
+    // for a caller that keeps them.
+    if let Some(symbol) = &f.exported {
+        let conditions = if f.requires.is_empty() { "" } else { " that meet every requires" };
+        row.given.push(format!("@export({symbol}): a caller in C, which Blood's compiler can't check, passes values of these types{conditions}"));
+    }
     row.given.extend(f.loops.iter().cloned());
     // A constant or function in a clause is part of what the clause says.
     row.given.extend(f.meaning.iter().cloned());

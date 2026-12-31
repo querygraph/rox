@@ -979,3 +979,139 @@ fn several_clauses_agree_with_the_vm() {
         assert_eq!(answer["choices"][0]["observation"]["detail"], stop, "{test}: {answer}");
     }
 }
+
+/// `@export` gives a function a name for code in C. Blood runs the same body with the same checks of its clauses, and Box
+/// asks the same of it.
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn exported_functions_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    // A package that exports functions has to name their symbols.
+    let manifest = fs::read_to_string(package.join("package.blood")).unwrap();
+    assert!(manifest.contains("    caps: []\n"));
+    fs::write(package.join("package.blood"), manifest.replace("    caps: []\n", "    caps: []\n    ffi: Ffi { symbols: [\"words_*\"] }\n")).unwrap();
+    fs::write(
+        package.join("exports.blood"),
+        "namespace words
+        pub fn plain(a: u32, b: u32) -> u32 requires a <= 100 && b <= 100 ensures { r => r >= a } { a + b }
+        @export(\"words_sum\")
+        pub fn sum(a: u32, b: u32) -> u32 requires a <= 100 && b <= 100 ensures { r => r >= a } { a + b }
+        @export(\"words_over\")
+        pub fn over(a: u32, b: u32) -> u32 requires a <= 100 && b <= 100 ensures { r => r > a } { a + b }
+        @export(\"words_loose\")
+        pub fn loose(a: u32, b: u32) -> u32 requires a <= 100 { sum(a, b) }
+        @export(\"words_first\")
+        pub fn first(s: [u8]) -> u8 { if s.len() > 0 { s[0] } else { 0 } }
+        @export(\"words_step\")
+        pub fn step(mut n: u32) -> bool ensures { r => n <= 10 || !r } { if n < 10 { n += 1\n true } else { false } }
+        @export(\"words_peek\")
+        pub fn peek(p: std.ffi.Ptr<u8>, a: u32) -> u32 { a }
+    ",
+    )
+    .unwrap();
+    // Box doesn't read `peek`, so the answer of the whole run is 2.
+    let report = build(&package, &tmp.path().join("exports"), &["plain", "sum", "over", "loose", "first", "step", "peek"], 2);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    let row = |name: &str| rows.iter().find(|row| row["function"] == format!("words.{name}")).unwrap_or_else(|| panic!("no row for {name}"));
+    let asked = |name: &str| {
+        row(name)["asked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| (q["text"].as_str().unwrap().to_owned(), q["verdict"].as_str().unwrap().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let verdicts = |name: &str| asked(name).into_iter().map(|(_, verdict)| verdict).collect::<Vec<_>>();
+    let given = |name: &str| row(name)["given"].as_array().unwrap().iter().map(|line| line.as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    // The exported function is asked what the plain one is asked, and both kernels answer the same.
+    assert_eq!((row("plain")["verdict"].as_str(), verdicts("plain")), (Some("proved"), vec!["proved".to_owned(); 2]));
+    assert_eq!((row("sum")["verdict"].as_str(), asked("sum")), (Some("proved"), asked("plain")));
+    // The report says who the proof is for: Blood's compiler checks a call in Blood, and nothing checks one from C.
+    assert_eq!(given("plain"), ["pub fn plain(a: u32, b: u32) -> u32", "requires a <= 100 && b <= 100"]);
+    let c = "a caller in C, which Blood's compiler can't check, passes values of these types";
+    assert_eq!(
+        given("sum"),
+        [
+            "pub fn sum(a: u32, b: u32) -> u32".to_owned(),
+            "requires a <= 100 && b <= 100".to_owned(),
+            format!("@export(\"words_sum\"): {c} that meet every requires")
+        ]
+    );
+    assert_eq!(given("first")[..2], ["pub fn first(s: [ u8 ]) -> u8".to_owned(), format!("@export(\"words_first\"): {c}")]);
+    for name in ["first", "step"] {
+        assert_eq!(row(name)["verdict"], "proved", "{name}");
+    }
+    // A pointer is checked at the border, and the body doesn't say so. Box gives no answer about such a function.
+    assert_eq!((row("peek")["verdict"].as_str(), row("peek")["asked"].as_array().map(Vec::len)), (Some("unknown"), Some(0)));
+    let why = row("peek")["why"][0]["message"].as_str().unwrap();
+    assert!(why.contains("unsupported type of p in an exported function"), "{why}");
+    // A clause that says too much is refuted as in a plain function.
+    assert_eq!((row("over")["verdict"].as_str(), verdicts("over")), (Some("refuted"), vec!["proved".to_owned(), "refuted".to_owned()]));
+    let at = &report["definitions"]["words.over"]["claims"][1]["counterexample"];
+    let (a, b) = (at["a"].as_str().unwrap().parse::<u32>().unwrap(), at["b"].as_str().unwrap().parse::<u32>().unwrap());
+    assert!(a <= 100 && b == 0, "over({a}, {b})");
+    let mut tests = format!("namespace words\ntest \"clause of an export\" {{ assert over({a}, {b}) == {a} }}\n");
+    // An exported function that calls another has to keep its `requires`, as every caller in Blood.
+    assert_eq!((row("loose")["verdict"].as_str(), verdicts("loose")), (Some("refuted"), vec!["refuted".to_owned()]));
+    let at = &report["definitions"]["words.loose"]["claims"][0]["counterexample"];
+    let (a, b) = (at["a"].as_str().unwrap().parse::<u32>().unwrap(), at["b"].as_str().unwrap().parse::<u32>().unwrap());
+    assert!(a <= 100 && b > 100, "loose({a}, {b})");
+    tests += &format!("test \"condition of an export\" {{ assert loose({a}, {b}) == {b} }}\n");
+    tests += "test \"both sums\" { assert sum(3, 5) == plain(3, 5) }\n";
+    // Blood stops each at the same place, and runs the exported function as the plain one.
+    fs::write(package.join("test.blood"), tests).unwrap();
+    for (test, exit, stop) in [("clause of an export", 1, "ensures_violation"), ("condition of an export", 1, "requires_violation"), ("both sums", 0, "")] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        assert_eq!(answer["choices"][0]["observation"]["detail"], stop, "{test}: {answer}");
+        assert_eq!(answer["choices"][0]["observation"]["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{test}: {answer}");
+    }
+}
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn saturating_words_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(
+        package.join("limits.blood"),
+        "namespace limits
+        pub fn gain(a: u8, b: u8) -> u8 ensures { r => r >= a && r >= b } { a.saturating_add(b) }
+        pub fn left(a: u32, b: u32) -> u32 ensures { r => a > b && r == a - b || a <= b && r == 0 } { std.u32.saturating_sub(a, b) }
+        pub fn grows(a: u8) -> u8 ensures { r => r > a } { std.u8.saturating_add(a, 1) }
+    ",
+    )
+    .unwrap();
+    let report = build(&package, &tmp.path().join("limits"), &["limits.gain", "limits.left", "limits.grows"], 1);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    for (name, result) in [("limits.gain", "proved"), ("limits.left", "proved"), ("limits.grows", "refuted")] {
+        let row = rows.iter().find(|row| row["function"] == name).unwrap();
+        assert_eq!(row["asked"][0]["verdict"], "proved", "{row}");
+        assert_eq!(row["asked"][1]["verdict"], result, "{row}");
+    }
+    assert_eq!(report["definitions"]["limits.grows"]["claims"][1]["counterexample"]["a"], "255");
+    fs::write(
+        package.join("test.blood"),
+        r#"namespace limits
+        test "clamped results" {
+            assert gain(254, 2) == 255
+            assert gain(7, 3) == 10
+            assert left(2, 3) == 0
+            assert left(3, 3) == 0
+            assert left(9, 4) == 5
+        }
+        test "strict growth" { assert grows(255) == 255 }
+        "#,
+    )
+    .unwrap();
+    for (test, exit, detail) in [("clamped results", 0, ""), ("strict growth", 1, "ensures_violation")] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        let observation = &answer["choices"][0]["observation"];
+        assert_eq!(observation["detail"], detail, "{answer}");
+        assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
+    }
+}
