@@ -2,6 +2,8 @@
 //! comes first. A name that isn't local stands for a constant, a type or a
 //! free function of the package, read from its own definition and put in its
 //! place. Never guess the meaning of a type, method, attribute or effect.
+mod wide;
+
 use crate::expr::{At, BOOL, Enum, Expr, Field, IS, Kind, PREFIX, Struct, TAG, Ty, prec, run, signed};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -2177,6 +2179,12 @@ impl<'a, 's> Reader<'a, 's> {
                 all = Expr::choose(x.clone().binary("&", lit(1 << bit))?.binary("!=", lit(0))?, lit(i), all)?;
             }
             Expr::bind(slot, a, all)
+        } else if method == "mul_wide" && w == 64 {
+            let mark = self.steps.len();
+            let b = self.whole()?.resolve(&a.ty)?;
+            let mut a = a;
+            self.keep(mark, [&mut a])?;
+            wide::product(a, b)
         } else if method == "mul_hi" {
             ensure!(w > 1, "mul_hi needs a word of known width");
             let (ty, slot) = (a.ty.clone(), self.slot());
@@ -2503,6 +2511,15 @@ impl<'a, 's> Reader<'a, 's> {
             }
             if found.is_err() && matches!(path.as_str(), "std.num.max" | "std.num.min") {
                 return Ok(Outside::Value(self.extreme(path == "std.num.max")?));
+            }
+            if found.is_err() && path == "std.u64.mul_wide" {
+                self.need("(")?;
+                let mut given = self.arguments(&[Ty::Word(64), Ty::Word(64)])?;
+                let (Some(b), Some(a)) = (given.pop(), given.pop()) else { bail!("expected two arguments") };
+                return Ok(Outside::Value(wide::product(a, b)));
+            }
+            if found.is_err() && path == "std.u64.div_rem_wide" {
+                return Ok(Outside::Value(self.divide_product()?));
             }
             if found.is_err()
                 && let Some((add, w)) = saturated(&path)

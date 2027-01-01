@@ -331,6 +331,17 @@ only if safety is proved too.
   and calls into another package receive no proof. Computation
   resources are bounded. A product of two variables usually exceeds them
   and stays `open`; a product by a constant has a short overflow proof.
+- For a `u64` product from `mul_wide`, Box keeps the factors until
+  `std.u64.div_rem_wide` with a `??` fallback. It never truncates the
+  product to a word. A zero divisor selects the fallback. For a nonzero
+  divisor, a zero factor gives zero, a factor equal to the divisor cancels,
+  and a factor at most the divisor bounds the quotient by the other factor.
+  In these cases the quotient fits. Otherwise Box allows overflow as well
+  as success. A successful remainder is smaller than the divisor.
+  These are assumptions about the library listed under `given`. The kernels
+  check the claim for every admitted result. A wrong claim can stay open
+  because the bounds allow more results than the library returns.
+  Box does not yet read hand-built wide words or an update of either half.
 - Box reads byte literals such as `b"hi"` as slices of `u8`. It models
   the length and indexed bytes. Slice equality still yields an arbitrary
   Boolean. A literal must contain 1 to 64 printable ASCII bytes without

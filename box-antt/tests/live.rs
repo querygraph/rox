@@ -1326,3 +1326,73 @@ test "extra step" {
         assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
     }
 }
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn wide_division_agrees_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(
+        package.join("scale.blood"),
+        r#"namespace scale
+pub fn share(capacity: u64, used: u64, size: u64) -> u64
+    requires size > 0 && used <= size
+    ensures { r => r <= capacity }
+{
+    let full = capacity.mul_wide(used)
+    let (q, _) = std.u64.div_rem_wide(full, size) ?? (18446744073709551615, 0)
+    q
+}
+pub fn left(x: u64, y: u64, n: u64) -> u64 requires n > 0 ensures { r => r < n } {
+    let (_, rest) = std.u64.div_rem_wide(std.u64.mul_wide(x, y), n) ?? (0, 0)
+    rest
+}
+pub fn cancel(x: u64, n: u64) -> u64 requires n > 0 ensures { r => r == x } {
+    let (q, _) = std.u64.div_rem_wide(x.mul_wide(n), n) ?? (0, 0)
+    q
+}
+pub fn strict(x: u64, y: u64, n: u64) -> u64 requires n > 0 && y <= n ensures { r => r < x } {
+    let (q, _) = std.u64.div_rem_wide(x.mul_wide(y), n) ?? (0, 0)
+    q
+}
+pub fn missing(x: u64, n: u64) -> u64 ensures { r => r == x } {
+    let (q, _) = std.u64.div_rem_wide(x.mul_wide(n), n) ?? (0, 0)
+    q
+}
+pub fn fallback(x: u64, y: u64, n: u64) -> u64 {
+    let (q, _) = std.u64.div_rem_wide(x.mul_wide(y), n) ?? (17, 0)
+    q
+}
+test "split" {
+    assert share(18446744073709551615, 2, 3) == 12297829382473034410
+    assert share(0, 0, 1) == 0
+    assert cancel(18446744073709551615, 18446744073709551615) == 18446744073709551615
+    assert left(9223372036854775808, 2, 3) == 1
+    assert fallback(7, 3, 0) == 17
+    assert fallback(9223372036854775808, 2, 1) == 17
+    assert fallback(9223372036854775808, 2, 2) == 9223372036854775808
+}
+test "equal factors" { assert strict(6, 9, 9) == 6 }
+test "zero denominator" { assert missing(7, 0) == 7 }
+"#,
+    )
+    .unwrap();
+    let names = ["scale.share", "scale.left", "scale.cancel", "scale.strict", "scale.missing"];
+    let report = build(&package, &tmp.path().join("wide"), &names, 1);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    for name in names {
+        let row = rows.iter().find(|row| row["function"] == name).unwrap();
+        let wrong = matches!(name, "scale.strict" | "scale.missing");
+        assert_eq!(row["asked"][0]["verdict"], "proved", "{row}");
+        assert_eq!(row["asked"][1]["verdict"], if wrong { "open" } else { "proved" }, "{row}");
+        assert!(row["given"].as_array().unwrap().iter().any(|s| s.as_str().unwrap().contains("div_rem_wide")), "{row}");
+    }
+    for (test, exit) in [("split", 0), ("equal factors", 1), ("zero denominator", 1)] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        let observation = &answer["choices"][0]["observation"];
+        assert_eq!(observation["detail"], if exit == 0 { "" } else { "ensures_violation" }, "{answer}");
+        assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
+    }
+}
