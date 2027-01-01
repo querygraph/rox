@@ -9,6 +9,9 @@ use std::{
 
 const BOX: &str = env!("CARGO_BIN_EXE_box-antt");
 
+#[path = "negative/live.rs"]
+mod negative;
+
 fn execute(cmd: &mut Command, exit: i32) -> Output {
     let r = cmd.output().expect("starting command");
     assert_eq!(r.status.code(), Some(exit), "{cmd:?}\n{}\n{}", String::from_utf8_lossy(&r.stdout), String::from_utf8_lossy(&r.stderr));

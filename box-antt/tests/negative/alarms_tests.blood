@@ -1,0 +1,13 @@
+namespace alarms
+
+test "case earlier" { assert earlier(.None, 255) is .None }
+test "case discarded" { assert discarded(32) == 32 }
+test "case impossible" { assert impossible([0, 1]) == 7 }
+test "case too_soon" { assert too_soon([3], [0, 0, 0]) == 0 }
+test "case after_guard" { assert after_guard([2], [9, 9, 0]) == 0 }
+test "case quote" { assert quote(34) }
+test "case second" { assert second(0) == 0 }
+test "case crossing" { assert crossing(255) == 0 }
+test "case reply" { provide { Source.High } { assert reply() == 0 } }
+test "case doubled" { assert doubled(4611686018427387904) == 0 }
+test "case index" { assert index([], 0) == 0 }

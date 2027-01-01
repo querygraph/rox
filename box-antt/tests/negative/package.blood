@@ -1,0 +1,2 @@
+/// Negative controls for the Blood reader.
+Package { name: "alarms", version: "0.0.1", caps: [] }

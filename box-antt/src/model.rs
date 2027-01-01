@@ -1834,6 +1834,10 @@ impl Model {
 }
 
 #[cfg(test)]
+#[path = "../tests/negative/models.rs"]
+mod negative;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::blood::parse;

@@ -584,7 +584,11 @@ cargo test --locked --manifest-path ../rox/Cargo.toml --test box_antt
 ```
 
 The ordinary Rust tests need neither Blood nor a prover. The live tests
-need the tools above. Box and Lox share
+need the tools above. The [negative cases](tests/negative/README.md) run
+through both paths. They check that a trap, a false clause or an impossible
+precondition never earns a proof and that the controls still pass.
+
+Box and Lox share
 [Rats at bead6216](https://github.com/querygraph/rats/commit/bead62163c22005f31724050fd0a373268ab8383).
 `rats-layout` supplies `source_bit(width, count, out, left)` and
 `shift_block`. Box renders the AnTT pairs and compares their bit positions

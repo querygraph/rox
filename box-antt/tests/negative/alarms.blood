@@ -1,0 +1,74 @@
+namespace alarms
+
+pub fn earlier(x: Option<u8>, n: u8) -> Option<u8>
+    requires x is .None
+{
+    .Some((n + 1) & x?)
+}
+
+pub fn discarded(n: u32) -> u32
+    ensures { r => r == n }
+{
+    let spare = 1u32 << n
+    n
+}
+
+priv fn zeroes(v: [u32]) -> bool {
+    for n in v { if n >= 1 { return false } }
+    true
+}
+
+pub fn impossible(v: [u32]) -> u8
+    requires v.len() == 2 && zeroes(v) && v[0] != v[1]
+    ensures { r => r != 7 }
+{
+    7
+}
+
+priv fn low(xs: [u64]) -> bool {
+    for x in xs { if x >= 3 { return false } }
+    true
+}
+
+priv fn zero(ys: [u8], i: u64) -> bool { ys[i] == 0 }
+
+pub fn too_soon(xs: [u64], ys: [u8]) -> u8
+    requires xs.len() > 0 && ys.len() > 2 && zero(ys, xs[0]) && low(xs)
+{
+    ys[xs[0]]
+}
+
+pub fn after_guard(xs: [u64], ys: [u8]) -> u8
+    requires xs.len() > 0 && ys.len() > 2 && low(xs) && zero(ys, xs[0])
+{
+    ys[xs[0]]
+}
+
+pub fn quote(c: u8) -> bool { c == '"' }
+
+pub fn second(n: u8) -> u8
+    ensures { r => r == n }
+    ensures { r => r != n }
+{
+    n
+}
+
+pub fn crossing(n: u8) -> u8 {
+    let i = 0u8
+    while i < n { i += 2 }
+    i
+}
+
+pub service Source { fn get() -> u8; }
+
+pub layer Source.High: Source { fn get() -> u8 { 255 } }
+
+pub fn reply() -> u8 needs { Source } { Source.get() + 1 }
+
+pub fn doubled(n: i64) -> i64 { n * 2 }
+
+pub fn index(a: [u8], i: u64) -> u8
+    requires i <= a.len()
+{
+    a[i]
+}
