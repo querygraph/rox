@@ -1,5 +1,8 @@
 # Box handoff, 30 December 2026, 23:50
 
+- **Box, 31 December 2026, 20:24.** `d98d203` gathers [negative cases and the guards they exercise](box-antt/tests/negative/README.md). Ordinary tests compare the generated programs with the circuit. The live tests also check the same inputs with Blood's VM and compare each negative answer with its own kernel record.
+  - Intel passed formatting, Clippy and 76 standard box-antt unit tests. Blood 0.0.25, 0.0.26, 0.0.28 and 0.0.29 each matched the 143 values and 73 traps of seed 7901. On each version five functions had checked counterexamples, three stayed open, one impossible precondition gave unknown and two positive controls were proved. The separate pinned 27-test matrix on `3c482e4` passed with 0.0.25 and continues with the other compilers. No pin change.
+
 - **Box, 31 December 2026, 20:14.** `9342678` adds [`box contracts --reconcile --json`](box/README.md#compare-the-declaration-lists). Compare the package's own non-test functions by file and qualified name, including private names, with an independent Blood map. Each missing, ambiguous, unsupported or unchecked row carries its reason. Source rows carry ordered clauses and byte ranges. An incomplete comparison exits 2. The default stays source-only. Neither mode proves a clause.
   - Intel passed formatting, Clippy, 84 standard Box tests and a release build. The live literal and following-declaration test passed with 0.0.25, 0.0.26, 0.0.28 and 0.0.29. On 0.0.29 the release CLI matched the plain inventory, marked nested members without separate map entries unsupported and left a refused package unchecked. No live 0.0.24 or Apple silicon test of this option. No pin change.
 
