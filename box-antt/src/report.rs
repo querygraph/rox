@@ -4,6 +4,7 @@ use crate::{
     blood::Function,
     model::{self, Model},
     package::{Definition, Package},
+    record::Trace,
     spec::Companion,
     tools, witness,
 };
@@ -44,19 +45,19 @@ fn decimal(width: u8, value: u64) -> String {
 
 /// Settle an equality by a checked difference, if a simple input shows one.
 /// A refusal here says nothing about the equality, so try its proof next.
-fn difference(d: &Definition, f: &Function, c: &Companion, dir: &Path, timeout: u64) -> Result<Option<(Row, Value)>> {
-    let mut m = model::lower(f)?;
+fn difference(d: &Definition, f: &Function, c: &Companion, dir: &Path, timeout: u64, trace: &mut Trace) -> Result<Option<(Row, Value)>> {
+    let mut m = trace.measure("difference_model", || model::lower(f))?;
     m.foreign = c.foreign.clone();
     let Some(found) = witness::find(f, &m, &c.spec) else { return Ok(None) };
     c.contradict(f, &found, &mut m);
     let trial = tempfile::tempdir()?;
-    write_project(trial.path(), &m)?;
-    let result = match evidence(d, f, &m, trial.path(), timeout) {
+    trace.measure("difference_project", || write_project(trial.path(), &m))?;
+    let result = match evidence(d, f, &m, trial.path(), timeout, trace) {
         Ok(result) => result,
         Err(error) if format!("{error:#}").contains("exit status: 3\n") => return Err(error.context("the kernels disagree with AnTT")),
         Err(_) => return Ok(None),
     };
-    write_project(dir, &m)?;
+    trace.measure("write_project", || write_project(dir, &m))?;
     tools::write(dir, "kernels.log", fs::read(trial.path().join("kernels.log"))?)?;
     // Keep the authored proof with the evidence, outside the checked project.
     if let Some(proof) = &c.proof {
@@ -65,7 +66,7 @@ fn difference(d: &Definition, f: &Function, c: &Companion, dir: &Path, timeout: 
     Ok(Some(result))
 }
 
-fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -> Result<(Row, Value)> {
+fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64, trace: &mut Trace) -> Result<(Row, Value)> {
     let mut row = empty(d);
     // The typed domain is part of what was assumed. Widening a type
     // while leaving the same postcondition visible must be reviewed.
@@ -150,11 +151,12 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     // Construction of candidate terms is not a positive result. On any
     // failure of either kernel discard the entire candidate row.
     if !ids.is_empty() {
-        let replay = tools::replay(dir, &ids, timeout)?;
+        let replay = trace.replay(dir, &ids, timeout)?;
         if let Some(cpp) = &m.foreign {
             ensure!(replay.contains(&format!("\"boxproof.Cpp.{}\" : ", cpp.name)), "companion did not use the extracted Lox function");
         }
         tools::write(dir, "kernels.log", replay)?;
+        trace.first_false = m.first_false;
     }
     if let Some(why) = &m.unsure {
         row.why.push(reason(d, "unknown whether an input is admitted", why.clone()));
@@ -242,28 +244,30 @@ pub fn check(
     for d in &package.definitions {
         let dir = out.join(&d.name);
         tools::write(&dir, "definition.json", pretty(d)?)?;
-        let prepared = d.model().and_then(|f| {
+        let mut trace = Trace::new(record.as_deref());
+        let prepared = trace.measure("lower_model", || {
+            let f = d.model()?;
             ensure!(companion.is_none() || f.plain(), "a specification needs a function of single words");
             model::lower_with(f, returning).map(|m| (f, m))
         });
         let result = match prepared {
             Ok((f, mut m)) => {
-                let refuted = companion.map(|c| difference(d, f, c, &dir, timeout)).transpose()?.flatten();
+                let refuted = companion.map(|c| difference(d, f, c, &dir, timeout, &mut trace)).transpose()?.flatten();
                 if let Some(c) = companion {
                     c.extend(f, &mut m);
                 }
                 if refuted.is_none() {
-                    write_project(&dir, &m)?;
+                    trace.measure("write_project", || write_project(&dir, &m))?;
                 }
-                let mut checked = refuted.map_or_else(|| evidence(d, f, &m, &dir, timeout), Ok);
+                let mut checked = refuted.map_or_else(|| evidence(d, f, &m, &dir, timeout, &mut trace), Ok);
                 // An unfinished companion needn't hide proofs already made for
                 // the embedded clauses. Recreate those in a separate clean project.
                 if let (Err(error), Some(c)) = (&checked, companion) {
                     let diagnostic = format!("{error:#}");
                     let standalone = dir.join("embedded");
-                    let base = model::lower(f)?;
-                    write_project(&standalone, &base)?;
-                    if let Ok((mut row, mut results)) = evidence(d, f, &base, &standalone, timeout) {
+                    let base = trace.measure("embedded_model", || model::lower(f))?;
+                    trace.measure("embedded_project", || write_project(&standalone, &base))?;
+                    if let Ok((mut row, mut results)) = evidence(d, f, &base, &standalone, timeout, &mut trace) {
                         let verdict = if diagnostic.contains("exit status: 1\n") { Verdict::Open } else { Verdict::Unknown };
                         row.asked.push(Asked { text: c.question(f), verdict });
                         row.why.push(reason(d, "unproved specification", diagnostic));
@@ -297,7 +301,7 @@ pub fn check(
         details.insert(&d.name, json!({"binding":d.hash,"claims":claims,"project":d.name}));
         rows.push(row);
         if let Some(record) = &mut record {
-            record.mark("check_definition", Some(&d.name));
+            record.checked(&d.name, trace);
         }
     }
     let verdicts = Verdicts::new("box-antt", &package.unit, rows).checked().map_err(anyhow::Error::msg)?;

@@ -19,6 +19,7 @@ pub struct Recorder {
     staged: tempfile::TempDir,
     callers: BTreeMap<String, String>,
     requests: BTreeMap<String, Value>,
+    first_false: BTreeMap<String, usize>,
     executable: String,
     start: Instant,
     utc: Duration,
@@ -26,8 +27,51 @@ pub struct Recorder {
     spans: Vec<Value>,
 }
 
+/// Within a definition we time just the listed operations. They may
+/// include an unsuccessful attempt or the fallback to embedded questions.
+pub struct Trace {
+    origin: Option<Instant>,
+    operations: Vec<Value>,
+    pub first_false: Option<usize>,
+}
+
+impl Trace {
+    pub fn new(record: Option<&Recorder>) -> Self {
+        Self { origin: record.map(|r| r.start), operations: vec![], first_false: None }
+    }
+
+    pub fn measure<T>(&mut self, phase: &str, run: impl FnOnce() -> Result<T>) -> Result<T> {
+        let Some(origin) = self.origin else { return run() };
+        let before = origin.elapsed();
+        let result = run();
+        let elapsed = origin.elapsed() - before;
+        let status = match &result {
+            Ok(_) => "ok",
+            Err(e) if e.is::<tools::Late>() => "timeout",
+            Err(_) => "error",
+        };
+        self.operations.push(json!({"phase":phase, "start_offset_ns":before.as_nanos(), "wall_ns":elapsed.as_nanos(), "status":status}));
+        result
+    }
+
+    pub fn replay(&mut self, dir: &Path, ids: &[String], timeout: u64) -> Result<String> {
+        let mut image = None;
+        let result = self.measure("kernel_replay", || tools::replay(dir, ids, timeout, &mut image));
+        if let Some(op) = self.operations.last_mut() {
+            op["image"] = json!(image);
+            op["goals"] = json!(ids);
+            op["lib_bytes"] = json!(fs::metadata(dir.join("src/Lib.antt")).ok().map(|m| m.len()));
+        }
+        result
+    }
+}
+
 fn digest(value: &Value) -> Result<String> {
-    Ok(tools::sha(serde_json::to_vec(value)?))
+    // The combined Box CLI enables serde_json's preserve_order feature.
+    // Object construction order must not change a statement's identity.
+    let mut sorted = value.clone();
+    sorted.sort_all_objects();
+    Ok(tools::sha(serde_json::to_vec(&sorted)?))
 }
 
 fn parent(path: &Path) -> &Path {
@@ -77,6 +121,7 @@ impl Recorder {
             staged: builder.tempdir_in(parent(&destination))?,
             callers: BTreeMap::new(),
             requests: BTreeMap::new(),
+            first_false: BTreeMap::new(),
             destination,
             executable: executable()?,
             utc: SystemTime::now().duration_since(UNIX_EPOCH)?,
@@ -108,12 +153,20 @@ impl Recorder {
         self.last = end;
     }
 
+    pub fn checked(&mut self, name: &str, trace: Trace) {
+        self.mark("check_definition", Some(name));
+        self.spans.last_mut().unwrap()["operations"] = json!(trace.operations);
+        if let Some(at) = trace.first_false {
+            self.first_false.insert(name.to_owned(), at);
+        }
+    }
+
     pub fn save(mut self, package: &Package, evidence: &Path, report: &Report, verify: bool, timeout: u64) -> Result<()> {
         self.mark(if verify { "compare" } else { "save" }, None);
         ensure!(self.executable == executable()?, "Box executable changed during checking");
         let expected: BTreeMap<_, _> = self.callers.values().map(|sha| (format!("callers/{sha}.json"), sha.clone())).collect();
         ensure!(report::inventory(self.staged.path())? == expected, "caller responses changed during checking");
-        let lineage = lineage(package, evidence, report, &self.executable, &self.callers)?;
+        let lineage = lineage(package, evidence, report, &self.executable, &self.callers, &self.first_false)?;
         let bytes = report::pretty(&lineage)?;
         let invocation = report::pretty(&json!({
             "argv":std::env::args_os().map(|s| s.into_string().ok()).collect::<Vec<_>>(),
@@ -156,7 +209,53 @@ fn role(claim: &Value, loops: bool) -> Result<&'static str> {
     }
 }
 
-fn lineage(package: &Package, evidence: &Path, report: &Report, executable: &str, callers: &BTreeMap<String, String>) -> Result<Value> {
+/// The single checked question concerns the conjunction in execution order.
+/// A counterexample at a trap blames no individual result clause.
+fn clauses(name: &str, f: &crate::blood::Function, claims: &[Value], failed: Option<usize>) -> Result<Vec<Value>> {
+    let group = claims.iter().find(|c| c["role"] == "postcondition" || c["role"] == "postcondition_if_returned");
+    let failure = failed.filter(|_| group.is_some_and(|g| g["verdict"] == "refuted"));
+    let mut rows = vec![];
+    for (source_index, clause) in f.contract.iter().enumerate() {
+        let key = json!({"function":name,"role":clause.kind,"index":clause.index,"source_index":source_index,"text":clause.words});
+        let mut row = key.clone();
+        row["clause_sha256"] = json!(digest(&key)?);
+        if clause.kind == "requires" {
+            row["status"] = json!("assumption");
+            row["caller_discharge"] = json!("unresolved");
+        } else if let Some(g) = group {
+            row["group"] = json!({"role":g["role"],"statement_sha256":g["statement_sha256"],"evidence_sha256":g["evidence_sha256"],"verdict":g["verdict"]});
+            row["status"] = json!(match failure {
+                Some(at) if clause.index < at => "held_at_witness",
+                Some(at) if clause.index == at => "false_at_witness",
+                Some(_) => "not_reached_at_witness",
+                None if g["verdict"] == "proved" => "proved_together",
+                None => "unresolved",
+            });
+            if row["status"] == "unresolved" {
+                row["reason"] = json!(if g["verdict"] == "refuted" {
+                    "the joint counterexample identifies no false clause on a safe return"
+                } else {
+                    "the joint postcondition has no conclusive result"
+                });
+            }
+        } else {
+            row["status"] = json!("not_checked");
+            row["reason"] = json!("no postcondition question was answered for this definition");
+        }
+        rows.push(row);
+    }
+    ensure!(failure.is_none() || rows.iter().any(|r| r["status"] == "false_at_witness"), "result clause is missing");
+    Ok(rows)
+}
+
+fn lineage(
+    package: &Package,
+    evidence: &Path,
+    report: &Report,
+    executable: &str,
+    callers: &BTreeMap<String, String>,
+    first_false: &BTreeMap<String, usize>,
+) -> Result<Value> {
     let inventory = fs::read(evidence.join("files.json"))?;
     let files: BTreeMap<String, String> = serde_json::from_slice(&inventory)?;
     let mut seen = report::inventory(evidence)?;
@@ -185,7 +284,7 @@ fn lineage(package: &Package, evidence: &Path, report: &Report, executable: &str
         let prefix = format!("{}/", d.name);
         let artifacts = files.iter().filter_map(|(path, sha)| path.strip_prefix(&prefix).map(|p| (p, sha))).collect::<BTreeMap<_, _>>();
         let model = d.model().ok();
-        let facts = model.map(|f| {
+        let mut facts = model.map(|f| {
             json!({
                 "signature":f.signature,"requires":f.requires,"ensures":f.ensures,
                 "service_requirements":f.services,"independent_service_replies":f.replies,
@@ -227,6 +326,9 @@ fn lineage(package: &Package, evidence: &Path, report: &Report, executable: &str
                 "kernel_log":proof.map(|_|log)
             }));
         }
+        if let (Some(f), Some(facts)) = (model, &mut facts) {
+            facts["clauses"] = json!(clauses(&d.name, f, &claims, first_false.get(&d.name).copied())?);
+        }
         let unasked = if row.asked.is_empty() {
             let status = if row.why.iter().any(|w| w.cause == "unsupported Blood definition") { "not_run" } else { "unknown" };
             Some(json!({"new":status,"proved":status}))
@@ -245,6 +347,63 @@ fn lineage(package: &Package, evidence: &Path, report: &Report, executable: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identities_sort_nested_keys_but_keep_source_order() -> Result<()> {
+        let value = json!({"z":[{"second":1,"first":2},3],"a":true});
+        let expected = tools::sha(r#"{"a":true,"z":[{"first":2,"second":1},3]}"#);
+        assert_eq!(digest(&value)?, expected);
+        assert_ne!(digest(&json!({"z":[3,{"first":2,"second":1}],"a":true}))?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn ordered_clauses_point_to_one_question() -> Result<()> {
+        let f = crate::blood::parse("f", "fn f(x: u8) -> u8 ensures { r => r == x } requires x < 9 ensures { r => r == x } requires x > 1 { x }")?;
+        let claim = |verdict: &str| json!({"role":"postcondition","verdict":verdict,"statement_sha256":"joint","evidence_sha256":"evidence"});
+        let rows = clauses("marks.f", &f, &[claim("proved")], None)?;
+        assert_eq!(rows.iter().map(|r| r["status"].as_str().unwrap()).collect::<Vec<_>>(), ["proved_together", "assumption", "proved_together", "assumption"]);
+        assert_eq!(rows[0]["group"], rows[2]["group"]);
+        assert_eq!(rows[2]["group"]["statement_sha256"], "joint");
+        assert_eq!(rows[2]["group"]["evidence_sha256"], "evidence");
+        assert_eq!(rows[0]["text"], rows[2]["text"]);
+        assert_ne!(rows[0]["clause_sha256"], rows[2]["clause_sha256"]);
+        assert_eq!(rows[3]["source_index"], 3);
+        assert_eq!(rows[3]["index"], 1);
+        assert_eq!(rows[3]["caller_discharge"], "unresolved");
+        assert!(rows[3].get("group").is_none());
+        for (i, row) in rows.iter().enumerate() {
+            let key = json!({"function":"marks.f","role":row["role"],"source_index":i,"index":i/2,"text":row["text"]});
+            assert_eq!(row["clause_sha256"], digest(&key)?);
+        }
+        let open = clauses("marks.f", &f, &[claim("open")], None)?;
+        assert_eq!(open[0]["status"], "unresolved");
+        assert!(open[0]["reason"].is_string());
+        let missing = clauses("marks.f", &f, &[], None)?;
+        assert_eq!(missing[0]["status"], "not_checked");
+        assert_eq!(missing[2]["clause_sha256"], rows[2]["clause_sha256"]);
+        assert!(clauses("marks.f", &f, &[claim("refuted")], Some(2)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_safe_return_can_identify_a_false_clause() -> Result<()> {
+        let one = "ensures { r => r > x }";
+        let same = "ensures { r => r == x }";
+        for (words, body, at, statuses) in [
+            (one.to_owned(), "x", Some(0), vec!["false_at_witness"]),
+            (format!("{same} {one} {same}"), "x", Some(1), vec!["held_at_witness", "false_at_witness", "not_reached_at_witness"]),
+            (same.to_owned(), "let y = x + 1\n x", None, vec!["unresolved"]),
+        ] {
+            let f = crate::blood::parse("f", &format!("fn f(x: u8) -> u8 {words} {{ {body} }}"))?;
+            let m = crate::model::lower(&f)?;
+            assert!(m.claims[1].cert.as_ref().is_ok_and(|c| c.answer.is_err()));
+            assert_eq!(m.first_false, at);
+            let rows = clauses("f", &f, &[json!({"role":"postcondition","verdict":"refuted"})], m.first_false)?;
+            assert_eq!(rows.iter().map(|r| r["status"].as_str().unwrap()).collect::<Vec<_>>(), statuses);
+        }
+        Ok(())
+    }
 
     #[test]
     fn roles_follow_generated_goals_even_without_proofs() {

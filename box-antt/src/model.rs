@@ -644,6 +644,9 @@ fn eval(c: &mut Circuit, lib: &mut Library, e: &Expr, env: &mut Env) -> Result<O
 }
 
 pub struct Model {
+    /// Position among the written ensures, only at a safe, admitted
+    /// counterexample to the joint postcondition.
+    pub first_false: Option<usize>,
     pub library: String,
     pub code: String,
     pub goals: String,
@@ -1619,7 +1622,7 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
     } else {
         Eval::pure(Value::yes())
     };
-    let mut broken = None;
+    let (mut broken, mut first_false) = (None, None);
     let clause = post.value;
     let total = whole(&mut c, &pre, result.safe.clone(), post.safe);
     let mut claims = vec![];
@@ -1727,8 +1730,10 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
         // Blood stops at the first clause that is false. Where the function traps there, no clause is to blame.
         if let Ok(Certificate { answer: Err(values), tables, .. }) = &cert {
             let bits = c.values(values, tables);
-            if bits[total.wire()] && bits[pre.value.wire()] {
-                broken = parts.iter().find(|(_, wire)| !bits[*wire]).map(|(words, _)| words.clone());
+            if bits[total.wire()] && bits[pre.value.wire()] && !bits[clause.wire()] {
+                first_false = if parts.is_empty() { Some(0) } else { parts.iter().position(|(_, wire)| !bits[*wire]) };
+                // The report already names a single clause in the question.
+                broken = first_false.and_then(|at| parts.get(at)).map(|(words, _)| words.clone());
             }
         }
         claim("post", text, &ok, cert);
@@ -1757,7 +1762,10 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
         claim.broken = broken;
     }
     ensure!(!code.contains(UNREAD) && code.len() < 4 * TOO_LONG, "the model is incomplete or too large");
-    Ok((Model { library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", unsure, inputs: live }, c.products))
+    Ok((
+        Model { first_false, library: lib.text(), code, goals, claims, params, quant, spec: None, proof: None, foreign: None, extra: "", unsure, inputs: live },
+        c.products,
+    ))
 }
 
 fn describe(inputs: &[Input], values: &[u64], tables: &Tables) -> Vec<(String, String)> {

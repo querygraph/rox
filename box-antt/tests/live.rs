@@ -1679,10 +1679,31 @@ pub fn use_it(x: u8, n: u8) -> u8 requires n <= x ensures { r => r <= x } { minu
         assert_eq!(timing["command"], if status == "fresh" { "build" } else { "verify" });
         assert_eq!(timing["limits"]["kernel_jobs"], 1);
         let mut offset = 0;
+        let mut definitions = 0;
         for span in timing["spans"].as_array().unwrap() {
             assert_eq!(span["start_offset_ns"], offset);
+            let mut last = offset;
             offset += span["wall_ns"].as_u64().unwrap();
+            if span["phase"] == "check_definition" {
+                definitions += 1;
+                assert_eq!(span["function"], "amount.use_it");
+                let ops = span["operations"].as_array().unwrap();
+                assert_eq!(ops.iter().map(|op| op["phase"].as_str().unwrap()).collect::<Vec<_>>(), ["lower_model", "write_project", "kernel_replay"]);
+                for op in ops {
+                    let start = op["start_offset_ns"].as_u64().unwrap();
+                    assert!(start >= last, "{op}");
+                    last = start + op["wall_ns"].as_u64().unwrap();
+                    assert!(last <= offset, "{op}");
+                    assert_eq!(op["status"], "ok");
+                }
+                let replay = &ops[2];
+                let expected = if evidence == "new" { vec!["counter_safe_use_it"] } else { vec!["safe_use_it", "post_use_it"] };
+                assert_eq!(replay["goals"], serde_json::json!(expected));
+                assert_eq!(replay["lib_bytes"], fs::metadata(root.join(evidence).join("amount.use_it/src/Lib.antt")).unwrap().len());
+                assert!(replay["image"].as_str().unwrap().starts_with("sha256:"));
+            }
         }
+        assert_eq!(definitions, 1);
         assert_eq!(timing["wall_ns"], offset);
         let lineage = read(dir.join("lineage.json"));
         let basis = &lineage["basis"];
@@ -1705,6 +1726,11 @@ pub fn use_it(x: u8, n: u8) -> u8 requires n <= x ensures { r => r <= x } { minu
     let first = run("build", "old", "first", 0);
     let before = inspect("first", "fresh", "old");
     let claims = &before["functions"][0]["claims"];
+    let clauses = &before["functions"][0]["model"]["clauses"];
+    assert_eq!(clauses[0]["status"], "assumption");
+    assert_eq!(clauses[0]["caller_discharge"], "unresolved");
+    assert_eq!(clauses[1]["status"], "proved_together");
+    assert_eq!(clauses[1]["group"]["evidence_sha256"], claims[1]["evidence_sha256"]);
     assert_eq!(claims[0]["role"], "safety");
     assert_eq!(claims[1]["role"], "postcondition");
     assert_eq!(claims[1]["kernels"], serde_json::json!({"new":"accepted","proved":"accepted"}));
@@ -1726,6 +1752,9 @@ pub fn use_it(x: u8, n: u8) -> u8 requires n <= x ensures { r => r <= x } { minu
     assert_eq!(before["basis"]["verdicts_sha256"], changed["basis"]["verdicts_sha256"]);
     assert_ne!(before["binding_sha256"], changed["binding_sha256"]);
     let again = &changed["functions"][0]["claims"][1];
+    let same_clause = &changed["functions"][0]["model"]["clauses"][1];
+    assert_eq!(clauses[1]["clause_sha256"], same_clause["clause_sha256"]);
+    assert_ne!(clauses[1]["group"]["evidence_sha256"], same_clause["group"]["evidence_sha256"]);
     assert_eq!(claims[1]["statement_sha256"], again["statement_sha256"]);
     assert_ne!(claims[1]["evidence_sha256"], again["evidence_sha256"]);
     fs::write(&unrelated, original).unwrap();
@@ -1734,6 +1763,7 @@ pub fn use_it(x: u8, n: u8) -> u8 requires n <= x ensures { r => r <= x } { minu
     assert!(!root.join("stale").exists());
     run("build", "new", "third", 1);
     let after = inspect("third", "fresh", "new");
+    assert_eq!(after["functions"][0]["model"]["clauses"], serde_json::json!([]));
     assert_ne!(after["binding_sha256"], before["binding_sha256"]);
     let new = &after["functions"][0]["claims"];
     assert_eq!(new.as_array().unwrap().len(), 1);

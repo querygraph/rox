@@ -61,6 +61,21 @@ fn failing_questions_never_pass() {
         }
     }
     assert_eq!(row("impossible")["why"][0]["message"], "the precondition admits no input");
+    let clauses = |name: &str| row(name)["model"]["clauses"].as_array().unwrap();
+    assert_eq!(clauses("impossible")[1]["status"], "not_checked");
+    assert_eq!(clauses("discarded")[0]["status"], "unresolved");
+    assert!(clauses("discarded")[0]["reason"].is_string());
+    assert_eq!(clauses("second")[0]["status"], "held_at_witness");
+    assert_eq!(clauses("second")[1]["status"], "false_at_witness");
+    assert_eq!(clauses("second")[0]["group"], clauses("second")[1]["group"]);
+    assert_eq!(clauses("second")[1]["group"]["evidence_sha256"], row("second")["claims"][1]["evidence_sha256"]);
+    let timing = read(record.join("timing.json"));
+    let spans = timing["spans"].as_array().unwrap();
+    let operations = |name: &str| spans.iter().find(|r| r["function"] == format!("alarms.{name}")).unwrap()["operations"].as_array().unwrap();
+    assert_eq!(operations("impossible").len(), 1);
+    assert_eq!(operations("impossible")[0]["status"], "error");
+    assert!(!operations("reply").iter().any(|o| o["phase"] == "kernel_replay"));
+    assert_eq!(operations("second").last().unwrap()["goals"], json!(["safe_second", "counter_post_second"]));
     assert_eq!(row("second")["claims"][1]["role"], "postcondition");
     assert!(row("second")["why"][0]["message"].as_str().unwrap().ends_with("ensures { r => r != n }"));
     // The test inputs of all five concrete refutations are fixed to the witnesses.

@@ -14,6 +14,15 @@ use std::{
     rc::Rc,
 };
 
+/// One written clause. Unlike the model's conjunction, this preserves the
+/// order across both kinds, including on functions with loops.
+#[derive(Debug)]
+pub struct ContractClause {
+    pub kind: &'static str,
+    pub index: usize,
+    pub words: String,
+}
+
 #[derive(Debug)]
 pub struct Function {
     lengths: BTreeSet<usize>,
@@ -36,6 +45,7 @@ pub struct Function {
     pub exported: Option<String>,
     /// The words of each `requires`, in the order of the text.
     pub requires: Vec<String>,
+    pub contract: Vec<ContractClause>,
     /// The words of every `ensures`, in the order of the text.
     pub ensures: String,
     /// Each `ensures` with its words, where there are several and the function has no loop. Together they are `post`.
@@ -667,6 +677,7 @@ struct Read {
     looped: bool,
     exported: Option<String>,
     requires: Vec<String>,
+    contract: Vec<ContractClause>,
     ensures: String,
     clauses: Vec<(String, Expr)>,
     pre: Option<Expr>,
@@ -4861,6 +4872,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     // Where the condition of each `requires` stands among the words, and the words of each clause.
     let mut conditions: Vec<(usize, usize)> = vec![];
     let (mut requires, mut ensures): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    let mut contract = vec![];
     let mut clauses = vec![];
     let mut out = None;
     loop {
@@ -4874,7 +4886,9 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
                 None => one,
             });
             conditions.push((from + 1, r.pos));
-            requires.push(spelling(&r.ts[from..r.pos]));
+            let words = spelling(&r.ts[from..r.pos]);
+            contract.push(ContractClause { kind: "requires", index: requires.len(), words: words.clone() });
+            requires.push(words);
         } else if r.eat("ensures") {
             let out = *out.get_or_insert_with(|| r.slot());
             r.need("{")?;
@@ -4904,7 +4918,9 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
             r.asks = false;
             r.need("}")?;
             r.names = names;
-            ensures.push(spelling(&r.ts[from..r.pos]));
+            let words = spelling(&r.ts[from..r.pos]);
+            contract.push(ContractClause { kind: "ensures", index: ensures.len(), words: words.clone() });
+            ensures.push(words);
             clauses.push(e.clone());
             post = Some(match post {
                 Some(all) => all.binary("&&", e)?,
@@ -4992,6 +5008,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
             looped: true,
             exported,
             requires,
+            contract,
             ensures,
             clauses,
             pre,
@@ -5033,7 +5050,7 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
     let whole = format!("{name}: {}", spelling(&r.ts[head..]));
     r.shared.used.insert(name.to_owned(), whole);
     let short = short.rsplit('.').next().unwrap_or(&short).to_owned();
-    Ok(Read { short, signature, params, slots, out, way, looped, exported, requires, ensures, clauses, pre, post, body, meaning, wrote: r.wrote })
+    Ok(Read { short, signature, params, slots, out, way, looped, exported, requires, contract, ensures, clauses, pre, post, body, meaning, wrote: r.wrote })
 }
 
 /// Read a function, with every definition of the package that it refers to.
@@ -5299,8 +5316,9 @@ fn with(
         variable_divisor: false,
         tight: mode.tight,
     };
-    let Read { short, signature, mut params, mut slots, mut out, way, exported, requires, ensures, mut clauses, pre, mut post, body, meaning, .. } =
-        definition(&mut shared, name, text)?;
+    let Read {
+        short, signature, mut params, mut slots, mut out, way, exported, requires, contract, ensures, mut clauses, pre, mut post, body, meaning, ..
+    } = definition(&mut shared, name, text)?;
     let mut args = params.iter().filter_map(|(name, ty)| if let Ty::Word(w) = ty { Some((name.clone(), *w)) } else { None }).collect::<Vec<_>>();
     let mut ret = if let Ty::Word(w) = way.full { w } else { 0 };
     let Shared { edges, obliged, filled, fresh, loops, slots: next, wants, place, .. } = shared;
@@ -5342,6 +5360,7 @@ fn with(
         ret,
         exported,
         requires,
+        contract,
         ensures,
         clauses,
         pre,

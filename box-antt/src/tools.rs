@@ -210,8 +210,9 @@ pub fn check_evidence(log: &str, claims: &[String]) -> Result<String> {
     Ok(core.to_owned())
 }
 
-pub fn replay(dir: &Path, claims: &[String], seconds: u64) -> Result<String> {
+pub fn replay(dir: &Path, claims: &[String], seconds: u64, image_used: &mut Option<String>) -> Result<String> {
     let id = image()?;
+    *image_used = Some(id.clone());
     let mut files = tar::Builder::new(tempfile::tempfile()?);
     files.append_path_with_name(dir.join("antt-project.json"), "antt-project.json")?;
     files.append_dir_all("src", dir.join("src"))?;

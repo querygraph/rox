@@ -275,14 +275,40 @@ cmp "$out/first/lineage.json" "$out/second/lineage.json"
   with no certificate has `not_run` for each kernel. An unread definition
   has a reason and no questions. A postcondition on return makes no
   termination claim.
+- A readable definition's `model.clauses` keeps each `requires` and
+  `ensures` in source order. A requirement is an assumption at entry.
+  Its caller discharge stays unresolved. A result clause points back
+  to the joint postcondition in `group`, including the role, verdict
+  and both digests. Count that question once. A `proved_together`
+  clause has exactly the scope of its group, including any condition
+  on returning.
+- At a safe return that refutes the postcondition, the first false
+  clause is `false_at_witness`. Previous clauses are `held_at_witness`
+  and later clauses are `not_reached_at_witness`. None of these is an
+  independent theorem. A trap can refute a joint claim without
+  identifying a false clause. Such clauses remain `unresolved`, as
+  do clauses in open questions. A missing question gives `not_checked`.
+- `clause_sha256` hashes a compact JSON object with keys in alphabetical
+  order. It includes the qualified `function`, `role`, zero-based `index`
+  within that role, zero-based `source_index` among all contract clauses
+  and normalized `text`. Identical repeated clauses have distinct
+  identities. A matching clause still needs its own evidence binding.
 - `callers/` retains the raw answers to the direct caller queries Box
   used. Blood locates caller declarations. A reference gives no exact
   call site or evidence that the caller met a precondition.
 - `timing.json` links the record and the private command details in
   `invocation.json` by SHA-256. Monotonic wall times cover setup through
-  evidence save or comparison, with a single interval for all questions
-  of each definition. Output paths, arguments and caller details may be
-  sensitive. No clock data enters replay evidence.
+  evidence save or comparison. Each definition's interval contains
+  `operations` for model construction, writing the project and any
+  kernel replay attempts, including fallbacks. Their integer offsets
+  use the same origin as the parent spans. These operations account
+  for part of the parent time. The earlier read phase can also search
+  for invariants. A replay operation times the whole batch, including
+  image checks, AnTT and both kernels. It records the resolved image,
+  goal names, byte length of `src/Lib.antt` and operation status.
+  Treat the claim and kernel records as the proof results. Output paths,
+  arguments and caller details may be sensitive. No clock data enters
+  replay evidence.
 
 A fresh build or a matching replay can still have an open or refuted
 question. Check the verdicts and exit code. A failed comparison leaves
