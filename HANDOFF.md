@@ -1,5 +1,8 @@
 # Box handoff, 30 December 2026, 23:50
 
+- **Box, 31 December 2026, 19:48.** `3c482e4` tries two [bounds on a search interval](box-antt/README.md#scope-and-trust) together. Check `lo <= hi` and `hi` at most its initial value, at entry and after each turn, with no special arithmetic rule or larger proof limit. The midpoint can then be `lo + (hi - lo) / 2` under either `lo < hi` or `hi - lo > 1`.
+  - Intel with Blood 0.0.29 passed formatting, Clippy, all 72 unit tests and the [focused live test](box-antt/tests/live.rs). Both kernels proved safety and the conditional result bounds for both forms. Stepping past the end and underflow on a later guard stayed open and trapped in the VM. The full live matrix is running on this revision. No native Apple silicon run here.
+
 - **Box, 31 December 2026, 19:33.** `4d4854c` checks [callers with service requirements](box-antt/README.md#scope-and-trust). Each reached service call may independently return any word of its declared type. Check the evaluated arguments, the reference to the service and the name, signature and owner hash that Blood gives for each operation. The record lists these assumptions. Provider safety, wiring and termination are outside the claim.
   - On Intel, formatting, Clippy and three focused unit tests passed. The [live test](box-antt/tests/live.rs) passed with Blood 0.0.25, 0.0.26, 0.0.28 and 0.0.29. Both kernels accepted a bound, a guarded argument and a short-circuit guard. A strict bound, overflow and assuming repeated replies agree stayed open. A fallible service stayed unknown. The VM confirmed the bound on two layers and trapped on the strict clause and both overflows. No full regression or Apple silicon run on this commit yet.
 
@@ -124,7 +127,7 @@ The launcher of Blood takes only the command lines that Box uses. For another on
    - 24: `saturating_sub`. Read on the branch of point 1.
 4. **A product of signed numbers.** Checked `i64` multiplication added in `cc007c3`.
 5. **`needs`.** Normal replies of word type added in `4d4854c`. Blood 0.0.29 refused both `requires` and `ensures` on service operations in separate samples. Box assumes neither. See the [limits of the caller proof](box-antt/README.md#scope-and-trust).
-6. *After these:* the careful midpoint `lo + (hi - lo) / 2` in a loop (a patch against `bc11619` in `~/work/box/midpoint-wip.patch` with `~/work/box/probe/probe.rs.wip`; the reader has changed since, and it still has trial switches in it); the live tests with 0.0.25 and 0.0.26 on the current code (last passed at `59b1a44` and `f4b1f8b`); then the order of [BOX-REVIEW.md](BOX-REVIEW.md).
+6. **The careful midpoint in a loop** is in `3c482e4`. Run the live tests with 0.0.25, 0.0.26, 0.0.28 and 0.0.29, then follow the order in [BOX-REVIEW.md](BOX-REVIEW.md).
 
 ## Each day starts with the newest Blood
 
