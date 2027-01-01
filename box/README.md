@@ -90,12 +90,21 @@ The optional `--approved FILE` mode compares only the named contracts. It report
 
 Changes to the body or to definitions behind a named type can change behavior while the digest stays the same. Treat the export as reviewed source and control who can change it.
 
+### Compare the declaration lists
+
+`box contracts . --reconcile --json` checks the package with Blood and asks for its full function map, including private names. Box compares the map with the declarations it found in the package's own non-test files. A match needs one entry on each side with the same file and qualified name. A matching count alone is insufficient. This comparison checks the inventory. It gives no verdict on the body, the clauses or their coverage by a proof.
+
+Read `reconciliation.complete` and `reconciliation.declarations`. Each row has a status and each discrepancy has a reason. A compiler-only name is `missing_from_box`. A source-only name is `missing_from_compiler`, or `unsupported` for a member with no separate map entry. Repeated keys are `ambiguous`. An unavailable compiler or unusable answer leaves the source rows `not_checked` and the compiler count null. The report records the compiler version, check identities, digest of the map and any lockfile digest on a successful read.
+
+Source rows include each clause in order, with its kind, normalized text, one-based line, zero-based index and half-open byte range in the saved file. The map supplies names, so these clause details come from Box alone. Use `--require-reviewed FILE` with `--reconcile` to require both a complete inventory and a passing review.
+
 ## For agents and CI
 
 | Command | What it gives |
 | --- | --- |
 | `box functions FILE` | `box-functions-1` with function positions. Pass `--visible` and a JSON map from absolute paths to buffer text on standard input to scan unsaved text. |
 | `box contracts [FOLDER] --json` | `box-contracts-1` with `proof: false`, source digests and all function names. A stated `promise` contains a digest, signature and clauses. A function without one has `null`. |
+| `box contracts [FOLDER] --reconcile --json` | The same review plus a [comparison with Blood's function map](#compare-the-declaration-lists) in `reconciliation`. |
 | `box check [FOLDER] --json` | `box-check-1` with source hashes, compiler identity, portable verdicts, contract and review data, and per-function `checks.proved` and `checks.remaining`. Two zeroes mean no listed checks. `null` means no count. |
 | `box verdicts [FOLDER]` | `verdicts-1` for `rox work` or `rox compare`. A proved question is about the listed checks only. |
 | `box antt check FOLDER --only NAME --json` | `box-antt-1` with named claims and a `verdicts-1` projection under the distinct tool name `box-antt`. Use `build` to keep evidence and `verify` to replay it. |
@@ -104,7 +113,7 @@ Changes to the body or to definitions behind a named type can change behavior wh
 
 For `box check` and `box verdicts` a function can be `partial`, `open` or `unknown`. For example, a function with all listed sites proved remains `partial`. Generic functions, methods and other functions skipped by Blood are `unknown`. See the [tested versions](#take-a-new-version-of-blood) for the compiler and companion.
 
-For `check` and `verdicts`, exit 0 means the prover read all functions and discharged every listed check, with the requested reviews satisfied. Exit 1 means an open check, skipped function, rejected package or failing review. Exit 2 means no usable answer. Read the structured report even on failure. `contracts` asks no prover and exits 0 or 1 according to the requested review, or 2 on an input error.
+For `check` and `verdicts`, exit 0 means the prover read all functions and discharged every listed check, with the requested reviews satisfied. Exit 1 means an open check, skipped function, rejected package or failing review. Exit 2 means no usable answer. Read the structured report even on failure. `contracts` exits 0 or 1 according to the requested review, or 2 on an input error. Only `--reconcile` invokes Blood for this command. An incomplete or unavailable comparison also exits 2, even when the review passes.
 
 For `claims`, exit 0 means that every claim is proved. Exit 1 means that each has an answer and at least one is open or refuted. Exit 2 means that an answer is missing or that a replay differs from what was saved. A claim about code that Box or Blood can't read is `unknown` beside the answers of the others. If a tool fails, there is no folder. No listed check at all counts as a missing answer.
 

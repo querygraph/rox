@@ -14,7 +14,7 @@ const HELP: &str = "Review Blood compiler checks and prove selected function con
 
 box check [FOLDER]       say it for a person: a line for each function, and each check that stays in the program
 box verdicts [FOLDER]    say it for other programs, as `verdicts-1`: a verdict for each function, what was asked of it, and why
-box contracts [FOLDER]   list each function's `requires` and `ensures`, with the digest that a person approves. This asks Blood nothing
+box contracts [FOLDER]   list each function's `requires` and `ensures`, with the digest that a person approves. By default this asks Blood nothing
 box functions FILE       list the functions of a file, for an editor. This asks Blood nothing
 box report [FOLDER]      run package tests and report the API and checks. Use an isolated environment for untrusted packages
 box claims FILE --out DIR   answer the claims of a request from Rat, each on its own. Blood checks, safety, postcondition and equality
@@ -36,6 +36,8 @@ Options of `box check` and `box contracts`:
   --require-reviewed FILE
                     require a nonempty review of every stated contract, with no unchecked entries
   --json            write `box-check-1` or `box-contracts-1` for another program
+Option of `box contracts`:
+  --reconcile       compare declarations with Blood's full function map, including private names
 Option of `box functions`:
   --visible         read a JSON object from standard input, with the text of files by full path, and use it in place of what is saved
 
@@ -45,7 +47,8 @@ other version, because they change from one version to the next.
 For check and verdicts, exit 0 means Blood read every function and proved every listed check. Exit 1 includes open checks,
 skipped functions and a refused package. Exit 2 means there is no usable answer.
 For check and contracts, a failed review gives 1. With --approved, a changed or deleted contract fails the review.
-With --require-reviewed, an empty review, a missing contract or an unchecked entry also fails. Contracts asks Blood nothing.
+With --require-reviewed, an empty review, a missing contract or an unchecked entry also fails.
+Contracts asks Blood only with --reconcile. An unavailable or incomplete comparison gives 2, even if the review passed.
 Setup gives 0 for a supported Blood and 2 otherwise.
 ";
 
@@ -73,11 +76,12 @@ struct Asked {
     /// A file of approved rules to hold the package to.
     approved: Option<PathBuf>,
     strict: bool,
+    reconcile: bool,
     json: bool,
 }
 
-fn asked(words: &[String]) -> Result<Asked, String> {
-    let mut found = Asked { folder: PathBuf::from("."), approved: None, strict: false, json: false };
+fn asked(words: &[String], contracts: bool) -> Result<Asked, String> {
+    let mut found = Asked { folder: PathBuf::from("."), approved: None, strict: false, reconcile: false, json: false };
     let (mut words, mut folders) = (words.iter(), 0);
     while let Some(word) = words.next() {
         let (option, value) = word.split_once('=').map_or((word.as_str(), None), |(key, value)| (key, Some(value)));
@@ -90,6 +94,8 @@ fn asked(words: &[String]) -> Result<Asked, String> {
             found.strict = option == "--require-reviewed";
         } else if word == "--json" {
             found.json = true;
+        } else if contracts && word == "--reconcile" {
+            found.reconcile = true;
         } else if word.starts_with('-') {
             return Err(format!("This has no option `{word}`. `box --help` lists what it takes."));
         } else {
@@ -202,7 +208,7 @@ pub fn outline(file: &Path, visible: Option<&Value>) -> Result<Value, Unavailabl
 fn run(command: &str, words: &[String]) -> Result<u8, Stop> {
     match command {
         "check" => {
-            let asked = asked(words).map_err(Unavailable)?;
+            let asked = asked(words, false).map_err(Unavailable)?;
             let checked = check::check_with_review(&Program::at(&asked.folder), &asked.folder, asked.approved.as_deref(), asked.strict)?;
             if asked.json {
                 say(&serde_json::to_string_pretty(&checked.report()).unwrap_or_default());
@@ -216,13 +222,19 @@ fn run(command: &str, words: &[String]) -> Result<u8, Stop> {
             Ok(checked.status())
         }
         "contracts" => {
-            let asked = asked(words).map_err(Unavailable)?;
-            let inventory = check::inventory(&asked.folder, asked.approved.as_deref(), asked.strict)?;
+            let asked = asked(words, true).map_err(Unavailable)?;
+            let mut inventory = check::inventory(&asked.folder, asked.approved.as_deref(), asked.strict)?;
+            if asked.reconcile {
+                inventory.reconcile(&asked.folder, &Program::at(&asked.folder))?;
+            }
             if asked.json {
                 say(&serde_json::to_string_pretty(&inventory.report()).unwrap_or_default());
             } else {
                 list(&inventory.found, &inventory.approvals);
                 missing(inventory.required.as_ref(), inventory.approvals.is_empty());
+                if let Some(comparison) = &inventory.reconciliation {
+                    say(&comparison.summary());
+                }
             }
             Ok(inventory.status())
         }

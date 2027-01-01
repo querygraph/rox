@@ -4,6 +4,9 @@
 //! A contract in Blood is a function's `requires` and `ensures`. Blood checks them while the program runs, so whoever deletes
 //! an `ensures` deletes a check. That is why a person approves a contract, and a build holds the code to what was approved.
 
+mod reconcile;
+pub use reconcile::Reconciliation;
+
 use crate::Unavailable;
 use crate::blood::Blood;
 use crate::package::Package;
@@ -196,11 +199,30 @@ pub struct Inventory {
     pub found: Vec<Found>,
     pub approvals: Vec<Approval>,
     pub required: Option<Required>,
+    pub reconciliation: Option<Reconciliation>,
 }
 
 impl Inventory {
     pub fn status(&self) -> u8 {
+        if self.reconciliation.as_ref().is_some_and(|r| !r.complete) {
+            return 2;
+        }
         u8::from(!holds(&self.approvals, self.required.as_ref()))
+    }
+
+    /// Compare the saved review inventory to an independent compiler map.
+    pub fn reconcile(&mut self, folder: &Path, blood: &dyn Blood) -> Result<(), Unavailable> {
+        self.reconciliation = None;
+        let package = Package::read(folder)?;
+        if self.sources != sources(&package)? {
+            return Err(Unavailable("The package changed since the inventory. Read it again.".into()));
+        }
+        let result = reconcile::compare(&package, &self.found, blood);
+        if self.sources != sources(&Package::read(folder)?)? {
+            return Err(Unavailable("The package changed during reconciliation. Read it again.".into()));
+        }
+        self.reconciliation = Some(result);
+        Ok(())
     }
 
     pub fn report(&self) -> Value {
@@ -217,6 +239,9 @@ impl Inventory {
             "format": "box-contracts-1", "tool": TOOL, "proof": false, "unit": self.unit,
             "sources": self.sources, "functions": functions, "approvals": approval_rows(&self.approvals),
         });
+        if let Some(comparison) = &self.reconciliation {
+            report["reconciliation"] = json!(comparison);
+        }
         if let Some(required) = &self.required {
             report["review"] = required.report(&self.approvals);
         }
@@ -233,7 +258,7 @@ pub fn inventory(folder: &Path, approved: Option<&Path>, strict: bool) -> Result
     if sources(&Package::read(folder)?)? != before {
         return Err(Unavailable("The package's files changed while Box read them. Read them again.".to_string()));
     }
-    Ok(Inventory { unit: package.unit(), sources: before, found, approvals, required })
+    Ok(Inventory { unit: package.unit(), sources: before, found, approvals, required, reconciliation: None })
 }
 
 /// How an approved contract stands, in a sentence.
