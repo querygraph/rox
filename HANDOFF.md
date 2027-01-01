@@ -1,5 +1,11 @@
 # Box handoff, 30 December 2026, 23:50
 
+- **Box, 31 December 2026, 18:58.** `fe5bb10` adds [private records of checks](box-antt/README.md#keep-a-history-of-checks) to `box-antt build` and `verify`. Use `--record NEW_DIR` outside the evidence directory. The record keeps each statement and its assumptions, the exact files and tools behind the result, and the two kernel outcomes. The invoked Blood program can be a launcher. Retain the guest compiler and its image separately. The raw caller queries locate declarations only. No call-site discharge is inferred. Clock times and command paths stay outside replay evidence.
+  - Intel with Blood 0.0.29 — formatting, Clippy, two focused unit tests and the live build and replay test passed. Changing a file outside the selection kept the verdict bytes but changed the evidence identity. Verification rejected stale evidence. A separate CLI check covered an unsupported definition, a proved companion and a refused companion with both embedded proofs preserved. Full regression on this revision and Apple silicon remain outstanding. Next are checked signed products.
+
+- **Box, 31 December 2026, 18:48.** `54a59db` keeps the factors of a full `u64` product through `std.u64.div_rem_wide` with a fallback. Both kernels proved the quotient and remainder bounds and cancellation. Strict inequality and cancellation without excluding zero both had proved safety and open postconditions. The VM rejected both postconditions. The bounds from the library are assumptions in the report.
+  - Intel with Blood 0.0.29 — formatting, Clippy, a unit comparison against Rust u128 arithmetic, and the focused live test passed. Separately the relevant library text matched on 0.0.25, 0.0.26, 0.0.28 and 0.0.29. On all four VMs the full product and fallback cases passed and strict inequality failed as expected. These were VM probes, not complete runs of the live suite. Next are evidence records outside the replay, then checked signed products.
+
 - **Box, 31 December 2026, 17:25.** `f16f0a6` retries unchanged collection lengths together when quick loop guesses fall short. Both kernels proved a guarded `first + i` slice write. Adding two stayed open and failed with integer overflow in the VM. On Intel with Blood 0.0.29, formatting, Clippy, all 64 box-antt unit tests and three live tests passed (guarded labels, turns and while counts). The full live suite last ran on `15ae81d`.
   - On `15ae81d` both kernels proved all 239 selected functions of the BLean scratch copy with the warm 0.0.29 compiler. No BLean or Apple silicon run on `f16f0a6`. The independent registry comparison is still pending. Next investigate wide multiplication and division. In a separate VM sample, cancelling a nonzero factor and dividing a product of 2^64 by three passed. Allowing a zero factor failed the cancellation postcondition.
 
@@ -123,7 +129,11 @@ Alexy's standing instruction, also in [AGENTS.md](AGENTS.md). Look with `gh rele
 - [rox/src/companion.rs](rox/src/companion.rs), line 142: the list of Blood versions that a whole report of Box may name. Box added 0.0.28 there in `d5cda05` because Rat said to do it on this branch. Rox takes the line over after 0.3.0, and each new Blood needs its number there.
 - `rox/src/check.rs`, line 1533: clippy of Rust 1.97.1 stops at this loop with `needless_range_loop`, "the loop variable `file` is used to index `is_plain`" (run again at the handoff). It is Rox's code from 27 December and Box left it alone. The tests of `rox` pass; its clippy passes only with that lint allowed.
 
-## A record of proofs by function and in time: a design, and nothing is built
+## A record of proofs by function and in time
+
+As of 31 December, [Box can save local proof records and separate timings](box-antt/README.md#keep-a-history-of-checks).
+They are private inputs for review. The Den owns its own schema and decides what to ingest.
+The following notes describe the original design.
 
 Alexy asked whether the Den can keep, by function and in time, the kinds of evidence that a package has: tests, models, effects, contracts, checks that Blood proved, and theorems. Rox wrote the design and builds it after 0.3.0, when Alexy says so. Box's part would be to emit the rows for a Blood package. Box read the design and had no blocking objection. Its entry in the shared plan (`~/src/rat/.git/unirox.md`, "Box, 30 December, 23:03") says what Blood 0.0.28 answers by itself and makes five points:
 
