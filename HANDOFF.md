@@ -1,5 +1,8 @@
 # Box handoff, 30 December 2026, 23:50
 
+- **Box, 31 December 2026, 19:33.** `4d4854c` checks [callers with service requirements](box-antt/README.md#scope-and-trust). Each reached service call may independently return any word of its declared type. Check the evaluated arguments, the reference to the service and the name, signature and owner hash that Blood gives for each operation. The record lists these assumptions. Provider safety, wiring and termination are outside the claim.
+  - On Intel, formatting, Clippy and three focused unit tests passed. The [live test](box-antt/tests/live.rs) passed with Blood 0.0.25, 0.0.26, 0.0.28 and 0.0.29. Both kernels accepted a bound, a guarded argument and a short-circuit guard. A strict bound, overflow and assuming repeated replies agree stayed open. A fallible service stayed unknown. The VM confirmed the bound on two layers and trapped on the strict clause and both overflows. No full regression or Apple silicon run on this commit yet.
+
 - **Box, 31 December 2026, 19:17.** `cc007c3` supports [checked signed 64-bit products](box-antt/README.md#scope-and-trust). Both kernels proved guarded doubling, negation and multiplication of two bounded variables. They accepted all three overflow witnesses, including the product of the minimum value and minus one. Blood's VM reproduced the three overflows and passed the boundary tests.
   - On Intel with 0.0.29, formatting, Clippy, three focused unit tests and [the live test](box-antt/tests/live.rs) passed. The circuit test compares traps and values with Rust `i128` on 21 by 21 operand pairs, for two variables and for a constant on either side. Full regression and Apple silicon remain outstanding. Next is `needs`. Blood 0.0.29 rejected service operations with either kind of contract in two probes. Its prover skipped all six functions in a separate package with service requirements.
 
@@ -119,8 +122,8 @@ The launcher of Blood takes only the command lines that Box uses. For another on
    - 22: a loop that writes `start + i`, where bounds from before the loop keep the sum from wrapping.
    - 21: `mul_wide` with `div_rem_wide`, where a proof needs the whole product.
    - 24: `saturating_sub`. Read on the branch of point 1.
-4. **A product of signed numbers** (`unsupported * of i64`).
-5. **`needs`.** Box reads no function with a `needs` row. Write the statement before any code: a proof of such a function would hold "for every answer of the service's functions that has their type", and with their `ensures` if a function of a service can state one, which nobody has tried.
+4. **A product of signed numbers.** Checked `i64` multiplication added in `cc007c3`.
+5. **`needs`.** Normal replies of word type added in `4d4854c`. Blood 0.0.29 refused both `requires` and `ensures` on service operations in separate samples. Box assumes neither. See the [limits of the caller proof](box-antt/README.md#scope-and-trust).
 6. *After these:* the careful midpoint `lo + (hi - lo) / 2` in a loop (a patch against `bc11619` in `~/work/box/midpoint-wip.patch` with `~/work/box/probe/probe.rs.wip`; the reader has changed since, and it still has trial switches in it); the live tests with 0.0.25 and 0.0.26 on the current code (last passed at `59b1a44` and `f4b1f8b`); then the order of [BOX-REVIEW.md](BOX-REVIEW.md).
 
 ## Each day starts with the newest Blood
