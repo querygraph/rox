@@ -318,8 +318,12 @@ only if safety is proved too.
   functions with Boolean and unsigned 8-, 16-, 32- and 64-bit words,
   character literals, explicit casts, comparisons, bitwise operations,
   shifts, short-circuit conditions and checked and wrapping addition,
-  subtraction and multiplication. Of a quotient or remainder by anything but
-  a constant power of two, Box knows only the range, and that zero traps. Bodies can have local bindings, assignments, branches and
+  subtraction and multiplication. Division by zero traps. For a variable
+  unsigned divisor Box first bounds the quotient by the dividend and the
+  remainder by the divisor (strictly). If a claim stays open, it can also
+  use `a < b` to conclude `a / b == 0` and `a % b == a`. This gives
+  `a % b <= a` for every nonzero `b`. It keeps the stronger model only
+  when all claims succeed. Bodies can have local bindings, assignments, branches and
   early returns. An unsigned shift count can be a literal or an expression
   no wider than the shifted word. Box checks the full count against the
   word width before accepting the shift. Numeric expressions need a known
@@ -427,7 +431,9 @@ only if safety is proved too.
   or a `Vec`. It takes a loop as one turn from any state that an invariant
   admits. Blood has no syntax for invariants, so Box guesses them: a changed
   value against its value before the loop, the bound in the condition, and a
-  count against the number of turns. The theorem checks each one at the
+  count against the number of turns. For example, in `while i < a.len()`
+  it can try `hits <= i` for a second counter of the same unsigned type.
+  The theorem checks each one at the
   start and after a turn. That it then holds for any number of turns is a
   rule of Box, outside of the kernels, and the report lists it with the
   assumptions of the claim. Such claims never say that the function returns:

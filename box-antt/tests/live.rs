@@ -1229,3 +1229,42 @@ test "overcount" { assert twice([1]) == 2 }
         assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
     }
 }
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn variable_divisors_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(
+        package.join("buckets.blood"),
+        r#"namespace buckets
+        pub fn offset(x: u32, n: u32) -> i32 requires n > 0 ensures { r => r >= 0 && r.to_u32() < n } {
+            ((x & 2147483647) % n).to_i32()
+        }
+        pub fn pages(x: u32, n: u32) -> u32 requires x < n ensures { r => r == 0 } { x / n }
+        pub fn strict(x: u32, n: u32) -> u32 requires n > 0 ensures { r => r < x } { x % n }
+        test "bounds" {
+            assert offset(4294967295, 4294967295) == 2147483647
+            assert offset(17, 5) == 2
+            assert pages(4, 5) == 0
+        }
+        test "same remainder" { assert strict(4, 5) == 4 }
+        "#,
+    )
+    .unwrap();
+    let report = build(&package, &tmp.path().join("divisors"), &["buckets.offset", "buckets.pages", "buckets.strict"], 1);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    for (name, result) in [("buckets.offset", "proved"), ("buckets.pages", "proved"), ("buckets.strict", "open")] {
+        let row = rows.iter().find(|row| row["function"] == name).unwrap();
+        assert_eq!(row["asked"][0]["verdict"], "proved", "{row}");
+        assert_eq!(row["asked"][1]["verdict"], result, "{row}");
+    }
+    for (test, exit, detail) in [("bounds", 0, ""), ("same remainder", 1, "ensures_violation")] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        let observation = &answer["choices"][0]["observation"];
+        assert_eq!(observation["detail"], detail, "{answer}");
+        assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
+    }
+}

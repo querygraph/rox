@@ -12,6 +12,8 @@ use std::{
 
 #[derive(Debug)]
 pub struct Function {
+    /// A variable divisor may benefit from a second reading.
+    variable_divisor: bool,
     /// The called functions whose loops are in it.
     pub inner: BTreeSet<String>,
     pub name: String,
@@ -438,6 +440,8 @@ struct Shared<'a> {
     apart: bool,
     /// Guess more about loops.
     more: bool,
+    variable_divisor: bool,
+    tight: bool,
     /// Read only what the next function promises.
     promise: bool,
     /// The next function stands in a `requires`, where one that looks at each element is a condition on all of them.
@@ -1839,6 +1843,21 @@ impl<'a, 's> Reader<'a, 's> {
             self.steps.push(Step::Assert(b.clone().binary("!=", lit(0))?));
         }
         let some = self.any(&format!("{op} of {ty}"), &ty)?;
+        // After the zero check, a smaller dividend is its own remainder and
+        // has quotient zero. Otherwise every remainder is below the dividend.
+        // Keeping the first reading small matters for indexing by i % v.len().
+        if divisor.is_none() {
+            self.shared.variable_divisor = true;
+            if self.shared.tight {
+                let smaller = a.clone().binary("<", b.clone())?;
+                if op == "%" {
+                    let rest = Expr::choose(some.clone().binary("<", b)?, some, lit(0))?;
+                    return Expr::choose(smaller, a, rest);
+                }
+                let quotient = Expr::choose(some.clone().binary("<=", a.clone())?, some, a)?;
+                return Expr::choose(smaller, lit(0), quotient);
+            }
+        }
         if op == "%" {
             return Expr::choose(some.clone().binary("<", b)?, some, lit(0));
         }
@@ -4994,13 +5013,24 @@ pub fn search(name: &str, text: &str, known: &Known) -> Result<Function> {
 fn guessed(name: &str, text: &str, known: &Known, apart: bool) -> Result<Function> {
     crate::circuit::forget();
     WRITES.with_borrow_mut(BTreeMap::clear);
-    let first = rounds(name, text, known, Mode { apart, more: false }, 8)?.0;
+    let mode = Mode { apart, ..Mode::default() };
+    let first = rounds(name, text, known, mode, 8)?.0;
     let sure = |f: &Function| crate::circuit::glance(|| crate::model::lower(f)).map(|m| crate::model::sure(&m) == Some(true));
     // One without a model gets none by a guess.
-    if !first.loops.iter().any(|l| l.contains("before each turn")) || sure(&first).unwrap_or(true) {
+    let turns = first.loops.iter().any(|l| l.contains("before each turn"));
+    if (!turns && !first.variable_divisor) || sure(&first).unwrap_or(true) {
         return Ok(first);
     }
-    let second = rounds(name, text, known, Mode { apart, more: true }, 8)?.0;
+    if first.variable_divisor
+        && let Ok((tight, _)) = rounds(name, text, known, Mode { tight: true, ..mode }, 8)
+        && crate::circuit::glance(|| crate::model::lower(&tight)).is_ok_and(|m| crate::model::proved(&m))
+    {
+        return Ok(tight);
+    }
+    if !turns {
+        return Ok(first);
+    }
+    let second = rounds(name, text, known, Mode { more: true, ..mode }, 8)?.0;
     Ok(if sure(&second).unwrap_or(false) { second } else { first })
 }
 
@@ -5016,7 +5046,7 @@ fn hints(name: &str, known: &Known, most: usize) -> Result<BTreeSet<usize>> {
     }
     // One that leads back here finds nothing yet.
     HINTS.with_borrow_mut(|h| h.insert(key.clone(), BTreeSet::new()));
-    let find = |more| crate::circuit::limited(HINT, || rounds(name, text, known, Mode { apart: true, more }, most)).0;
+    let find = |more| crate::circuit::limited(HINT, || rounds(name, text, known, Mode { apart: true, more, tight: false }, most)).0;
     let sure = |f: &Function| crate::circuit::glance(|| crate::model::lower(f)).is_ok_and(|m| crate::model::sure(&m) == Some(true));
     let found = match find(false) {
         Ok((f, _)) if !f.loops.is_empty() && !sure(&f) => find(true),
@@ -5111,6 +5141,7 @@ fn rounds(name: &str, text: &str, known: &Known, mode: Mode, most: usize) -> Res
 struct Mode {
     apart: bool,
     more: bool,
+    tight: bool,
 }
 
 /// Read a function with these guesses about its loops. Also give every guess there is.
@@ -5169,6 +5200,8 @@ fn with(
         every: false,
         apart: mode.apart,
         more: mode.more,
+        variable_divisor: false,
+        tight: mode.tight,
     };
     let Read { short, signature, mut params, mut slots, mut out, way, exported, requires, ensures, mut clauses, pre, mut post, body, meaning, .. } =
         definition(&mut shared, name, text)?;
@@ -5202,6 +5235,7 @@ fn with(
     }
     let last = way.muts.iter().map(|&i| params[i].0.clone()).collect();
     let f = Function {
+        variable_divisor: shared.variable_divisor,
         name: short,
         signature,
         params,

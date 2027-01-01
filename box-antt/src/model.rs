@@ -3214,7 +3214,7 @@ fn quotients() {
     let model = |s: &str| {
         let mut known = known.clone();
         loop {
-            match crate::blood::read("f", &format!("fn f{s}"), &known) {
+            match crate::blood::settle("f", &format!("fn f{s}"), &known) {
                 Ok(f) => return lower(&f),
                 Err(e) => match e.downcast::<crate::blood::Needs>() {
                     Ok(needs) => drop(known.insert(needs.0, Err("missing".into()))),
@@ -3238,6 +3238,16 @@ fn quotients() {
     ] {
         let m = model(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
         assert_eq!(m.claims[0].cert.as_ref().is_ok_and(|c| c.answer.is_ok()), want, "{s}");
+    }
+    for (s, want) in [
+        ("(a:u32,b:u32)->u32 requires b > 0 ensures { r => r <= a } { a % b }", true),
+        ("(a:u32,b:u32)->u32 requires a < b ensures { r => r == a } { a % b }", true),
+        ("(a:u32,b:u32)->u32 requires a < b ensures { r => r == 0 } { a / b }", true),
+        ("(a:u32,b:u32)->u32 requires b > 0 ensures { r => r < a } { a % b }", false),
+        ("(a:u32,b:u32)->u32 requires a <= b && b > 0 ensures { r => r == 0 } { a / b }", false),
+    ] {
+        let m = model(s).unwrap_or_else(|e| panic!("{s}: {e:#}"));
+        assert_eq!(proved(&m), want, "{s}");
     }
     // Two quotients are two unknown values, so this stays open.
     let same = model("(a:u64)->bool ensures { b => b } { a / 3 == a / 3 }").unwrap();
