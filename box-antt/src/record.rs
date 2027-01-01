@@ -188,6 +188,7 @@ fn lineage(package: &Package, evidence: &Path, report: &Report, executable: &str
         let facts = model.map(|f| {
             json!({
                 "signature":f.signature,"requires":f.requires,"ensures":f.ensures,
+                "service_requirements":f.services,"independent_service_replies":f.replies,
                 "export":f.exported,"checks_callee_contracts_in_safety":f.obliged,
                 "references":f.edges,"rules":f.loops,"contract_dependencies":f.meaning
             })

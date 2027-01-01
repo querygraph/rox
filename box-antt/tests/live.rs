@@ -1462,6 +1462,103 @@ fn signed_products_agree_with_the_vm() {
 
 #[test]
 #[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn independent_service_replies_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let package = copy(root);
+    fs::write(
+        package.join("reading.blood"),
+        r#"namespace reading
+        pub service Meter {
+            fn read() -> u8;
+            fn at(i: u8) -> u8;
+        }
+        pub layer Meter.Full: Meter {
+            fn read() -> u8 { 255 }
+            fn at(i: u8) -> u8 { i }
+        }
+        pub layer Meter.Zero: Meter {
+            fn read() -> u8 { 0 }
+            fn at(i: u8) -> u8 { 0 }
+        }
+        pub fn limit(max: u8) -> u8 needs { Meter } ensures { n => n <= max } {
+            let n = Meter.read()
+            if n > max { max } else { n }
+        }
+        pub fn strict(max: u8) -> u8 needs { Meter } ensures { n => n < max } { limit(max) }
+        pub fn plus() -> u8 needs { Meter } { Meter.read() + 1 }
+        pub fn count(i: u8) -> u8 needs { Meter } requires i < 255 { Meter.at(i + 1) }
+        pub fn over(i: u8) -> u8 needs { Meter } { Meter.at(i + 1) }
+        pub fn gated(i: u8) -> bool needs { Meter } { i < 255 && Meter.at(i + 1) != 0 }
+        pub fn repeat() -> bool needs { Meter } ensures { r => r } { Meter.read() == Meter.read() }
+        pub enum Failure { Empty }
+        pub service Fallible { fn read() -> u8 fails { Failure }; }
+        pub fn fallback() -> u8 needs { Fallible } { Fallible.read() ?? 3 }
+        test "two providers" {
+            provide { Meter.Full } { assert limit(7) == 7 }
+            provide { Meter.Zero } { assert limit(7) == 0 }
+        }
+        test "arguments" { provide { Meter.Full } { assert count(254) == 255; assert !gated(255) } }
+        test "strict bound" { provide { Meter.Full } { assert strict(7) == 7 } }
+        test "added" { provide { Meter.Full } { assert plus() == 0 } }
+        test "overflow" { provide { Meter.Zero } { assert over(255) == 0 } }
+        "#,
+    )
+    .unwrap();
+    let mut cmd = Command::new(BOX);
+    let evidence = root.join("evidence");
+    let record = root.join("record");
+    cmd.arg("build").arg(&package).arg("--out").arg(&evidence).arg("--record").arg(&record).arg("--json");
+    let names = ["limit", "count", "gated", "strict", "plus", "over", "repeat", "fallback"];
+    for name in names {
+        cmd.arg("--only").arg(format!("reading.{name}"));
+    }
+    let output = execute(&mut cmd, 2);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report, read(evidence.join("report.json")));
+    let lineage = read(record.join("lineage.json"));
+    assert!(lineage["basis"]["direct_callers_sha256"]["reading.Meter"].is_string());
+    let rows = lineage["functions"].as_array().unwrap();
+    assert_eq!(rows.len(), names.len());
+    let row = |name: &str| rows.iter().find(|r| r["function"] == format!("reading.{name}")).unwrap();
+    for name in ["limit", "count", "gated"] {
+        let r = row(name);
+        assert_eq!(r["verdict"], "proved", "{r}");
+        assert_eq!(r["model"]["service_requirements"], serde_json::json!(["reading.Meter"]));
+        let method = if name == "limit" { "reading.Meter.read" } else { "reading.Meter.at" };
+        let reply = &r["model"]["independent_service_replies"][method];
+        assert_eq!(reply["owner"], "reading.Meter");
+        assert_eq!(reply["result"], "u8");
+        assert!(reply["signature"].is_string());
+        assert!(r["given"].as_array().unwrap().iter().any(|x| x.as_str().unwrap().contains("Provider safety")));
+        for c in r["claims"].as_array().unwrap() {
+            assert_eq!(c["kernels"], serde_json::json!({"new":"accepted","proved":"accepted"}));
+        }
+    }
+    assert_eq!(row("limit")["claims"][1]["role"], "postcondition_if_returned");
+    for (name, index) in [("strict", 1), ("plus", 0), ("over", 0), ("repeat", 1)] {
+        let r = row(name);
+        let claim = &r["claims"][index];
+        assert_eq!(claim["verdict"], "open", "{r}");
+        assert_eq!(claim["kernels"], serde_json::json!({"new":"not_run","proved":"not_run"}));
+        assert!(!r["why"].as_array().unwrap().is_empty());
+    }
+    let unsupported = row("fallback");
+    assert_eq!(unsupported["verdict"], "unknown", "{unsupported}");
+    assert!(unsupported["why"][0]["message"].as_str().unwrap().contains("unsupported fails"));
+    assert_eq!(unsupported["kernels_if_no_claims"], serde_json::json!({"new":"not_run","proved":"not_run"}));
+    for (test, reason) in
+        [("two providers", ""), ("arguments", ""), ("strict bound", "ensures_violation"), ("added", "integer_overflow"), ("overflow", "integer_overflow")]
+    {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(root.join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, i32::from(!reason.is_empty())).stdout).unwrap();
+        assert_eq!(answer["choices"][0]["observation"]["detail"], reason, "{answer}");
+    }
+}
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
 fn lineage_keeps_timing_out_of_replay() {
     use sha2::{Digest, Sha256};
     let tmp = tempfile::tempdir().unwrap();

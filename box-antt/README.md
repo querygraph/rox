@@ -418,6 +418,21 @@ only if safety is proved too.
   must meet its `requires`, and its `ensures` must hold, since Blood traps
   on both. Definitions that a contract mentions are listed with the
   assumptions of the claim, so a changed constant comes back for review.
+- For a function with `needs { Meter }`, Box can check the caller for
+  every sequence of normal replies from a package-local service. Each
+  reached call gets an independent value of the declared result type,
+  even for identical arguments. The caller still has to evaluate those
+  arguments safely. A postcondition is checked whenever the caller returns.
+  Box checks the reference to the service with Blood and checks each
+  called operation's name, signature and owning service hash. The
+  declaration and the separate member replies from Blood are kept in
+  `definition.json`. The proof assumes no particular layer. It establishes
+  neither provider safety, correct wiring nor termination.
+  The service operations must take Boolean or integer words by value
+  and return a word. Operations with mutable parameters or declared
+  failures leave the definition `unknown`. A failing case that uses an
+  arbitrary reply stays `open`. Blood can skip a function with `needs`
+  in its own safety profile. That skip is independent of Box's verdict.
   `definition.json` keeps the text and the hash of each definition used.
 - A function can state several `requires` and several `ensures`, in any
   order. Blood checks each kind in the order of the text and stops at the

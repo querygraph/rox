@@ -3,6 +3,7 @@
 //! free function of the package, read from its own definition and put in its
 //! place. Never guess the meaning of a type, method, attribute or effect.
 mod product;
+mod service;
 mod wide;
 
 use crate::expr::{At, BOOL, Enum, Expr, Field, IS, Kind, PREFIX, Struct, TAG, Ty, prec, run, signed};
@@ -44,6 +45,9 @@ pub struct Function {
     pub meaning: Vec<String>,
     /// Which definition refers to which. Blood has to confirm each pair.
     pub edges: BTreeSet<(String, String)>,
+    /// Service declarations needed by this model and operations whose replies it uses.
+    pub services: BTreeSet<String>,
+    pub replies: BTreeMap<String, service::Reply>,
     /// Whether a called function has a contract of its own.
     pub obliged: bool,
     /// It makes a sequence whose length no parameter bounds.
@@ -64,7 +68,7 @@ pub struct Function {
 impl Function {
     /// Whether a specification in AnTT can stand beside it, with a word for each parameter.
     pub fn plain(&self) -> bool {
-        self.loops.is_empty() && self.ret > 0 && self.args.len() == self.params.len()
+        self.services.is_empty() && self.loops.is_empty() && self.ret > 0 && self.args.len() == self.params.len()
     }
 }
 
@@ -426,6 +430,8 @@ struct Shared<'a> {
     types: BTreeMap<String, Ty>,
     used: BTreeMap<String, String>,
     edges: BTreeSet<(String, String)>,
+    services: BTreeSet<String>,
+    replies: BTreeMap<String, service::Reply>,
     obliged: bool,
     filled: bool,
     depth: usize,
@@ -509,6 +515,8 @@ struct Name<'a> {
 struct Reader<'a, 's> {
     shared: &'s mut Shared<'a>,
     space: String,
+    /// Operations available through the needs row of this function only.
+    operations: BTreeMap<String, service::Operation>,
     ts: Vec<&'a str>,
     first: Vec<bool>,
     pos: usize,
@@ -689,6 +697,7 @@ impl<'a, 's> Reader<'a, 's> {
         let mut r = Reader {
             shared,
             space: String::new(),
+            operations: BTreeMap::new(),
             ts,
             first,
             pos: 0,
@@ -2447,6 +2456,14 @@ impl<'a, 's> Reader<'a, 's> {
 
     /// A name of the package: its own namespace first, then a full path to a function.
     fn outside(&mut self) -> Result<Outside> {
+        if !self.operations.is_empty() && self.ahead(1) == "." {
+            let start = self.pos;
+            let path = self.path()?;
+            if let Some(operation) = self.operations.get(&path).cloned() {
+                return Ok(Outside::Value(self.service_call(operation)?));
+            }
+            self.pos = start;
+        }
         let t = self.ident()?;
         let (mut name, mut found) = self.reference(t)?;
         if let Err(why) = &found {
@@ -4784,7 +4801,10 @@ fn definition<'a>(shared: &mut Shared<'a>, name: &str, text: &'a str) -> Result<
         }
         ensure!(word(&ret, 1) || ret == unit().ty, "unsupported result of an exported function: {ret}");
     }
-    ensure!(r.peek() != "needs", "unsupported needs");
+    if r.eat("needs") {
+        ensure!(exported.is_none(), "unsupported needs on an exported function");
+        r.services()?;
+    }
     let mut outcome = None;
     if r.eat("fails") {
         r.need("{")?;
@@ -5216,6 +5236,8 @@ fn with(
         types: BTreeMap::new(),
         used: BTreeMap::new(),
         edges: BTreeSet::new(),
+        services: BTreeSet::new(),
+        replies: BTreeMap::new(),
         obliged: false,
         filled: false,
         depth: 0,
@@ -5286,6 +5308,8 @@ fn with(
         body,
         meaning,
         edges,
+        services: shared.services,
+        replies: shared.replies,
         obliged,
         filled,
         last,

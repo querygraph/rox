@@ -71,6 +71,12 @@ fn evidence(d: &Definition, f: &Function, m: &Model, dir: &Path, timeout: u64) -
     // while leaving the same postcondition visible must be reviewed.
     row.given.push(f.signature.clone());
     row.given.extend(f.requires.iter().cloned());
+    if !f.services.is_empty() {
+        row.given.push(format!(
+            "needs {{ {} }}: Box checks the caller assuming normal service replies. Provider safety, wiring and termination are outside this claim",
+            f.services.iter().cloned().collect::<Vec<_>>().join(", ")
+        ));
+    }
     // Blood's compiler checks a call in Blood against each `requires`, and nothing checks a call from C. So the proof is
     // for a caller that keeps them.
     if let Some(symbol) = &f.exported {

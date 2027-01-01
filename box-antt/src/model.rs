@@ -1423,6 +1423,7 @@ pub fn sure(model: &Model) -> Option<bool> {
 /// No input may lead to the state between two turns that a counterexample needs. So it refutes nothing.
 fn settled(f: &Function, cert: Result<Certificate>) -> Result<Certificate> {
     let found = cert?;
+    ensure!(f.replies.is_empty() || found.answer.is_ok(), "the model permits arbitrary service replies. A failing case leaves the caller open");
     ensure!(f.loops.is_empty() || found.answer.is_ok(), Weak { turns: f.loops.iter().any(|l| l.contains("before each turn")) });
     Ok(found)
 }

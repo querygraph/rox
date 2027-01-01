@@ -59,6 +59,9 @@ pub struct Definition {
     pub function: Option<Result<Function, String>>,
     #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<Used>,
+    /// Blood shows a service member separately, with its owner's hash.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub service_operations: Vec<Used>,
 }
 
 impl Definition {
@@ -99,6 +102,23 @@ pub struct Used {
     pub file: String,
     pub hash: String,
     pub text: String,
+}
+
+// A caller edge to a service can come from the needs clause alone. Also
+// confirm the exact member whose arguments and result the model relies on.
+fn confirm_operations(f: &Function, used: &BTreeMap<String, Used>, mut show: impl FnMut(&str) -> Result<Value>) -> Result<Vec<Used>> {
+    f.replies
+        .iter()
+        .map(|(name, reply)| {
+            let service = used.get(&reply.owner).with_context(|| format!("missing service for {name}"))?;
+            let member = show(name).with_context(|| format!("Blood did not show service operation {name}"))?;
+            ensure!(member["ok"] == true && member["name"] == *name, "Blood did not confirm service operation {name}");
+            ensure!(member["hash"] == service.hash, "service hash mismatch for {name}");
+            let text = member["text"].as_str().with_context(|| format!("missing signature for {name}"))?;
+            ensure!(reply.matches(text), "service signature mismatch for {name}");
+            Ok(Used { name: name.clone(), file: service.file.clone(), hash: service.hash.clone(), text: text.to_owned() })
+        })
+        .collect()
 }
 
 /// Fetch what the function refers to, until the parser has it all. Then ask Blood
@@ -277,12 +297,18 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool, mut reco
         edges.insert(name.to_owned(), found.clone());
         Ok(found)
     };
+    let mut members = BTreeMap::new();
     for d in items.values_mut() {
-        let function = follow(d, prove, &mut known, &mut used, &mut fetch, &mut callers)?;
-        if let Ok(f) = &function {
+        let function = follow(d, prove, &mut known, &mut used, &mut fetch, &mut callers)?.and_then(|f| {
+            d.service_operations = confirm_operations(&f, &used, |name| {
+                let found = members.entry(name.to_owned()).or_insert_with(|| query(&["show", name]).map_err(|e| format!("{e:#}")));
+                found.clone().map_err(anyhow::Error::msg)
+            })
+            .map_err(|e| format!("{e:#}"))?;
             let names = f.edges.iter().map(|(_, name)| name).collect::<BTreeSet<_>>();
             d.uses = names.into_iter().filter_map(|name| used.get(name).cloned()).collect();
-        }
+            Ok(f)
+        });
         d.function = Some(function);
     }
     let input = json!({"version":version,"compiler_sha256":digest,"head":check["head"],"roots":check["roots"],"bindings":check["bindings"]});
@@ -298,4 +324,27 @@ impl Package {
         );
         Ok(())
     }
+}
+
+#[test]
+fn service_operation_must_match_its_declaration() {
+    let name = "reading.Meter";
+    let text = "namespace reading; pub service Meter { fn at(i: u8) -> u8; }";
+    let known = Known::from([(name.to_owned(), Ok(text.into()))]);
+    let used = BTreeMap::from([(name.to_owned(), Used { name: name.into(), file: "reading.blood".into(), hash: "owner".into(), text: text.into() })]);
+    let f = blood::read("reading.get", "namespace reading; pub fn get() -> u8 needs { Meter } { Meter.at(3) }", &known).unwrap();
+    let answer = json!({"ok":true, "name":"reading.Meter.at","hash":"owner","text":"fn at(i:u8)->u8;"});
+    let found = confirm_operations(&f, &used, |requested| {
+        assert_eq!(requested, "reading.Meter.at");
+        Ok(answer.clone())
+    })
+    .unwrap();
+    assert_eq!(found[0].text, "fn at(i:u8)->u8;");
+    for (key, wrong) in [("ok", json!(false)), ("name", json!("reading.Other.at")), ("hash", json!("other")), ("text", json!("fn at(i: u16) -> u8;"))] {
+        let mut response = answer.clone();
+        response[key] = wrong;
+        assert!(confirm_operations(&f, &used, |_| Ok(response.clone())).is_err(), "{key}");
+    }
+    assert!(confirm_operations(&f, &used, |_| bail!("missing")).is_err());
+    assert!(confirm_operations(&f, &BTreeMap::new(), |_| Ok(answer.clone())).is_err());
 }
