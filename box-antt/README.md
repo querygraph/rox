@@ -510,8 +510,12 @@ only if safety is proved too.
   lengths together. For example, checking that a slice has length
   `stop - first` before the loop can justify writing `first + i` at
   each index `i < stop - first` when `first <= stop`.
-  The theorem checks each one at the
-  start and after a turn. That it then holds for any number of turns is a
+  For a search with two moving ends, Box can also try `lo <= hi` together
+  with `hi` staying at most its original value. These bounds can justify
+  a midpoint written as `lo + (hi - lo) / 2`. A guard like `hi - lo > 1`
+  needs a safe subtraction even on the last test.
+  The theorem checks each invariant at the start and after a turn.
+  That it then holds for any number of turns is a
   rule of Box, outside of the kernels, and the report lists it with the
   assumptions of the claim. Such claims never say that the function returns:
   the contract holds "whenever it returns". A state that breaks a turn may

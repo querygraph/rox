@@ -17,6 +17,8 @@ use std::{
 #[derive(Debug)]
 pub struct Function {
     lengths: BTreeSet<usize>,
+    /// Pairs of bounds on the two moving ends of a search interval.
+    intervals: BTreeSet<usize>,
     /// A variable divisor may benefit from a second reading.
     variable_divisor: bool,
     /// The called functions whose loops are in it.
@@ -451,6 +453,7 @@ struct Shared<'a> {
     /// Guess more about loops.
     more: bool,
     lengths: BTreeSet<usize>,
+    intervals: BTreeSet<usize>,
     variable_divisor: bool,
     tight: bool,
     /// Read only what the next function promises.
@@ -4566,7 +4569,7 @@ impl<'a> Reader<'a, '_> {
         Ok((value, end))
     }
 
-    fn guess(&self, turn: &mut Turn, tests: [Option<(Expr, bool)>; 2], range: &Option<(Expr, Expr, bool)>) {
+    fn guess(&mut self, turn: &mut Turn, tests: [Option<(Expr, bool)>; 2], range: &Option<(Expr, Expr, bool)>) {
         let mut all = vec![];
         for (k, h) in turn.heads.iter().enumerate() {
             let mut paths = vec![];
@@ -4599,6 +4602,7 @@ impl<'a> Reader<'a, '_> {
             }
         }
         let mut later = vec![];
+        let mut differences = vec![];
         // An index in the condition has to fit in each turn.
         let mut open = tests.iter().flatten().map(|(e, _)| e).collect::<Vec<_>>();
         let (mut inner, mut fit) = (vec![], vec![]);
@@ -4606,6 +4610,17 @@ impl<'a> Reader<'a, '_> {
             open.extend(e.inner());
             if let Kind::Let(slot, ..) = e.kind {
                 inner.push(slot);
+            }
+            // A test of hi - lo needs lo <= hi even on the last, false test.
+            if self.shared.more
+                && let Kind::Binary(op, hi, lo) = &e.kind
+                && op == "-"
+                && matches!(hi.ty, Ty::Word(2..))
+                && matches!((&hi.kind, &lo.kind), (Kind::Var(_), Kind::Var(_)))
+                && turn.now(hi, &state).is_some()
+                && turn.now(lo, &state).is_some()
+            {
+                differences.push(Guess::Bound((**lo).clone(), (**hi).clone()));
             }
             if let Kind::Index(of, at) = &e.kind
                 && let (Some(_), Some(_), Ok(fits)) = (turn.now(of, &state), turn.now(at, &state), (**at).clone().binary("<", (**of).clone().len()))
@@ -4685,11 +4700,27 @@ impl<'a> Reader<'a, '_> {
         all.truncate(48);
         if self.shared.more {
             all.extend(later);
+            all.extend(differences);
         }
         // The same loop has the same numbers each time that the text is read.
         let owner = self.shared.open.last().map_or(0, |n| owner(n));
         let first = (owner << 17) + turn.at * 64;
         turn.guesses = all.into_iter().take(most).enumerate().map(|(i, g)| (first + i, g)).collect();
+        // Together, lo <= hi and hi <= its initial value can be inductive
+        // even where neither small proof search can establish it alone.
+        for (bound, guess) in &turn.guesses {
+            let Guess::Bound(lo, hi) = guess else { continue };
+            let (Kind::Var(a), Kind::Var(b)) = (&lo.kind, &hi.kind) else { continue };
+            if a == b || !turn.heads.iter().any(|h| h.slot == *a) {
+                continue;
+            }
+            if let Some((upper, _)) =
+                turn.guesses.iter().find(|(_, g)| matches!(g, Guess::Since(k, path, "<=") if path.is_empty() && turn.heads[*k].slot == *b))
+            {
+                self.shared.intervals.extend([*bound, *upper]);
+                break;
+            }
+        }
     }
 
     /// A guess in words.
@@ -5084,6 +5115,14 @@ fn guessed(name: &str, text: &str, known: &Known, apart: bool) -> Result<Functio
     {
         return Ok(fixed);
     }
+    // Check the pair with the ordinary budget for the whole claim. There
+    // is no extra assumption about the midpoint or either update.
+    if !second.intervals.is_empty()
+        && let Ok((bounded, _)) = attempt(name, text, known, Mode { more: true, ..mode }, &second.intervals, None)
+        && crate::circuit::glance(|| crate::model::lower(&bounded)).is_ok_and(|m| crate::model::proved(&m))
+    {
+        return Ok(bounded);
+    }
     Ok(first)
 }
 
@@ -5256,6 +5295,7 @@ fn with(
         apart: mode.apart,
         more: mode.more,
         lengths: BTreeSet::new(),
+        intervals: BTreeSet::new(),
         variable_divisor: false,
         tight: mode.tight,
     };
@@ -5292,6 +5332,7 @@ fn with(
     let last = way.muts.iter().map(|&i| params[i].0.clone()).collect();
     let f = Function {
         lengths: shared.lengths,
+        intervals: shared.intervals,
         variable_divisor: shared.variable_divisor,
         name: short,
         signature,

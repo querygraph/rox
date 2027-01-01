@@ -1271,6 +1271,91 @@ fn variable_divisors_agree_with_the_vm() {
 
 #[test]
 #[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn shrinking_intervals_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(
+        package.join("interval.blood"),
+        r#"namespace interval
+
+pub fn find(xs: [u32], key: u32) -> u64
+    ensures { at => at <= xs.len() }
+{
+    let (lo, hi) = (0u64, xs.len())
+    while lo < hi {
+        let m = lo + (hi - lo) / 2
+        if xs[m] < key { lo = m + 1 } else { hi = m }
+    }
+    lo
+}
+
+pub fn edge(xs: [u32], key: u32) -> u64
+    ensures { at => at <= xs.len() }
+{
+    let (lo, hi) = (0u64, xs.len())
+    while hi - lo > 1 {
+        let m = lo + (hi - lo) / 2
+        if xs[m] < key { lo = m } else { hi = m }
+    }
+    lo
+}
+
+pub fn over(xs: [u32], key: u32) -> u64 {
+    let (lo, hi) = (0u64, xs.len())
+    while hi - lo > 1 {
+        let m = lo + (hi - lo) / 2
+        if xs[m] < key { lo = m + 2 } else { hi = m }
+    }
+    lo
+}
+
+pub fn late(xs: [u32]) -> u32 {
+    let (lo, hi) = (0u64, xs.len())
+    while lo < hi {
+        let m = lo + (hi - lo) / 2
+        if xs[m + 1] == 0 { hi = m } else { lo = m + 1 }
+    }
+    0
+}
+
+test "bounded" {
+    assert find([1, 3, 5, 7], 5) == 2
+    assert find([1, 3, 5, 7], 9) == 4
+    assert edge([1, 3, 5, 7], 5) == 1
+    assert edge([1], 9) == 0
+}
+test "underflow" { assert over([1, 2], 3) == 3 }
+test "past end" { assert late([2]) == 0 }
+"#,
+    )
+    .unwrap();
+    let names = ["interval.find", "interval.edge", "interval.over", "interval.late"];
+    let report = build_within(&package, &tmp.path().join("out"), &names, 1, Some(180));
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    assert_eq!(rows.len(), names.len());
+    for name in names {
+        let row = rows.iter().find(|r| r["function"] == name).unwrap();
+        if matches!(name, "interval.find" | "interval.edge") {
+            assert_eq!(row["verdict"], "proved", "{row}");
+            assert_eq!(row["asked"].as_array().unwrap().len(), 2);
+            assert!(row["given"].as_array().unwrap().iter().any(|s| s.as_str().unwrap().contains("lo <= hi")));
+        } else {
+            assert_eq!(row["verdict"], "open", "{row}");
+            assert!(!row["why"].as_array().unwrap().is_empty());
+        }
+    }
+    for (test, exit, detail) in [("bounded", 0, ""), ("underflow", 1, "integer_overflow"), ("past end", 1, "bounds_check")] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        let observation = &answer["choices"][0]["observation"];
+        assert_eq!(observation["detail"], detail, "{answer}");
+        assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
+    }
+}
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
 fn guarded_labels_agree_with_the_vm() {
     let tmp = tempfile::tempdir().unwrap();
     let package = copy(tmp.path());
