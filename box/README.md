@@ -106,6 +106,7 @@ Source rows include each clause in order, with its kind, normalized text, one-ba
 | `box contracts [FOLDER] --json` | `box-contracts-1` with `proof: false`, source digests and all function names. A stated `promise` contains a digest, signature and clauses. A function without one has `null`. |
 | `box contracts [FOLDER] --reconcile --json` | The same review plus a [comparison with Blood's function map](#compare-the-declaration-lists) in `reconciliation`. |
 | `box check [FOLDER] --json` | `box-check-1` with source hashes, compiler identity, portable verdicts, contract and review data, and per-function `checks.proved` and `checks.remaining`. Two zeroes mean no listed checks. `null` means no count. |
+| `box check [FOLDER] --sites` | The same JSON with an ordered `compiler_sites` inventory on each function. Uses the same compiler answers. |
 | `box verdicts [FOLDER]` | `verdicts-1` for `rox work` or `rox compare`. A proved question is about the listed checks only. |
 | `box antt check FOLDER --only NAME --json` | `box-antt-1` with named claims and a `verdicts-1` projection under the distinct tool name `box-antt`. Use `build` to keep evidence and `verify` to replay it. |
 | `box claims REQUEST.json --out DIR` | For Rat. `engine-claims-1` in `DIR/result.json`, and one `engine-run-1` line on standard output, with an answer of its own for each claim of the request: Blood's listed checks, safety, the postcondition, or equality with a companion or a C++ function. The request supplies Lox's model, so Box starts no Lox. The kind `postcondition-if-returns` asks only about the calls that return: a trap doesn't refute it, and a proof says nothing about traps or an end. |
@@ -116,6 +117,14 @@ For `box check` and `box verdicts` a function can be `partial`, `open` or `unkno
 For `check` and `verdicts`, exit 0 means the prover read all functions and discharged every listed check, with the requested reviews satisfied. Exit 1 means an open check, skipped function, rejected package or failing review. Exit 2 means no usable answer. Read the structured report even on failure. `contracts` exits 0 or 1 according to the requested review, or 2 on an input error. Only `--reconcile` invokes Blood for this command. An incomplete or unavailable comparison also exits 2, even when the review passes.
 
 For `claims`, exit 0 means that every claim is proved. Exit 1 means that each has an answer and at least one is open or refuted. Exit 2 means that an answer is missing or that a replay differs from what was saved. A claim about code that Box or Blood can't read is `unknown` beside the answers of the others. If a tool fails, there is no folder. No listed check at all counts as a missing answer.
+
+### Read compiler sites
+
+With `--sites`, `compiler_sites.status` is `listed` when the prover supplied a usable list for the function. Each entry of `items` has its zero-based index, Blood's file, line, column (`col`), operation (`what`) and reported `proved` flag. Box keeps `fn_name`, `located` and `looped` when supplied. The site status is `proved` or `retained`. A retained site's `stop` indexes the corresponding reason in the portable function's `why` list.
+
+An empty list means Blood listed the function with no sites. A missing function is `not_listed`, and a failed or unavailable profile is `not_checked`. Both have null `items` and a reason. An unrecognized operation makes the inventory `unsupported`. In that case the reported flags are visible, every site status stays `unknown` and the function has no counts. The `needs` list gives service requirements written on the function. The prover may omit a function without specifying the cause.
+
+Count these as compiler sites only. Box AnTT's safety question, the result clauses and any caller obligations have different scopes.
 
 ## Reproduce the checks
 

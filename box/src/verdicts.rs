@@ -250,7 +250,7 @@ impl Found {
         let more = if is_settled && !self.clauses.is_empty() { ", and checks its contract while the program runs" } else { "" };
         let asked = asked.map(|verdict| Asked { text: ASKED.to_string(), verdict }).into_iter().collect();
         let function = Function { file: self.file.clone(), function: self.name.clone(), line: self.declared.line, verdict, given: self.given(), asked, why };
-        Judged { function, sentence: format!("{sentence}{more}"), stops: vec![], checks: None }
+        Judged { function, sentence: format!("{sentence}{more}"), stops: vec![], checks: None, sites: None }
     }
 
     /// The verdict on a function that Blood's prover read, from the checks that it lists there.
@@ -337,6 +337,7 @@ impl Found {
 #[derive(Clone, Debug)]
 pub struct Judged {
     pub checks: Option<Checks>,
+    sites: Option<Vec<Site>>,
     pub function: Function,
     pub sentence: String,
     /// Which of the function's reasons, counted from 0, name a check that stays in the program and can stop it there.
@@ -354,6 +355,9 @@ pub struct Checks {
 #[derive(Clone, Debug)]
 pub struct Beside {
     pub checks: Option<Checks>,
+    /// None means that no list is available. Some(empty) is a real empty list.
+    pub sites: Option<Vec<Site>>,
+    pub needs: Vec<String>,
     /// The verdict in one line, for a person.
     pub sentence: String,
     /// Its contract, if it states one: `{"digest", "signature", "rules"}`.
@@ -387,14 +391,22 @@ pub fn of(blood: &dyn Blood, package: &Package) -> Result<Outcome, Unavailable> 
     let scanned = scanned(package)?;
     let outcome = |judged: Vec<Judged>, line: Option<&str>, said: Option<String>, status: u8| -> Result<Outcome, Unavailable> {
         // Each function that Box found has one verdict, and they are in the same order.
-        let one = |(each, found): (&Judged, &Found)| Beside {
-            sentence: each.sentence.clone(),
-            promise: found.promise(),
-            stops: each.stops.clone(),
-            checks: each.checks,
-        };
-        let beside = judged.iter().zip(&scanned.found).map(one).collect();
-        let made = Verdicts::new(TOOL, &package.unit(), judged.into_iter().map(|each| each.function).collect()).checked();
+        let (functions, beside) = judged
+            .into_iter()
+            .zip(&scanned.found)
+            .map(|(each, found)| {
+                let detail = Beside {
+                    sentence: each.sentence,
+                    promise: found.promise(),
+                    stops: each.stops,
+                    checks: each.checks,
+                    sites: each.sites,
+                    needs: found.declared.needs.clone(),
+                };
+                (each.function, detail)
+            })
+            .unzip();
+        let made = Verdicts::new(TOOL, &package.unit(), functions).checked();
         let verdicts = made.map_err(|wrong| Unavailable(format!("Box made a report that no reader would take: {wrong}")))?;
         Ok(Outcome { verdicts, beside, blood: line.map(str::to_string), said, status })
     };
@@ -456,6 +468,7 @@ pub fn of(blood: &dyn Blood, package: &Package) -> Result<Outcome, Unavailable> 
     let judge = |each: &Found| match defs.get(&key(each)).filter(|_| each.declared.inside.is_none()) {
         Some(def) => {
             let mut judged = each.read(def, package);
+            judged.sites = Some(def.sites.clone());
             if judged.function.verdict != Verdict::Unknown {
                 let remaining = judged.stops.len();
                 judged.checks = Some(Checks { proved: def.sites.len() - remaining, remaining });

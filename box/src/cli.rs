@@ -36,6 +36,8 @@ Options of `box check` and `box contracts`:
   --require-reviewed FILE
                     require a nonempty review of every stated contract, with no unchecked entries
   --json            write `box-check-1` or `box-contracts-1` for another program
+Option of `box check`:
+  --sites           include each compiler check site and the reason for an unavailable list. Implies --json
 Option of `box contracts`:
   --reconcile       compare declarations with Blood's full function map, including private names
 Option of `box functions`:
@@ -77,11 +79,12 @@ struct Asked {
     approved: Option<PathBuf>,
     strict: bool,
     reconcile: bool,
+    sites: bool,
     json: bool,
 }
 
 fn asked(words: &[String], contracts: bool) -> Result<Asked, String> {
-    let mut found = Asked { folder: PathBuf::from("."), approved: None, strict: false, reconcile: false, json: false };
+    let mut found = Asked { folder: PathBuf::from("."), approved: None, strict: false, reconcile: false, sites: false, json: false };
     let (mut words, mut folders) = (words.iter(), 0);
     while let Some(word) = words.next() {
         let (option, value) = word.split_once('=').map_or((word.as_str(), None), |(key, value)| (key, Some(value)));
@@ -96,6 +99,9 @@ fn asked(words: &[String], contracts: bool) -> Result<Asked, String> {
             found.json = true;
         } else if contracts && word == "--reconcile" {
             found.reconcile = true;
+        } else if !contracts && word == "--sites" {
+            found.sites = true;
+            found.json = true;
         } else if word.starts_with('-') {
             return Err(format!("This has no option `{word}`. `box --help` lists what it takes."));
         } else {
@@ -211,7 +217,8 @@ fn run(command: &str, words: &[String]) -> Result<u8, Stop> {
             let asked = asked(words, false).map_err(Unavailable)?;
             let checked = check::check_with_review(&Program::at(&asked.folder), &asked.folder, asked.approved.as_deref(), asked.strict)?;
             if asked.json {
-                say(&serde_json::to_string_pretty(&checked.report()).unwrap_or_default());
+                let report = if asked.sites { checked.site_report() } else { checked.report() };
+                say(&serde_json::to_string_pretty(&report).unwrap_or_default());
             } else {
                 show(&checked);
                 missing(checked.required.as_ref(), checked.approvals.is_empty());

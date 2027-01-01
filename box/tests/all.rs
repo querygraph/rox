@@ -31,6 +31,17 @@ fn live_blood() {
         assert_eq!(actual, right(sample), "{sample} with {version}");
         let checked = check::check(&blood, &folder, None).expect("a live check");
         assert_eq!(checked.status(), actual.1, "{sample}");
+        let detailed = checked.site_report();
+        for f in detailed["functions"].as_array().unwrap() {
+            let sites = &f["compiler_sites"];
+            if let Some(rows) = sites["items"].as_array() {
+                assert_eq!(sites["status"], "listed", "{f}");
+                assert_eq!(f["checks"]["proved"], rows.iter().filter(|row| row["status"] == "proved").count());
+                assert_eq!(f["checks"]["remaining"], rows.iter().filter(|row| row["status"] == "retained").count());
+            } else {
+                assert!(f["checks"].is_null() && sites["reason"]["message"].is_string(), "{f}");
+            }
+        }
         let expected: Value = serde_json::from_slice(&std::fs::read(samples().join(sample).join("check.json")).unwrap()).unwrap();
         let found = checked.report();
         assert_eq!(expected["sources"], found["sources"], "{sample}");
@@ -231,6 +242,60 @@ fn a_method_has_the_same_name_wherever_box_writes_it() {
         "shapes.more.told",
     ];
     assert_eq!(names, right);
+}
+
+#[test]
+fn compiler_sites_distinguish_unlisted_from_empty_and_name_every_retained_check() {
+    let check_sample = |sample| {
+        let (package, blood) = kept(sample, "0.0.24");
+        check::check(&blood, &package.folder, None).unwrap().site_report()
+    };
+    let pages = check_sample("pages");
+    let sites = &pages["functions"][0]["compiler_sites"];
+    assert_eq!(sites["status"], "listed");
+    let items = sites["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    for (i, item) in items.iter().enumerate() {
+        assert_eq!(item["index"], i);
+        assert_eq!(item["fn_name"], "pages.count");
+        assert_eq!(item["file"], "pages.blood");
+        assert_eq!(item["located"], true);
+        assert_eq!(item["looped"], false);
+        assert_eq!(item["proved"], i != 2);
+        assert_eq!(item["status"], if i == 2 { "retained" } else { "proved" });
+        assert_eq!(item["stop"], if i == 2 { json!(0) } else { Value::Null });
+    }
+    assert_eq!(items[2]["what"], "int_add");
+    assert_eq!((items[2]["line"].as_u64(), items[2]["col"].as_u64()), (Some(9), Some(42)));
+    let empty = &pages["functions"][3]["compiler_sites"];
+    assert_eq!(empty["status"], "listed");
+    assert_eq!(empty["items"], json!([]));
+    let hidden = check_sample("hidden");
+    let metered = hidden["functions"].as_array().unwrap().iter().find(|f| f["function"] == "hidden.metered").unwrap();
+    let omitted = &metered["compiler_sites"];
+    assert_eq!(omitted["status"], "not_listed");
+    assert_eq!(omitted["needs"], json!(["needs { Meter }"]));
+    assert!(omitted["items"].is_null() && omitted["reason"]["message"].is_string());
+    let refused = check_sample("refused");
+    let absent = &refused["functions"][0]["compiler_sites"];
+    assert_eq!(absent["status"], "not_checked");
+    assert!(absent["items"].is_null());
+    assert_eq!(absent["reason"]["cause"], "Blood refuses the package");
+}
+
+#[test]
+fn unknown_site_kinds_never_earn_site_verdicts() {
+    let mut changed = profile("pages");
+    changed["defs"][0]["sites"][0]["what"] = json!("NewKind");
+    let (package, kept) = kept("pages", "0.0.24");
+    let report = check::check(&Changed { kept, command: "profile", instead: says(&changed, 0) }, &package.folder, None).unwrap().site_report();
+    let row = &report["functions"][0];
+    assert!(row["checks"].is_null());
+    let sites = &row["compiler_sites"];
+    assert_eq!(sites["status"], "unsupported");
+    assert_eq!(sites["reason"]["cause"], verdicts::STRANGE);
+    assert_eq!(sites["items"][0]["what"], "NewKind");
+    assert!(sites["items"].as_array().unwrap().iter().all(|i| i["status"] == "unknown" && i["stop"].is_null()));
 }
 
 #[test]
@@ -712,6 +777,20 @@ pages.blood
 Blood lists checks of arithmetic and of bounds, and proves nothing else. It checks a `requires` and an `ensures` while the program runs.
 ";
         assert_eq!((text(&ended.stdout).as_str(), text(&ended.stderr).as_str(), ended.status.code()), (right, "", Some(1)));
+    }
+
+    #[test]
+    fn sites_are_opt_in_and_preserve_the_review() {
+        let at = samples().join("pages");
+        let args = ["check", &at.to_string_lossy(), "--sites"];
+        let ended = run(&args, "pages", "0.0.24");
+        assert_eq!(ended.status.code(), Some(1));
+        let mut report: Value = serde_json::from_slice(&ended.stdout).unwrap();
+        for f in report["functions"].as_array_mut().unwrap() {
+            assert!(f.as_object_mut().unwrap().remove("compiler_sites").is_some());
+        }
+        let original: Value = serde_json::from_slice(&std::fs::read(at.join("check.json")).unwrap()).unwrap();
+        assert_eq!(report, original);
     }
 
     #[test]

@@ -127,6 +127,45 @@ pub struct Checked {
 }
 
 impl Checked {
+    /// Include the compiler's ordered site inventory, even for functions
+    /// where the only answer is why there is no usable list.
+    pub fn site_report(&self) -> Value {
+        let mut report = self.report();
+        for (i, (each, beside)) in self.outcome.verdicts.functions.iter().zip(&self.outcome.beside).enumerate() {
+            let status = match &beside.sites {
+                Some(_) if beside.checks.is_some() => "listed",
+                Some(_) => "unsupported",
+                None if self.outcome.said.is_some() => "not_checked",
+                None => "not_listed",
+            };
+            let reason = each.why.first().filter(|_| status != "listed");
+            let items = beside.sites.as_ref().map(|sites| {
+                let mut stops = beside.stops.iter();
+                sites
+                    .iter()
+                    .enumerate()
+                    .map(|(index, site)| {
+                        let mut item = json!(site);
+                        item["index"] = json!(index);
+                        item["status"] = json!(if status != "listed" {
+                            "unknown"
+                        } else if site.proved {
+                            "proved"
+                        } else {
+                            "retained"
+                        });
+                        item["stop"] = json!(if site.proved { None } else { stops.next() });
+                        item
+                    })
+                    .collect::<Vec<_>>()
+            });
+            report["functions"][i]["compiler_sites"] = json!({
+                "status":status, "reason":reason, "needs":beside.needs, "items":items,
+            });
+        }
+        report
+    }
+
     /// 0 if Blood's prover read every function and proved every check that it lists, and no approved contract has changed
     /// or gone. 1 if not, and 2 if Blood gave no answer.
     pub fn status(&self) -> u8 {

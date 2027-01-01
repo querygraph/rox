@@ -289,7 +289,7 @@ pub fn is_ok(answer: &Value, status: i32) -> bool {
 }
 
 /// A check that Blood's compiler looked at: one place where the program stops if something is out of range.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
 pub struct Site {
     pub file: String,
     #[serde(default)]
@@ -298,6 +298,10 @@ pub struct Site {
     pub col: u64,
     /// The kind of check, in Blood's word, such as `int_add` or `Index`.
     pub what: String,
+    /// Keep what the compiler actually reports. An omitted flag says nothing.
+    pub located: Option<bool>,
+    pub looped: Option<bool>,
+    pub fn_name: Option<String>,
     /// Whether Blood proved that it can't fail, and so took it out.
     pub proved: bool,
 }

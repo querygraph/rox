@@ -215,6 +215,8 @@ pub struct Declared {
     pub head_end: usize,
     /// Its `requires` and `ensures` in source order, excluding words inside types, comments and strings.
     pub clauses: Vec<ContractClause>,
+    /// Written service requirements on the function itself.
+    pub needs: Vec<String>,
     /// `pub`, `priv`, or nothing if it says neither.
     pub visibility: String,
     /// Whether it has type parameters.
@@ -332,6 +334,7 @@ fn function(source: &str, all: &[Token], at: usize, namespace: &str, inside: Opt
     // What it returns and its clauses, up to the body. The braces of a clause follow its word at once, so any other `{` is the body.
     let mut body = None;
     let mut clauses = Vec::new();
+    let mut needs = Vec::new();
     let mut requires = None;
     while let Some(token) = all.get(i) {
         let is_type = token.is("fn") && all.get(i + 1).is_some_and(|next| next.is("("));
@@ -349,6 +352,8 @@ fn function(source: &str, all: &[Token], at: usize, namespace: &str, inside: Opt
             i = closed(all, i + 1)?;
             if token.is("ensures") {
                 clauses.push(ContractClause { keyword: token.at..token.end(), end: all[i - 1].end() });
+            } else if token.is("needs") {
+                needs.push(words(&blanked(&source[token.at..all[i - 1].end()])));
             }
         } else if token.is("{") {
             body = Some(i);
@@ -375,6 +380,7 @@ fn function(source: &str, all: &[Token], at: usize, namespace: &str, inside: Opt
         name_bytes,
         head_end: body.map_or(end, |open| all[open].at),
         clauses,
+        needs,
         visibility: before.map_or("", |token| token.text).to_string(),
         is_generic,
         has_body: body.is_some(),
