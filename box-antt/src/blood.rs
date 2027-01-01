@@ -12,6 +12,7 @@ use std::{
 
 #[derive(Debug)]
 pub struct Function {
+    lengths: BTreeSet<usize>,
     /// A variable divisor may benefit from a second reading.
     variable_divisor: bool,
     /// The called functions whose loops are in it.
@@ -440,6 +441,7 @@ struct Shared<'a> {
     apart: bool,
     /// Guess more about loops.
     more: bool,
+    lengths: BTreeSet<usize>,
     variable_divisor: bool,
     tight: bool,
     /// Read only what the next function promises.
@@ -4351,6 +4353,7 @@ impl<'a> Reader<'a, '_> {
         if !few.is_empty() {
             header = format!("{header}`, which writes only `{}", few.join("`, `"));
         }
+        self.shared.lengths.extend(this.guesses.iter().filter_map(|(id, g)| matches!(g, Guess::Length(_, _, "==")).then_some(*id)));
         let note = this.guesses.iter().map(|(id, g)| (*id, self.tell(&this, g))).collect();
         let owner = self.shared.open.last().cloned().unwrap_or_default();
         let of = if self.shared.open.len() > 1 { format!(" of {owner}") } else { String::new() };
@@ -5031,7 +5034,18 @@ fn guessed(name: &str, text: &str, known: &Known, apart: bool) -> Result<Functio
         return Ok(first);
     }
     let second = rounds(name, text, known, Mode { more: true, ..mode }, 8)?.0;
-    Ok(if sure(&second).unwrap_or(false) { second } else { first })
+    if sure(&second).unwrap_or(false) {
+        return Ok(second);
+    }
+    // The quick search can miss even a fixed length when a wide subtraction guards a write.
+    // Try those equalities together once, checking the whole function including every turn.
+    if !first.lengths.is_empty()
+        && let Ok((fixed, _)) = attempt(name, text, known, mode, &first.lengths, None)
+        && crate::circuit::glance(|| crate::model::lower(&fixed)).is_ok_and(|m| crate::model::proved(&m))
+    {
+        return Ok(fixed);
+    }
+    Ok(first)
 }
 
 /// How much work the loops of a called function may take. It is no part of the limit of the caller, so the order of the functions changes nothing.
@@ -5200,6 +5214,7 @@ fn with(
         every: false,
         apart: mode.apart,
         more: mode.more,
+        lengths: BTreeSet::new(),
         variable_divisor: false,
         tight: mode.tight,
     };
@@ -5235,6 +5250,7 @@ fn with(
     }
     let last = way.muts.iter().map(|&i| params[i].0.clone()).collect();
     let f = Function {
+        lengths: shared.lengths,
         variable_divisor: shared.variable_divisor,
         name: short,
         signature,

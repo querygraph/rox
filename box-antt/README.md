@@ -433,6 +433,10 @@ only if safety is proved too.
   value against its value before the loop, the bound in the condition, and a
   count against the number of turns. For example, in `while i < a.len()`
   it can try `hits <= i` for a second counter of the same unsigned type.
+  If the quick guesses fall short, Box can try unchanged collection
+  lengths together. For example, checking that a slice has length
+  `stop - first` before the loop can justify writing `first + i` at
+  each index `i < stop - first` when `first <= stop`.
   The theorem checks each one at the
   start and after a turn. That it then holds for any number of turns is a
   rule of Box, outside of the kernels, and the report lists it with the

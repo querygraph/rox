@@ -1268,3 +1268,61 @@ fn variable_divisors_agree_with_the_vm() {
         assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
     }
 }
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn guarded_labels_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(
+        package.join("stride.blood"),
+        r#"
+namespace stride
+pub fn label(first: u64, stop: u64, mut tags: [u64]) -> bool {
+    if first > stop { return false }
+    let width = stop - first
+    if tags.len() != width { return false }
+    let pos: u64 = 0
+    while pos < width {
+        tags[pos] = first + pos
+        pos += 1
+    }
+    true
+}
+pub fn extra(first: u64, stop: u64, mut tags: [u64]) -> bool {
+    if first > stop { return false }
+    let width = stop - first
+    if tags.len() != width { return false }
+    let pos: u64 = 0
+    while pos < width {
+        tags[pos] = first + pos + 2
+        pos += 1
+    }
+    true
+}
+test "labels" {
+    let tags: [u64; 2] = [0, 0]
+    assert label(8, 10, mut tags)
+    assert tags[1] == 9
+}
+test "extra step" {
+    let tags: [u64; 1] = [0]
+    assert extra(18446744073709551614, 18446744073709551615, mut tags)
+}
+"#,
+    )
+    .unwrap();
+    let report = build(&package, &tmp.path().join("labels"), &["stride.label", "stride.extra"], 1);
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    let row = |name| rows.iter().find(|row| row["function"] == name).unwrap();
+    assert_eq!(row("stride.label")["verdict"], "proved", "{rows:?}");
+    assert_eq!(row("stride.extra")["verdict"], "open", "{rows:?}");
+    for (test, exit, detail) in [("labels", 0, ""), ("extra step", 1, "integer_overflow")] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        let observation = &answer["choices"][0]["observation"];
+        assert_eq!(observation["detail"], detail, "{answer}");
+        assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
+    }
+}
