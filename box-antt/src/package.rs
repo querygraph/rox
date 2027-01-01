@@ -130,10 +130,18 @@ fn follow(
             return Ok(Err(format!("Blood doesn't confirm that {user} refers to {name}")));
         }
     }
-    if prove {
-        return Ok(blood::settle(&d.name, &d.text, known).map_err(|e| format!("{e:#}")));
+    if !prove {
+        return Ok(Ok(f));
     }
-    Ok(Ok(f))
+    let settled = blood::settle(&d.name, &d.text, known).map_err(|e| format!("{e:#}"));
+    if let Ok(model) = &settled {
+        for (user, name) in model.edges.difference(&f.edges) {
+            if !callers(name)?.contains(user) {
+                return Ok(Err(format!("Blood doesn't confirm that {user} refers to {name}")));
+            }
+        }
+    }
+    Ok(settled)
 }
 
 type Fetch<'a> = dyn FnMut(&str) -> Result<Result<Used, String>> + 'a;
@@ -156,7 +164,7 @@ fn is_hash(s: &str) -> bool {
 
 /// Read the selected functions, or every function of the package if none is selected.
 /// To prove them, find the invariants of their loops too.
-pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool) -> Result<Package> {
+pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool, mut record: Option<&mut crate::record::Recorder>) -> Result<Package> {
     let root = dir.canonicalize()?;
     let files = sources(&root)?;
     let compiler = tools::find(crate::blood_program())?;
@@ -166,23 +174,20 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool) -> Resul
         version.strip_prefix("blood ").and_then(|v| v.split_ascii_whitespace().next()).is_some_and(|v| ["0.0.25", "0.0.26", "0.0.28", "0.0.29"].contains(&v));
     ensure!(known, "expected Blood 0.0.25, 0.0.26, 0.0.28 or 0.0.29, found {version}");
     let store = tempfile::tempdir()?;
-    let query_any = |words: &[&str]| -> Result<Value> {
-        let output = tools::run(
-            Command::new(&compiler)
-                .current_dir(&root)
-                .env("BLOOD_NO_VERDICT_CACHE", "1")
-                .env("BLOOD_CALLS", "off")
-                .env("BLOOD_THREADS", "1")
-                .env("BLOOD_JOBS", "1")
-                .arg("--db")
-                .arg(store.path())
-                .arg("--json")
-                .args(words),
-            seconds,
-        )?;
-        let j: Value = serde_json::from_str(&output)?;
-        Ok(j)
+    let command = |words: &[&str]| {
+        let mut cmd = Command::new(&compiler);
+        cmd.current_dir(&root)
+            .env("BLOOD_NO_VERDICT_CACHE", "1")
+            .env("BLOOD_CALLS", "off")
+            .env("BLOOD_THREADS", "1")
+            .env("BLOOD_JOBS", "1")
+            .arg("--db")
+            .arg(store.path())
+            .arg("--json")
+            .args(words);
+        cmd
     };
+    let query_any = |words: &[&str]| -> Result<Value> { Ok(serde_json::from_str(&tools::run(&mut command(words), seconds)?)?) };
     let query = |words: &[&str]| -> Result<Value> {
         let j = query_any(words)?;
         ensure!(j["ok"] == true, "Blood did not accept {}", words[0]);
@@ -260,8 +265,13 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool) -> Resul
         if let Some(found) = edges.get(name) {
             return Ok(found.clone());
         }
-        let j = query_any(&["show", "--callers", "--kind=all", name])?;
-        ensure!(j["binding"] == name && j["edges"] == "all", "unexpected answer about the callers of {name}");
+        let mut cmd = command(&["show", "--callers", "--kind=all", name]);
+        let raw = tools::run(&mut cmd, seconds)?;
+        let j: Value = serde_json::from_str(&raw)?;
+        ensure!(j["binding"] == name && j["mode"] == "direct" && j["edges"] == "all", "unexpected answer about the callers of {name}");
+        if let Some(record) = &mut record {
+            record.callers(name, &cmd, &raw)?;
+        }
         let found =
             j["callers"].as_array().context("missing callers")?.iter().filter_map(|c| c["binding"].as_str().map(str::to_owned)).collect::<BTreeSet<_>>();
         edges.insert(name.to_owned(), found.clone());

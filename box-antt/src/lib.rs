@@ -6,6 +6,7 @@ mod expr;
 mod lox;
 mod model;
 mod package;
+mod record;
 mod report;
 mod requires;
 mod spec;
@@ -80,8 +81,8 @@ pub fn prove(job: Job) -> Result<serde_json::Value, String> {
                 c.foreign = Some(lox::Foreign::supplied(model)?);
             }
         }
-        let package = package::checked(job.package, &[job.name.to_owned()], job.timeout, true)?;
-        let report = report::check(&package, job.out, job.timeout, companion.as_ref(), job.returning)?;
+        let package = package::checked(job.package, &[job.name.to_owned()], job.timeout, true, None)?;
+        let report = report::check(&package, job.out, job.timeout, companion.as_ref(), job.returning, None)?;
         package.unchanged()?;
         if let Some(c) = companion {
             c.unchanged()?;
@@ -150,6 +151,9 @@ struct Options {
     /// A new directory to hold the exact generated files.
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
+    /// On build or verify, write lineage and timings outside the replay evidence.
+    #[arg(long, value_name = "NEW_DIR")]
+    record: Option<PathBuf>,
     /// Include source hashes, theorem names and verdicts in JSON.
     #[arg(long)]
     json: bool,
@@ -173,6 +177,13 @@ fn execute(o: Options) -> Result<i32> {
     ensure!((o.action == Action::Verify) == o.evidence.is_some(), "verify takes a package and an evidence directory");
     ensure!(o.action != Action::Model || !o.json, "model emits AnTT text");
     ensure!(o.action != Action::Verify || o.out.is_none(), "verify never writes into the evidence");
+    let mut record = if let Some(path) = &o.record {
+        ensure!(matches!(o.action, Action::Build | Action::Verify), "--record requires build or verify");
+        let evidence = o.out.as_ref().or(o.evidence.as_ref()).context("missing evidence path")?;
+        Some(record::Recorder::start(path, evidence)?)
+    } else {
+        None
+    };
     let staging = if let Some(target) = &o.out {
         ensure!(!target.try_exists()?, "--out must name a new directory");
         let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -185,7 +196,7 @@ fn execute(o: Options) -> Result<i32> {
     if let (Some(c), Some(source), Some(symbol)) = (&mut companion, &o.lox, &o.cpp_symbol) {
         c.foreign = Some(lox::Foreign::load(source, symbol, o.timeout)?);
     }
-    let package = package::checked(&o.package, &o.only, o.timeout, !matches!(o.action, Action::Coverage | Action::Requires))?;
+    let package = package::checked(&o.package, &o.only, o.timeout, !matches!(o.action, Action::Coverage | Action::Requires), record.as_mut())?;
     if matches!(o.action, Action::Coverage | Action::Requires) {
         ensure!(o.out.is_none() && o.spec.is_none(), "this takes no --out or --spec");
         let text = if o.action == Action::Coverage { report::coverage(&package, o.json)? } else { requires::report(&package, o.json)? };
@@ -193,10 +204,16 @@ fn execute(o: Options) -> Result<i32> {
         print!("{text}");
         return Ok(0);
     }
-    let (status, text) = if o.action == Action::Model {
-        (0, report::models(&package, staging.path(), companion.as_ref())?)
+    if let Some(record) = &mut record {
+        record.mark("read_and_model", None);
+    }
+    let (status, text, report) = if o.action == Action::Model {
+        (0, report::models(&package, staging.path(), companion.as_ref())?, None)
     } else {
-        let r = report::check(&package, staging.path(), o.timeout, companion.as_ref(), false)?;
+        let r = report::check(&package, staging.path(), o.timeout, companion.as_ref(), false, record.as_mut())?;
+        if let Some(record) = &mut record {
+            record.mark("inventory", None);
+        }
         if let Some(evidence) = o.evidence {
             ensure!(r.status != 2, "could not reproduce all requested checks");
             compare(&evidence, staging.path())?;
@@ -207,26 +224,29 @@ fn execute(o: Options) -> Result<i32> {
             report::pretty(&r.full)?
         } else {
             let mut text = String::new();
-            for row in r.verdicts.functions {
+            for row in &r.verdicts.functions {
                 text.push_str(&format!("{}:{}  {}  {}\n", row.file, row.line, row.function, row.verdict.word()));
-                for q in row.asked {
+                for q in &row.asked {
                     text.push_str(&format!("  {}  {}\n", q.verdict.word(), q.text));
                 }
-                for why in row.why {
+                for why in &row.why {
                     text.push_str(&format!("  {}: {}\n", why.cause, why.message));
                 }
             }
             text
         };
-        (r.status, text)
+        (r.status, text, Some(r))
     };
     package.unchanged()?;
     if let Some(c) = companion {
         c.unchanged()?;
     }
-    if let Some(out) = o.out {
+    if let Some(out) = &o.out {
         ensure!(!out.try_exists()?, "output directory appeared during checking");
-        fs::rename(staging.path(), &out).context("saving Box output")?;
+        fs::rename(staging.path(), out).context("saving Box output")?;
+    }
+    if let (Some(record), Some(report)) = (record, report) {
+        record.save(&package, o.out.as_deref().unwrap_or(staging.path()), &report, o.action == Action::Verify, o.timeout)?;
     }
     print!("{text}");
     Ok(status)

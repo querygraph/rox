@@ -245,6 +245,47 @@ identities. `verdicts.json` is for review. Neither JSON file is a proof.
 `verify` constructs fresh files without executing the saved project.
 Any difference, including edits to a proof, fails comparison.
 
+### Keep a history of checks
+
+On `build` or `verify`, `--record NEW_DIR` saves a private record in a
+new directory separate from the evidence. Use one directory per run.
+
+```sh
+"$bx" build examples/words --only pair --out "$out/pair" --record "$out/first"
+"$bx" verify examples/words "$out/pair" --only pair --record "$out/second"
+cmp "$out/first/lineage.json" "$out/second/lineage.json"
+```
+
+- `lineage.json` binds the selected names, every visible Blood file,
+  the Box executable, the invoked Blood program and check identities,
+  checker pins, raw caller answers and the complete evidence inventory.
+  With a launcher, retain its image and the actual compiler digest
+  separately. Keep an independent package manifest for non-Blood files.
+- Each question has a role, ordered assumptions, text and verdict.
+  `statement_sha256` identifies that question and its premises.
+  `evidence_sha256` also covers the input binding, verdict and claim
+  record. A change in an unselected file can leave the question and
+  verdict identical while changing the evidence identity. Never transfer
+  a proof on the strength of matching text or verdicts.
+- Both kernel outcomes refer to the theorem in the record. For a
+  refutation they refer to checking the counterexample. An open goal
+  with no certificate has `not_run` for each kernel. An unread definition
+  has a reason and no questions. A postcondition on return makes no
+  termination claim.
+- `callers/` retains the raw answers to the direct caller queries Box
+  used. Blood locates caller declarations. A reference gives no exact
+  call site or evidence that the caller met a precondition.
+- `timing.json` links the record and the private command details in
+  `invocation.json` by SHA-256. Monotonic wall times cover setup through
+  evidence save or comparison, with a single interval for all questions
+  of each definition. Output paths, arguments and caller details may be
+  sensitive. No clock data enters replay evidence.
+
+A fresh build or a matching replay can still have an open or refuted
+question. Check the verdicts and exit code. A failed comparison leaves
+no new record. These local files support review. Use `verify` to check
+the saved evidence again.
+
 ## Existing code without a postcondition
 
 Box can take an independent specification and an optional proof. The

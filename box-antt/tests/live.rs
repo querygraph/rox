@@ -1396,3 +1396,101 @@ test "zero denominator" { assert missing(7, 0) == 7 }
         assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
     }
 }
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn lineage_keeps_timing_out_of_replay() {
+    use sha2::{Digest, Sha256};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let package = copy(root);
+    let file = package.join("amount.blood");
+    let source = r#"namespace amount
+pub fn minus(x: u8, n: u8) -> u8 requires n <= x ensures { r => r <= x } { x - n }
+pub fn use_it(x: u8, n: u8) -> u8 requires n <= x ensures { r => r <= x } { minus(x, n) }
+"#;
+    fs::write(&file, source).unwrap();
+    let run = |action: &str, evidence: &str, record: &str, exit| {
+        let mut cmd = Command::new(BOX);
+        cmd.arg(action).arg(&package);
+        if action == "build" {
+            cmd.arg("--out");
+        }
+        cmd.arg(root.join(evidence)).args(["--only", "amount.use_it", "--json", "--record"]).arg(root.join(record));
+        execute(&mut cmd, exit)
+    };
+    let sha = |file: PathBuf| format!("{:x}", Sha256::digest(fs::read(file).unwrap()));
+    let inspect = |record: &str, status: &str, evidence: &str| {
+        let dir = root.join(record);
+        let timing = read(dir.join("timing.json"));
+        assert_eq!(timing["lineage_sha256"], sha(dir.join("lineage.json")));
+        assert_eq!(timing["invocation_sha256"], sha(dir.join("invocation.json")));
+        assert!(timing.get("argv").is_none());
+        assert_eq!(read(dir.join("invocation.json"))["argv"][1], timing["command"]);
+        assert_eq!(timing["status"], status);
+        assert_eq!(timing["command"], if status == "fresh" { "build" } else { "verify" });
+        assert_eq!(timing["limits"]["kernel_jobs"], 1);
+        let mut offset = 0;
+        for span in timing["spans"].as_array().unwrap() {
+            assert_eq!(span["start_offset_ns"], offset);
+            offset += span["wall_ns"].as_u64().unwrap();
+        }
+        assert_eq!(timing["wall_ns"], offset);
+        let lineage = read(dir.join("lineage.json"));
+        let basis = &lineage["basis"];
+        assert_eq!(basis["box_executable_sha256"], sha(PathBuf::from(BOX)));
+        assert_eq!(basis["selected"], serde_json::json!(["amount.use_it"]));
+        assert_eq!(basis["report_sha256"], sha(root.join(evidence).join("report.json")));
+        assert_eq!(basis["files_sha256"], sha(root.join(evidence).join("files.json")));
+        assert_eq!(basis["visible_blood_sources"]["amount.blood"], sha(file.clone()));
+        let callers = basis["direct_callers_sha256"]["amount.minus"].as_str().unwrap();
+        let raw = dir.join("callers").join(format!("{callers}.json"));
+        let query = &read(dir.join("invocation.json"))["caller_requests"]["amount.minus"];
+        assert_eq!(query["stdout_sha256"], callers);
+        assert_eq!(query["argv"][7], "amount.minus");
+        assert_eq!(query["environment_overrides"]["BLOOD_NO_VERDICT_CACHE"], "1");
+        assert_eq!(sha(raw.clone()), callers);
+        assert_eq!(read(raw)["callers"][0]["binding"], "amount.use_it");
+        assert_eq!(basis["call_site_discharge"], "unresolved");
+        lineage
+    };
+    let first = run("build", "old", "first", 0);
+    let before = inspect("first", "fresh", "old");
+    let claims = &before["functions"][0]["claims"];
+    assert_eq!(claims[0]["role"], "safety");
+    assert_eq!(claims[1]["role"], "postcondition");
+    assert_eq!(claims[1]["kernels"], serde_json::json!({"new":"accepted","proved":"accepted"}));
+    assert_ne!(claims[0]["evidence_sha256"], claims[1]["evidence_sha256"]);
+    let same = run("verify", "old", "second", 0);
+    assert_eq!(first.stdout, same.stdout);
+    assert_eq!(before, inspect("second", "replayed", "old"));
+    assert!(!root.join("old/timing.json").exists());
+    run("verify", "old", "old/nested", 2);
+    assert!(!root.join("old/nested").exists());
+    // The same answers are possible for a different package.
+    let unrelated = package.join("words.blood");
+    let original = fs::read_to_string(&unrelated).unwrap();
+    fs::write(&unrelated, format!("{original}\n")).unwrap();
+    run("verify", "old", "different-input", 2);
+    assert!(!root.join("different-input").exists());
+    run("build", "changed", "fourth", 0);
+    let changed = inspect("fourth", "fresh", "changed");
+    assert_eq!(before["basis"]["verdicts_sha256"], changed["basis"]["verdicts_sha256"]);
+    assert_ne!(before["binding_sha256"], changed["binding_sha256"]);
+    let again = &changed["functions"][0]["claims"][1];
+    assert_eq!(claims[1]["statement_sha256"], again["statement_sha256"]);
+    assert_ne!(claims[1]["evidence_sha256"], again["evidence_sha256"]);
+    fs::write(&unrelated, original).unwrap();
+    fs::write(&file, source.replace(" requires n <= x ensures { r => r <= x }", "")).unwrap();
+    run("verify", "old", "stale", 2);
+    assert!(!root.join("stale").exists());
+    run("build", "new", "third", 1);
+    let after = inspect("third", "fresh", "new");
+    assert_ne!(after["binding_sha256"], before["binding_sha256"]);
+    let new = &after["functions"][0]["claims"];
+    assert_eq!(new.as_array().unwrap().len(), 1);
+    assert_eq!(new[0]["role"], "safety");
+    assert_eq!(new[0]["verdict"], "refuted");
+    assert_eq!(new[0]["kernels"]["new"], "accepted"); // Acceptance of the counterexample.
+    assert_ne!(new[0]["statement_sha256"], claims[0]["statement_sha256"]);
+}

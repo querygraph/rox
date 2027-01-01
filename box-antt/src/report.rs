@@ -222,7 +222,14 @@ pub struct Report {
     pub status: i32,
 }
 
-pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Companion>, returning: bool) -> Result<Report> {
+pub fn check(
+    package: &Package,
+    out: &Path,
+    timeout: u64,
+    companion: Option<&Companion>,
+    returning: bool,
+    mut record: Option<&mut crate::record::Recorder>,
+) -> Result<Report> {
     let mut rows = vec![];
     let mut details = BTreeMap::new();
     let mut status = 0;
@@ -283,6 +290,9 @@ pub fn check(package: &Package, out: &Path, timeout: u64, companion: Option<&Com
         status = status.max(outcome);
         details.insert(&d.name, json!({"binding":d.hash,"claims":claims,"project":d.name}));
         rows.push(row);
+        if let Some(record) = &mut record {
+            record.mark("check_definition", Some(&d.name));
+        }
     }
     let verdicts = Verdicts::new("box-antt", &package.unit, rows).checked().map_err(anyhow::Error::msg)?;
     tools::write(out, "verdicts.json", pretty(&verdicts)?)?;
