@@ -21,7 +21,7 @@ leaves in a program, of which Box proves two needless and breaks the third.
 
 ## See the difference
 
-You need Blood 0.0.25, 0.0.26 or 0.0.28 (`BOX_BLOOD` takes precedence over `BLOOD` and
+You need Blood 0.0.25, 0.0.26, 0.0.28 or 0.0.29 (`BOX_BLOOD` takes precedence over `BLOOD` and
 then `blood` on PATH), the pinned Rust toolchain for source builds,
 Docker with a local Unix socket, and the
 [portable Vox AnTT image](https://github.com/querygraph/vox/releases/download/v0.7.0/vox-antt-linux-amd64.tar.gz)
@@ -395,7 +395,7 @@ only if safety is proved too.
   not the elements, and of `sort_by` and `retain` the same. The
   bounds of a slice or a load are part of the safety claim. When such an
   operation traps, and that it returns otherwise, was read from the library of
-  Blood 0.0.25, and compared with those of 0.0.26 and 0.0.28. No kernel checks that, so the report lists it with the
+  Blood 0.0.25, and compared with those of 0.0.26, 0.0.28 and 0.0.29. No kernel checks that, so the report lists it with the
   assumptions. A counterexample could need a value that the library never
   gives, so such a claim is proved or `open`, never refuted. The keys of a
   `Map` have to be words, strings, slices of them, or types with a derived

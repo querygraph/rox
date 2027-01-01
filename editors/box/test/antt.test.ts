@@ -58,11 +58,13 @@ test('a whole report counts only for a Blood that Box was tried with', () => {
   const read = (file: string) => fs.readFileSync(path.join(here, 'examples/search', file))
   const files = {'search.blood': read('search.blood'), 'package.blood': read('package.blood')}
   const selected = {id: 'search.mid', snapshot: {directory: '/a package', file: 'search.blood', files, dirty: false, watched: new Set<string>()}}
+  const newer = fs.readFileSync(path.join(here, 'tests/reports/mid-0.0.29.json'), 'utf8')
+  assert.deepEqual(parseProof({status: 0, out: newer, err: ''}, selected).theorems, ['safe_mid', 'post_mid'])
   const parsed = parseProof({status: 0, out: kept, err: ''}, selected)
   assert.equal(parsed.report.blood.version, 'blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)')
   assert.equal(parsed.row.verdict, 'proved')
   assert.deepEqual(parsed.theorems, ['safe_mid', 'post_mid'])
-  for (const [version, known] of [['0.0.25', true], ['0.0.26', true], ['0.0.28', true], ['0.0.27', false], ['0.0.99', false], ['0.0.280', false], ['0.0.2', false]] as const) {
+  for (const [version, known] of [['0.0.25', true], ['0.0.26', true], ['0.0.28', true], ['0.0.29', true], ['0.0.27', false], ['0.0.99', false], ['0.0.290', false], ['0.0.2', false]] as const) {
     const other = JSON.parse(kept)
     other.blood.version = `blood ${version} (#de7e0ab5, store vintage #b6a0044a)`
     const ended = {status: 0, out: JSON.stringify(other), err: ''}

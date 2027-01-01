@@ -1,10 +1,10 @@
 #!/bin/bash
 # The steps of taking a new Blood into Box, so that the same is done each time. Blood has a new version almost daily.
 #
-#   bash dev/blood-upgrade.sh fetch 0.0.28 [linux-x86_64|linux-arm64|macos-arm64] [FOLDER]
-#   bash dev/blood-upgrade.sh answers 0.0.28          with BOX_BLOOD set to a Blood of that version
+#   bash dev/blood-upgrade.sh fetch 0.0.29 [linux-x86_64|linux-arm64|macos-arm64] [FOLDER]
+#   bash dev/blood-upgrade.sh answers 0.0.29          with BOX_BLOOD set to a Blood of that version
 #   bash dev/blood-upgrade.sh library OLD-BLOOD NEW-BLOOD [FOLDER]
-#   bash dev/blood-upgrade.sh places 0.0.26
+#   bash dev/blood-upgrade.sh places 0.0.28
 #
 # In this order:
 #  1. `fetch` downloads the official archive with `gh` and checks it against the release's SHA256SUMS.txt. It is the only
@@ -39,7 +39,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 samples=$here/tests/samples
 usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 sum() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
-number() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a version such as 0.0.28, found $1." >&2; exit 64; }; }
+number() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a version such as 0.0.29, found $1." >&2; exit 64; }; }
 # What a Blood answers in the folder it is run in, with the store that Box's own questions use.
 blood() { "${BOX_BLOOD:?Set BOX_BLOOD to the Blood to ask.}" "$@"; }
 

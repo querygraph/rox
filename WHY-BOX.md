@@ -210,7 +210,7 @@ The other 620 functions have no proof from Box yet. Many use parts of Blood that
 - **`unknown` is no verdict.** Box can't read the function, a tool is missing, or a check ran out of time.
 - **It reads a part of Blood.** Words with and without a sign, `bool`, structs, tuples, enums, `Option`, `match`, slices and `Vec`, loops, `mut` parameters, `fails`, and calls inside the package. It refuses generic types, `needs` and anything that reads a string. Of a number of library calls it knows when they trap, and not what they return. [The list](box-antt/README.md#scope-and-trust) is long and exact.
 - **It says "I don't know".** Write the middle in `find` as `lo + (hi - lo) / 2`, and today Box answers `open`: "Box found no invariant of the loop that is strong enough". That is a gap in Box. The answer is still true.
-- **It is young.** Blood calls itself early pre-alpha, and Box is a research preview. Box reads Blood 0.0.25, 0.0.26 and 0.0.28, and refuses any other version by name. Blood has a new version almost every day, and [one script](box/dev/blood-upgrade.sh) holds the steps by which Box takes the next one in. Reviewers attack what it claims, and each hole that they found is a test now.
+- **It is young.** Blood calls itself early pre-alpha, and Box is a research preview. Box reads Blood 0.0.25, 0.0.26, 0.0.28 and 0.0.29, and refuses any other version by name. Blood has a new version almost every day, and [one script](box/dev/blood-upgrade.sh) holds the steps by which Box takes the next one in. Reviewers attack what it claims, and each hole that they found is a test now.
 
 ## Box beside Blood's own checks
 

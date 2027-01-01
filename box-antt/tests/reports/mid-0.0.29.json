@@ -1,0 +1,79 @@
+{
+  "blood": {
+    "bindings": "0c4a69a380879f76dffdaa6929fc562e789f23fd6621212a13ba62de85e4b1d3",
+    "compiler_sha256": "3123adc736ab6de6b9837781bba6d6961d0a4aadb27aedb5ced53801d60d1f04",
+    "head": "fdbb1d0fb604593f72b1ade2b66365b6bc4d58a164ddebb75b8ec0f122ff7851",
+    "roots": "88f4ffde10008ef5060a27a66e40fbbd2f80760216cbbc338678559305b36398",
+    "version": "blood 0.0.29 (#60aab0c7, store vintage #0a10e4f8)"
+  },
+  "checker": {
+    "binaries": [
+      "61008ed2c260628a2a73fdce1643d9cdcaeb02d94f9e0acd66c128da80c577f8",
+      "388fc89b22a125f72d275cb5bb737d1a2d8ff206ea02c2fe69ac8119aa8a3be7"
+    ],
+    "image_layer": "sha256:3dd03629a8f8903a0cfb1ab12579dc3ad9ed61d02e6adc1a16690d1c9fa6e80f",
+    "kernels": [
+      "new",
+      "proved"
+    ]
+  },
+  "definitions": {
+    "search.mid": {
+      "binding": "4228a7b8e5406b02b492390fedce594503e61a87f9844a12d5dbb1c32ffb27f7",
+      "claims": [
+        {
+          "counterexample": {},
+          "nodes": 1356,
+          "steps": 1989,
+          "theorem": "boxproof.checked_safe_mid",
+          "type": "boxproof.Goals.Goal_safe_mid",
+          "verdict": "proved"
+        },
+        {
+          "counterexample": {},
+          "nodes": 5160,
+          "steps": 9875,
+          "theorem": "boxproof.checked_post_mid",
+          "type": "boxproof.Goals.Goal_post_mid",
+          "verdict": "proved"
+        }
+      ],
+      "project": "search.mid"
+    }
+  },
+  "format": "box-antt-1",
+  "selection": "named Blood definitions",
+  "sources": {
+    "package.blood": "95d65b39cbafcaa3014e671b99a19d47c18a601265a5461e72e13d870e2ab2e7",
+    "search.blood": "f4b53ace3d9b208f67e23eb8ba43e4e739c404f47a034f579fea804d906daa29"
+  },
+  "verdicts": {
+    "format": "verdicts-1",
+    "functions": [
+      {
+        "asked": [
+          {
+            "text": "entry is defined and admitted inputs cause no arithmetic or shift trap, including in the exit predicate",
+            "verdict": "proved"
+          },
+          {
+            "text": "returns and satisfies ensures { m => lo <= m && m <= hi }",
+            "verdict": "proved"
+          }
+        ],
+        "file": "search.blood",
+        "function": "search.mid",
+        "given": [
+          "pub fn mid(lo: u32, hi: u32) -> u32",
+          "requires lo <= hi"
+        ],
+        "line": 4,
+        "verdict": "proved",
+        "why": []
+      }
+    ],
+    "tool": "box-antt",
+    "unit": "search"
+  },
+  "version": "0.1.0"
+}

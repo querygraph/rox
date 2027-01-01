@@ -139,7 +139,7 @@ pub(crate) fn read(c: &Value) -> Result<Verdicts, String> {
                 && c["selection"] == "named Blood definitions"
                 && blood["version"]
                     .as_str()
-                    .is_some_and(|v| ["0.0.25", "0.0.26", "0.0.28"].iter().any(|known| v.split_ascii_whitespace().take(2).eq(["blood", known])))
+                    .is_some_and(|v| ["0.0.25", "0.0.26", "0.0.28", "0.0.29"].iter().any(|known| v.split_ascii_whitespace().take(2).eq(["blood", known])))
                 && ["compiler_sha256", "head", "bindings", "roots"].iter().all(|k| hash(&blood[k]))
                 && c["checker"] == json!({"kernels":["new","proved"],"image_layer":LAYER,"binaries":KERNELS})
                 && c["definitions"].as_object().is_some_and(|m| m.len() == count)

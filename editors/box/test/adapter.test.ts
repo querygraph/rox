@@ -157,8 +157,8 @@ test('the program answers the editor with kept answers of Blood', {skip: !proces
     process.env.KEPT_VERSION = newer
     const untried = adapter.read(await adapter.check({snapshot, id: 'pages.count', options: set, signal: never, progress: () => {}}), snapshot)
     assert.deepEqual([...new Set(Object.values(untried.functions).map(each => each.verdict + ': ' + each.sentence))], ['unknown: Blood is of a version that this Box wasn\'t tried with'])
-    assert.match(untried.rows[0].label, /says `blood 0\.0\.27 \(store vintage #1\)`, and this Box was tried with Blood 0\.0\.24, 0\.0\.25, 0\.0\.26 and 0\.0\.28/)
-    await assert.rejects(adapter.setup({options: set, signal: never, progress: () => {}}), /this Box was tried with Blood 0\.0\.24, 0\.0\.25, 0\.0\.26 and 0\.0\.28/)
+    assert.match(untried.rows[0].label, /says `blood 0\.0\.27 \(store vintage #1\)`, and this Box was tried with Blood 0\.0\.24, 0\.0\.25, 0\.0\.26, 0\.0\.28 and 0\.0\.29/)
+    await assert.rejects(adapter.setup({options: set, signal: never, progress: () => {}}), /this Box was tried with Blood 0\.0\.24, 0\.0\.25, 0\.0\.26, 0\.0\.28 and 0\.0\.29/)
     // Without Blood there is no report, and the reason is Box's own.
     await assert.rejects(adapter.setup({options: {...set, blood: '/nowhere/blood'}, signal: never, progress: () => {}}), /^Error: Box can't run `\/nowhere\/blood`/)
     // A file in no package has no functions to show.

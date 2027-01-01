@@ -22,7 +22,7 @@ pub const ASKED: &str = "the checks that Blood lists in it can't fail";
 
 /// The versions of Blood that this Box was tried with. Blood's answers change from one version to the next, and Box reads
 /// none from a version that it wasn't tried with: it would have to guess at what changed.
-pub const TRIED: [&str; 4] = ["0.0.24", "0.0.25", "0.0.26", "0.0.28"];
+pub const TRIED: [&str; 5] = ["0.0.24", "0.0.25", "0.0.26", "0.0.28", "0.0.29"];
 
 /// The version in what `blood --version` says, as in `blood 0.0.24 (store vintage #e480e909)`.
 pub fn version(line: &str) -> Option<&str> {

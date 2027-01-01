@@ -52,6 +52,9 @@ const MID28: &str = include_str!("../../box-antt/tests/reports/mid-0.0.28.json")
 
 #[test]
 fn a_whole_report_counts_only_for_a_blood_that_was_tried() {
+    let newer = include_str!("../../box-antt/tests/reports/mid-0.0.29.json");
+    assert_eq!(work(newer).unwrap()["functions"], 1);
+    assert!(compare(newer, newer).unwrap().passed);
     let list = work(MID28).unwrap();
     assert_eq!(list["tool"], "box-antt");
     assert_eq!(list["unit"], "search");
@@ -61,7 +64,9 @@ fn a_whole_report_counts_only_for_a_blood_that_was_tried() {
     let report: Value = serde_json::from_str(MID28).unwrap();
     assert_eq!(report["blood"]["version"], "blood 0.0.28 (#de7e0ab5, store vintage #b6a0044a)");
     // Each version by its number: none between them, none after them, and no longer number.
-    for (version, known) in [("0.0.25", true), ("0.0.26", true), ("0.0.28", true), ("0.0.27", false), ("0.0.99", false), ("0.0.280", false), ("0.0.2", false)] {
+    for (version, known) in
+        [("0.0.25", true), ("0.0.26", true), ("0.0.28", true), ("0.0.29", true), ("0.0.27", false), ("0.0.99", false), ("0.0.290", false), ("0.0.2", false)]
+    {
         let mut other = report.clone();
         other["blood"]["version"] = json!(format!("blood {version} (#de7e0ab5, store vintage #b6a0044a)"));
         let text = other.to_string();

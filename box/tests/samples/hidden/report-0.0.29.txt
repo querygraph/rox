@@ -1,0 +1,109 @@
+{
+ "compiler": "blood 0.0.29 (#60aab0c7, store vintage #0a10e4f8)",
+ "api": [
+  "impl Heavy for hidden.Row",
+  "impl std.Eq for hidden.Pair",
+  "impl std.Ord for hidden.Pair",
+  "pub const hidden.EDGE: u64",
+  "pub fn hidden.generic<T>(x: T, n: u64) -> u64",
+  "pub fn hidden.metered(n: u64) -> u64 needs { Meter }",
+  "pub fn hidden.plain(x: Row) -> u64",
+  "pub fn hidden.through(xs: Vec<u64>) -> Vec<u64>",
+  "pub layer hidden.Meter.Plain: Meter",
+  "pub service hidden.Meter",
+  "pub struct hidden.Pair",
+  "pub struct hidden.Row",
+  "pub trait hidden.Heavy"
+ ],
+ "tests": {
+  "native": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  },
+  "compiler": "7727beddf600827883987919b0b0aa24c444bc1a7e53525c4f161a84abb47995",
+  "target": "x86_64-unknown-linux-gnu",
+  "vm": {
+   "picked": 1,
+   "passed": 1,
+   "failed": 0,
+   "refused": 0,
+   "cached": 0,
+   "cases": 1
+  }
+ },
+ "safety": {
+  "proved": 2,
+  "total": 4,
+  "skipped_functions": 2,
+  "at_run_time": [
+   "hidden.blood:19:31 int_add",
+   "hidden.blood:14:58 int_add"
+  ]
+ },
+ "functions": [
+  {
+   "name": "hidden.Heavy.twice",
+   "file": "hidden.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "trait"
+  },
+  {
+   "name": "hidden.Meter.Plain.read",
+   "file": "hidden.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "layer"
+  },
+  {
+   "name": "hidden.Row.weight",
+   "file": "hidden.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "impl"
+  },
+  {
+   "name": "hidden.generic",
+   "file": "hidden.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "generic"
+  },
+  {
+   "name": "hidden.metered",
+   "file": "hidden.blood",
+   "public": true,
+   "proved": 0,
+   "open": [],
+   "skipped": "other"
+  },
+  {
+   "name": "hidden.plain",
+   "file": "hidden.blood",
+   "proved": 0,
+   "open": [
+    "hidden.blood:19:31 int_add"
+   ],
+   "public": true
+  },
+  {
+   "name": "hidden.through",
+   "file": "hidden.blood",
+   "proved": 2,
+   "open": [
+    "hidden.blood:14:58 int_add"
+   ],
+   "public": true
+  }
+ ],
+ "contracts": [],
+ "native_or_unsafe": []
+}
