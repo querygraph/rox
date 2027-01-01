@@ -2,6 +2,7 @@
 //! comes first. A name that isn't local stands for a constant, a type or a
 //! free function of the package, read from its own definition and put in its
 //! place. Never guess the meaning of a type, method, attribute or effect.
+mod product;
 mod wide;
 
 use crate::expr::{At, BOOL, Enum, Expr, Field, IS, Kind, PREFIX, Struct, TAG, Ty, prec, run, signed};
@@ -1934,6 +1935,7 @@ impl<'a, 's> Reader<'a, 's> {
                 let fits = self.extended(r().cast(w), 2 * w)?.binary("==", r())?;
                 Expr::bind(slot, product, Expr::assert(fits, whole(r().cast(w))))
             }
+            "*" => whole(self.signed_product(&a, &b, x(), y())?),
             _ => bail!("unsupported {op} of {ty}"),
         };
         Ok(Expr::bind(slots[0], a.part(0)?, Expr::bind(slots[1], b.part(0)?, value)))

@@ -399,8 +399,14 @@ only if safety is proved too.
   be a word or absent. A pointer at the boundary leaves the function
   `unknown`.
 - `i8` to `i64` are words in two's complement, with Blood's overflow traps for
-  `+`, `-`, `*` and negation, and with their sign in a counterexample. Their
-  division and shifts, and `*` of `i64`, have no model yet.
+  `+`, `-`, `*` and negation, and with their sign in a counterexample.
+  For `i64` multiplication by a constant, Box checks the exact interval
+  of inputs that fit. Two operands in the signed 32-bit range always
+  have a product that fits in `i64`. Outside that range Box checks the
+  unsigned product of the magnitudes and admits magnitude 2⁶³ only for
+  a negative result. Thus `std.i64.MIN * 1` succeeds and
+  `std.i64.MIN * -1` traps. Signed division, remainder and shifts
+  have no model yet.
 - Of a SIMD vector Box knows only the type. `load_slice` and `store_slice`
   have to stay inside the slice; every other result is any value. The same
   holds for `any`, `all`, `sort` and `reverse`: the block of `any` or `all`

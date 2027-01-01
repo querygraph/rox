@@ -1399,6 +1399,69 @@ test "zero denominator" { assert missing(7, 0) == 7 }
 
 #[test]
 #[ignore = "uses Blood, Docker and the pinned AnTT image"]
+fn signed_products_agree_with_the_vm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = copy(tmp.path());
+    fs::write(
+        package.join("ledger.blood"),
+        r#"namespace ledger
+        pub fn doubled(x: i64) -> i64
+            requires x >= -4611686018427387904 && x < 4611686018427387904
+            ensures { r => r == x + x }
+        { x * 2 }
+        pub fn negate(x: i64) -> i64 requires x != std.i64.MIN ensures { r => r == -x } { -1 * x }
+        pub fn bad_negate(x: i64) -> i64 { x * -1 }
+        pub fn outside(x: i64) -> i64 requires x >= -4611686018427387904 { x * 2 }
+        pub fn amount(x: i64, y: i64) -> i64
+            requires x >= -1024 && x <= 1024 && y >= -1024 && y <= 1024
+        { x * y }
+        pub fn unchecked(x: i64, y: i64) -> i64 { x * y }
+        "#,
+    )
+    .unwrap();
+    let names = ["ledger.doubled", "ledger.negate", "ledger.amount", "ledger.bad_negate", "ledger.outside", "ledger.unchecked"];
+    let report = build_within(&package, &tmp.path().join("products"), &names, 1, Some(120));
+    let rows = report["verdicts"]["functions"].as_array().unwrap();
+    for (i, name) in names.iter().enumerate() {
+        let row = rows.iter().find(|row| row["function"] == *name).unwrap();
+        assert_eq!(row["verdict"], if i < 3 { "proved" } else { "refuted" }, "{row}");
+    }
+    let counter = |name: &str, var: &str| report["definitions"][name]["claims"][0]["counterexample"][var].as_str().unwrap().parse::<i64>().unwrap();
+    assert_eq!(counter("ledger.bad_negate", "x"), i64::MIN);
+    assert_eq!(counter("ledger.outside", "x"), 1 << 62);
+    let (x, y) = (counter("ledger.unchecked", "x"), counter("ledger.unchecked", "y"));
+    assert!(x.checked_mul(y).is_none(), "{x} * {y}");
+    fs::write(
+        package.join("test.blood"),
+        format!(
+            r#"namespace ledger
+        test "limits" {{
+            assert doubled(-4611686018427387904) == std.i64.MIN
+            assert doubled(4611686018427387903) == 9223372036854775806
+            assert negate(9223372036854775807) == -9223372036854775807
+            assert amount(-1024, -1024) == 1048576
+            assert unchecked(std.i64.MIN, 1) == std.i64.MIN
+            assert unchecked(-4611686018427387904, 2) == std.i64.MIN
+        }}
+        test "one too big" {{ assert outside(4611686018427387904) == 0 }}
+        test "minimum" {{ assert bad_negate(std.i64.MIN) == 0 }}
+        test "dynamic" {{ assert unchecked({x}, {y}) == 0 }}
+        "#
+        ),
+    )
+    .unwrap();
+    for (test, exit) in [("limits", 0), ("one too big", 1), ("minimum", 1), ("dynamic", 1)] {
+        let mut cmd = blood();
+        cmd.current_dir(&package).arg("--db").arg(tmp.path().join("store")).args(["--json", "test", "--engine", "vm", "-k", test]);
+        let answer: Value = serde_json::from_slice(&execute(&mut cmd, exit).stdout).unwrap();
+        let observation = &answer["choices"][0]["observation"];
+        assert_eq!(observation["detail"], if exit == 0 { "" } else { "integer_overflow" }, "{answer}");
+        assert_eq!(observation["stop"], if exit == 0 { "Complete" } else { "Failed" }, "{answer}");
+    }
+}
+
+#[test]
+#[ignore = "uses Blood, Docker and the pinned AnTT image"]
 fn lineage_keeps_timing_out_of_replay() {
     use sha2::{Digest, Sha256};
     let tmp = tempfile::tempdir().unwrap();

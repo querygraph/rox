@@ -190,6 +190,9 @@ fn product(c: &mut Circuit, lib: &mut Library, a: &Value, b: &Value, literal: Op
     let w = a.width();
     if w >= 32 && literal.is_none_or(|n| n.count_ones() > 2) {
         c.products += 1;
+        // A guard may exclude the entire branch that checks the carries.
+        // Let the proof reason about the conjunction as a single condition.
+        c.compared(all.safe.wire());
         if c.opaque {
             let text = all.value.text.clone();
             all.value.bits = c.read(PRODUCT + usize::from(w), vec![a.bits.clone(), b.bits.clone()], |c| closed(c, text), w, false)?;
@@ -1634,6 +1637,17 @@ fn lower_as(f: &Function, returning: bool, opaque: bool) -> Result<(Model, usize
         if why.is::<crate::circuit::Wrong>() {
             return Err(why);
         }
+        // A large product can exhaust the diagram even when many inputs
+        // overflow. Try a concrete witness only on the exact circuit.
+        // As for any counterexample both kernels must check the closed term.
+        if !opaque
+            && c.products > 0
+            && f.loops.is_empty()
+            && !crate::circuit::guessing()
+            && let Ok(Some((inputs, tables))) = c.example(total.wire(), n)
+        {
+            return Ok(Certificate { answer: Err(inputs), tables, nodes: 0, steps: 0 });
+        }
         // Without a clause or a loop nothing depends on the path, so one would be no smaller.
         let none = Expr::truth(true);
         let post = match &f.post {
@@ -2021,6 +2035,57 @@ fn products_calls_and_statements() {
 }
 
 /// The circuit agrees with the integers of Rust, for values and for traps.
+#[test]
+fn signed_products_match_i128() {
+    let cases = [
+        i64::MIN,
+        i64::MIN + 1,
+        -(1 << 62),
+        -4294967296,
+        -3037000500,
+        -2147483649,
+        -2147483648,
+        -7,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        7,
+        2147483647,
+        2147483648,
+        3037000499,
+        3037000500,
+        4294967296,
+        1 << 62,
+        i64::MAX,
+    ];
+    let check = |body: &str, factors: &[i64]| {
+        let source = format!("fn f(a:i64, b:i64) -> i64 {{ {body} }}");
+        let f = crate::blood::read("f", &source, &crate::blood::Known::new()).unwrap();
+        let mut c = Circuit::default();
+        let mut env = parameters(&mut c, &f, &[Some(0), Some(1)]).unwrap();
+        let result = eval(&mut c, &mut Library::default(), &f.body, &mut env).unwrap();
+        let bits = &result.value.words()[0].bits;
+        for a in cases {
+            for &b in factors {
+                let exact = i128::from(a) * i128::from(b);
+                let values = c.values(&[a as u64, b as u64], &Tables::new());
+                assert_eq!(values[result.safe.wire()], i64::try_from(exact).is_ok(), "{body} at {a}, {b}");
+                if values[result.safe.wire()] {
+                    let value = bits.iter().enumerate().fold(0, |n, (i, id)| n | (u64::from(values[*id]) << i));
+                    assert_eq!(value as i64, exact as i64, "{body} at {a}, {b}");
+                }
+            }
+        }
+    };
+    check("a * b", &cases);
+    for n in cases {
+        check(&format!("{n} * a"), &[n]);
+        check(&format!("a * {n}"), &[n]);
+    }
+}
+
 #[test]
 fn products_match_integers() {
     let mut lib = Library::default();
@@ -3092,6 +3157,11 @@ fn signed_integers() {
         ("(a:i8)->i8 requires a < 5 { a - 1 }", "a=-128"),
         ("(a:i8)->i8 requires a < 64 { a * 2 }", "a=-128"),
         ("(a:i8)->i8 requires a < 64 && a >= -64 { a * 2 }", "ok"),
+        ("(a:i64)->i64 { a * -1 }", "a=-9223372036854775808"),
+        ("(a:i64)->i64 requires a >= -4611686018427387904 && a < 4611686018427387904 { a * 2 }", "ok"),
+        ("(a:i64)->i64 requires a != std.i64.MIN { -1 * a }", "ok"),
+        ("(a:i64)->i64 { 0 * (a + 1) }", "a=9223372036854775807"),
+        ("(a:i64,b:i64)->i64 requires a >= -1024 && a <= 1024 && b >= -1024 && b <= 1024 { a * b }", "ok"),
         ("(a:i64,b:i64)->i64 requires a >= 0 && b >= 0 { a - b }", "ok"),
         ("(a:i64,b:i64)->i64 requires a >= 0 && b < 0 { a + b }", "ok"),
         ("(k:K)->i64 { let k = k\n k.left -= 1\n k.left }", "k.left=-9223372036854775808"),
@@ -3101,6 +3171,8 @@ fn signed_integers() {
     ] {
         assert_eq!(check(s)[0], first, "{s}");
     }
+    let product = check("(a:i64,b:i64)->i64 { a * b }");
+    assert!(product[0].starts_with("a="), "{product:?}");
     // Both claims, with the sign in the counterexample.
     assert_eq!(check("(a:i32)->u32 ensures { r => r != 4294967295 } { a.to_u32() }"), ["ok", "a=-1"]);
     for bad in [
@@ -3109,7 +3181,6 @@ fn signed_integers() {
         "()->u8 { -1 }",
         "(a:i64)->i64 { a / 3 }",
         "(a:i8)->i8 { a >> 1 }",
-        "(a:i64,b:i64)->i64 { a * b }",
         "(a:i8,b:u8)->bool { a == b }",
         "(a:u8)->u8 { -a }",
         "(a:i8,b:i16)->bool { a < b }",
