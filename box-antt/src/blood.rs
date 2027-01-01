@@ -172,7 +172,7 @@ fn braced(s: &str) -> Result<usize> {
 }
 
 /// The tokens, and whether each is the first on its line.
-fn tokens(mut source: &str) -> Result<(Vec<&str>, Vec<bool>)> {
+pub(crate) fn tokens(mut source: &str) -> Result<(Vec<&str>, Vec<bool>)> {
     let (mut out, mut first) = (Vec::new(), Vec::new());
     let mut fresh = true;
     while !source.is_empty() {

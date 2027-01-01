@@ -259,6 +259,9 @@ cmp "$out/first/lineage.json" "$out/second/lineage.json"
 - `lineage.json` binds the selected names, every visible Blood file,
   the Box executable, the invoked Blood program and check identities,
   checker pins, raw caller answers and the complete evidence inventory.
+  When Blood checks locked dependencies alongside the root, the
+  `blood` object also gives `checked_packages` and `package_lock_sha256`.
+  Changing even whitespace in the lock changes the evidence binding.
   With a launcher, retain its image and the actual compiler digest
   separately. Keep an independent package manifest for non-Blood files.
 - Each question has a role, ordered assumptions, text and verdict.
@@ -354,6 +357,13 @@ only if safety is proved too.
 
 ## Scope and trust
 
+- Select the directory containing the root `package.blood`. If Blood
+  also checks dependencies, the root name must match its manifest and
+  each other checked package must appear in `package.lock`. Use a compiler
+  or launcher that can already resolve those dependencies. The standard
+  Linux launcher copies visible Blood files for self-contained examples.
+  Box selects definitions from the root's files only. A call that needs
+  a definition from a dependency leaves the caller `unknown`.
 - Box parses one complete compiler-selected definition and checks that
   the declaration is present in the source file. It accepts pure
   functions with Boolean and unsigned 8-, 16-, 32- and 64-bit words,

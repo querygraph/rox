@@ -1,6 +1,8 @@
 //! Bind each requested theorem to an actual checked declaration. The
 //! compiler locates the definition. A textual search alone would also
 //! find functions inside a literal, doc comment, or inactive namespace.
+mod locked;
+
 use crate::{
     blood::{self, Function, Known, Needs},
     tools::{self, sha},
@@ -187,6 +189,7 @@ fn is_hash(s: &str) -> bool {
 pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool, mut record: Option<&mut crate::record::Recorder>) -> Result<Package> {
     let root = dir.canonicalize()?;
     let files = sources(&root)?;
+    let lock = locked::read(&root)?;
     let compiler = tools::find(crate::blood_program())?;
     let digest = sha(fs::read(&compiler)?);
     let version = tools::run(Command::new(&compiler).arg("--version").current_dir(&root), seconds)?.trim().to_string();
@@ -220,7 +223,7 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool, mut reco
             && ["head", "bindings", "roots"].iter().all(|k| check[*k].as_str().is_some_and(is_hash)),
         "unexpected Blood check report"
     );
-    let unit = check["packages"].as_array().filter(|l| l.len() == 1).and_then(|l| l[0].as_str()).context("select one Blood package")?.to_owned();
+    let unit = locked::unit(&root, &files, &check["packages"], lock.as_deref())?;
     let mut wanted = BTreeSet::new();
     for name in names {
         ensure!(name.split('.').all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')), "expected a Blood definition name");
@@ -311,13 +314,20 @@ pub fn checked(dir: &Path, names: &[String], seconds: u64, prove: bool, mut reco
         });
         d.function = Some(function);
     }
-    let input = json!({"version":version,"compiler_sha256":digest,"head":check["head"],"roots":check["roots"],"bindings":check["bindings"]});
+    let mut input = json!({"version":version,"compiler_sha256":digest,"head":check["head"],"roots":check["roots"],"bindings":check["bindings"]});
+    if check["packages"].as_array().is_some_and(|p| p.len() > 1) {
+        input["checked_packages"] = check["packages"].clone();
+        input["package_lock_sha256"] = json!(sha(lock.context("missing package.lock")?));
+    }
     let package = Package { root, input, files, compiler, definitions: items.into_values().collect(), unit, known };
     Ok(package)
 }
 
 impl Package {
     pub fn unchanged(&self) -> Result<()> {
+        if let Some(expected) = self.input.get("package_lock_sha256") {
+            ensure!(locked::read(&self.root)?.is_some_and(|file| *expected == sha(file)), "package.lock changed during proof");
+        }
         ensure!(
             self.files == sources(&self.root)? && self.input["compiler_sha256"] == sha(fs::read(&self.compiler)?),
             "Blood or the package changed during proof"
